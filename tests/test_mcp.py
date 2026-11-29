@@ -19,7 +19,7 @@ def rpc(proc, msg):
 def test_stdio_session_with_a_real_client_sequence(tmp_path):
     root = materialize("vuln_flask_llm", tmp_path)
     proc = subprocess.Popen([sys.executable, "-m", "vibeaudit", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=str(root))
     try:
         init = rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                           "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
@@ -56,7 +56,8 @@ def test_stdio_session_with_a_real_client_sequence(tmp_path):
     assert proc.returncode == 0
 
 
-def test_tool_errors_are_reported_not_raised(tmp_path):
+def test_tool_errors_are_reported_not_raised(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     bad = handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "scan_project", "arguments": {"path": str(tmp_path / "nope")}}})
     assert bad["result"]["isError"] is True and "not a directory" in bad["result"]["content"][0]["text"]
     assert handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "explain_rule", "arguments": {"rule_id": "X9"}}})["result"]["isError"]

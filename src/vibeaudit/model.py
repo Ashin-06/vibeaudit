@@ -11,18 +11,36 @@ SUPPRESS = re.compile(
     r"vibeaudit\s*:\s*ignore(?:\[([A-Za-z0-9_:,\s-]+)\])?(?:\s*(?:--\s*|reason\s*[:=]\s*)?([^\n*]+?))?(?:\s*\*/|\s*-->)?\s*$",
     re.I,
 )
+EXPIRES_RE = re.compile(r"(?i)\bexpires?\s*[:=]\s*(\d{4}-\d{2}-\d{2})\b")
 TEST_FILE_RULES = {"SEC001", "SEC002", "SEC009"}  # real credentials matter even in tests and examples
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}  # lower is worse
 
 
-def parse_suppression(line_text: str) -> Optional[Tuple[object, str]]:
-    """Return (rules_or_star, reason) if `line_text` has an inline suppression comment, else None."""
+def parse_suppression_meta(
+    line_text: str, extra_lines: Tuple[str, ...] = ()
+) -> Optional[Tuple[object, str, Optional[str]]]:
+    """Return (rules_or_star, reason, expires_iso) if `line_text` has an inline suppression comment, else None."""
     m = SUPPRESS.search(line_text)
     if m is None:
         return None
     rules = "*" if not m.group(1) else {x.strip().upper() for x in m.group(1).split(",") if x.strip()}
-    reason = (m.group(2) or "").strip()
-    return rules, reason
+    raw_reason = (m.group(2) or "").strip()
+    exp_m = EXPIRES_RE.search(raw_reason)
+    if exp_m is None:
+        for extra in extra_lines:
+            if re.match(r"^\s*(?:#|//|/\*)\s*expires?\s*[:=]", extra, re.I):
+                exp_m = EXPIRES_RE.search(extra)
+                if exp_m is not None:
+                    break
+    expires = exp_m.group(1) if exp_m is not None else None
+    clean_reason = EXPIRES_RE.sub("", raw_reason).strip(" \t;-:,")
+    return rules, clean_reason, expires
+
+
+def parse_suppression(line_text: str) -> Optional[Tuple[object, str]]:
+    """Return (rules_or_star, reason) if `line_text` has an inline suppression comment, else None."""
+    parsed = parse_suppression_meta(line_text)
+    return (parsed[0], parsed[1]) if parsed is not None else None
 
 
 def worse(a: str, b: str) -> str:
@@ -57,6 +75,10 @@ class Finding:
     llm_reason: Optional[str] = None
     confirmed: Optional[str] = None  # what `vibeaudit probe` observed when a running app proved the finding
     confidence: str = "high"  # high | medium | low
+    context: str = "production"  # production | example | test | documentation | generated
+    reachable: str = "unknown"  # external | model | internal | unknown
+    gates: Optional[bool] = None
+    evidence: Optional[dict] = None
 
     def compute_fingerprint(self) -> str:
         # Line numbers move when code is edited, so the fingerprint uses the
@@ -82,8 +104,14 @@ class Finding:
             "owasp": self.owasp,
             "source": self.source,
             "confidence": self.confidence or "high",
+            "context": self.context or "production",
+            "reachable": self.reachable or "unknown",
             "fingerprint": self.fingerprint,
         }
+        if self.gates is not None:
+            d["gates"] = self.gates
+        if self.evidence:
+            d["evidence"] = self.evidence
         if self.confirmed:
             d["confirmed"] = self.confirmed
         if self.preview:

@@ -148,7 +148,8 @@ def test_b6_dependencies_are_collected_once_per_scan(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------- config and entry points
-def test_c1_project_config_reaches_routes_mcp_and_the_api(tmp_path, capsys):
+def test_c1_project_config_reaches_routes_mcp_and_the_api(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     write(tmp_path, "app.py", "@app.post('/api/items')\ndef items():\n    require_team(request)\n    return ''\n")
     write(tmp_path, ".vibeaudit.toml", "auth-helpers = ['require_team']\n")
     assert not [f for f in scan(str(tmp_path)).findings if f.rule_id == "AUTH001"]
@@ -162,7 +163,8 @@ def test_c1_project_config_reaches_routes_mcp_and_the_api(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)[0]["authenticated"] is True
 
 
-def test_c2_scan_file_finds_the_project_root_without_git(tmp_path):
+def test_c2_scan_file_finds_the_project_root_without_git(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     write(tmp_path, "pyproject.toml", "[project]\nname = 'x'\ndependencies = []\n")
     write(tmp_path, "pkg/__init__.py", "")
     write(tmp_path, "pkg/sub/__init__.py", "")

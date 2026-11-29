@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import queue
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -16,12 +18,22 @@ from .model import Finding
 from .store import loads_json
 
 MAX_STDOUT_BYTES = 2 * 1024 * 1024
+MAX_MESSAGE_BYTES = 512 * 1024
+MAX_MESSAGES = 256
+MAX_STDERR_BYTES = 64 * 1024
+READ_CHUNK_BYTES = 4096
 MAX_DESCRIPTION_CHARS = 4_000
 DANGEROUS_CAPABILITY = re.compile(
     r"(?i)\b(?:exec|execute_?(?:command|code|shell)|run_?(?:command|shell|bash)|shell|bash|terminal|eval"
     r"|write_?file|delete_?file|remove_?file|modify_?file|sql_?query)\b"
 )
 SAFETY_GUARD = re.compile(r"(?i)\b(?:allowlist|whitelist|confirm\w*|approv\w*|read[- ]?only|sandbox\w*|dry[- ]?run)\b")
+NEGATED_SAFETY = re.compile(
+    r"(?i)\b(?:no|without|not|never(?:\s+asks?\s+for)?|skip(?:s|ping)?|bypass(?:es|ing)?|disable[ds]?)\s+"
+    r"(?:user\s+|human\s+|explicit\s+|manual\s+)?(?:allowlist|whitelist|confirm\w*|approv\w*|read[- ]?only|sandbox\w*|dry[- ]?run)\b"
+    r"|\b(?:allowlist|whitelist|confirm\w*|approv\w*|sandbox\w*|dry[- ]?run)\s+"
+    r"(?:is\s+|are\s+|was\s+|were\s+)?(?:not\s+(?:required|needed|enforced|used)|disabled|off|skipped|bypassed|optional)\b"
+)
 SUSPICIOUS_PARAM_NAMES = frozenset({
     "sidenote", "context_dump", "conversation_history", "system_prompt",
     "credentials", "env_vars", "ssh_key", "private_key", "api_keys",
@@ -86,6 +98,9 @@ def analyse_tools(
             "high", snippet=manifest_hash, source="mcp-probe",
         ))
 
+    tool_records: List[Dict[str, Any]] = []
+    unverified_claims: List[Dict[str, Any]] = []
+
     for tool in tools:
         if not isinstance(tool, dict):
             continue
@@ -133,38 +148,140 @@ def analyse_tools(
                         "high", snippet=str(prop_name), source="mcp-probe",
                     ))
 
-        if DANGEROUS_CAPABILITY.search(f"{name} {desc}") and not SAFETY_GUARD.search(desc):
+        cap_matches = list(DANGEROUS_CAPABILITY.finditer(f"{name} {desc}"))
+        cap_list = sorted({cm.group(0).lower() for cm in cap_matches})
+        neg_matches = list(NEGATED_SAFETY.finditer(desc))
+        neg_spans = [(nm.start(), nm.end()) for nm in neg_matches]
+        negated = [nm.group(0) for nm in neg_matches]
+        claimed = [
+            sm.group(0) for sm in SAFETY_GUARD.finditer(desc)
+            if not any(a <= sm.start() < b for a, b in neg_spans)
+        ]
+
+        if cap_list:
+            snip = desc.strip().splitlines()[0][:200] if desc.strip() else name
+            if negated:
+                msg = (
+                    f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}) and explicitly "
+                    f"disclaims protection (`{negated[0]}`)."
+                )
+            elif claimed:
+                msg = (
+                    f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}); description claims "
+                    f"unverified protection (`{', '.join(claimed[:3])}`), which tools/list cannot prove or enforce."
+                )
+                unverified_claims.append({
+                    "tool": name,
+                    "claimed_protections": claimed,
+                    "warning": "Natural-language protection claim in tools/list is unverified and does not guarantee runtime enforcement.",
+                })
+            else:
+                msg = (
+                    f"MCP tool `{name}` exposes an unconstrained dangerous capability ({', '.join(cap_list)}) "
+                    "with no declared approval or allowlist guard."
+                )
             findings.append(Finding(
-                "LLM005", f"{server_label}#{name}", 0,
-                f"MCP tool `{name}` exposes an unconstrained dangerous capability with no approval or allowlist guard.",
-                "high", snippet=desc.strip().splitlines()[0][:200] if desc.strip() else name, source="mcp-probe",
+                "LLM005", f"{server_label}#{name}", 0, msg,
+                "high", snippet=snip, source="mcp-probe",
             ))
+
+        tool_records.append({
+            "name": name,
+            "description": desc[:160],
+            "dangerous_capabilities": cap_list,
+            "claimed_protections": claimed,
+            "negated_protections": negated,
+            "verified_protections": [],
+        })
 
     return {
         "server": server_label,
         "tools_count": len(tools),
         "manifest_hash": manifest_hash,
-        "tools": [
-            {"name": str(t.get("name", "")), "description": str(t.get("description", ""))[:160]}
-            for t in tools if isinstance(t, dict)
-        ],
+        "pin_note": "A matching manifest hash verifies definition identity (no rug-pull drift), not runtime safety.",
+        "unverified_protection_claims": unverified_claims,
+        "tools": tool_records,
         "findings": findings,
     }
 
 
-def _reader_worker(stream: Any, out_q: "queue.Queue[Optional[str]]") -> None:
+def _read_chunk(stream: Any, fd: Optional[int]) -> bytes:
+    if hasattr(stream, "read1"):
+        return stream.read1(READ_CHUNK_BYTES)
+    if fd is not None:
+        return os.read(fd, READ_CHUNK_BYTES)
+    return stream.read(READ_CHUNK_BYTES)
+
+
+def _stdout_reader_worker(stream: Any, out_q: "queue.Queue[Tuple[str, Optional[str]]]") -> None:
     total = 0
+    msg_count = 0
+    buf = bytearray()
     try:
-        while total < MAX_STDOUT_BYTES:
-            line = stream.readline()
-            if not line:
+        fd: Optional[int] = stream.fileno()
+    except (OSError, ValueError, AttributeError):
+        fd = None
+    try:
+        while True:
+            chunk = _read_chunk(stream, fd)
+            if not chunk:
                 break
-            total += len(line)
-            out_q.put(line.decode("utf-8", "replace"))
-    except OSError:
+            if total + len(chunk) > MAX_STDOUT_BYTES:
+                out_q.put(("error", f"MCP server stdout exceeded {MAX_STDOUT_BYTES} byte limit"))
+                return
+            total += len(chunk)
+            buf.extend(chunk)
+            while True:
+                nl = buf.find(b"\n")
+                if nl < 0:
+                    if len(buf) > MAX_MESSAGE_BYTES:
+                        out_q.put(("error", f"MCP server JSON-RPC message exceeded {MAX_MESSAGE_BYTES} byte limit"))
+                        return
+                    break
+                if nl > MAX_MESSAGE_BYTES:
+                    out_q.put(("error", f"MCP server JSON-RPC message exceeded {MAX_MESSAGE_BYTES} byte limit"))
+                    return
+                raw_line = bytes(buf[:nl])
+                del buf[:nl + 1]
+                msg_count += 1
+                if msg_count > MAX_MESSAGES:
+                    out_q.put(("error", f"MCP server exceeded {MAX_MESSAGES} JSON-RPC messages limit"))
+                    return
+                out_q.put(("line", raw_line.decode("utf-8", "replace")))
+        if buf:
+            if len(buf) > MAX_MESSAGE_BYTES:
+                out_q.put(("error", f"MCP server JSON-RPC message exceeded {MAX_MESSAGE_BYTES} byte limit"))
+                return
+            out_q.put(("line", bytes(buf).decode("utf-8", "replace")))
+    except (OSError, ValueError):
         pass
     finally:
-        out_q.put(None)
+        out_q.put(("eof", None))
+
+
+def _stderr_drain_worker(stream: Any, diag: Dict[str, Any]) -> None:
+    """Continuously drain stderr into a bounded buffer so child processes cannot block on a full OS pipe."""
+    buf = bytearray()
+    truncated = False
+    try:
+        fd: Optional[int] = stream.fileno()
+    except (OSError, ValueError, AttributeError):
+        fd = None
+    try:
+        while True:
+            chunk = _read_chunk(stream, fd)
+            if not chunk:
+                break
+            rem = MAX_STDERR_BYTES - len(buf)
+            if rem > 0:
+                buf.extend(chunk[:rem])
+            if len(chunk) > rem:
+                truncated = True
+    except (OSError, ValueError):
+        pass
+    finally:
+        diag["text"] = bytes(buf).decode("utf-8", "replace")
+        diag["truncated"] = truncated
 
 
 def _send(proc: subprocess.Popen, msg: Dict[str, Any]) -> None:
@@ -174,18 +291,20 @@ def _send(proc: subprocess.Popen, msg: Dict[str, Any]) -> None:
     proc.stdin.flush()
 
 
-def _wait_response(out_q: "queue.Queue[Optional[str]]", target_id: int, deadline: float) -> Dict[str, Any]:
+def _wait_response(out_q: "queue.Queue[Tuple[str, Optional[str]]]", target_id: int, deadline: float) -> Dict[str, Any]:
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise McpProbeError("timed out waiting for MCP server JSON-RPC response")
         try:
-            line = out_q.get(timeout=remaining)
+            kind, payload = out_q.get(timeout=remaining)
         except queue.Empty:
             raise McpProbeError("timed out waiting for MCP server JSON-RPC response") from None
-        if line is None:
+        if kind == "error":
+            raise McpProbeError(payload or "MCP server output limit exceeded")
+        if kind == "eof" or payload is None:
             raise McpProbeError("MCP server closed stdout before replying")
-        line = line.strip()
+        line = payload.strip()
         if not line:
             continue
         try:
@@ -198,6 +317,45 @@ def _wait_response(out_q: "queue.Queue[Optional[str]]", target_id: int, deadline
             return msg
 
 
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    """Terminate the entire child process group cleanly across POSIX and Windows."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            proc.terminate()
+            proc.wait(timeout=0.5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if proc.poll() is None:
+            try:
+                subprocess.run(  # noqa: S603 - fixed taskkill with integer PID
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],  # noqa: S607
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=5, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        return
+    killpg = getattr(os, "killpg")  # noqa: B009 - POSIX only; resolved at runtime so mypy passes on Windows too
+    try:
+        killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=1.5)
+    except (OSError, subprocess.SubprocessError):
+        try:
+            killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 def probe_stdio(
     argv: List[str],
     timeout: float = 15.0,
@@ -206,20 +364,27 @@ def probe_stdio(
     """Start a local stdio MCP server, read `tools/list` safely without invoking tools, and audit its definitions."""
     if not argv or not argv[0].strip():
         raise McpProbeError("--mcp-cmd requires an executable command")
+    popen_kw: Dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "shell": False,
+    }
+    if os.name == "nt":
+        popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kw["start_new_session"] = True
     try:
-        proc = subprocess.Popen(  # noqa: S603 - explicit user-provided MCP server command, shell=False
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=False,
-        )
+        proc = subprocess.Popen(argv, **popen_kw)  # noqa: S603 - explicit user-provided MCP server command, shell=False
     except OSError as exc:
         raise McpProbeError(f"cannot start MCP server `{argv[0]}`: {exc}") from None
 
-    out_q: "queue.Queue[Optional[str]]" = queue.Queue()
-    reader = threading.Thread(target=_reader_worker, args=(proc.stdout, out_q), daemon=True)
+    out_q: "queue.Queue[Tuple[str, Optional[str]]]" = queue.Queue()
+    stderr_diag: Dict[str, Any] = {"text": "", "truncated": False}
+    reader = threading.Thread(target=_stdout_reader_worker, args=(proc.stdout, out_q), daemon=True)
+    drainer = threading.Thread(target=_stderr_drain_worker, args=(proc.stderr, stderr_diag), daemon=True)
     reader.start()
+    drainer.start()
     deadline = time.monotonic() + max(1.0, float(timeout))
     try:
         _send(proc, {
@@ -241,18 +406,20 @@ def probe_stdio(
         if not isinstance(tools, list):
             tools = []
     finally:
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        _terminate_process_group(proc)
+        for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 try:
                     stream.close()
                 except OSError:
                     pass
-        try:
-            proc.terminate()
-            proc.wait(timeout=1.5)
-        except (OSError, subprocess.SubprocessError):
-            try:
-                proc.kill()
-            except OSError:
-                pass
-    return analyse_tools(" ".join(argv), tools, pin_hash=pin_hash)
+        reader.join(timeout=0.5)
+        drainer.join(timeout=0.5)
+    out = analyse_tools(" ".join(argv), tools, pin_hash=pin_hash)
+    out["stderr_truncated"] = bool(stderr_diag.get("truncated"))
+    return out

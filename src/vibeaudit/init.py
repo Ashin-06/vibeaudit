@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 from . import __version__
 from .files import Project
-from .scanner import _stack
+from .scanner import _languages, _stack
 
 STARTER_CONFIG = """# vibeaudit configuration (see docs/USAGE.md#configuration)
 fail-on = "high"
@@ -112,11 +112,15 @@ def _claude_hooks_json() -> str:
 
 
 def run(root: Path, ci: str = "github", hook: bool = True, force: bool = False,
-        mcp: bool = False, agent_hooks: bool = False) -> Dict[str, Any]:
+        mcp: bool = False, agent_hooks: bool = False, profile: str | None = None) -> Dict[str, Any]:
     """Write starter `.vibeaudit.toml`, pre-commit hook, CI template, and optional MCP/agent configs."""
     project = Project(root)
     stack = _stack(project)
-    targets: List[tuple] = [(".vibeaudit.toml", STARTER_CONFIG)]
+    languages = _languages(project)
+    ai_markers = ("OpenAI SDK", "Anthropic SDK", "Google GenAI SDK", "LangChain", "LlamaIndex", "LiteLLM", "CrewAI", "MCP", "Vercel AI SDK")
+    recommended_profile = "ai-agent" if any(m in stack for m in ai_markers) else "vibe-web"
+    cfg_text = (f'profile = "{profile}"\n' + STARTER_CONFIG) if profile else STARTER_CONFIG
+    targets: List[tuple] = [(".vibeaudit.toml", cfg_text)]
     if hook:
         targets.append((".pre-commit-config.yaml", _precommit_yaml(__version__)))
     if ci == "github":
@@ -150,4 +154,11 @@ def run(root: Path, ci: str = "github", hook: bool = True, force: bool = False,
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(content.encode("utf-8"))
         created.append(rel)
-    return {"root": str(root), "stack": stack, "created": created, "skipped": skipped}
+    return {
+        "root": str(root),
+        "stack": stack,
+        "languages": languages,
+        "recommended_profile": recommended_profile,
+        "created": created,
+        "skipped": skipped,
+    }

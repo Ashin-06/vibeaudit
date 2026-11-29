@@ -65,7 +65,8 @@ def test_git_history_exposure_timeline_tracks_first_last_and_current_status(tmp_
     assert leaked not in json.dumps(res.meta)
 
 
-def test_coverage_matrix_tracks_complete_partial_reports_and_mcp(tmp_path):
+def test_coverage_matrix_tracks_complete_partial_reports_and_mcp(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "app.py").write_text("x = 1\n")
     (tmp_path / "big.py").write_text("# " + ("A" * 500) + "\n")
 

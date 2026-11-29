@@ -18,7 +18,12 @@ from .store import loads_toml
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "vibe-web": {"fail_on": "high", "min_severity": "low", "disable": []},
+    "security": {"fail_on": "high", "min_severity": "low", "disable": ["ui", "quality", "reliability", "data", "contracts"]},
     "ai-agent": {"fail_on": "high", "min_severity": "low", "disable": ["ui", "quality"]},
+    "production-quality": {
+        "fail_on": "high", "min_severity": "low",
+        "disable": ["secrets", "supply-chain", "backend", "frontend", "auth", "config", "llm", "llm-review"],
+    },
     "strict-ci": {
         "fail_on": "medium", "min_severity": "low",
         "include_preview": True, "fail_on_partial": True, "disable": [],

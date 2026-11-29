@@ -105,6 +105,38 @@
    "fingerprint": "d04b8e5b7ff3441d26a28e3b9e3184ab",
    "verdict": "tp",
    "reason": "A third-party action used by tag or branch, not a commit SHA."
+  },
+  {
+   "rule": "LLM005",
+   "file": "src/adx_mcp_server/server.py",
+   "line": 184,
+   "fingerprint": "b8a2487691cbac6a8d0d9b31502c18cc",
+   "verdict": "tp",
+   "reason": "The execute_query MCP tool executes a model-chosen KQL query string directly against ADX."
+  },
+  {
+   "rule": "LLM005",
+   "file": "src/adx_mcp_server/server.py",
+   "line": 229,
+   "fingerprint": "1f4b6122e6700a16e211eed9864b977a",
+   "verdict": "tp",
+   "reason": "The get_table_schema MCP tool interpolates model-chosen table_name into a KQL query before client.execute()."
+  },
+  {
+   "rule": "LLM005",
+   "file": "src/adx_mcp_server/server.py",
+   "line": 249,
+   "fingerprint": "2f523809cf8287f5bd520b19fee8cf86",
+   "verdict": "tp",
+   "reason": "The sample_table_data MCP tool interpolates model-chosen table_name and sample_size into a KQL query before client.execute()."
+  },
+  {
+   "rule": "LLM005",
+   "file": "src/adx_mcp_server/server.py",
+   "line": 269,
+   "fingerprint": "dc98830bdadc2c22aa5a8f3538a0519c",
+   "verdict": "tp",
+   "reason": "The get_table_details MCP tool interpolates model-chosen table_name into a .show table command before client.execute()."
   }
  ]
 }

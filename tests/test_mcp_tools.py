@@ -85,7 +85,8 @@ def test_summary_notes_and_combined_alter():
     assert not any("lock_timeout" in n for n in migrations.analyse("SET lock_timeout = '5s'; DROP INDEX j;")["notes"])
 
 
-def test_simulate_migration_tool(tmp_path):
+def test_simulate_migration_tool(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "001.sql").write_text("CREATE INDEX i ON t (a);\n")
     out, err, _ = call("simulate_migration", {"path": str(tmp_path / "001.sql")})
     assert not err and out["statements"][0]["kind"] == "create index" and out["path"].endswith("001.sql")
@@ -97,7 +98,8 @@ def test_simulate_migration_tool(tmp_path):
 
 
 # ------------------------------------------------------------ audit_current_file
-def test_audit_current_file_scans_unsaved_and_new_content(tmp_path):
+def test_audit_current_file_scans_unsaved_and_new_content(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     mcp_server._WATCHERS.clear()
     (tmp_path / ".git").mkdir()
     (tmp_path / "app.py").write_text("x = 1\n")
@@ -114,7 +116,8 @@ def test_audit_current_file_scans_unsaved_and_new_content(tmp_path):
     assert not (tmp_path / "new").exists()
 
 
-def test_audit_current_file_rejects_bad_input(tmp_path):
+def test_audit_current_file_rejects_bad_input(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     (tmp_path / ".git").mkdir()
     (tmp_path / "app.py").write_text("x = 1\n")
     (tmp_path / ".vibeauditignore").write_text("skip.py\n")
@@ -148,15 +151,44 @@ def registry(monkeypatch):
     monkeypatch.setattr(deps, "save_caches", lambda: None)
 
 
-def test_verify_package_verdicts(registry, tmp_path):
+def test_verify_package_verdicts(registry, tmp_path, monkeypatch):
+    from vibeaudit import deps
+
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "requirements.txt").write_text("requests==2.31.0\n")
-    out, err, _ = call("verify_package", {"name": "requests", "ecosystem": "PyPI", "project": str(tmp_path)})
-    assert not err and out["verdict"] == "ok" and out["declared_in_project"] == [
+    # Without version, OSV is skipped -> verdict must be "partial" (never "ok")
+    partial_out, err, _ = call("verify_package", {"name": "requests", "ecosystem": "PyPI", "project": str(tmp_path)})
+    assert not err and partial_out["verdict"] == "partial"
+    assert partial_out["registry_check"] == "passed"
+    assert partial_out["version_check"] == "missing"
+    assert partial_out["vulnerability_check"] == "skipped"
+    assert partial_out["declared_in_project"] == [
         {"file": "requirements.txt", "line": 1, "version": "2.31.0"}]
-    out = call("verify_package", {"name": "cv2", "ecosystem": "PyPI"})[0]
+
+    # With exact version and clean OSV lookup -> verdict is "ok"
+    ok_out, err, _ = call("verify_package", {"name": "requests", "ecosystem": "PyPI", "version": "2.31.0", "project": str(tmp_path)})
+    assert not err and ok_out["verdict"] == "ok"
+    assert ok_out["registry_check"] == "passed"
+    assert ok_out["version_check"] == "passed"
+    assert ok_out["vulnerability_check"] == "passed"
+
+    out = call("verify_package", {"name": "cv2", "ecosystem": "PyPI", "version": "4.9.0"})[0]
     assert out["name"] == "opencv-python" and out["import_name_of"][0] == "opencv-python" and out["verdict"] == "ok"
     assert call("verify_package", {"name": "reqeusts-pro-max", "ecosystem": "PyPI"})[0]["verdict"] == "block"
     assert call("verify_package", {"name": "brand-new-pkg", "ecosystem": "PyPI"})[0]["verdict"] == "caution"
     vulnerable = call("verify_package", {"name": "requests", "ecosystem": "PyPI", "version": "2.0.0"})[0]
-    assert vulnerable["verdict"] == "block" and "GHSA-x" in " ".join(vulnerable["reasons"])
+    assert vulnerable["verdict"] == "block" and vulnerable["vulnerability_check"] == "failed"
+    assert "GHSA-x" in " ".join(vulnerable["reasons"])
     assert call("verify_package", {"name": "x", "ecosystem": "CPAN"})[1]
+
+    # OSV ConnectionError must return "caution" and vulnerability_check == "unavailable" (never "ok")
+    def fail_osv(_ds):
+        raise ConnectionError("osv unreachable")
+
+    monkeypatch.setattr(deps, "osv_lookup", fail_osv)
+    osv_err = call("verify_package", {"name": "requests", "ecosystem": "PyPI", "version": "2.31.0"})[0]
+    assert osv_err["verdict"] == "caution"
+    assert osv_err["registry_check"] == "passed"
+    assert osv_err["version_check"] == "passed"
+    assert osv_err["vulnerability_check"] == "unavailable"
+    assert osv_err["vulnerabilities"] is None
