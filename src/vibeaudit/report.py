@@ -10,7 +10,7 @@ from collections import Counter
 from typing import Dict, List, Optional
 
 from . import __version__, compliance
-from .model import SEVERITIES, Finding
+from .model import SEVERITIES, TEST_FILE_RULES, Finding
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY
 
 TOOL_URL = "https://github.com/Ashin-06/vibeaudit"
@@ -43,6 +43,17 @@ class Result:
         self.findings = findings
         self.meta = meta
         self.routes = routes or []
+        for f in self.findings:
+            f.gates = self._is_gating(f)
+
+    def _is_gating(self, f: Finding) -> bool:
+        ctx = getattr(f, "context", "production")
+        if ctx != "production" and f.rule_id not in TEST_FILE_RULES:
+            return False
+        if self.meta.get("include_preview"):
+            return True
+        severe = self.meta.get("gate_severe_preview", True)
+        return (not f.preview) or (severe and f.gates_in_preview and (f.rule_id != "FE001" or f.severity in ("high", "critical")))
 
     @property
     def is_empty_scan(self) -> bool:
@@ -55,16 +66,9 @@ class Result:
 
     @property
     def gating(self) -> List[Finding]:
-        """Findings that count for --fail-on, the score and the grade: preview rules are left out unless
-        the scan was run with --include-preview, except high/critical findings of severe preview rules
-        (and committed secrets / other non-FE001 severe preview rules), unless --no-gate-severe-preview."""
-        if self.meta.get("include_preview"):
-            return list(self.findings)
-        severe = self.meta.get("gate_severe_preview", True)
-        return [
-            f for f in self.findings
-            if not f.preview or (severe and f.gates_in_preview and (f.rule_id != "FE001" or f.severity in ("high", "critical")))
-        ]
+        """Findings that count for --fail-on, the score and the grade: non-production context findings do not
+        gate (except committed secrets), and preview rules are left out unless --include-preview or severe."""
+        return [f for f in self.findings if self._is_gating(f)]
 
     @property
     def counts(self) -> Dict[str, int]:
@@ -208,17 +212,20 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         f = grp[0]
         tag = paint(f"[{f.severity.upper()}]", colors[f.severity])
         conf_note = f" [confidence: {f.confidence}]" if getattr(f, "confidence", "high") != "high" else ""
+        ctx_val = getattr(f, "context", "production")
+        ctx_note = f" [context: {ctx_val}]" if ctx_val != "production" else ""
+        gate_note = " (non-gating)" if getattr(f, "gates", None) is False else ""
         if len(grp) > 1:
             n_files = len({item.file for item in grp})
             locs = ", ".join(f"{item.file}:{item.line}" if item.line else item.file for item in grp[:3])
             more = f" (+{len(grp) - 3} more)" if len(grp) > 3 else ""
-            out.append(f"{tag} {f.rule_id} {f.title} (x{len(grp)} across {n_files} files){conf_note}"
-                       + (" (preview)" if f.preview else ""))
+            out.append(f"{tag} {f.rule_id} {f.title} (x{len(grp)} across {n_files} files){conf_note}{ctx_note}"
+                       + (" (preview)" if f.preview else "") + gate_note)
             out.append(f"  Locations: {locs}{more}")
             out.append(f"  {f.message}")
         else:
             loc = f"{f.file}:{f.line}" if f.line else f.file
-            out.append(f"{tag} {f.rule_id} {f.title}{conf_note}" + (" (preview)" if f.preview else ""))
+            out.append(f"{tag} {f.rule_id} {f.title}{conf_note}{ctx_note}" + (" (preview)" if f.preview else "") + gate_note)
             out.append(f"  {loc}  {f.message}")
         if verbose:
             if len(grp) == 1 and f.snippet:
@@ -326,6 +333,9 @@ def render_sarif(res: Result) -> str:
                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             "properties": {"severity": f.severity, "confidence": f.confidence or "high",
+                           "context": getattr(f, "context", "production") or "production",
+                           "reachable": getattr(f, "reachable", "unknown") or "unknown",
+                           **({"gates": f.gates} if getattr(f, "gates", None) is not None else {}),
                            "security-severity": SECURITY_SEVERITY[f.severity],
                            "category": f.category, "source": f.source,
                            **({"confirmed": f.confirmed} if f.confirmed else {})},

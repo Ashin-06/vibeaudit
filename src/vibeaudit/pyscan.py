@@ -46,14 +46,23 @@ UNIVERSAL_SANITIZERS = {
     "startswith", "endswith", "type", "isinstance", "hash", "id",
 }
 SANITIZERS = UNIVERSAL_SANITIZERS | {"literal_eval", "secure_filename", "escape", "quote", "basename", "clean", "urlencode", "quote_plus"}
-_SINK_CONTEXTS = ("html", "shell", "path", "url", "redirect", "sql", "code", "deser", "nosql", "prompt")
+_SINK_CONTEXTS = ("html", "shell", "path", "path_rw", "url", "redirect", "sql", "code", "deser", "nosql", "prompt")
 MONGO_METHODS = {
     "find", "find_one", "find_one_and_update", "find_one_and_delete", "find_one_and_replace",
     "update_one", "update_many", "delete_one", "delete_many", "count_documents", "aggregate",
 }
 MONGO_MARKERS = ("pymongo", "motor", "mongoengine", "beanie", "MongoClient", "AsyncIOMotorClient")
+MONGO_OP_RE = re.compile(r"""['"]\$(?:where|in|nin|or|and|not|nor|regex|gt|gte|lt|lte|ne|eq|exists|expr)['"]""")
+MONGO_QUERY_NAME = re.compile(r"(?i)^(?:query|filter|mongo_?query|mongo_?filter|criteria|selector)$")
+PATH_VAR_NAME = re.compile(r"(?i)^(?:p|path|file_?path|fpath|target|dest|src_?path|out_?path|doc_?path|resolved|candidate)$")
+HTTP_CLIENT_CTORS = ("requests.Session", "httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession", "urllib3.PoolManager")
 CYPHER_KW = re.compile(r"(?i)\b(?:OPTIONAL\s+)?MATCH\s*\([^)\n]{0,120}\)|\bDETACH\s+DELETE\b|\bMERGE\s*\([^)\n]{0,120}\)")
-KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join|order\s+by|sort\s+by|count)\b")
+KQL_KW = re.compile(
+    r"(?i)(?:\|\s*(?:where|project|summarize|take|limit|extend|join|order\s+by|sort\s+by|count"
+    r"|getschema|sample|distinct|top|parse|evaluate|mv-expand|render|union)\b"
+    r"|(?:^|\s)\.(?:show|drop|alter|create|set|append|ingest|clear|delete)\s+"
+    r"(?:table|tables|database|databases|function|policy|extent|ingestion)\b)"
+)
 
 
 def _sanitizer_contexts(call: ast.Call, mod_imports: Dict[str, Tuple[str, Optional[str], int]]) -> Set[str]:
@@ -514,6 +523,7 @@ class Ctx:
         self.env: Dict[str, Taint] = {}
         self.sanitized: Dict[str, Set[str]] = {}
         self.assigned: Dict[str, ast.AST] = {}
+        self.http_clients: Set[str] = set()
         self.params = params
         self.except_names: Set[str] = set()
         self.try_depth = 0
@@ -540,12 +550,16 @@ class PyScanner:
         # cross-function taint: per file, top-level functions, methods and imported names; calls to follow
         self.defs: Dict[str, Dict[str, ast.AST]] = {}
         self.methods: Dict[str, Dict[str, ast.AST]] = {}
+        self.class_methods: Dict[str, Dict[str, Dict[str, ast.AST]]] = {}
+        self.path_sanitizers: Set[Tuple[str, str]] = set()
+        self.slug_sanitizers: Set[Tuple[str, str]] = set()
         self.imports: Dict[str, Dict[str, Tuple[str, Optional[str], int]]] = {}
         self.modules: Dict[str, str] = {}  # dotted module name (and its suffixes) -> file
         self.consts: Dict[str, Dict[str, str]] = {}  # per file: module-level NAME = "string"
         self.mod_assigned: Dict[str, Dict[str, ast.AST]] = {}  # per file: module-level NAME = expr
         self.calls: List[tuple] = []
         self.via: Optional[str] = None  # set while a callee is walked: how the tainted value got there
+        self.flow_hops: List[str] = []  # full multi-hop call chain stored in Finding.evidence
 
     def add(self, rule: str, node: ast.AST, msg: str, sev: str = "") -> None:
         line = getattr(node, "lineno", 1)
@@ -648,9 +662,31 @@ class PyScanner:
     def _index_callables(self, sf: SourceFile, tree: ast.Module) -> None:
         defs: Dict[str, ast.AST] = {}
         methods: Dict[str, ast.AST] = {}
+        cls_methods: Dict[str, Dict[str, ast.AST]] = {}
         imports: Dict[str, Tuple[str, Optional[str], int]] = {}
         consts: Dict[str, str] = {}
         mod_assigns: Dict[str, ast.AST] = {}
+
+        def _is_canonical_path_helper(fn_node: ast.AST) -> bool:
+            has_resolve = False
+            has_contain = False
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.Call):
+                    lname = last_name(sub.func)
+                    if lname in ("resolve", "realpath"):
+                        has_resolve = True
+                    elif lname in ("relative_to", "is_relative_to", "commonpath"):
+                        has_contain = True
+            return has_resolve and has_contain
+
+        def _is_slug_sanitizer(fn_node: ast.AST) -> bool:
+            for sub in ast.walk(fn_node):
+                if isinstance(sub, ast.Call) and dotted(sub.func) in ("re.sub", "sub") and sub.args:
+                    pat = const_str(sub.args[0])
+                    if pat and re.match(r"^\[\^[A-Za-z0-9_-]+\]\+?$", pat):
+                        return True
+            return False
+
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 mod_assigns[node.targets[0].id] = node.value
@@ -658,10 +694,21 @@ class PyScanner:
                     consts[node.targets[0].id] = node.value.value
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defs[node.name] = node
+                if _is_canonical_path_helper(node):
+                    self.path_sanitizers.add((sf.rel, node.name))
+                if _is_slug_sanitizer(node):
+                    self.slug_sanitizers.add((sf.rel, node.name))
             elif isinstance(node, ast.ClassDef):
+                cm: Dict[str, ast.AST] = {}
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         methods.setdefault(item.name, item)
+                        cm.setdefault(item.name, item)
+                        if _is_canonical_path_helper(item):
+                            self.path_sanitizers.add((sf.rel, item.name))
+                        if _is_slug_sanitizer(item):
+                            self.slug_sanitizers.add((sf.rel, item.name))
+                cls_methods[node.name] = cm
             elif isinstance(node, ast.ImportFrom):
                 for a in node.names:
                     imports[a.asname or a.name] = (node.module or "", a.name, node.level)
@@ -669,6 +716,7 @@ class PyScanner:
                 for a in node.names:
                     imports[a.asname or a.name.split(".")[0]] = (a.name if a.asname else a.name.split(".")[0], None, 0)
         self.defs[sf.rel], self.methods[sf.rel], self.imports[sf.rel], self.consts[sf.rel] = defs, methods, imports, consts
+        self.class_methods[sf.rel] = cls_methods
         self.mod_assigned[sf.rel] = mod_assigns
         parts = sf.rel[:-3].split("/")
         if parts[-1] == "__init__":
@@ -784,13 +832,25 @@ class PyScanner:
             target = self._module_file(caller, module, level)
             fn = self.defs.get(target or "", {}).get(name) if name is not None else None
             return (target, fn, False) if target and fn is not None else None
-        imp = self.imports.get(caller, {}).get(spec[1])  # attr: `module.function(...)`
+        # attr: either `module.function(...)` or `ClassName.method(...)`
+        base, meth = spec[1], spec[2]
+        if base in self.class_methods.get(caller, {}):
+            fn = self.class_methods[caller][base].get(meth)
+            if fn is not None:
+                return (caller, fn, True)
+        imp = self.imports.get(caller, {}).get(base)
         if imp is None:
             return None
         module, name, level = imp
+        if name:
+            mod_file = self._module_file(caller, module, level)
+            if mod_file and name in self.class_methods.get(mod_file, {}):
+                fn = self.class_methods[mod_file][name].get(meth)
+                if fn is not None:
+                    return (mod_file, fn, True)
         target = self._module_file(caller, module + ("." + name if name else "") if module else (name or ""), level) \
             if name else self._module_file(caller, module, level)
-        fn = self.defs.get(target or "", {}).get(spec[2])
+        fn = self.defs.get(target or "", {}).get(meth)
         return (target, fn, False) if target and fn is not None else None
 
     def _note_call(self, call: ast.Call, ctx: Ctx) -> None:
@@ -824,8 +884,10 @@ class PyScanner:
                     if sc:
                         san_args[k.arg] = sc
         if args:
-            via = self.via or f"{self.sf.rel}:{call.lineno}"
-            GUARD.publish("py calls", self.calls, (self.sf.rel, spec, args, ctx.depth + 1, via, san_args))
+            hop = f"{self.sf.rel}:{call.lineno}"
+            via = self.via or hop
+            hops = list(self.flow_hops) + [hop]
+            GUARD.publish("py calls", self.calls, (self.sf.rel, spec, args, ctx.depth + 1, via, san_args, hops))
 
     def follow_calls(self) -> None:
         seen: Set[tuple] = set()
@@ -834,6 +896,7 @@ class PyScanner:
             entry = self.calls[i]
             caller, spec, args, depth, via = entry[:5]
             san_args = entry[5] if len(entry) > 5 else {}
+            hops = entry[6] if len(entry) > 6 else ([via] if via else [])
             i += 1
             GUARD.tick()
             got = self._callee(caller, spec)
@@ -865,11 +928,12 @@ class PyScanner:
             ctx.env.update(env)
             ctx.sanitized.update(san_env)
             ctx.depth = depth
-            self.sf, self.via = sf, via
+            prev_via, prev_hops = self.via, self.flow_hops
+            self.sf, self.via, self.flow_hops = sf, via, list(hops)
             try:
                 self.walk_block(fn.body, ctx)  # type: ignore[attr-defined]
             finally:
-                self.via = None
+                self.via, self.flow_hops = prev_via, prev_hops
 
     def _is_source(self, fn: ast.AST) -> bool:
         """Routes and agent tools taint their own parameters already."""
@@ -1013,17 +1077,21 @@ class PyScanner:
         if node is None or isinstance(node, ast.Constant):
             return {}
         if isinstance(node, ast.Name):
-            if sink and sink in ctx.sanitized.get(node.id, ()):
+            san = ctx.sanitized.get(node.id, ())
+            if sink and (sink in san or (sink == "path_rw" and "path" in san)):
                 return {}
             return dict(ctx.env.get(node.id, {}))
         if isinstance(node, ast.Attribute):
+            if sink == "path" and node.attr == "suffix":
+                return {}
             if isinstance(node.value, ast.Name) and node.value.id in ("request", "req") and node.attr in USER_ATTRS:
                 return {"user": node.lineno}
             return self.taint(node.value, ctx, sink=sink)
         if isinstance(node, ast.Subscript):
             key = _subscript_key(node)
             if key is not None and key in ctx.env:
-                if sink and sink in ctx.sanitized.get(key, ()):
+                san = ctx.sanitized.get(key, ())
+                if sink and (sink in san or (sink == "path_rw" and "path" in san)):
                     return {}
                 return dict(ctx.env[key])
             return self.taint(node.value, ctx, sink=sink)
@@ -1034,7 +1102,21 @@ class PyScanner:
             if name in DB_READS and isinstance(node.func, ast.Attribute):
                 return {}
             ctxs = _sanitizer_contexts(node, self.imports.get(self.sf.rel, {}) if self.sf else {})
-            if "*" in ctxs or (sink and sink in ctxs):
+            if self.sf:
+                spec: Optional[tuple] = None
+                if isinstance(node.func, ast.Name):
+                    spec = ("name", node.func.id)
+                elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                    spec = ("self", node.func.attr) if node.func.value.id in ("self", "cls") else ("attr", node.func.value.id, node.func.attr)
+                if spec is not None:
+                    got = self._callee(self.sf.rel, spec)
+                    if got is not None:
+                        got_key = (got[0], getattr(got[1], "name", ""))
+                        if got_key in self.path_sanitizers:
+                            ctxs = ctxs | {"path", "path_rw"}
+                        if got_key in self.slug_sanitizers:
+                            ctxs = ctxs | {"path_rw"}
+            if "*" in ctxs or (sink and (sink in ctxs or (sink == "path_rw" and "path" in ctxs))):
                 return {}
             if name == "get" and isinstance(node.func, ast.Attribute) and node.args:
                 # mapping.get(key[, default]): the key only selects a value; the result comes from the
@@ -1127,10 +1209,15 @@ class PyScanner:
                 sc = self._safe_contexts(st.value, t, ctx)
                 for tg in st.targets:
                     self.assign(tg, t, ctx, st.value, sc)
+                    if isinstance(tg, ast.Name) and isinstance(st.value, ast.Call) and dotted(st.value.func) in HTTP_CLIENT_CTORS:
+                        ctx.http_clients.add(tg.id)
+                self._check_mongo_json_loads(st, t, ctx)
                 self.check_assign_random(st)
             elif isinstance(st, ast.AnnAssign) and st.value is not None:
                 t = self.taint(st.value, ctx)
                 self.assign(st.target, t, ctx, st.value, self._safe_contexts(st.value, t, ctx))
+                if isinstance(st.target, ast.Name) and isinstance(st.value, ast.Call) and dotted(st.value.func) in HTTP_CLIENT_CTORS:
+                    ctx.http_clients.add(st.target.id)
             elif isinstance(st, ast.AugAssign):
                 base = root_name(st.target)
                 if base:
@@ -1175,17 +1262,40 @@ class PyScanner:
                 for item in st.items:
                     if item.optional_vars is not None:
                         self.assign(item.optional_vars, self.taint(item.context_expr, ctx), ctx)
+                        if isinstance(item.optional_vars, ast.Name) and isinstance(item.context_expr, ast.Call) \
+                                and dotted(item.context_expr.func) in HTTP_CLIENT_CTORS:
+                            ctx.http_clients.add(item.optional_vars.id)
                 self.walk_block(st.body, ctx)
             elif isinstance(st, ast.Try) or type(st).__name__ == "TryStar":
                 ctx.try_depth += 1
                 self.walk_block(st.body, ctx)  # type: ignore[attr-defined]
                 ctx.try_depth -= 1
+                guarded_try_paths: Set[str] = set()
+                mod_a = self.mod_assigned.get(self.sf.rel, {}) if self.sf else {}
+                for body_st in st.body:  # type: ignore[attr-defined]
+                    if isinstance(body_st, ast.Expr) and isinstance(body_st.value, ast.Call):
+                        fn = body_st.value.func
+                        if isinstance(fn, ast.Attribute) and fn.attr == "relative_to" and len(body_st.value.args) == 1:
+                            rv = fn.value
+                            base_ok = _is_resolved_path(body_st.value.args[0], ctx.assigned, mod_a)
+                            if base_ok and _is_resolved_path(rv, ctx.assigned, mod_a):
+                                rname = root_name(rv)
+                                if rname:
+                                    guarded_try_paths.add(rname)
+                value_error_exits = any(
+                    (h.type is None or "ValueError" in ast.unparse(h.type))
+                    and h.body and isinstance(h.body[-1], (ast.Raise, ast.Return))
+                    for h in st.handlers  # type: ignore[attr-defined]
+                )
                 for h in st.handlers:  # type: ignore[attr-defined]
                     if h.name:
                         ctx.except_names.add(h.name)
                     self.walk_block(h.body, ctx)
                 self.walk_block(st.orelse, ctx)  # type: ignore[attr-defined]
                 self.walk_block(st.finalbody, ctx)  # type: ignore[attr-defined]
+                if value_error_exits and guarded_try_paths:
+                    for pname in guarded_try_paths:
+                        ctx.sanitized.setdefault(pname, set()).add("path")
             elif type(st).__name__ == "Match":
                 for case in st.cases:  # type: ignore[attr-defined]
                     self.walk_block(case.body, ctx)
@@ -1193,18 +1303,54 @@ class PyScanner:
                 self.check_error_leak(st, ctx)
 
     # -------------------------------------------------------------- sinks
+    def _emit_finding(self, rule: str, node: ast.AST, msg: str, sev: str = "",
+                      reachable: str = "unknown", evidence: Optional[dict] = None) -> None:
+        line = getattr(node, "lineno", 1)
+        key = (self.sf.rel, line, rule) + (("via",) if self.via else ())
+        if key in self.reported:
+            return
+        self.reported.add(key)
+        self.emit(Finding(rule, self.sf.rel, line, msg, sev, self.sf.line(line).strip(),
+                          reachable=reachable, evidence=evidence))
+
     def sink(self, node: ast.AST, t: Taint, rule: str, what: str, user_sev: str, crit: bool) -> bool:
         via = f" (passed in through the call at {self.via})" if self.via else ""
+        hops = list(self.flow_hops) if self.flow_hops else ([self.via] if self.via else [])
         if "tool" in t:
-            self.add("LLM005", node, f"An agent tool passes a model-chosen argument to {what}{via}.", "critical" if crit else "high")
+            ev = {"source": f"agent tool argument (line {t['tool']})", "flow": hops, "sink": what, "sanitization": "none detected"}
+            self._emit_finding("LLM005", node, f"An agent tool passes a model-chosen argument to {what}{via}.",
+                               "critical" if crit else "high", reachable="model", evidence=ev)
         elif "llm" in t:
             src = f"from the call on line {t['llm']}" if not via else "from a model call"
-            self.add("LLM002", node, f"Model output ({src}) flows into {what}{via}.", "critical" if crit else "high")
+            ev = {"source": f"model output (line {t['llm']})", "flow": hops, "sink": what, "sanitization": "none detected"}
+            self._emit_finding("LLM002", node, f"Model output ({src}) flows into {what}{via}.",
+                               "critical" if crit else "high", reachable="model", evidence=ev)
         elif "user" in t:
-            self.add(rule, node, f"Request data flows into {what}{via}.", user_sev)
+            ev = {"source": f"request data (line {t['user']})", "flow": hops, "sink": what, "sanitization": "none detected"}
+            self._emit_finding(rule, node, f"Request data flows into {what}{via}.",
+                               user_sev, reachable="external", evidence=ev)
         else:
             return False
         return True
+
+    def _check_mongo_json_loads(self, st: ast.Assign, t: Taint, ctx: Ctx) -> None:
+        """Detect `query = json.loads(...)` in MongoDB code without `$`-operator stripping/type validation."""
+        if not (isinstance(st.value, ast.Call) and dotted(st.value.func) == "json.loads" and st.value.args):
+            return
+        names = [tg.id for tg in st.targets if isinstance(tg, ast.Name)]
+        if not any(MONGO_QUERY_NAME.match(n) for n in names):
+            return
+        file_txt = self.sf.text or ""
+        if not ("mongodb" in self.sf.rel.lower() or any(m in file_txt for m in MONGO_MARKERS) or MONGO_OP_RE.search(file_txt)):
+            return
+        if re.search(r"""startswith\s*\(\s*['"]\$['"]\s*\)""", file_txt):
+            return
+        if t:
+            self.sink(st, t, "BE010", "a MongoDB filter parsed with json.loads()", "high", False)
+            return
+        arg_txt = ast.unparse(st.value.args[0])
+        if re.search(r"(?i)\b(?:params|args|query|query_params|request)\b", arg_txt):
+            self.add("BE010", st, "Request/query parameter parsed with json.loads() directly into a MongoDB filter without rejecting `$` operators.", "medium")
 
     def _literal_loop_name(self, node: ast.AST, call: ast.AST) -> bool:
         """The name is the variable of a `for x in ['a', 'b']:` loop over string literals just above the call."""
@@ -1227,7 +1373,12 @@ class PyScanner:
             return False
         if isinstance(first, ast.FormattedValue) and isinstance(first.value, ast.Name):  # f"{API_BASE}{path}"
             prefix = self.consts.get(self.sf.rel, {}).get(first.value.id)
-            return prefix is not None and bool(FIXED_HOST.match(prefix))
+            if prefix is None:
+                mod_node = self.mod_assigned.get(self.sf.rel, {}).get(first.value.id)
+                if isinstance(mod_node, ast.Call) and dotted(mod_node.func) in ("os.getenv", "os.environ.get", "getenv"):
+                    dflt = next((k.value for k in mod_node.keywords if k.arg == "default"), mod_node.args[1] if len(mod_node.args) > 1 else None)
+                    prefix = const_str(dflt)
+            return prefix is not None and bool(re.match(r"https?://[^/{%]+(?:/|$)", prefix))
         return isinstance(first, ast.Constant) and isinstance(first.value, str) and bool(FIXED_HOST.match(first.value))
 
     def _own_functions(self) -> Set[str]:
@@ -1271,12 +1422,15 @@ class PyScanner:
                     if qc is None:
                         continue
                     qsrc = self.resolve(qc, ctx)
+                    tkq = self.taint(qc, ctx, sink="sql")
                     if is_formatted(qsrc) and KQL_KW.search(string_parts(qsrc)):
-                        tkq = self.taint(qc, ctx, sink="sql")
                         if tkq:
                             self.sink(call, tkq, "BE022", "a KQL query", "high", True)
                         elif not self.sf.is_one_off:
                             self.add("BE022", call, "KQL query built with string formatting; use query parameters.", "medium")
+                        break
+                    if ctx.kind == "tool" and "tool" in tkq and const_str(qsrc) is None:
+                        self.sink(call, tkq, "BE022", "a KQL query", "high", True)
                         break
         # MongoDB / NoSQL filters (BE010)
         if is_attr and name in MONGO_METHODS and arg0 is not None and any(m in (self.sf.text or "") for m in MONGO_MARKERS):
@@ -1367,8 +1521,19 @@ class PyScanner:
         elif (isinstance(call.func, ast.Name) and name == "open") or d in ("os.remove", "os.unlink", "shutil.rmtree", "os.rmdir") or name in ("send_file", "FileResponse"):
             if arg0 is not None:
                 self.sink(call, self.taint(arg0, ctx, sink="path"), "BE006", "a file system path", "high", False)
+        elif is_attr and isinstance(call.func, ast.Attribute) and name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "open"):
+            recv = call.func.value
+            path_sink = "path_rw" if name in ("read_text", "read_bytes", "write_text", "write_bytes") else "path"
+            t_recv = self.taint(recv, ctx, sink=path_sink)
+            if t_recv and "tool" in t_recv:
+                resolved_recv = self.resolve(recv, ctx)
+                is_path_obj = (isinstance(resolved_recv, ast.Call) and last_name(resolved_recv.func) in ("Path", "PurePath", "PurePosixPath", "PureWindowsPath")) \
+                    or (isinstance(recv, ast.Name) and bool(PATH_VAR_NAME.match(recv.id)))
+                if is_path_obj or name != "open":
+                    self.sink(call, t_recv, "BE006", "a file system path", "high", False)
         # outbound HTTP
-        elif (root_name(call.func) in ("requests", "httpx", "urllib3", "aiohttp") and name in ("get", "post", "put", "patch", "delete", "head", "request", "urlopen", "stream")) or d.endswith("urlopen"):
+        elif (root_name(call.func) in (("requests", "httpx", "urllib3", "aiohttp") + tuple(ctx.http_clients))
+              and name in ("get", "post", "put", "patch", "delete", "head", "request", "urlopen", "stream")) or d.endswith("urlopen"):
             req_target: Optional[ast.AST] = call.args[1] if name == "request" and len(call.args) > 1 else arg0
             if req_target is None:
                 req_target = kws.get("url")

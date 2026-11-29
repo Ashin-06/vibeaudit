@@ -330,11 +330,18 @@ def _polyglot(text: str, line: int, source: "re.Pattern[str]") -> List[Step]:
 
 # ------------------------------------------------------------------ the explanation
 def explain(f: Finding, text: str) -> dict:
-    from .report import ai_fix_prompt
+    from .report import TOOL_URL, ai_fix_prompt
 
     steps = trace(f.file, text, f.line) if f.line else []
+    rule_url = f"{TOOL_URL}/blob/main/docs/RULES.md#{f.rule_id.lower()}"
     return {"rule_id": f.rule_id, "title": f.title, "severity": f.severity,
-            "confidence": getattr(f, "confidence", "high"), "file": f.file, "line": f.line,
+            "confidence": getattr(f, "confidence", "high"),
+            "context": getattr(f, "context", "production"),
+            "reachable": getattr(f, "reachable", "unknown"),
+            "gates": getattr(f, "gates", None),
+            "evidence": getattr(f, "evidence", None),
+            "rule_url": rule_url,
+            "file": f.file, "line": f.line,
             "message": f.message, "why": f.why, "fix": f.fix, "ai_prompt": ai_fix_prompt(f),
             "fingerprint": f.fingerprint, "preview": f.preview,
             "code": context(text, f.line) if f.line else [], "flow": [s.to_dict() for s in steps]}
@@ -384,8 +391,19 @@ def render_rule(info: dict) -> str:
 
 def render(e: dict) -> str:
     conf = f" [{e['confidence']}]" if e.get("confidence", "high") != "high" else ""
-    out = [f"{e['rule_id']} {e['severity']}{conf}  {e['file']}:{e['line']}  {e['title']}" + (" (preview)" if e["preview"] else ""),
+    ctx = f" [context: {e['context']}]" if e.get("context", "production") != "production" else ""
+    gate_s = " (non-gating)" if e.get("gates") is False else ""
+    out = [f"{e['rule_id']} {e['severity']}{conf}{ctx}  {e['file']}:{e['line']}  {e['title']}"
+           + (" (preview)" if e["preview"] else "") + gate_s,
            f"  {e['message']}", "", f"Why: {e['why']}", f"Fix: {e['fix']}"]
+    ev = e.get("evidence")
+    if isinstance(ev, dict):
+        hops = " -> ".join(ev.get("flow") or [])
+        out.append(f"Evidence: source={ev.get('source')} -> sink={ev.get('sink')}"
+                   + (f" via [{hops}]" if hops else "")
+                   + f" (sanitization: {ev.get('sanitization', 'unknown')})")
+    if e.get("rule_url"):
+        out.append(f"Docs: {e['rule_url']}")
     if e.get("ai_prompt"):
         out += [f"AI assistant prompt: {e['ai_prompt']}"]
     if e["code"]:

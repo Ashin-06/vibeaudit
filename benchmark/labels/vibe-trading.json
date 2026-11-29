@@ -473,6 +473,38 @@
    "fingerprint": "2cd7bd0bc41b081439065f08fdc1d1dc",
    "verdict": "fp",
    "reason": "The URL goes to a fixed reader host (r.jina.ai) prefix, so the model cannot reach internal addresses."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/shadow_account/backtester.py",
+   "line": 180,
+   "fingerprint": "e0df67a640045c6523733df519c0bf38",
+   "verdict": "tp",
+   "reason": "Model-chosen shadow_id flows unsanitized through load_profile and runs_dir() into Path.read_text()."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/backtest_tool.py",
+   "line": 28,
+   "fingerprint": "d36627ed2a23f358c57846a3fbee682b",
+   "verdict": "tp",
+   "reason": "BacktestTool passes model-chosen run_dir directly into Path(run_dir).read_text() without path confinement."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/doc_reader_tool.py",
+   "line": 238,
+   "fingerprint": "14daf6c65c9996e3bf7fab8c99dbdc25",
+   "verdict": "tp",
+   "reason": "DocReaderTool passes model-chosen file_path directly into Path(file_path).read_bytes() without path confinement."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/factor_analysis_tool.py",
+   "line": 146,
+   "fingerprint": "a9839a78864d0e8ad37e3fe636c258ad",
+   "verdict": "tp",
+   "reason": "FactorAnalysisTool passes model-chosen output_dir directly into Path(output_dir).write_text() without path confinement."
   }
  ]
 }

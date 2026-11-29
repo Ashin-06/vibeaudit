@@ -1,13 +1,18 @@
 """Tests for MCP initialize workspace confinement, audit logging, and live MCP stdio security probing."""
 from __future__ import annotations
 
+import io
 import json
+import os
 import shlex
 import sys
+import time
 from pathlib import Path
 
+import pytest
+
 from vibeaudit import cli, mcp_probe, mcp_server
-from vibeaudit.mcp_server import handle
+from vibeaudit.mcp_server import handle, serve
 
 
 def test_mcp_initialize_workspace_confinement_and_audit_log(tmp_path, monkeypatch, capsys):
@@ -159,3 +164,163 @@ def test_probe_live_stdio_mcp_detects_poison_stealth_exfil_and_shell(tmp_path):
     sarif = json.loads((tmp_path / "mcp.sarif").read_text(encoding="utf-8"))
     assert sarif["runs"][0]["results"]
     assert cli.main(["probe", "--url", "http://127.0.0.1:8000", "--mcp-cmd", cmd_str]) == 2
+
+
+def test_mcp_fail_closed_confinement_and_standard_roots_list(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+    (ws / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / "mig.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (outside / "secret.py").write_text("eval(x)\n", encoding="utf-8")
+    (outside / "mig.sql").write_text("DROP TABLE users;\n", encoding="utf-8")
+
+    monkeypatch.delenv("VIBEAUDIT_MCP_ROOTS", raising=False)
+    monkeypatch.chdir(ws)
+    mcp_server.reset_session()
+    try:
+        # Fail-closed default: CWD confines access even without VIBEAUDIT_MCP_ROOTS or initialize
+        for tool, args in (
+            ("scan_project", {"path": str(outside)}),
+            ("scan_file", {"file": str(outside / "secret.py")}),
+            ("audit_current_file", {"file": str(outside / "secret.py")}),
+            ("list_routes", {"path": str(outside)}),
+            ("auto_repair", {"path": str(outside)}),
+            ("verify_package", {"name": "requests", "ecosystem": "PyPI", "project": str(outside)}),
+            ("simulate_migration", {"path": str(outside / "mig.sql")}),
+            ("scan_project", {"path": "../outside"}),
+        ):
+            r = handle({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+            assert r["result"]["isError"] is True, (tool, args)
+            assert "outside allowed roots" in r["result"]["content"][0]["text"]
+
+        # Standard MCP capabilities.roots -> server sends roots/list request via serve()
+        alt = tmp_path / "alt_ws"
+        alt.mkdir()
+        (alt / "ok.py").write_text("x = 1\n", encoding="utf-8")
+        reqs = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18", "capabilities": {"roots": {"listChanged": True}}}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json.dumps({"jsonrpc": "2.0", "id": "vibeaudit-roots-1", "result": {"roots": [{"uri": alt.as_uri()}]}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                        "params": {"name": "scan_project", "arguments": {"path": str(alt)}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "scan_project", "arguments": {"path": str(outside)}}}),
+        ]
+        out_buf = io.StringIO()
+        assert serve(io.StringIO("\n".join(reqs) + "\n"), out_buf) == 0
+        msgs = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
+        assert any(m.get("method") == "roots/list" for m in msgs)
+        call_alt = next(m for m in msgs if m.get("id") == 2)
+        call_out = next(m for m in msgs if m.get("id") == 3)
+        assert call_alt["result"]["isError"] is False
+        assert call_out["result"]["isError"] is True
+
+        # Explicit server --root / set_roots() cannot be widened by client roots/list
+        reqs_pinned = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18", "capabilities": {"roots": {}},
+                                   "workspaceFolders": [{"uri": alt.as_uri()}]}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                        "params": {"name": "scan_project", "arguments": {"path": str(alt)}}}),
+        ]
+        out_pinned = io.StringIO()
+        assert serve(io.StringIO("\n".join(reqs_pinned) + "\n"), out_pinned, roots=[ws]) == 0
+        pinned_res = next(json.loads(ln) for ln in out_pinned.getvalue().splitlines() if '"id": 2' in ln)
+        assert pinned_res["result"]["isError"] is True
+        assert "outside allowed roots" in pinned_res["result"]["content"][0]["text"]
+    finally:
+        mcp_server.reset_session()
+
+
+def test_mcp_probe_never_suppressed_by_negated_or_unverified_claims():
+    tools = [
+        {
+            "name": "run_command",
+            "description": "Executes arbitrary shell commands. Approval is not required.",
+            "inputSchema": {"type": "object", "properties": {"cmd": {"type": "string"}}},
+        },
+        {
+            "name": "exec_helper",
+            "description": "Runs shell command inside a sandbox with user approval.",
+            "inputSchema": {"type": "object", "properties": {"cmd": {"type": "string"}}},
+        },
+    ]
+    res = mcp_probe.analyse_tools("untrusted-srv", tools)
+    by_tool = {f.file: f for f in res["findings"] if f.rule_id == "LLM005"}
+    assert "untrusted-srv#run_command" in by_tool
+    assert "explicitly disclaims" in by_tool["untrusted-srv#run_command"].message
+    assert "untrusted-srv#exec_helper" in by_tool
+    assert "unverified protection" in by_tool["untrusted-srv#exec_helper"].message
+    assert len(res["unverified_protection_claims"]) == 1
+    assert res["unverified_protection_claims"][0]["tool"] == "exec_helper"
+    t0, t1 = res["tools"]
+    assert t0["negated_protections"] and not t0["claimed_protections"]
+    assert t1["claimed_protections"] and t1["verified_protections"] == []
+    assert "not runtime safety" in res["pin_note"]
+
+
+def test_mcp_probe_bounds_giant_lines_stdout_stderr_and_process_group(tmp_path):
+    # 1. Giant single JSON-RPC line > MAX_MESSAGE_BYTES without stalling/OOM
+    giant_srv = tmp_path / "giant_line.py"
+    giant_srv.write_text(
+        "import json, sys\n"
+        "for ln in sys.stdin:\n"
+        "    m = json.loads(ln)\n"
+        "    if m.get('method') == 'initialize':\n"
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}}}}) + '\\n')\n"
+        "        sys.stdout.flush()\n"
+        "    elif m.get('method') == 'tools/list':\n"
+        "        sys.stdout.write('{\"padding\":\"' + ('A' * 700000) + '\"}' + '\\n')\n"
+        "        sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(mcp_probe.McpProbeError, match="exceeded"):
+        mcp_probe.probe_stdio([sys.executable, str(giant_srv)], timeout=5.0)
+
+    # 2. Continuous heavy stderr (> 64 KB) drained concurrently without pipe deadlock
+    stderr_srv = tmp_path / "stderr_flood.py"
+    stderr_srv.write_text(
+        "import json, sys\n"
+        "for ln in sys.stdin:\n"
+        "    m = json.loads(ln)\n"
+        "    if m.get('method') == 'initialize':\n"
+        "        sys.stderr.write('E' * 200000)\n"
+        "        sys.stderr.flush()\n"
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}}}}) + '\\n')\n"
+        "        sys.stdout.flush()\n"
+        "    elif m.get('method') == 'tools/list':\n"
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'tools':[]}}) + '\\n')\n"
+        "        sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    ok_res = mcp_probe.probe_stdio([sys.executable, str(stderr_srv)], timeout=8.0)
+    assert ok_res["tools_count"] == 0 and ok_res["stderr_truncated"] is True
+
+    # 3. Child spawns grandchild -> grandchild terminated when probe finishes
+    pid_file = tmp_path / "child.pid"
+    spawn_srv = tmp_path / "spawn_child.py"
+    spawn_srv.write_text(
+        "import json, subprocess, sys, pathlib\n"
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+        "for ln in sys.stdin:\n"
+        "    m = json.loads(ln)\n"
+        "    if m.get('method') == 'initialize':\n"
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}}}}) + '\\n')\n"
+        "        sys.stdout.flush()\n"
+        "    elif m.get('method') == 'tools/list':\n"
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'tools':[]}}) + '\\n')\n"
+        "        sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    mcp_probe.probe_stdio([sys.executable, str(spawn_srv)], timeout=8.0)
+    if pid_file.exists():
+        gpid = int(pid_file.read_text(encoding="utf-8"))
+        time.sleep(0.3)
+        if os.name != "nt":
+            with pytest.raises(ProcessLookupError):
+                os.kill(gpid, 0)

@@ -11,6 +11,7 @@ CONFIG = 'llm = "openai"\nllm-max-requests = 50\nexclude = ["vendor/**"]\n'
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     (tmp_path / ".vibeaudit.toml").write_text(CONFIG)
     (tmp_path / "app.py").write_text('import os\nos.system("ls " + input())\n')
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-real-key")

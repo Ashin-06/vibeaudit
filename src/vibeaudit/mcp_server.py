@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import time
 import traceback
@@ -26,6 +27,7 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 200
 MAX_LINE_BYTES = 10_000_000
 MAX_BATCH = 50
+MAX_ROOTS_WAIT_MESSAGES = 16
 
 TOOLS = [
     {
@@ -115,7 +117,7 @@ TOOLS = [
         "description": ("Before installing or importing a package: whether it exists, is brand new, looks like a "
                         "typosquat, has known vulnerabilities (with a version), whether a Python import name belongs to "
                         "a differently named package (cv2 is opencv-python), and whether the project already declares "
-                        "it. Ends with a verdict: ok, caution or block."),
+                        "it. Ends with structured check fields and a verdict: ok, partial, caution or block."),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -152,13 +154,37 @@ class ToolError(Exception):
     pass
 
 
+_EXPLICIT_ROOTS: Optional[List[Path]] = None
 _SESSION_ROOTS: Optional[List[Path]] = None
+_CLIENT_SUPPORTS_ROOTS: bool = False
+_NEXT_SERVER_REQ_ID: int = 1
+
+
+def set_roots(roots: Optional[List[Path]]) -> None:
+    """Configure explicit server-side workspace confinement roots (cannot be widened by client)."""
+    global _EXPLICIT_ROOTS
+    if roots is None:
+        _EXPLICIT_ROOTS = None
+        return
+    resolved: List[Path] = []
+    for root in roots:
+        cand = Path(root).expanduser().resolve()
+        if not cand.is_dir():
+            raise ToolError(f"not a directory: {root}")
+        if cand not in resolved:
+            resolved.append(cand)
+    if not resolved:
+        raise ToolError("at least one valid workspace root directory is required")
+    _EXPLICIT_ROOTS = resolved
 
 
 def reset_session() -> None:
-    """Clear session-derived workspace roots (for clean test isolation and server teardown)."""
-    global _SESSION_ROOTS
+    """Clear explicit and session-derived workspace roots (for clean test isolation and server teardown)."""
+    global _EXPLICIT_ROOTS, _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS, _NEXT_SERVER_REQ_ID
+    _EXPLICIT_ROOTS = None
     _SESSION_ROOTS = None
+    _CLIENT_SUPPORTS_ROOTS = False
+    _NEXT_SERVER_REQ_ID = 1
 
 
 def _uri_to_path(raw: Any) -> Optional[Path]:
@@ -199,36 +225,88 @@ def _extract_init_roots(params: Dict[str, Any]) -> List[Path]:
     return out
 
 
-def _allowed_roots() -> Optional[List[Path]]:
-    """Optional allowlist of directories from VIBEAUDIT_MCP_ROOTS (separated by os.pathsep), falling back
-    to workspace roots supplied by the client during MCP `initialize`."""
+def _allowed_roots() -> List[Path]:
+    """Fail-closed allowlist of confined workspace roots.
+
+    Precedence: explicit server `--root` / `set_roots()` > `VIBEAUDIT_MCP_ROOTS` env var >
+    client-provided roots (via `roots/list` or legacy `initialize` fields) > current working directory.
+    Never returns an unrestricted (`None`) boundary.
+    """
+    if _EXPLICIT_ROOTS is not None:
+        return list(_EXPLICIT_ROOTS)
     raw = os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip()
-    if not raw:
-        return _SESSION_ROOTS
-    roots: List[Path] = []
-    for item in raw.split(os.pathsep):
-        part = item.strip()
-        if not part:
-            continue
-        try:
-            roots.append(Path(part).expanduser().resolve())
-        except OSError:
-            continue
-    if not roots:
-        raise ToolError("VIBEAUDIT_MCP_ROOTS contains no valid directory paths")
-    return roots
-
-
-def _check_allowed(target: Path) -> Path:
-    """Resolve `target` and verify it sits inside one of VIBEAUDIT_MCP_ROOTS when configured."""
+    if raw:
+        roots: List[Path] = []
+        for item in raw.split(os.pathsep):
+            part = item.strip()
+            if not part:
+                continue
+            try:
+                resolved = Path(part).expanduser().resolve()
+            except OSError:
+                continue
+            if resolved.is_dir() and resolved not in roots:
+                roots.append(resolved)
+        if not roots:
+            raise ToolError("VIBEAUDIT_MCP_ROOTS contains no valid directory paths")
+        return roots
+    if _SESSION_ROOTS:
+        return list(_SESSION_ROOTS)
     try:
-        resolved = target.expanduser().resolve()
-    except OSError as e:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = None
+    if cwd is not None and cwd.is_dir():
+        return [cwd]
+    raise ToolError("no safe workspace root established; pass --root or set VIBEAUDIT_MCP_ROOTS")
+
+
+def _check_allowed(target: Path, *, must_exist: bool = False) -> Path:
+    """Resolve `target` (following symlinks) and verify it sits inside an allowed workspace root."""
+    try:
+        resolved = target.expanduser().resolve(strict=must_exist)
+    except FileNotFoundError:
+        raise ToolError(f"path not found: {target}") from None
+    except (OSError, RuntimeError) as e:
         raise ToolError(f"invalid path: {e}") from None
     roots = _allowed_roots()
-    if roots is not None and not any(resolved.is_relative_to(r) for r in roots):
-        raise ToolError("path is outside allowed roots (VIBEAUDIT_MCP_ROOTS)")
+    if not any(resolved.is_relative_to(r) for r in roots):
+        raise ToolError("path is outside allowed roots (set VIBEAUDIT_MCP_ROOTS or pass --root)")
     return resolved
+
+
+def _read_confined_text(path: Path, max_bytes: int) -> str:
+    """Safely open and read a regular confined file without following last-minute symlink swaps."""
+    resolved = _check_allowed(path)
+    if not resolved.is_file():
+        raise ToolError("path must be an existing .sql file")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        lst = os.lstat(resolved)
+        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
+            raise ToolError("path is outside allowed roots or is a symlink")
+        fd = os.open(resolved, os.O_RDONLY | nofollow)
+    except OSError as e:
+        raise ToolError(f"cannot read file safely: {e}") from None
+    try:
+        fst = os.fstat(fd)
+        if (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino) or not stat.S_ISREG(fst.st_mode):
+            raise ToolError("file changed during open")
+        if fst.st_size > max_bytes:
+            raise ToolError(f"the migration is larger than {max_bytes} bytes")
+        chunks: List[bytes] = []
+        total = 0
+        while total <= max_bytes:
+            chunk = os.read(fd, min(65536, max_bytes - total + 1))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_bytes:
+            raise ToolError(f"the migration is larger than {max_bytes} bytes")
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    finally:
+        os.close(fd)
 
 
 def _dir(path: Any) -> str:
@@ -333,9 +411,13 @@ def _package_report(args: Dict[str, Any]) -> Dict[str, Any]:
     deps.BREAKER.reset()  # the server lives long: one network blip must not disable lookups for good
     if eco in deps.REGISTRY_ECOSYSTEMS:
         status, first, note = deps.registry_info(dep)
+        reg_check = "passed" if status == "ok" else "failed" if status == "missing" else "unavailable"
     else:  # existence and age are looked up on PyPI, npm, Pub and RubyGems; OSV covers every ecosystem below
         status, first, note = "ok", None, f"registry existence is not checked for {eco}; vulnerabilities are"
+        reg_check = "unsupported"
+    ver_check = "passed" if dep.version else "missing"
     out: Dict[str, Any] = {"name": name, "ecosystem": eco, "registry": status,
+                           "registry_check": reg_check, "version_check": ver_check,
                            "first_release": first.isoformat() if first else None,
                            "similar_popular_package": deps.typosquat_target(name, eco)}
     if note:
@@ -344,12 +426,16 @@ def _package_report(args: Dict[str, Any]) -> Dict[str, Any]:
         out["advice"] = "This package does not exist. Do not install it; an attacker could register the name."
     elif status == "error":
         out["advice"] = "The registry could not be reached; the package was not verified."
+    vuln_check = "skipped"
     if dep.version and status == "ok":
         try:
             vulns = deps.osv_lookup([dep]).get((eco, name, dep.version), [])
             out["vulnerabilities"] = [v.get("id") for v in vulns]
+            vuln_check = "failed" if out["vulnerabilities"] else "passed"
         except ConnectionError:
             out["vulnerabilities"] = None
+            vuln_check = "unavailable"
+    out["vulnerability_check"] = vuln_check
     deps.save_caches()
     return out
 
@@ -380,9 +466,9 @@ def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
     if only is not None:
         if not isinstance(only, str) or not only:
             raise ToolError("file must be a non-empty string")
-        target = Path(only) if Path(only).is_absolute() else Path(root) / only
+        target = _check_allowed(Path(only) if Path(only).is_absolute() else Path(root) / only)
         try:
-            only = target.resolve().relative_to(Path(root).resolve()).as_posix()
+            only = target.relative_to(Path(root).resolve()).as_posix()
         except ValueError:
             raise ToolError("the file is not inside the project") from None
     plan = fix.plan(root, rules, _options(root, offline=True, external="none"))
@@ -400,9 +486,12 @@ def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
 def _root_for(target: Path, project: Any) -> Path:
     if project:
         return Path(_dir(project)).resolve()
-    # the nearest folder that looks like a project root; a git root wins over a nested manifest
-    return next((p for p in target.parents if (p / ".git").exists()), None) or \
-        next((p for p in target.parents if any((p / m).exists() for m in PROJECT_MARKERS)), target.parent)
+    roots = _allowed_roots()
+    containing = [r for r in roots if target.is_relative_to(r)]
+    parents = [p for p in target.parents if any(p.is_relative_to(r) for r in containing)] if containing else list(target.parents)
+    # the nearest folder that looks like a project root inside allowed roots; a git root wins over a nested manifest
+    return next((p for p in parents if (p / ".git").exists()), None) or \
+        next((p for p in parents if any((p / m).exists() for m in PROJECT_MARKERS)), target.parent)
 
 
 MAX_CONTENT = 2_000_000
@@ -465,12 +554,14 @@ def tool_verify_package(args: Dict[str, Any]) -> Dict[str, Any]:
         reasons.append(f"`{name}` is an import name; the package to install is `{dists[0]}`"
                        + (f" (or {', '.join(dists[1:])})" if len(dists) > 1 else "") + ".")
     out.update(_package_report({"name": checked, "ecosystem": eco, "version": args.get("version")}))
-    verdict = "ok"
+    blocked = False
+    cautioned = False
+    partial = False
     if out.get("registry") == "missing":
-        verdict = "block"
+        blocked = True
         reasons.append("It does not exist on the registry: an attacker could register the name.")
     if out.get("vulnerabilities"):
-        verdict = "block"
+        blocked = True
         reasons.append(f"This version has known vulnerabilities: {', '.join(out['vulnerabilities'])}.")
     first = out.get("first_release")
     if first:
@@ -478,17 +569,25 @@ def tool_verify_package(args: Dict[str, Any]) -> Dict[str, Any]:
 
         age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(first)).days
         if age < deps.NEW_PACKAGE_DAYS:
-            verdict = "block" if verdict == "block" else "caution"
+            cautioned = True
             reasons.append(f"Its first release is only {age} days old.")
     if out.get("similar_popular_package"):
-        verdict = "block" if verdict == "block" else "caution"
+        cautioned = True
         reasons.append(f"The name is one keystroke away from the popular `{out['similar_popular_package']}`.")
     if out.get("registry") == "error":
-        verdict = "block" if verdict == "block" else "caution"
+        cautioned = True
         reasons.append("The registry could not be reached; the package was not verified.")
+    if out.get("vulnerability_check") == "unavailable":
+        cautioned = True
+        reasons.append("OSV vulnerability lookup failed; known CVEs were not verified.")
     if eco not in deps.REGISTRY_ECOSYSTEMS:
-        verdict = "block" if verdict == "block" else "caution"
+        cautioned = True
         reasons.append(f"Existence and age are not checked for {eco}; only known vulnerabilities are.")
+    if out.get("version_check") == "missing" or out.get("vulnerability_check") == "skipped":
+        if out.get("registry") == "ok" or eco not in deps.REGISTRY_ECOSYSTEMS:
+            partial = True
+            reasons.append("No version was supplied, so known vulnerability (OSV) checks were skipped.")
+    verdict = "block" if blocked else "caution" if cautioned else "partial" if partial else "ok"
     if args.get("project"):
         from .files import Project
 
@@ -510,12 +609,7 @@ def tool_simulate_migration(args: Dict[str, Any]) -> Dict[str, Any]:
     if path is not None:
         if not isinstance(path, str) or not path.lower().endswith(".sql"):
             raise ToolError("path must be an existing .sql file")
-        checked = _check_allowed(Path(path))
-        if not checked.is_file():
-            raise ToolError("path must be an existing .sql file")
-        if checked.stat().st_size > migrations.MAX_SQL:
-            raise ToolError(f"the migration is larger than {migrations.MAX_SQL} bytes")
-        sql = checked.read_text(encoding="utf-8", errors="replace")
+        sql = _read_confined_text(Path(path), migrations.MAX_SQL)
     if not isinstance(sql, str):
         raise ToolError("sql must be a string")
     try:
@@ -558,7 +652,9 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     if method == "initialize":
-        global _SESSION_ROOTS
+        global _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS
+        caps = params.get("capabilities")
+        _CLIENT_SUPPORTS_ROOTS = isinstance(caps, dict) and isinstance(caps.get("roots"), dict)
         init_roots = _extract_init_roots(params)
         if init_roots:
             _SESSION_ROOTS = init_roots
@@ -614,40 +710,97 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
-def serve(stdin: IO[str], stdout: IO[str]) -> int:
+def _dispatch_line(line: str, stdout: IO[str]) -> Optional[str]:
+    """Process one JSON-RPC line and return client notification method name if it was a notification."""
+    if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+        response: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request too large"}}
+        stdout.write(json.dumps(response) + "\n")
+        stdout.flush()
+        return None
     try:
-        for line in stdin:
-            line = line.strip()
+        msg = loads_json(line)
+    except ValueError:
+        response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        stdout.write(json.dumps(response) + "\n")
+        stdout.flush()
+        return None
+    notif_method: Optional[str] = None
+    if isinstance(msg, list):  # batches (older protocol versions)
+        if not msg:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+        elif len(msg) > MAX_BATCH:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Batch too large"}}
+        else:
+            responses = [r for r in (handle(m) for m in msg) if r is not None]
+            response = responses or None  # type: ignore[assignment]
+    else:
+        if isinstance(msg, dict) and "id" not in msg and isinstance(msg.get("method"), str):
+            notif_method = msg["method"]
+        response = handle(msg)
+    if response is not None:
+        stdout.write(json.dumps(response) + "\n")
+        stdout.flush()
+    return notif_method
+
+
+def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
+    """Query workspace roots via standard MCP server-to-client `roots/list` when client supports it."""
+    global _SESSION_ROOTS, _NEXT_SERVER_REQ_ID
+    if _EXPLICIT_ROOTS is not None or os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip():
+        return
+    req_id = f"vibeaudit-roots-{_NEXT_SERVER_REQ_ID}"
+    _NEXT_SERVER_REQ_ID += 1
+    stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": "roots/list", "params": {}}) + "\n")
+    stdout.flush()
+    for _ in range(MAX_ROOTS_WAIT_MESSAGES):
+        raw_line = stdin.readline()
+        if not raw_line:
+            break
+        text = raw_line.strip()
+        if not text:
+            continue
+        try:
+            msg = loads_json(text)
+        except ValueError:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+            stdout.write(json.dumps(response) + "\n")
+            stdout.flush()
+            continue
+        if isinstance(msg, dict) and msg.get("id") == req_id:
+            result = msg.get("result")
+            if isinstance(result, dict) and isinstance(result.get("roots"), list):
+                parsed: List[Path] = []
+                for entry in result["roots"]:
+                    uri = entry.get("uri") if isinstance(entry, dict) else entry
+                    resolved = _uri_to_path(uri)
+                    if resolved is not None and resolved not in parsed:
+                        parsed.append(resolved)
+                if parsed:
+                    _SESSION_ROOTS = parsed
+            return
+        _dispatch_line(text, stdout)
+
+
+def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None) -> int:
+    try:
+        if roots is not None:
+            set_roots(roots)
+        while True:
+            raw_line = stdin.readline()
+            if not raw_line:
+                break
+            line = raw_line.strip()
             if not line:
                 continue
-            if len(line.encode("utf-8")) > MAX_LINE_BYTES:
-                response: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request too large"}}
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
-                continue
-            try:
-                msg = loads_json(line)
-            except ValueError:
-                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-            else:
-                if isinstance(msg, list):  # batches (older protocol versions)
-                    if not msg:
-                        response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
-                    elif len(msg) > MAX_BATCH:
-                        response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Batch too large"}}
-                    else:
-                        responses = [r for r in (handle(m) for m in msg) if r is not None]
-                        response = responses or None  # type: ignore[assignment]
-                else:
-                    response = handle(msg)
-            if response is not None:
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
+            notif = _dispatch_line(line, stdout)
+            if notif in ("notifications/initialized", "notifications/roots/list_changed") and _CLIENT_SUPPORTS_ROOTS:
+                _request_client_roots(stdin, stdout)
         return 0
     finally:
         reset_session()
 
 
-def main() -> int:
+def main(roots: Optional[List[str]] = None) -> int:
     os.environ.setdefault("NO_COLOR", "1")
-    return serve(sys.stdin, sys.stdout)
+    explicit = [Path(r) for r in roots] if roots else None
+    return serve(sys.stdin, sys.stdout, roots=explicit)

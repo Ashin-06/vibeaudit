@@ -20,7 +20,8 @@ def _call(tool, args):
 
 
 # pass (a): fresh read ----------------------------------------------------------
-def test_mcp_arguments_are_checked_against_the_schema(tmp_path):
+def test_mcp_arguments_are_checked_against_the_schema(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     write(tmp_path, "app.py", "x = 1\n")
     for args, message in [({"min_severity": "urgent"}, "min_severity must be one of"),
                           ({"offline": "no"}, "offline must be true or false"),
@@ -48,7 +49,8 @@ def test_added_line_that_looks_like_a_file_header_is_content():
     assert parse_diff(diff) == {"a.md": {2, 3, 10}, "b.py": {1}}
 
 
-def test_revision_cannot_inject_git_options(tmp_path):
+def test_revision_cannot_inject_git_options(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     if subprocess.run(["git", "--version"], capture_output=True).returncode != 0:
         pytest.skip("git is not installed")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)

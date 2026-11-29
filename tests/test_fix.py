@@ -310,8 +310,10 @@ def test_cli_diff_applies_with_git_apply(tmp_path):
     assert (tmp_path / "b.py").read_bytes().endswith(b"timeout=10)\r\n")
 
 
-def test_mcp_auto_repair_returns_diff_and_writes_nothing(tmp_path):
+def test_mcp_auto_repair_returns_diff_and_writes_nothing(tmp_path, monkeypatch):
     from vibeaudit.mcp_server import handle
+
+    monkeypatch.chdir(tmp_path)
 
     write(tmp_path, {"a.py": "import requests\nr = requests.get('u')\n", "b.py": "import requests\nr = requests.get('v')\n"})
 

@@ -170,8 +170,9 @@ def test_12_no_leftover_working_markers_in_the_repository():
 
 
 # ------------------------------------------------------------ blind spots
-def test_blind_spot_repeated_mcp_calls_do_not_leak_state(tmp_path):
+def test_blind_spot_repeated_mcp_calls_do_not_leak_state(tmp_path, monkeypatch):
     """A long-lived MCP server scans many projects: one project's config must not leak into the next."""
+    monkeypatch.chdir(tmp_path)
     route = "@app.post('/api/items')\ndef items():\n    require_team(request)\n    db.execute('DELETE FROM items')\n    return ''\n"
     write(tmp_path / "a", "app.py", route)
     write(tmp_path / "a", ".vibeaudit.toml", "auth-helpers = ['require_team']\n")

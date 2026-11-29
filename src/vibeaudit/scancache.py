@@ -27,6 +27,7 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
         "cwe": f.cwe, "owasp": f.owasp, "fingerprint": f.fingerprint,
         "preview": f.preview, "gates_in_preview": f.gates_in_preview,
         "llm_verdict": f.llm_verdict, "llm_reason": f.llm_reason, "confirmed": f.confirmed,
+        "reachable": f.reachable, "evidence": f.evidence,
     }
 
 
@@ -43,6 +44,8 @@ def _finding_from_cache(d: Dict[str, Any]) -> Finding:
         gates_in_preview=bool(d.get("gates_in_preview", False)),
         llm_verdict=d.get("llm_verdict"), llm_reason=d.get("llm_reason"),
         confirmed=d.get("confirmed"),
+        reachable=str(d.get("reachable", "unknown")),
+        evidence=d.get("evidence") if isinstance(d.get("evidence"), dict) else None,
     )
 
 
