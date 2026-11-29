@@ -85,7 +85,18 @@
             }
           }
         },
-        "notes": { "type": "array", "items": { "type": "string" } }
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "coverage_status": { "type": "string", "enum": ["complete", "partial"] },
+            "gating_findings": { "type": "integer", "minimum": 0 },
+            "non_gating_findings": { "type": "integer", "minimum": 0 },
+            "suppressed_findings": { "type": "integer", "minimum": 0 },
+            "expired_suppressions": { "type": "integer", "minimum": 0 },
+            "analyzers_active": { "type": "array", "items": { "type": "string" } }
+          }
+        }
       }
     },
     "coverage": {
@@ -135,6 +146,10 @@
           "line": { "type": "integer", "minimum": 0 },
           "source": { "type": "string" },
           "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "context": { "type": "string", "enum": ["production", "example", "test", "documentation", "generated"] },
+          "reachable": { "type": "string", "enum": ["external", "model", "internal", "unknown"] },
+          "gates": { "type": "boolean" },
+          "evidence": { "type": ["object", "null"] },
           "fingerprint": { "type": "string" },
           "preview": { "type": "boolean" },
           "gates_in_preview": { "type": "boolean" }

@@ -85,14 +85,14 @@ Every command has `--help`.
 | `--llm-model NAME`, `--llm-review`, `--llm-max-requests N` | Model name; also review the riskiest files for missed issues; hard cap on requests (default 10). |
 | `--privacy-report` | Print the redacted file slices, line ranges and byte counts `--llm` / `--llm-review` would send, without sending data or needing an API key. |
 | `--history` / `--history-commits N` | Also scan added lines across recent git commit history (default 200 commits) for high-confidence provider keys and private keys. |
-| `--require-ignore-reason` | Ignore inline `vibeaudit: ignore` comments unless they include an explanation after `--` or `reason:`. |
+| `--require-ignore-reason` | Ignore inline `vibeaudit: ignore` comments unless they include an explanation after `--` or `reason:` (supports `expires: YYYY-MM-DD`). |
 | `--max-file-size BYTES` | Skip larger files (default 1,000,000). |
 | `--file-timeout SECONDS` | Time each analysis step may spend on one file before it is stopped (default 30). |
 | `--scan-timeout SECONDS` | Overall wall-clock cap in seconds for analyzer stages (default: unlimited). |
 | `--fail-on-partial` | Exit 1 when any file, commit or analyzer stage was skipped or timed out (`partial` coverage). |
 | `--allow-empty` | Exit 0 even when 0 files are scanned instead of failing with an empty-scan error. |
 | `--score-model MODEL` | Scoring formula: `diminishing-v2` (default, size-normalized) or `linear-v1` (legacy `100 - penalty`). |
-| `--profile NAME` | Preset profile: `vibe-web` (default web/app balance), `ai-agent` (focuses on security/AI/backend, disables `ui`/`quality`), or `strict-ci` (fails on `medium`, includes preview rules, fails on partial coverage). |
+| `--profile NAME` | Preset profile: `vibe-web` (default web/app balance), `security` (vulnerabilities/secrets/auth/deps/AI only), `ai-agent` (focuses on security/AI/backend, disables `ui`/`quality`), `production-quality` (reliability, data, quality, UI), or `strict-ci` (fails on `medium`, includes preview rules, fails on partial coverage). |
 | `-j`, `--jobs N` | Parallel worker processes for large repos (default: `1`; `0` auto-selects up to 4 cores). |
 | `--no-cache` | Do not read or write cached scan results, registry, vulnerability and LLM answers for this scan. |
 | `-q`, `--quiet` / `--no-color` | Print only the summary / plain text. |

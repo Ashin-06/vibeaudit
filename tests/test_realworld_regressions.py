@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-from vibeaudit import cli, deps, explain, external, mcp_server, report
+from vibeaudit import cli, config, deps, explain, external, init, mcp_server, report
 from vibeaudit.scanner import Options, scan
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+import realworld_regression  # noqa: E402
 
 
 def _scan(root: Path, **kw):
@@ -133,7 +139,12 @@ def test_bandit_noise_reduction():
 
 def test_context_downgrade_grouped_output_and_languages(tmp_path):
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "demo.py").write_text("import pickle\ndef load(req_data):\n    return pickle.loads(req_data)\n")
+    (tmp_path / "docs" / "demo.py").write_text(
+        "from flask import Flask, request\nimport pickle\napp = Flask(__name__)\n"
+        "@app.post('/load')\ndef load():\n    return pickle.loads(request.data)\n"
+    )
+    (tmp_path / "samples").mkdir()
+    (tmp_path / "samples" / "example.py").write_text('AWS_KEY = "AKIA' + 'Z7W9X2M4K8Q3P5R1"\n')
     (tmp_path / "app.php").write_text("<?php\necho $_GET['x'];\n?>\n")
     wf = tmp_path / ".github" / "workflows" / "ci.yml"
     wf.parent.mkdir(parents=True)
@@ -143,7 +154,13 @@ def test_context_downgrade_grouped_output_and_languages(tmp_path):
     )
     res = _scan(tmp_path, include_preview=True)
     doc_f = next(f for f in res.findings if f.file == "docs/demo.py" and f.rule_id == "BE004")
-    assert doc_f.severity == "low" and doc_f.confidence == "low"
+    # Severity reflects impact ("high"), never erased by folder name; context is separated and non-gating
+    assert doc_f.severity == "high"
+    assert doc_f.context == "documentation"
+    assert doc_f.gates is False
+    # Real secret in samples/ keeps its severity (medium for lone AWS access key id) and still gates
+    sec_f = next(f for f in res.findings if f.file == "samples/example.py" and f.rule_id == "SEC001")
+    assert sec_f.severity == "medium" and sec_f.context == "example" and sec_f.gates is True
     assert res.meta["languages"]["PHP"].startswith("preview")
     txt = report.render_text(res, color=False, verbose=True)
     assert "Top 5 findings (fix these first)" in txt
@@ -192,3 +209,123 @@ def test_explain_finding_includes_ai_prompt(tmp_path):
     info = explain.explain(f, (tmp_path / "app.py").read_text())
     assert "ai_prompt" in info and "BE003" in info["ai_prompt"]
     assert "AI assistant prompt:" in explain.render(info)
+    assert "rule_url" in info
+
+
+# ------------------------------------------------------------------ Audit hardening & Phase 2-3 features
+def test_suppression_expiry_and_verification_meta(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "eval(x)  # vibeaudit: ignore[BE003] -- legacy constant; expires: 2020-01-01\n"
+        "eval(y)  # vibeaudit: ignore[BE003] -- temporary exception; expires: 2099-12-31\n"
+        "eval(z)  # vibeaudit: ignore[BE003] -- next-line expiry reason\n"
+        "# expires: 2020-05-01\n"
+    )
+    res = _scan(tmp_path, include_preview=True, require_ignore_reason=True)
+    be3_lines = [f.line for f in res.findings if f.rule_id == "BE003"]
+    assert be3_lines == [1, 3]
+    exp = res.meta["expired_suppressions"]
+    assert [(e["line"], e["expires"]) for e in exp] == [(1, "2020-01-01"), (3, "2020-05-01")]
+    assert res.meta["verification"]["suppressed_findings"] == 1
+    assert res.meta["verification"]["expired_suppressions"] == 2
+    assert any("expired" in n for n in res.meta["notes"])
+
+
+def test_realworld_regression_fails_on_skipped_invalid_cache_or_partial_coverage(tmp_path, monkeypatch):
+    # Incomplete cache directory without .bench-ok must not pass validate_checkout
+    bad_repo = tmp_path / "cache" / "demo-123456789012"
+    bad_repo.mkdir(parents=True)
+    valid, _ = realworld_regression.validate_checkout({"name": "demo", "commit": "123456789012" + "0" * 28}, bad_repo)
+    assert valid is False
+
+    # Missing/skipped repo in manifest must fail --check with exit 1 and payload passed == False
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"repos": [{"name": "missing", "kind": "training", "url": "https://example.com/x.git", "commit": "a" * 40}]}))
+    out_json = tmp_path / "res.json"
+    rc = realworld_regression.main(["--manifest", str(manifest), "--cache-dir", str(tmp_path / "cache"), "--check", "--json", str(out_json)])
+    assert rc == 1
+    assert json.loads(out_json.read_text(encoding="utf-8"))["passed"] is False
+
+    # Partial scan coverage inside evaluate_repo must mark repo as failed
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "app.py").write_text("x = 1\n")
+    (proj / "big.py").write_text("y = '" + ("A" * 500) + "'\n")
+    real_scan = realworld_regression.scan
+
+    def partial_scan(root, opts):
+        opts.max_file_bytes = 128
+        return real_scan(root, opts)
+
+    monkeypatch.setattr(realworld_regression, "scan", partial_scan)
+    ev = realworld_regression.evaluate_repo({"name": "proj", "kind": "training", "must_detect": [], "must_not_flag": []}, proj)
+    assert ev["passed"] is False and ev["coverage_status"] == "partial"
+
+
+def test_kql_cross_module_agent_path_ssrf_and_python_mongodb_json(tmp_path):
+    (tmp_path / "path_utils.py").write_text(
+        "from pathlib import Path\n"
+        "def safe_path(p, workdir):\n"
+        "    base = Path(workdir).resolve()\n"
+        "    resolved = (base / p).resolve()\n"
+        "    resolved.relative_to(base)\n"
+        "    return resolved\n"
+    )
+    (tmp_path / "reader_helper.py").write_text(
+        "from pathlib import Path\n"
+        "def read_doc(file_path):\n"
+        "    return Path(file_path).read_bytes()\n"
+    )
+    (tmp_path / "agent_tools.py").write_text(
+        "from path_utils import safe_path\n"
+        "from reader_helper import read_doc\n"
+        "import httpx\n"
+        "class ReadTool:\n"
+        "    pass\n"
+        "def tool_dec(fn): return fn\n"
+        "@mcp.tool()\n"
+        "def get_table_schema(table_name: str):\n"
+        "    client = get_kusto_client()\n"
+        "    q = f'{table_name} | getschema'\n"
+        "    return client.execute('db', q)\n"
+        "@mcp.tool()\n"
+        "def unsafe_read(file_path: str):\n"
+        "    return read_doc(file_path)\n"
+        "@mcp.tool()\n"
+        "def safe_read(file_path: str, workdir: str):\n"
+        "    return safe_path(file_path, workdir).read_text()\n"
+        "@mcp.tool()\n"
+        "def fetch_url(url: str):\n"
+        "    c = httpx.Client()\n"
+        "    return c.get(url)\n"
+    )
+    (tmp_path / "mongo_utils.py").write_text(
+        "import json\n"
+        "from pymongo import MongoClient\n"
+        "def from_params(params):\n"
+        "    query = json.loads(params['q'])\n"
+        "    query['status'] = {'$ne': 'deleted'}\n"
+        "    return query\n"
+    )
+    res = _scan(tmp_path, include_preview=True)
+    agent_hits = [(f.file, f.line, f.rule_id, f.reachable, f.evidence) for f in res.findings if f.file in ("agent_tools.py", "reader_helper.py")]
+    # KQL on line 11, cross-module read_doc at reader_helper.py:3 (flow from agent_tools.py), and httpx.Client SSRF on line 21; NO FP on safe_read!
+    assert any(fl == "agent_tools.py" and r == "LLM005" and ln == 11 for fl, ln, r, _rc, _ev in agent_hits)
+    assert any(fl == "reader_helper.py" and r == "LLM005" and ln == 3 and ev and "agent_tools.py" in "".join(str(v) for v in ev.values()) for fl, ln, r, _rc, ev in agent_hits)
+    assert any(fl == "agent_tools.py" and r == "LLM005" and ln == 21 for fl, ln, r, _rc, _ev in agent_hits)
+    assert not any(f.file == "agent_tools.py" and f.line == 17 and f.rule_id == "LLM005" for f in res.findings)
+    assert any(f.file == "mongo_utils.py" and f.rule_id == "BE010" and f.line == 4 for f in res.findings)
+
+
+def test_security_and_production_quality_profiles_and_init(tmp_path):
+    (tmp_path / "requirements.txt").write_text("openai==1.0.0\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("import requests\nr = requests.get('https://example.com')\n", encoding="utf-8")
+    (tmp_path / "page.tsx").write_text("export default function P() { return <img src='/a.png' />; }\n", encoding="utf-8")
+
+    assert {"security", "ai-agent", "production-quality", "vibe-web", "strict-ci"} <= set(config.PROFILES)
+    res_sec = _scan(tmp_path, disabled=set(config.PROFILES["security"]["disable"]), include_preview=True)
+    assert all(f.category in ("secrets", "supply-chain", "backend", "frontend", "auth", "config", "llm", "llm-review") for f in res_sec.findings)
+
+    info = init.run(tmp_path, ci="none", hook=False, profile="security")
+    assert info["recommended_profile"] == "ai-agent"
+    assert "Python" in info["languages"]
+    assert 'profile = "security"' in (tmp_path / ".vibeaudit.toml").read_text(encoding="utf-8")

@@ -89,18 +89,24 @@ checks its own changes automatically before finishing:
 
 ## Confining workspace access and auditing tool calls
 
-When a client sends `rootUri`, `workspaceFolders`, or `roots` during `initialize`, `vibeaudit mcp`
-automatically confines file and directory tools (`scan_project`, `scan_file`, `audit_current_file`,
-`list_routes`, `auto_repair`, `verify_package`, `simulate_migration`) to those resolved workspace directories.
-Set `VIBEAUDIT_MCP_ROOTS` using your OS path separator (`:` on Linux/macOS, `;` on Windows) to enforce an
-explicit override, and set `VIBEAUDIT_MCP_AUDIT=1` to log tool-call telemetry JSON lines to `stderr`:
+`vibeaudit mcp` **fails closed** by default: filesystem-reading tools (`scan_project`, `scan_file`,
+`audit_current_file`, `list_routes`, `auto_repair`, `verify_package` with `project`, and
+`simulate_migration` with `path`) resolve symlinks canonically and restrict access to established
+workspace roots (never unrestricted filesystem access):
+
+1. Explicit server roots passed via `--root DIR` (repeatable; cannot be widened by the client).
+2. `VIBEAUDIT_MCP_ROOTS` environment variable (separated by `:` on Linux/macOS, `;` on Windows).
+3. Client-provided roots via the standard MCP `roots/list` handshake (`capabilities.roots`).
+4. Otherwise, the server's current working directory.
+
+Set `VIBEAUDIT_MCP_AUDIT=1` to log tool-call telemetry JSON lines to `stderr`:
 
 ```json
 {
   "mcpServers": {
     "vibeaudit": {
       "command": "vibeaudit",
-      "args": ["mcp"],
+      "args": ["mcp", "--root", "/path/to/workspace"],
       "env": {
         "VIBEAUDIT_MCP_ROOTS": "/path/to/workspace",
         "VIBEAUDIT_MCP_AUDIT": "1"

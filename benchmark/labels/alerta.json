@@ -921,6 +921,14 @@
    "fingerprint": "20d46a72cb7f561f21a6e7e36c86e42b",
    "verdict": "fp",
    "reason": "setup.py falling back when the README cannot be read."
+  },
+  {
+   "rule": "BE010",
+   "file": "alerta/database/backends/mongodb/utils.py",
+   "line": 23,
+   "fingerprint": "434308f2184e22ee1fbf02cf808c587d",
+   "verdict": "tp",
+   "reason": "Query parameter q is parsed directly with json.loads() into a MongoDB filter without rejecting dollar operators."
   }
  ]
 }

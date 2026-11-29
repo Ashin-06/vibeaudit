@@ -29,6 +29,8 @@ def _reconfigure_streams() -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from .config import PROFILES
+
     p = argparse.ArgumentParser(
         prog="vibeaudit",
         description="Security and quality audit for AI-generated (vibe-coded) and LLM-powered apps.")
@@ -64,8 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exit 0 even when 0 files are scanned instead of failing with an empty-scan error")
     s.add_argument("--score-model", default=None, choices=["diminishing-v2", "linear-v1"],
                    help="scoring formula: diminishing-v2 (default, size-normalized) or linear-v1 (legacy 100 - penalty)")
-    s.add_argument("--profile", default=None, choices=["vibe-web", "ai-agent", "strict-ci"],
-                   help="preset rule and threshold profile (vibe-web, ai-agent, strict-ci)")
+    s.add_argument("--profile", default=None, choices=list(PROFILES),
+                   help="preset rule and threshold profile (vibe-web, security, ai-agent, production-quality, strict-ci)")
     s.add_argument("-j", "--jobs", type=int, default=None, metavar="N",
                    help="parallel worker processes for large repos (default: 1; 0 = auto up to 4 cores)")
     s.add_argument("--llm", choices=["gemini", "openai", "openrouter", "anthropic"],
@@ -152,7 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="where --llm writes its patch (default: vibeaudit-fix.patch); it is never applied")
     x.add_argument("-q", "--quiet", action="store_true", help="do not list skipped findings")
 
-    sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
+    mcp_p = sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
+    mcp_p.add_argument("--root", action="append", default=[], metavar="DIR",
+                       help="confine filesystem tools to DIR (repeatable; defaults to current working directory)")
     sub.add_parser("lsp", help="run a Language Server Protocol server on stdio (diagnostics and fix code actions for editors)")
 
     st = sub.add_parser("studio", help="open a local web UI: routes, data flows and the score of one project",
@@ -233,6 +237,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="also create .mcp.json (and Cursor/VS Code MCP config files if those folders exist)")
     ini.add_argument("--agent-hooks", action="store_true",
                      help="also create .claude/settings.json with a PostToolUse vibeaudit hook on edited files")
+    ini.add_argument("--profile", default=None, choices=list(PROFILES),
+                     help="write a starting profile into .vibeaudit.toml (e.g. ai-agent, security, production-quality)")
     ini.add_argument("--no-scan", action="store_true", help="only write starter files without running an initial scan")
     ini.add_argument("--force", action="store_true", help="overwrite existing configuration or workflow files")
 
@@ -449,9 +455,14 @@ def cmd_init(a: argparse.Namespace) -> int:
     if not root.is_dir():
         print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
         return 2
-    out = init.run(root, ci=a.ci, hook=not a.no_hook, force=a.force, mcp=a.mcp, agent_hooks=a.agent_hooks)
+    out = init.run(root, ci=a.ci, hook=not a.no_hook, force=a.force, mcp=a.mcp, agent_hooks=a.agent_hooks,
+                   profile=getattr(a, "profile", None))
     if out["stack"]:
         print(f"vibeaudit init: stack {', '.join(out['stack'])}")
+    if out.get("languages"):
+        print("  analyzers: " + ", ".join(f"{k} ({v})" for k, v in out["languages"].items()))
+    if out.get("recommended_profile") and not getattr(a, "profile", None):
+        print(f"  tip: run `vibeaudit scan . --profile {out['recommended_profile']}` for stack-tailored noise reduction")
     for rel in out["created"]:
         print(f"  created {rel}")
     for item in out["skipped"]:
@@ -528,6 +539,9 @@ def cmd_probe(a: argparse.Namespace) -> int:
                 "server": info["server"],
                 "tools_count": info["tools_count"],
                 "manifest_hash": info["manifest_hash"],
+                "pin_note": info.get("pin_note", ""),
+                "unverified_protection_claims": info.get("unverified_protection_claims", []),
+                "stderr_truncated": info.get("stderr_truncated", False),
                 "tools": info["tools"],
             },
         }
@@ -997,7 +1011,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.command == "mcp":
         from .mcp_server import main as mcp_main
 
-        return mcp_main()
+        for r in a.root:
+            if not os.path.isdir(r):
+                print(f"vibeaudit: --root is not a directory: {r}", file=sys.stderr)
+                return 2
+        return mcp_main(roots=a.root or None)
     if a.command == "scan":
         return cmd_scan(a)
     if a.command == "fix":

@@ -26,7 +26,7 @@ BINARY_EXTS = {
     ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".war", ".whl",
     ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".wav", ".ogg", ".webm", ".mov",
     ".exe", ".dll", ".so", ".dylib", ".bin", ".pyc", ".pyo", ".class", ".o", ".a", ".wasm",
-    ".db", ".sqlite", ".sqlite3", ".parquet", ".pkl", ".pickle", ".pt", ".pth", ".onnx",
+    ".db", ".sqlite", ".sqlite3", ".mmdb", ".parquet", ".pkl", ".pickle", ".pt", ".pth", ".onnx",
     ".safetensors", ".h5", ".npy", ".npz", ".psd", ".sketch", ".fig", ".mo", ".lockb",
 }
 LOCKFILES = {
@@ -48,8 +48,10 @@ TEST_PATH_RE = re.compile(
 # demo code shipped beside a library (flask/examples, express/examples): not the deployed application
 # not a Java package: Spring Initializr puts every new app in com.example.demo
 EXAMPLE_PATH_RE = re.compile(r"(^|(?<!com)(?<!org)(?<!net)(?<!io)/)examples?/", re.I)
-# documentation, tutorials, benchmarks and sample folders: context where findings warrant lower severity/confidence
+# documentation, tutorials, benchmarks and sample folders: deployment context metadata (never downgrades severity)
 NON_PROD_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?|benchmarks?|samples?|demos?)/", re.I)
+DOCS_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?)/", re.I)
+SAMPLE_PATH_RE = re.compile(r"(^|/)(?:samples?|demos?|benchmarks?)/", re.I)
 # one-off jobs run by a developer (migrations, management commands, seed and setup scripts): a query per loop
 # iteration or an f-string of constant identifiers there is not a request-time N+1 or an injection
 ONE_OFF_PATH_RE = re.compile(
@@ -226,6 +228,13 @@ class SourceFile:
         self.is_non_prod = bool(NON_PROD_PATH_RE.search(rel))
         self.is_one_off = bool(ONE_OFF_PATH_RE.search(rel))
         self.is_vendored = bool(VENDORED_NAME_RE.search(rel))
+        self.context = (
+            "test" if self.is_test
+            else "documentation" if DOCS_PATH_RE.search(rel)
+            else "example" if (self.is_example or SAMPLE_PATH_RE.search(rel))
+            else "generated" if self.is_vendored
+            else "production"
+        )
         self.is_lockfile = rel.rsplit("/", 1)[-1] in LOCKFILES
         self.max_bytes = max_bytes
         self.skip_reason: Optional[str] = None
@@ -514,6 +523,8 @@ class Project:
                 sf.signature = sig
                 sf.overlay = overlay
             sf.secrets_only = bundle
+            if bundle:
+                sf.context = "generated"
             self.files.append(sf)
             self._by_rel[rel] = sf
         # unsaved content for a file that does not exist yet (an agent about to write it): same rules as above

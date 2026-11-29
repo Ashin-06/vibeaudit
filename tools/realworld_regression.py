@@ -49,10 +49,33 @@ def _git(*args: str, cwd: Optional[Path] = None) -> subprocess.CompletedProcess[
     )
 
 
+def validate_checkout(repo: Dict[str, Any], target: Path) -> Tuple[bool, str]:
+    """Verify `.bench-ok` marker exists, matches pinned commit, and matches `git rev-parse HEAD`."""
+    marker = target / ".bench-ok"
+    if not target.is_dir() or not marker.is_file():
+        return False, "missing .bench-ok marker"
+    try:
+        recorded = marker.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return False, f"unreadable .bench-ok: {exc}"
+    if recorded != repo["commit"]:
+        return False, f"marker commit {recorded[:12]} != expected {repo['commit'][:12]}"
+    out = _git("rev-parse", "HEAD", cwd=target)
+    if out.returncode != 0:
+        return False, "git rev-parse HEAD failed"
+    head = out.stdout.strip()
+    if head != repo["commit"]:
+        return False, f"HEAD {head[:12]} != expected {repo['commit'][:12]}"
+    return True, "ok"
+
+
 def fetch_repo(repo: Dict[str, Any], cache_dir: Path, attempts: int = 2) -> Tuple[bool, str]:
     target = checkout_path(repo, cache_dir)
-    if (target / ".bench-ok").is_file() or target.is_dir():
+    ok_cache, _reason = validate_checkout(repo, target)
+    if ok_cache:
         return True, "cached"
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
     for attempt in range(1, attempts + 1):
         tmp = Path(tempfile.mkdtemp(prefix=repo["name"] + "-", dir=str(cache_dir)))
@@ -124,6 +147,23 @@ def evaluate_repo(repo: Dict[str, Any], path: Path, compare: bool = False) -> Di
     if max_hc is not None and high_crit > max_hc:
         failures.append(f"gating high+critical {high_crit} exceeds cap {max_hc}")
 
+    cov = res.meta.get("coverage") or {}
+    cov_status = str(cov.get("overall_status") or "unknown")
+    incomplete_reasons = list(cov.get("incomplete_reasons") or [])
+    if cov.get("scan_timed_out"):
+        failures.append("scan timed out")
+    if cov.get("internal_errors", 0):
+        failures.append(f"{cov['internal_errors']} internal analyzer error(s)")
+    if cov.get("files_skipped_timeout", 0):
+        failures.append(f"{cov['files_skipped_timeout']} analyzer step(s) skipped due to timeout/recursion")
+    for bucket, binfo in sorted((cov.get("scanners") or {}).items()):
+        bstatus = binfo.get("status")
+        if bstatus not in (None, "not_applicable", "complete"):
+            failures.append(f"analyzer `{bucket}` coverage {bstatus} (skipped={binfo.get('skipped_files', [])})")
+    if cov_status != "complete":
+        reasons_txt = "; ".join(incomplete_reasons) or cov_status
+        failures.append(f"incomplete scanner coverage: {reasons_txt}")
+
     entry: Dict[str, Any] = {
         "name": repo["name"],
         "kind": repo["kind"],
@@ -134,6 +174,8 @@ def evaluate_repo(repo: Dict[str, Any], path: Path, compare: bool = False) -> Di
         "must_detect_hit": detected,
         "must_detect_total": len(must_detect),
         "recall": round(detected / len(must_detect), 4) if must_detect else None,
+        "coverage_status": cov_status,
+        "coverage_incomplete_reasons": incomplete_reasons,
         "duration_seconds": res.meta.get("duration_seconds"),
         "failures": failures,
         "passed": not failures,
@@ -173,8 +215,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 skipped.append(f"{repo['name']} ({msg})")
                 continue
         path = checkout_path(repo, args.cache_dir)
-        if not path.is_dir():
-            skipped.append(f"{repo['name']} (not cached)")
+        valid, reason = validate_checkout(repo, path)
+        if not valid:
+            skipped.append(f"{repo['name']} ({reason})")
             continue
         results.append(evaluate_repo(repo, path, compare=args.compare))
 
@@ -188,12 +231,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if skipped:
         print(f"\nSkipped ({len(skipped)}): {', '.join(skipped)}")
 
-    payload = {"repos": results, "skipped": skipped, "passed": all(r["passed"] for r in results) and len(results) > 0}
+    all_passed = (not skipped) and len(results) == len(repos) and len(results) > 0 and all(r["passed"] for r in results)
+    payload = {"repos": results, "skipped": skipped, "passed": all_passed}
     if args.json is not None:
         args.json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     if args.check:
-        if not results:
-            print("error: no repositories evaluated", file=sys.stderr)
+        if skipped:
+            print(f"error: {len(skipped)} repository checkouts skipped: {', '.join(skipped)}", file=sys.stderr)
+            return 1
+        if len(results) != len(repos) or not results:
+            print(f"error: evaluated {len(results)} of {len(repos)} repositories", file=sys.stderr)
             return 1
         if any(not r["passed"] for r in results):
             return 1
