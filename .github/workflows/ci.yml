@@ -207,9 +207,6 @@ jobs:
     # Runs twice: with the regex fallback, and with the optional tree-sitter parser (vibeaudit[parse]).
     name: benchmark (${{ matrix.parser }})
     runs-on: ubuntu-latest
-    # report-only with the parser until llamacoder's app/api/s3-upload/complete/route.ts AUTH001 is found
-    # (its write is two helper calls deep; helpers are followed one level)
-    continue-on-error: ${{ matrix.parser == 'tree-sitter' }}
     strategy:
       fail-fast: false
       matrix:

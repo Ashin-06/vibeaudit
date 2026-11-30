@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
 - FE001 reports database rows written into HTML without escaping in PHP (`while ($row = mysqli_fetch_*(...))` then `"<div>{$name}"`): stored XSS, as in DVWA's guestbook.
 
 ### Fixed
+- AUTH001 follows a helper into the private functions it calls in its own module when they write data or call a model, so a write two calls deep is found with the tree-sitter parser too. The tree-sitter benchmark run in CI now fails the build like the regex one.
 - BE001 no longer reports SQL built from fixed names (`for tab, col in (("a", "b"), ...)`), `", ".join()` of literal fragments, or PHP table prefixes (`DB::getTablePrefix()`, Doctrine's `generateSelectClause()`).
 - BE005 no longer reports a fetch of a URL variable whose host is fixed in code, or Replicate's polling URL.
 - CFG009 only reports an env file that sets a secret-named variable or a URL with credentials.
