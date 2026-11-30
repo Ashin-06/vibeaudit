@@ -732,8 +732,8 @@
    "fixed_fp": 0
   },
   "DVWA": {
-   "findings": 134,
-   "labelled": 134,
+   "findings": 137,
+   "labelled": 137,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -2052,17 +2052,29 @@
   "AUTH012": {
    "title": "Session cookie without SameSite and no CSRF protection",
    "preview": true,
-   "tp": 0,
+   "tp": 3,
    "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": null,
-   "precision_pessimistic": null,
+   "precision": 1.0,
+   "precision_pessimistic": 1.0,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
-   "by_repo": {},
-   "preview_by_repo": {}
+   "by_repo": {
+    "DVWA": [
+     3,
+     0,
+     0
+    ]
+   },
+   "preview_by_repo": {
+    "DVWA": [
+     3,
+     0,
+     0
+    ]
+   }
   },
   "AUTH013": {
    "title": "Webhook signature without replay protection",
