@@ -839,8 +839,8 @@ class PhpScanner:
     @staticmethod
     def _fixed_table(values: Optional[List[str]]) -> bool:
         """$table = DB::getTablePrefix() . 'comments': only string literals and the configured table prefix."""
-        return bool(values) and bool(re.fullmatch(
-            r"\s*(?:(?:'[^'\\]*'|\"[^\"\\$]*\"|\w+\s*::\s*getTablePrefix\s*\(\s*\)|\$this\s*->\s*tablePrefix)\s*\.?\s*)+;?\s*", values[-1]))
+        return values is not None and len(values) > 0 and bool(re.fullmatch(
+            r"\s*(?:(?:'[^'\\]*'|\"[^\"\\$]*\"|\w+\s*::\s*getTablePrefix\s*\(\s*\)|\$this\s*->\s*tablePrefix)\s*(?:\.\s*)?)+;?\s*", values[-1]))
 
     # ------------------------------------------------------------------ Blade
     _ESCAPED_PHP = re.compile(
