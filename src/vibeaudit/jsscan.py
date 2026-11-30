@@ -1079,11 +1079,9 @@ class JsScanner:
             if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code):
                 continue  # fixed host or relative path
             if re.fullmatch(r"[\w$]+", a_code):
-                last = None
-                for last in re.finditer(r"\b(?:const|let|var)\s+%s\s*=\s*([^;\n]+)" % re.escape(a_code), code[:m.start()]):
-                    pass
+                assigns = re.findall(r"\b(?:const|let|var)\s+%s\s*=\s*([^;\n]+)" % re.escape(a_code), code[:m.start()])
                 # const feedUrl = `https://letterboxd.com/${name}/rss/`; or Replicate's polling URL (prediction.urls.get)
-                if last and re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", last.group(1).strip()):
+                if assigns and re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip()):
                     continue
             k = fs.kinds(a_code, bare[arg[0]:arg[1]], m.start(), sink="url")
             if k & {"user", "llm"}:
