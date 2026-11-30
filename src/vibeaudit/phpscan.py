@@ -832,8 +832,15 @@ class PhpScanner:
         text = (assigned.get(a) or [a])[-1] if re.fullmatch(r"\$\w+", a) else a
         if not SQL_WORDS.search(text):
             return False
-        names = re.findall(r"\$\w+", re.sub(r"\$(?:this|wpdb)\b", "", text))
-        return any(n not in cleaned for n in names)
+        # Doctrine's generated select list is fixed column names, not input
+        names = re.findall(r"\$\w+", re.sub(r"\$(?:this|wpdb)\b|\$\w+\s*->\s*generateSelectClause\s*\(\s*\)", "", text))
+        return any(n not in cleaned and not PhpScanner._fixed_table(assigned.get(n)) for n in names)
+
+    @staticmethod
+    def _fixed_table(values: Optional[List[str]]) -> bool:
+        """$table = DB::getTablePrefix() . 'comments': only string literals and the configured table prefix."""
+        return bool(values) and bool(re.fullmatch(
+            r"\s*(?:(?:'[^'\\]*'|\"[^\"\\$]*\"|\w+\s*::\s*getTablePrefix\s*\(\s*\)|\$this\s*->\s*tablePrefix)\s*\.?\s*)+;?\s*", values[-1]))
 
     # ------------------------------------------------------------------ Blade
     _ESCAPED_PHP = re.compile(

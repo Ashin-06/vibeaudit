@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- BE001 no longer reports SQL built from fixed names (`for tab, col in (("a", "b"), ...)`), `", ".join()` of literal fragments, or PHP table prefixes (`DB::getTablePrefix()`, Doctrine's `generateSelectClause()`).
+- BE005 no longer reports a fetch of a URL variable whose host is fixed in code, or Replicate's polling URL.
+- CFG009 only reports an env file that sets a secret-named variable or a URL with credentials.
+- FE002 skips form defaults (`apiUrl: form.apiUrl || 'https://api.openai.com/v1'`) and design prototypes.
+- SEC005 reads the host after the last `@`, so `user:p@ss@127.0.0.1` is seen as loopback.
+- SEC010 skips WebDAV lock tokens and non-secret fields of a secret-named object (`passwd.pw_uid`).
+
+### Benchmark
+- Stable precision on the tuned split rose from 94.5% to 96.2%; held-out is unchanged at 95.7%.
+
 ## [0.24.0] - 2026-11-30
 
 ### Added

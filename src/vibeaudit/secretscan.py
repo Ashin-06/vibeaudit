@@ -253,7 +253,7 @@ class SecretScanner:
             if _jwt_role(m.group(1)) == "service_role" and once(m.start()):
                 self.add(sf, "SEC009", m.start(), "Supabase service_role JWT committed in source.", m.group(0))
         for m in finditer(DB_URL, text):
-            pw, host = m.group(2), m.group(3)
+            pw, host = m.group(2), m.group(3).rsplit("@", 1)[-1]  # user:p@ss@127.0.0.1: the host follows the last @
             if "." not in host or host.startswith(("127.", "0.0.0.0")) or host == "localhost":  # noqa: S104 - placeholder loopback check
                 continue
             if H.PLACEHOLDER.search(pw) or pw.lower() in ("password", "pass", "postgres", "secret", "root", "admin", "user", "changeme", "pw"):

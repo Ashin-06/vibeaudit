@@ -548,12 +548,12 @@
    }
   },
   "BE001": {
-   "precision": 0.8077,
+   "precision": 0.9,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
      0,
-     3
+     2
     ],
     "DVWA": [
      31,
@@ -595,19 +595,11 @@
      1,
      0
     ],
-    "sili-smart-hr": [
-     0,
-     6
-    ],
     "snipe-it": [
      0,
      1
     ],
     "waline": [
-     0,
-     1
-    ],
-    "wallabag": [
      0,
      1
     ],
@@ -736,7 +728,7 @@
    }
   },
   "BE005": {
-   "precision": 0.4286,
+   "precision": 0.5,
    "seeded_recall": 1.0,
    "by_repo": {
     "atuin": [
@@ -763,17 +755,9 @@
      1,
      0
     ],
-    "physicalmediavault": [
-     0,
-     1
-    ],
     "pygoat": [
      1,
      0
-    ],
-    "roomGPT": [
-     0,
-     1
     ],
     "toWers": [
      0,
@@ -1709,7 +1693,7 @@
    }
   },
   "CFG009": {
-   "precision": 0.7,
+   "precision": 0.875,
    "seeded_recall": 1.0,
    "by_repo": {
     "clean-architecture-manga": [
@@ -1723,10 +1707,6 @@
     "mCaptcha": [
      1,
      0
-    ],
-    "monica": [
-     0,
-     2
     ],
     "sec-insights": [
      1,
@@ -2898,18 +2878,9 @@
    }
   },
   "FE002": {
-   "precision": 0.0,
+   "precision": null,
    "seeded_recall": 1.0,
-   "by_repo": {
-    "ClaudeCodeProxy": [
-     0,
-     3
-    ],
-    "sili-smart-hr": [
-     0,
-     2
-    ]
-   }
+   "by_repo": {}
   },
   "FE003": {
    "precision": 1.0,
@@ -4620,16 +4591,12 @@
    }
   },
   "SEC005": {
-   "precision": 0.4286,
+   "precision": 0.75,
    "seeded_recall": 1.0,
    "by_repo": {
     "atuin": [
      0,
      1
-    ],
-    "go-clean-template": [
-     0,
-     3
     ],
     "prompt-sculptor-49": [
      2,
@@ -4713,7 +4680,7 @@
    }
   },
   "SEC010": {
-   "precision": 0.4286,
+   "precision": 0.75,
    "seeded_recall": 1.0,
    "by_repo": {
     "bella-openapi": [
@@ -4727,10 +4694,6 @@
     "mCaptcha": [
      0,
      1
-    ],
-    "wsgidav": [
-     0,
-     3
     ]
    }
   },

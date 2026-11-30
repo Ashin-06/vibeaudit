@@ -21,7 +21,14 @@ from .store import loads_json
 SUPABASE = re.compile(r"@supabase/|\bsupabase\s*\.\s*(?:from|auth|storage|rpc|channel)\b|\b(?:from|import)\s+supabase\b"
                       r"|\bSUPABASE_(?:URL|ANON_KEY|SERVICE_ROLE_KEY|KEY)\b|\bsupabase[-_](?:js|py|flutter|go|rs|kt|swift)\b"
                       r"|\bsupabase\.co\b")
-ENV_VALUE = re.compile(r"(?m)^[ \t]*(?:export[ \t]+)?\w+[ \t]*=[ \t]*[^\s#]")
+# a secret-named variable with a value, or a URL with credentials (APP_NAME=Monica alone is not worth flagging)
+ENV_VALUE = re.compile(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*['\"]?[^\s#'\"]")
+ENV_CRED_URL = re.compile(r"://[^\s:/@]+:[^\s@/]+@")
+
+
+def env_has_secret(text: str) -> bool:
+    return bool(ENV_CRED_URL.search(text)) or any(re.search(r"(?i)KEY|SECRET|TOKEN|PASSW|CREDENTIAL|DSN", m.group(1))
+                                                  for m in ENV_VALUE.finditer(text))
 
 Emit = Callable[[Finding], None]
 
@@ -237,7 +244,7 @@ class ProjectScanner:
                 ctx = sf.path.parent
                 # only env files that set a value (not `use flake` in .envrc, not `TOKEN=` left empty)
                 envs = [p for p in ctx.glob(".env*") if p.is_file() and not ENV_EXAMPLE_RE.search(p.name)
-                        and ENV_VALUE.search(p.read_text(encoding="utf-8", errors="replace")[:100000])]
+                        and env_has_secret(p.read_text(encoding="utf-8", errors="replace")[:100000])]
                 ignore = read_ignore_file(ctx / ".dockerignore")
                 if envs and not any(_matches(e.name, [p for p in ignore if not p.startswith("!")]) for e in envs):
                     self.add(sf, i, "CFG009", f"`{line[:60]}` copies {envs[0].name} into the image (no .dockerignore entry).")
