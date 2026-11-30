@@ -129,6 +129,14 @@
    "fingerprint": "b205bd30ed2f67591f978c500e5185bd",
    "verdict": "fp",
    "reason": "The password is in the Cypress end-to-end test configuration."
+  },
+  {
+   "rule": "BE023",
+   "file": "src/main/webapp/app/shared/jhipster/data-utils.ts",
+   "line": 1,
+   "fingerprint": "18d341d4dfdc0deec7c36d55cfe89c0c",
+   "verdict": "fp",
+   "reason": "digit-grouping regex runs only on number.toString(), which is short"
   }
  ]
 }

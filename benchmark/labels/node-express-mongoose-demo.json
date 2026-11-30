@@ -49,6 +49,14 @@
    "fingerprint": "9bab5f24e86c6d45cc09ea6c8d66895a",
    "verdict": "tp",
    "reason": "The final image runs as root (no USER); deliberate or not, the rule's claim holds."
+  },
+  {
+   "rule": "BE010",
+   "file": "app/controllers/tags.js",
+   "line": 26,
+   "fingerprint": "9e6fcabd1a68243498c36dc69a4e731c",
+   "verdict": "fp",
+   "reason": "req.params.tag is always a string in Express, so no query operators can be injected"
   }
  ]
 }

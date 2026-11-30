@@ -681,6 +681,22 @@
    "fingerprint": "01fe1f0846e978df8ee3cb5843f6777f",
    "verdict": "tp",
    "reason": "The star rating is set by mouse only: a <div> with click and mousemove handlers."
+  },
+  {
+   "rule": "BE023",
+   "file": "packages/server/src/controller/rest.js",
+   "line": 31,
+   "fingerprint": "229949706340b94defca3b9a3b9bfdca",
+   "verdict": "tp",
+   "reason": "/^([a-z0-9]+,?)*$/ runs on the request path segment; 'aaaa...!' backtracks exponentially"
+  },
+  {
+   "rule": "BE023",
+   "file": "packages/server/src/logic/base.js",
+   "line": 155,
+   "fingerprint": "cd5f37fc141839ae95d48cca47da565c",
+   "verdict": "tp",
+   "reason": "/^([a-z0-9]+,?)*$/ runs on the decoded request path segment; 'aaaa...!' backtracks exponentially"
   }
  ]
 }

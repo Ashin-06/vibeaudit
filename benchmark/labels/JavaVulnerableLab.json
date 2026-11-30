@@ -97,6 +97,22 @@
    "fingerprint": "ed92586776cb6e53e6ea59f904112a61",
    "verdict": "tp",
    "reason": "A real-looking secret is committed."
+  },
+  {
+   "rule": "BE021",
+   "file": "src/main/java/org/cysecurity/cspf/jvl/controller/XPathQuery.java",
+   "line": 42,
+   "fingerprint": "bcb1c34c504dc5023e6af48106946ed5",
+   "verdict": "fp",
+   "reason": "parses a server-local WEB-INF/users.xml, not request data; the bug in this file is XPath injection"
+  },
+  {
+   "rule": "BE021",
+   "file": "src/main/java/org/cysecurity/cspf/jvl/controller/xxe.java",
+   "line": 45,
+   "fingerprint": "38b0129b73b0ec31ce739e39b64d8d8b",
+   "verdict": "tp",
+   "reason": "parses request.getInputStream() with a default DocumentBuilderFactory"
   }
  ]
 }
