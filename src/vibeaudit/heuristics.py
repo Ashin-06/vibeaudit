@@ -78,6 +78,8 @@ OWNERSHIP_EVIDENCE = re.compile(
     # Rails: a record found through the caller's association, a Pundit `authorize @post`, CanCan's resource loading
     r"|\bcurrent_user\s*\.\s*\w{1,60}\s*\.\s*(?:find|find_by|find_by!|where)\b|\bauthorize\s+@?\w"
     r"|\bload_and_authorize_resource\b|\bpolicy_scope\s*\("
+    # Rails CurrentAttributes (`Current.family.imports.find`); the caller handed to the write (`user=user`)
+    r"|\bCurrent\s*\.\s*(?:user|family|account|organization|session)\b|[(,]\s*user\s*=\s*(?:current_)?user\s*[,)]"
     # `@message.author_user_id == @user.id`, `@story.is_editable_by_user?(@user)`
     r"|\b\w{1,40}_user_id\s*[!=]=|\b\w{0,40}(?:editable|deletable|owned|accessible|viewable|modifiable)_by\w{0,20}\?"
     # Rails filters that stop a caller who may not change the record: `before_action :ensure_editable`

@@ -450,7 +450,8 @@ class QualityScanner:
         is_route = bool(re.search(r"\.(?:route|get|post|put|patch|delete|api_route)\(|api_view", decorators))
         if is_route:
             self.add(sf, "QA005", fn.lineno, f"Route handler `{fn.name}()` is an unfinished stub.")  # type: ignore[attr-defined]
-        elif not_impl:
+        elif not_impl and (fn in tree.body or (owner is not None and not owner.bases)):
+            # an override in a subclass, or a nested function, raising it is a deliberate "unsupported here"
             self.add(sf, "QA005", fn.lineno, f"`{fn.name}()` raises NotImplementedError.")  # type: ignore[attr-defined]
 
 
