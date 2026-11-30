@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-30
+
 ### Added
 
 - **Audit hardening, confinement, and detection coverage (deep audit fixes)**:
@@ -42,6 +44,26 @@ All notable changes to this project are documented here. The format follows
 - **Multi-arch GHCR Docker builds (`release.yml`) & Dependabot hygiene (`dependabot.yml`)**: builds and
   attests `linux/amd64` + `linux/arm64` container images on releases and ignores pre-release Python base image
   bumps while keeping `python:3.12-slim` digest updates active.
+
+### Fixed
+
+- **Optional tree-sitter parser missed model calls (#111)**: LangChain JS clients (`new ChatOpenAI()`,
+  `new OpenAIEmbeddings()`) count as model calls and AWS S3 Put/Delete/Copy commands as writes, so Next.js
+  routes keep their `AUTH001`, `LLM004` and `LLM017` findings with `vibeaudit[parse]` installed (7 of 8
+  recovered). CI runs the benchmark with and without the parser.
+- **`AUTH003` (#113)**: route parameter names were blanked before the owner check, so `current_user().id`
+  and `req.auth.user.id` were not seen; URL helpers no longer count as owner checks, and Rails
+  `Current.user`/`Current.family` and `user=user` do. 5 fewer false positives, 2 more IDORs found.
+- **`SEC002` (#113)**: private keys in test code (test paths, `apitest/`, Rust `#[cfg(test)]`) are fixtures.
+  Corpus precision 3/3, was 3/10.
+- **`QA005` (#113, preview)**: `NotImplementedError` in a subclass override or nested function is deliberate.
+
+### Benchmark
+
+- `SEC006` back to preview: held-out 0 of 6, all committed template `.env` files with placeholders.
+- README: the stable-rule precision claim now says it holds on the held-out split, and names the stable rules
+  still below 90% on the tuned split (BE001, BE005, CFG009, FE002, SEC005, SEC010).
+- Verdicts for the 28 unreviewed preview findings (#112): `BE022` 6/20, `BE023` 2/4, `BE021` 2/3, `BE010` 0/1.
 
 ## [0.23.0] - 2026-11-28
 

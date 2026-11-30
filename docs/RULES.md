@@ -5,7 +5,7 @@ Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do n
 
 181 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-85 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+86 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -16,7 +16,7 @@ Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do n
 | [SEC003](#sec003) | high | preview | High-entropy secret assigned in code |
 | [SEC004](#sec004) | high | preview, gates | Hardcoded or default signing secret |
 | [SEC005](#sec005) | high | stable | Database URL with embedded password |
-| [SEC006](#sec006) | high | stable | Environment file committed to git |
+| [SEC006](#sec006) | high | preview | Environment file committed to git |
 | [SEC007](#sec007) | medium | stable | Environment file not git-ignored |
 | [SEC008](#sec008) | critical | stable | Secret exposed to the browser through a public env var |
 | [SEC009](#sec009) | critical | stable | Supabase service_role key outside the server |
@@ -81,7 +81,9 @@ References: CWE-798, A07:2021
 
 ### SEC006
 
-**Environment file committed to git** (high)
+**Environment file committed to git** (high, preview)
+
+Preview: Held-out 0 of 6 in 0.24.0: committed template .env files (.env.dev, .env.local.demo, .env.erb) with placeholder values or secrets read at deploy time.
 
 Why it matters: .env files hold the app's real secrets. Once committed they stay in git history even after deletion.
 
