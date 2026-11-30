@@ -1575,4 +1575,20 @@ class JsScanner:
             found = self.body_of(name, fs)
             if found and len(found) < 20000:
                 out.append(found)
+                out.extend(self._same_file_callees(name, fs, found))
         return "\n".join(out)
+
+    def _same_file_callees(self, name: str, near: FileState, body: str) -> List[str]:
+        """Private functions the helper calls in its own module (validateUploadedImage -> deleteRejectedUpload)."""
+        defs = self.func_index.get(name.split(".")[-1]) or []
+        home = next((d[0] for d in defs if d[0] is near), defs[0][0] if len(defs) == 1 else None)
+        if home is None:
+            return []
+        out = []
+        for callee in sorted(set(re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(", body)) - {name}):
+            for fs, a, b in self.func_index.get(callee) or []:
+                # only for the write or model call it adds; its auth or ownership text stays one level out
+                callee_body = fs.v.code[a:b]
+                if fs is home and b - a < 20000 and (H.MUTATION_EVIDENCE.search(callee_body) or H.LLM_CALL_JS.search(callee_body)):
+                    out.append(callee_body)
+        return out
