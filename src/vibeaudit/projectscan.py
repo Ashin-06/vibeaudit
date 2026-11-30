@@ -583,7 +583,10 @@ class ProjectScanner:
             elif mutating and r.has_auth and r.params and r.methods != ["POST"]:
                 id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
                 handler = r.body.split("\n", 1)[-1]
-                without_params = re.sub(r"\b(?:" + "|".join(map(re.escape, r.params)) + r")\b", "_", r.body)
+                # the param itself is not ownership evidence, but `current_user().id` / `req.auth.user.id` are
+                without_params = re.sub(r"(?<![\w.])(?:" + "|".join(map(re.escape, r.params)) + r")\b", "_", r.body)
+                # a URL helper (`redirect_to user_messages_path(user_id: current_user.id)`) checks nothing
+                without_params = re.sub(r"\b\w+_(?:path|url)\s*\([^()]*\)", "_", without_params)
                 if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
                         and not H.OWNERSHIP_EVIDENCE.search(without_params) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
                     self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")

@@ -235,7 +235,13 @@ class SecretScanner:
                     if label == "AWS access key id" and not AWS_SECRET.search(text):
                         sev = "medium"  # the id alone cannot sign requests; still worth removing
                     self.add(sf, "SEC001", m.start(), f"{label} committed in source.", secret, sev)
+        # keys in test code are generated fixtures; a real key sits in deploy, cert or sample-server paths
+        # Rust: anything after the first `#[cfg(test)]` is treated as test code, since test modules go at the end
+        test_from = text.find("#[cfg(test)]") if sf.rel.endswith(".rs") else -1
+        key_in_tests = sf.is_test or bool(re.search(r"(?:^|/)(?:api|unit|integration)tests?/", sf.rel))
         for m in finditer(PRIVATE_KEY, text):
+            if key_in_tests or 0 <= test_from < m.start():
+                continue
             window = text[m.end(): m.end() + 200]
             body = window.split("-----END", 1)[0]
             if re.search(r"(?i)\.\.\.|example|your|redacted|fake|dummy|placeholder", window[:60]) or len(window.strip()) < 40 \
