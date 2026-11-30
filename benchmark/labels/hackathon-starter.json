@@ -185,6 +185,14 @@
    "fingerprint": "3c95183e675ecae382eb99fcd4b52715",
    "verdict": "fp",
    "reason": "The value is compared with $eq, which blocks operator injection."
+  },
+  {
+   "rule": "LLM017",
+   "file": "app.js",
+   "line": 335,
+   "fingerprint": "80a4f841a572745d4fa5832e6894b3ab",
+   "verdict": "tp",
+   "reason": "postAIAgentChat streams globalAgent.stream() over SSE with no abort signal and no close check, so the agent keeps running after the client leaves."
   }
  ]
 }

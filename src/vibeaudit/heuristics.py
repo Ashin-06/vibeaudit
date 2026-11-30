@@ -131,12 +131,14 @@ MUTATION_EVIDENCE = re.compile(
     r"|create|createMany|destroy|save|rpc|bulkCreate|findOneAndUpdate|findByIdAndUpdate|findByIdAndDelete"
     r"|saveAll|saveAndFlush|saveAllAndFlush|deleteById|deleteAll|deleteAllById|deleteAllInBatch|persist|persistAndFlush)\s*\("  # JPA
     r"|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b"
+    r"|\bnew\s+(?:PutObject|DeleteObjects?|CopyObject|CreateMultipartUpload|CompleteMultipartUpload)Command\s*\("  # AWS S3
 )
 
 LLM_CALL_JS = re.compile(
     r"\.\s*(?:chat\s*\.\s*completions\s*\.\s*(?:create|parse|stream)|completions\s*\.\s*create|responses\s*\.\s*(?:create|stream|parse)"
     r"|messages\s*\.\s*(?:create|stream)|generateContent(?:Stream)?|sendMessage(?:Stream)?)\s*\("
     r"|\b(?:generateText|streamText|generateObject|streamObject)\s*\("
+    r"|\bnew\s+(?:Chat[A-Z]\w*|[A-Z]\w*Embeddings)\s*\("  # LangChain JS: new ChatOpenAI(...), new OpenAIEmbeddings()
     r"|\b(?:llm|chain|agent|chatModel|model|executor|graph|runnable)\w*\s*\.\s*(?:invoke|stream|batch)\s*\("
     r"|https?://(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com"
     r"|api\.mistral\.ai|openrouter\.ai/api|api\.deepseek\.com|api\.x\.ai|api\.together\.xyz|api\.cohere\.(?:ai|com)"

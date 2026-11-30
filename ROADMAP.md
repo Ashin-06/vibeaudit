@@ -143,6 +143,34 @@ mapping and reports first; the threat feed after the Phase 3 items).
 | `vibeaudit test-exploit <finding>`: proof-of-concept request, localhost only, no destructive payloads | done |
 | Runtime observability middleware for Express and FastAPI (staging only, off by default) | done |
 
+## Direction after 0.23
+
+vibeaudit is a gate for apps built with AI. The product has three layers, each built on the one before.
+**The security decision never depends on a model's judgement**: rules and data flow decide whether a
+build fails. Models may explain, rank, suggest fixes and draft tests, but they never mark something safe.
+
+| Layer | What it is | Status |
+| --- | --- | --- |
+| 1. AI application and agent security (the core product) | LLM app rules, agent tool permissions, MCP confinement, RAG data leaks, prompt and indirect injection, AI-written code | 28 LLM rules plus MCP confinement, done or preview; recall is not yet measured per class |
+| 2. AI-assisted analysis | explain with code evidence, correlate across files, rank by exploitability, generate fixes and regression tests, triage Semgrep/Bandit output | partly done (`explain`, `correlate`, `fix`, `review`, `--external`); planned: regression-test generation, triage of imported SARIF |
+| 3. Supervised security engineering (research) | validation and fix agents working inside approval boundaries | partly done (`test-exploit`, `probe`, localhost only); nothing autonomous ships without a human approving each action |
+
+Next, in order:
+
+| Item | Area | Status |
+| --- | --- | --- |
+| Tree-sitter parser: Next.js routes calling LangChain JS clients or writing to S3 were missed; CI benchmark run with the parser | accuracy | done (7 of 8 recovered; the parser run is report-only until the last one, a write two helper calls deep, is found) |
+| Verdicts for the 28 unreviewed preview findings (BE022 20, BE023 4, BE021 3, BE010 1) | accuracy | planned |
+| AUTH003 (0/5) and SEC002 (3/8): fix or return to preview; QA005 (0/5): fix or remove | accuracy | planned |
+| Release 0.24.0; README coverage claims checked against measured recall | release | planned |
+| Recall on DVWA and the other training apps (about half of DVWA's ~24 classes today) | recall | planned |
+| Studio: triage findings (accept, suppress with expiry, mark false positive), written back to the config | UI/UX | planned |
+| Studio: route map and data-flow view per finding, keyboard navigation, accessible colours | UI/UX | planned |
+| First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | planned |
+| Backend: queue and job handlers (Celery, BullMQ) checked as entry points, like routes and RPC procedures | backend | planned |
+| Frontend: model output treated as untrusted data for FE001 (raw HTML) and UI rendering checks | frontend | planned |
+| VS Code: quick fixes from `vibeaudit fix`, data flow in the hover | editor | planned |
+
 vibeaudit is on PyPI: each release's attested wheel and sdist are uploaded by trusted publishing from the release
 workflow (docs/PUBLISHING.md). The VS Code extension is built for the VS Code Marketplace and Open VSX and is published by a release once its
 store tokens are set up (docs/PUBLISHING.md).
