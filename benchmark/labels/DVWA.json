@@ -1025,6 +1025,54 @@
    "fingerprint": "e32487849b2be368f7a08168e0ef3121",
    "verdict": "tp",
    "reason": "Unescaped request-derived value written to HTML or DOM sink (XSS)."
+  },
+  {
+   "rule": "FE001",
+   "file": "dvwa/includes/dvwaPage.inc.php",
+   "line": 625,
+   "fingerprint": "67fd46104caee7e99222060b2ef28a21",
+   "verdict": "tp",
+   "reason": "Database values are interpolated into HTML without htmlspecialchars (stored XSS)."
+  },
+  {
+   "rule": "AUTH010",
+   "file": "login.php",
+   "line": 24,
+   "fingerprint": "9db9b94c9dfdcb6f74138be17bfe1566",
+   "verdict": "tp",
+   "reason": "Login script checks the password with no delay, lockout or attempt limit."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/bac/index.php",
+   "line": 68,
+   "fingerprint": "6a5308d64da34bc6401d5a42c3578663",
+   "verdict": "tp",
+   "reason": "Database values are interpolated into HTML without htmlspecialchars (stored XSS)."
+  },
+  {
+   "rule": "AUTH010",
+   "file": "vulnerabilities/brute/source/low.php",
+   "line": 8,
+   "fingerprint": "d865ba2975d7b644132ca6b0bbb6e7e0",
+   "verdict": "tp",
+   "reason": "Login script checks the password with no delay, lockout or attempt limit."
+  },
+  {
+   "rule": "AUTH010",
+   "file": "vulnerabilities/csrf/test_credentials.php",
+   "line": 16,
+   "fingerprint": "7029497be0e6ab668903728d68c5f174",
+   "verdict": "tp",
+   "reason": "Login script checks the password with no delay, lockout or attempt limit."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/sqli/source/high.php",
+   "line": 20,
+   "fingerprint": "43028cffe4460a08da15da3be4eb084b",
+   "verdict": "tp",
+   "reason": "Database values are interpolated into HTML without htmlspecialchars (stored XSS)."
   }
  ]
 }

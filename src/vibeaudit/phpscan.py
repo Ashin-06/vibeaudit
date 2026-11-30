@@ -654,6 +654,41 @@ class PhpScanner:
             self._function(sf, tc, tb, 0, len(tc), set(seeded) if SOURCE.search(tc) else set(), include_only=seeded if not SOURCE.search(tc) else set())
         elif re.search(r"\b(?:setcookie|md5|sha1)\s*\(", tb):
             self._weak_crypto_and_cookies(sf, tc, tb, 0)
+        self._plain_login_throttle(sf, code)
+        self._stored_xss(sf, code)
+
+    _ROW_LOOP = re.compile(r"\bwhile\s*\(\s*\$(\w+)\s*=\s*(?:mysqli?_fetch_\w+|pg_fetch_\w+|\$\w+\s*->\s*fetch\w*)\s*\(")
+
+    def _stored_xss(self, sf: SourceFile, code: str) -> None:
+        """Rows read from the database written into an HTML string unescaped (DVWA's guestbook: stored XSS)."""
+        for lm in finditer(self._ROW_LOOP, code):
+            row = re.escape(lm.group(1))
+            body = code[lm.end():lm.end() + 3000]
+            raw = {m.group(1) for m in re.finditer(r"\$(\w+)\s*=\s*\$%s\s*\[[^\]]{1,40}\]\s*;" % row, body)}
+            names = "|".join([r"\$%s\s*\[[^\]]{1,40}\]" % row] + [r"\$%s\b" % re.escape(n) for n in raw])
+            # "<div>Name: {$name}" or '<td>' . $row['x']
+            dq = r"(?:[^\"\\\n]|\\.)*"  # double-quoted text, \" escapes included
+            sink = re.search(r"\"%s<\w%s\{?(?:%s)|['\"][^'\"\n]*<\w[^'\"\n]*['\"]\s*\.\s*(?:%s)" % (dq, dq, names, names), body)
+            if not sink:
+                continue
+            end = body.find("\n", sink.end())
+            line = body[body.rfind("\n", 0, sink.start()) + 1:end if end >= 0 else len(body)]
+            if not re.search(r"(?i)htmlspecialchars|htmlentities|\besc_html|\be\s*\(", line):
+                self.add(sf, lm.end() + sink.start(), "FE001", "A value read from the database is written into HTML without "
+                         "escaping (stored XSS); wrap it in htmlspecialchars().", "high")
+                return
+
+    _PLAIN_LOGIN = re.compile(r"\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?:pass(?:word|wd)?|pwd)['\"]\s*\]")
+    _CHECKS_USER = re.compile(r"(?is)\bSELECT\b[^;]{0,200}\bFROM\s+`?users?`?\b[^;]{0,200}\bpassword\b|\bpassword_verify\s*\(")
+    _THROTTLE = re.compile(r"(?i)\bsleep\s*\(|failed_login|lockout|account_locked|attempts?\b|throttl|rate.?limit|captcha")
+
+    def _plain_login_throttle(self, sf: SourceFile, code: str) -> None:
+        """A plain PHP login script (no framework route) that checks a password from the request with nothing
+        slowing repeated guesses: no delay, lockout, attempt counter or CAPTCHA (DVWA brute/source/low.php)."""
+        m = self._PLAIN_LOGIN.search(code)
+        if m and self._CHECKS_USER.search(code) and not self._THROTTLE.search(code):
+            self.add(sf, m.start(), "AUTH010", "This login script checks a password from the request with no delay, "
+                     "lockout or attempt limit, so passwords can be guessed at full speed.", "medium")
 
     def _included_top_taint(self, sf: SourceFile, top_bare: str) -> Set[str]:
         """Propagate top-level variables tainted by superglobals in included sibling scripts

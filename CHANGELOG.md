@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- AUTH010 now covers plain PHP login scripts: a password read from `$_GET`/`$_POST` and checked against the users table with no delay, lockout, attempt counter or CAPTCHA (DVWA brute force, low level).
+- FE001 reports database rows written into HTML without escaping in PHP (`while ($row = mysqli_fetch_*(...))` then `"<div>{$name}"`): stored XSS, as in DVWA's guestbook.
+
 ### Fixed
 - BE001 no longer reports SQL built from fixed names (`for tab, col in (("a", "b"), ...)`), `", ".join()` of literal fragments, or PHP table prefixes (`DB::getTablePrefix()`, Doctrine's `generateSelectClause()`).
 - BE005 no longer reports a fetch of a URL variable whose host is fixed in code, or Replicate's polling URL.
