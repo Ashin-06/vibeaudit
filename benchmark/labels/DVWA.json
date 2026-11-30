@@ -1073,6 +1073,30 @@
    "fingerprint": "43028cffe4460a08da15da3be4eb084b",
    "verdict": "tp",
    "reason": "Database values are interpolated into HTML without htmlspecialchars (stored XSS)."
+  },
+  {
+   "rule": "AUTH012",
+   "file": "vulnerabilities/captcha/source/low.php",
+   "line": 3,
+   "fingerprint": "ad265702ff318576c0f874e1e0ddc5e3",
+   "verdict": "tp",
+   "reason": "Password change from request parameters with no CSRF token; the session cookie has no SameSite at this level."
+  },
+  {
+   "rule": "AUTH012",
+   "file": "vulnerabilities/captcha/source/medium.php",
+   "line": 3,
+   "fingerprint": "cfd2f8a83e7c92ea5c824e414b009ffe",
+   "verdict": "tp",
+   "reason": "Password change from request parameters with no CSRF token; the session cookie has no SameSite at this level."
+  },
+  {
+   "rule": "AUTH012",
+   "file": "vulnerabilities/csrf/source/low.php",
+   "line": 3,
+   "fingerprint": "adb4097bca6bfee66cd18a8f8ac83297",
+   "verdict": "tp",
+   "reason": "Password change from request parameters with no CSRF token; the session cookie has no SameSite at this level."
   }
  ]
 }
