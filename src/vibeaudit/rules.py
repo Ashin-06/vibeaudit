@@ -99,7 +99,9 @@ _R = [
          "deletion.",
          "Remove it with `git rm --cached .env`, add `.env*` (with `!.env.example`) to .gitignore, rotate "
          "every secret it contained, and commit a .env.example with placeholder values instead.",
-         "CWE-538", "A05:2021"),
+         "CWE-538", "A05:2021", preview=True,
+         preview_reason="Held-out 0 of 6 in 0.24.0: committed template .env files (.env.dev, .env.local.demo, "
+                        ".env.erb) with placeholder values or secrets read at deploy time."),
     Rule("SEC007", "Environment file not git-ignored", "secrets", "medium",
          "A .env file exists but .gitignore does not cover it, so the next `git add .` publishes every secret.",
          "Add `.env*` and `!.env.example` to .gitignore.", "CWE-538", "A05:2021"),

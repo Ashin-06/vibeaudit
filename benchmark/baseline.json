@@ -202,7 +202,7 @@
    }
   },
   "AUTH003": {
-   "precision": 0.5156,
+   "precision": 0.5738,
    "seeded_recall": 1.0,
    "by_repo": {
     "ClaudeCodeProxy": [
@@ -229,10 +229,6 @@
      1,
      0
     ],
-    "fastapi-realworld-example-app": [
-     0,
-     1
-    ],
     "go-base": [
      0,
      2
@@ -255,22 +251,14 @@
     ],
     "maybe": [
      0,
-     4
-    ],
-    "microblog": [
-     0,
-     1
-    ],
-    "node-express-realworld-example-app": [
-     0,
-     1
+     2
     ],
     "once-campfire": [
      0,
      1
     ],
     "railsgoat": [
-     2,
+     4,
      0
     ],
     "semantickernel-microservice": [
@@ -351,18 +339,9 @@
    "by_repo": {}
   },
   "AUTH008": {
-   "precision": 0.0,
+   "precision": null,
    "seeded_recall": 1.0,
-   "by_repo": {
-    "starlette": [
-     0,
-     1
-    ],
-    "wsgidav": [
-     0,
-     3
-    ]
-   }
+   "by_repo": {}
   },
   "AUTH009": {
    "precision": 0.75,
@@ -554,6 +533,20 @@
     ]
    }
   },
+  "AUTH018": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "chatbot-ui": [
+     0,
+     0
+    ],
+    "saas-starter": [
+     0,
+     0
+    ]
+   }
+  },
   "BE001": {
    "precision": 0.8077,
    "seeded_recall": 1.0,
@@ -675,11 +668,15 @@
    }
   },
   "BE003": {
-   "precision": 0.5625,
+   "precision": 0.7143,
    "seeded_recall": 1.0,
    "by_repo": {
     "DVWA": [
      2,
+     0
+    ],
+    "dvna": [
+     1,
      0
     ],
     "flask": [
@@ -688,7 +685,7 @@
     ],
     "nodegoat": [
      3,
-     3
+     0
     ],
     "pygoat": [
      1,
@@ -705,7 +702,7 @@
    }
   },
   "BE004": {
-   "precision": 0.3846,
+   "precision": 0.5,
    "seeded_recall": 1.0,
    "by_repo": {
     "Vulnerable-Flask-App": [
@@ -715,6 +712,10 @@
     "atuin": [
      0,
      1
+    ],
+    "dvna": [
+     1,
+     0
     ],
     "opengpts": [
      0,
@@ -730,12 +731,12 @@
     ],
     "wsgidav": [
      0,
-     6
+     4
     ]
    }
   },
   "BE005": {
-   "precision": 0.3846,
+   "precision": 0.4286,
    "seeded_recall": 1.0,
    "by_repo": {
     "atuin": [
@@ -757,6 +758,10 @@
     "monica": [
      0,
      1
+    ],
+    "nodegoat": [
+     1,
+     0
     ],
     "physicalmediavault": [
      0,
@@ -781,7 +786,7 @@
    }
   },
   "BE006": {
-   "precision": 0.339,
+   "precision": 0.35,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -789,7 +794,7 @@
      6
     ],
     "DVWA": [
-     13,
+     14,
      3
     ],
     "JavaVulnerableLab": [
@@ -969,12 +974,24 @@
    }
   },
   "BE010": {
-   "precision": 0.0,
+   "precision": 0.5,
    "seeded_recall": 1.0,
    "by_repo": {
+    "alerta": [
+     1,
+     0
+    ],
     "hackathon-starter": [
      0,
      1
+    ],
+    "node-express-mongoose-demo": [
+     0,
+     1
+    ],
+    "nodegoat": [
+     1,
+     0
     ]
    }
   },
@@ -1017,9 +1034,13 @@
    }
   },
   "BE014": {
-   "precision": 0.9167,
+   "precision": 0.9655,
    "seeded_recall": 1.0,
    "by_repo": {
+    "DVWA": [
+     17,
+     0
+    ],
     "Vulnerable-Flask-App": [
      1,
      0
@@ -1044,6 +1065,10 @@
    "by_repo": {
     "ClaudeCodeProxy": [
      1,
+     0
+    ],
+    "DVWA": [
+     3,
      0
     ],
     "pygoat": [
@@ -1171,6 +1196,56 @@
    "precision": null,
    "seeded_recall": 1.0,
    "by_repo": {}
+  },
+  "BE021": {
+   "precision": 0.75,
+   "seeded_recall": null,
+   "by_repo": {
+    "JavaVulnerableLab": [
+     1,
+     1
+    ],
+    "dvna": [
+     1,
+     0
+    ],
+    "pygoat": [
+     1,
+     0
+    ]
+   }
+  },
+  "BE022": {
+   "precision": 0.3,
+   "seeded_recall": null,
+   "by_repo": {
+    "flexible-graphrag": [
+     6,
+     14
+    ]
+   }
+  },
+  "BE023": {
+   "precision": 0.6,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "BookStack": [
+     0,
+     1
+    ],
+    "jhipster-sample-app": [
+     0,
+     1
+    ],
+    "nodegoat": [
+     1,
+     0
+    ],
+    "waline": [
+     2,
+     0
+    ]
+   }
   },
   "CFG001": {
    "precision": 1.0,
@@ -2031,6 +2106,16 @@
    "seeded_recall": null,
    "by_repo": {}
   },
+  "CFG020": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "terragoat": [
+     0,
+     0
+    ]
+   }
+  },
   "CSHARP001": {
    "precision": 1.0,
    "seeded_recall": null,
@@ -2577,18 +2662,9 @@
    "by_repo": {}
   },
   "DEP002": {
-   "precision": 0.0,
+   "precision": null,
    "seeded_recall": 1.0,
-   "by_repo": {
-    "dvna": [
-     0,
-     1
-    ],
-    "waline": [
-     0,
-     1
-    ]
-   }
+   "by_repo": {}
   },
   "DEP003": {
    "precision": null,
@@ -2672,7 +2748,7 @@
    "by_repo": {}
   },
   "FE001": {
-   "precision": 0.1952,
+   "precision": 0.2471,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -2680,8 +2756,8 @@
      38
     ],
     "DVWA": [
-     7,
-     1
+     26,
+     7
     ],
     "LinkAce": [
      0,
@@ -2781,11 +2857,11 @@
     ],
     "pomb": [
      0,
-     61
+     59
     ],
     "pygoat": [
      24,
-     21
+     5
     ],
     "railsgoat": [
      1,
@@ -3160,8 +3236,12 @@
    "precision": 1.0,
    "seeded_recall": 1.0,
    "by_repo": {
+    "adx-mcp-server": [
+     4,
+     0
+    ],
     "vibe-trading": [
-     2,
+     6,
      0
     ]
    }
@@ -3295,6 +3375,10 @@
      1,
      0
     ],
+    "hackathon-starter": [
+     1,
+     0
+    ],
     "langchain-nextjs-template": [
      2,
      0
@@ -3378,6 +3462,16 @@
    "by_repo": {}
   },
   "LLM026": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM027": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM028": {
    "precision": null,
    "seeded_recall": null,
    "by_repo": {}
@@ -3783,10 +3877,6 @@
    "seeded_recall": 1.0,
    "by_repo": {
     "flexible-graphrag": [
-     0,
-     3
-    ],
-    "sec-insights": [
      0,
      1
     ],
@@ -4324,32 +4414,16 @@
    }
   },
   "SEC002": {
-   "precision": 0.3,
+   "precision": 1.0,
    "seeded_recall": 1.0,
    "by_repo": {
-    "BookStack": [
-     0,
-     1
-    ],
     "ardanlabs-service": [
      1,
-     2
-    ],
-    "atuin": [
-     0,
-     1
-    ],
-    "kellnr": [
-     0,
-     2
+     0
     ],
     "nodegoat": [
      1,
      0
-    ],
-    "svix-webhooks": [
-     0,
-     1
     ],
     "wsgidav": [
      1,
@@ -4358,7 +4432,7 @@
    }
   },
   "SEC003": {
-   "precision": 0.2657,
+   "precision": 0.2676,
    "seeded_recall": 1.0,
    "by_repo": {
     "ClaudeCodeProxy": [
@@ -4475,7 +4549,7 @@
     ],
     "svix-webhooks": [
      0,
-     11
+     10
     ],
     "terragoat": [
      7,
@@ -4568,13 +4642,9 @@
    }
   },
   "SEC006": {
-   "precision": 0.3158,
+   "precision": 0.4615,
    "seeded_recall": null,
    "by_repo": {
-    "BookStack": [
-     0,
-     1
-    ],
     "LinkAce": [
      0,
      5
@@ -4597,15 +4667,11 @@
     ],
     "snipe-it": [
      2,
-     3
-    ],
-    "symfony-demo": [
-     0,
-     1
+     0
     ],
     "wallabag": [
      1,
-     1
+     0
     ]
    }
   },
