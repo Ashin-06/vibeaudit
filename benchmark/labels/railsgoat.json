@@ -177,6 +177,22 @@
    "fingerprint": "a238a2196647f3d2f4ea1e8769e7eef6",
    "verdict": "tp",
    "reason": "The container runs as root (no USER)."
+  },
+  {
+   "rule": "AUTH003",
+   "file": "app/controllers/users_controller.rb",
+   "line": 26,
+   "fingerprint": "c0a10ed6a86a9e4fbeeefa72568b5951",
+   "verdict": "tp",
+   "reason": "users#update loads any user by params[:user][:id] and updates it with no ownership check (railsgoat's intended IDOR)."
+  },
+  {
+   "rule": "AUTH003",
+   "file": "app/controllers/users_controller.rb",
+   "line": 26,
+   "fingerprint": "6a2bf60ecac3882077daa84d74426d94",
+   "verdict": "tp",
+   "reason": "users#update loads any user by params[:user][:id] and updates it with no ownership check (railsgoat's intended IDOR)."
   }
  ]
 }
