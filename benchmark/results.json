@@ -74,11 +74,11 @@
    "fixed_fp": 4
   },
   "physicalmediavault": {
-   "findings": 9,
-   "labelled": 9,
+   "findings": 8,
+   "labelled": 8,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 4
+   "fixed_fp": 5
   },
   "prompt-sculptor-49": {
    "findings": 82,
@@ -410,11 +410,11 @@
    "fixed_fp": 2
   },
   "wsgidav": {
-   "findings": 35,
-   "labelled": 35,
+   "findings": 32,
+   "labelled": 32,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 6
+   "fixed_fp": 9
   },
   "next-saas-stripe-starter": {
    "findings": 12,
@@ -515,11 +515,11 @@
    "fixed_fp": 0
   },
   "sili-smart-hr": {
-   "findings": 149,
-   "labelled": 149,
+   "findings": 141,
+   "labelled": 141,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 1
+   "fixed_fp": 9
   },
   "golang-gin-realworld-example-app": {
    "findings": 6,
@@ -543,11 +543,11 @@
    "fixed_fp": 3
   },
   "go-clean-template": {
-   "findings": 15,
-   "labelled": 15,
+   "findings": 12,
+   "labelled": 12,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 0
+   "fixed_fp": 3
   },
   "govwa": {
    "findings": 20,
@@ -669,11 +669,11 @@
    "fixed_fp": 2
   },
   "ClaudeCodeProxy": {
-   "findings": 81,
-   "labelled": 81,
+   "findings": 78,
+   "labelled": 78,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 0
+   "fixed_fp": 3
   },
   "VibeCodingBreadcrumbDemo": {
    "findings": 0,
@@ -718,11 +718,11 @@
    "fixed_fp": 0
   },
   "BookStack": {
-   "findings": 82,
-   "labelled": 82,
+   "findings": 81,
+   "labelled": 81,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 2
+   "fixed_fp": 3
   },
   "Cachet": {
    "findings": 4,
@@ -760,11 +760,11 @@
    "fixed_fp": 0
   },
   "monica": {
-   "findings": 299,
-   "labelled": 299,
+   "findings": 297,
+   "labelled": 297,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 0
+   "fixed_fp": 2
   },
   "snipe-it": {
    "findings": 242,
@@ -781,18 +781,18 @@
    "fixed_fp": 1
   },
   "wallabag": {
-   "findings": 10,
-   "labelled": 10,
+   "findings": 9,
+   "labelled": 9,
+   "needs_review": 0,
+   "lost_tp": [],
+   "fixed_fp": 2
+  },
+  "roomGPT": {
+   "findings": 5,
+   "labelled": 5,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 1
-  },
-  "roomGPT": {
-   "findings": 6,
-   "labelled": 6,
-   "needs_review": 0,
-   "lost_tp": [],
-   "fixed_fp": 0
   },
   "llamacoder": {
    "findings": 47,
@@ -2266,18 +2266,18 @@
    "title": "SQL injection",
    "preview": false,
    "tp": 63,
-   "fp": 15,
+   "fp": 7,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.8077,
-   "precision_pessimistic": 0.8077,
+   "precision": 0.9,
+   "precision_pessimistic": 0.9,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
      0,
-     3,
+     2,
      0
     ],
     "DVWA": [
@@ -2330,22 +2330,12 @@
      0,
      0
     ],
-    "sili-smart-hr": [
-     0,
-     6,
-     0
-    ],
     "snipe-it": [
      0,
      1,
      0
     ],
     "waline": [
-     0,
-     1,
-     0
-    ],
-    "wallabag": [
      0,
      1,
      0
@@ -2679,11 +2669,11 @@
    "title": "Server-side request forgery (SSRF)",
    "preview": false,
    "tp": 6,
-   "fp": 8,
+   "fp": 6,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.4286,
-   "precision_pessimistic": 0.4286,
+   "precision": 0.5,
+   "precision_pessimistic": 0.5,
    "seeded_expected": 2,
    "seeded_found": 2,
    "seeded_recall": 1.0,
@@ -2718,19 +2708,9 @@
      0,
      0
     ],
-    "physicalmediavault": [
-     0,
-     1,
-     0
-    ],
     "pygoat": [
      1,
      0,
-     0
-    ],
-    "roomGPT": [
-     0,
-     1,
      0
     ],
     "toWers": [
@@ -4552,11 +4532,11 @@
    "title": ".env file copied into the container image",
    "preview": false,
    "tp": 7,
-   "fp": 3,
+   "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.7,
-   "precision_pessimistic": 0.7,
+   "precision": 0.875,
+   "precision_pessimistic": 0.875,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -4574,11 +4554,6 @@
     "mCaptcha": [
      1,
      0,
-     0
-    ],
-    "monica": [
-     0,
-     2,
      0
     ],
     "sec-insights": [
@@ -7111,26 +7086,15 @@
    "title": "LLM or secret API called directly from the browser",
    "preview": false,
    "tp": 0,
-   "fp": 5,
+   "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.0,
-   "precision_pessimistic": 0.0,
+   "precision": null,
+   "precision_pessimistic": null,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
-   "by_repo": {
-    "ClaudeCodeProxy": [
-     0,
-     3,
-     0
-    ],
-    "sili-smart-hr": [
-     0,
-     2,
-     0
-    ]
-   },
+   "by_repo": {},
    "preview_by_repo": {}
   },
   "FE003": {
@@ -10875,11 +10839,11 @@
    "title": "Database URL with embedded password",
    "preview": false,
    "tp": 3,
-   "fp": 4,
+   "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.4286,
-   "precision_pessimistic": 0.4286,
+   "precision": 0.75,
+   "precision_pessimistic": 0.75,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -10887,11 +10851,6 @@
     "atuin": [
      0,
      1,
-     0
-    ],
-    "go-clean-template": [
-     0,
-     3,
      0
     ],
     "prompt-sculptor-49": [
@@ -11070,11 +11029,11 @@
    "title": "Secret written to logs",
    "preview": false,
    "tp": 3,
-   "fp": 4,
+   "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.4286,
-   "precision_pessimistic": 0.4286,
+   "precision": 0.75,
+   "precision_pessimistic": 0.75,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -11092,11 +11051,6 @@
     "mCaptcha": [
      0,
      1,
-     0
-    ],
-    "wsgidav": [
-     0,
-     3,
      0
     ]
    },
