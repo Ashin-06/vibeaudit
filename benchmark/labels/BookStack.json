@@ -665,6 +665,14 @@
    "fingerprint": "d524888f529480a13b83a1d8aab1788a",
    "verdict": "fp",
    "reason": "A key fixture in the test helpers."
+  },
+  {
+   "rule": "BE023",
+   "file": "public/libs/tinymce/plugins/importcss/plugin.min.js",
+   "line": 4,
+   "fingerprint": "75d89790b2b6ac44e2931dae376b2fc1",
+   "verdict": "fp",
+   "reason": "(?:[.-]+\\w+)+ cannot backtrack exponentially (separator and \\w are disjoint); vendored TinyMCE reading its own CSS selectors"
   }
  ]
 }

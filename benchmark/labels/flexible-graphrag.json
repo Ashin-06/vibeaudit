@@ -2121,6 +2121,166 @@
    "fingerprint": "05cc79affcf1e4d8a45fed5e6617620c",
    "verdict": "tp",
    "reason": "claude-sonnet-4-5-20250929 is the default Anthropic model; its retirement on 2026-11-30 is announced, which the rule reports."
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 76,
+   "fingerprint": "b4babc19282b7bdc32c481bc9f97b369",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 97,
+   "fingerprint": "16c8693585405fda33805461df936bb3",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 158,
+   "fingerprint": "48e4c90b762d21ddb92bd6aa4baf3d26",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 198,
+   "fingerprint": "2ed5b18f38f572a3a70af3fda808e834",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 203,
+   "fingerprint": "5969d031f7ce07320669d8adc8ab79ab",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/cocoindex_integration/connectors/cocoindex/property_graph/_cypher.py",
+   "line": 254,
+   "fingerprint": "c7a04f2d7d798155be250ff113693be6",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_retriever_factory.py",
+   "line": 590,
+   "fingerprint": "3f4adee56480800a77991cae171df41d",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_retriever_factory.py",
+   "line": 592,
+   "fingerprint": "6ce3a499e8e13ddb9f2f2ab609bad40e",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapter.py",
+   "line": 72,
+   "fingerprint": "b600f7a2935a306cd52df18da45fda07",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/arcadedb_lc_adapter.py",
+   "line": 187,
+   "fingerprint": "906195f144f81d0b00bace46b6850f5a",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/arcadedb_lc_adapter.py",
+   "line": 401,
+   "fingerprint": "8cda350e991b68bbcfd48b24d363eee3",
+   "verdict": "tp",
+   "reason": "node/relationship type from LLM graph extraction over ingested documents goes into backticks unescaped: indirect prompt injection into Cypher"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/arcadedb_lc_adapter.py",
+   "line": 407,
+   "fingerprint": "944171bf14fc5d18b9d41d7f92a2687d",
+   "verdict": "tp",
+   "reason": "node/relationship type from LLM graph extraction over ingested documents goes into backticks unescaped: indirect prompt injection into Cypher"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/falkordb_adapter.py",
+   "line": 115,
+   "fingerprint": "f976fc421c7cec732f137320fb62e0d6",
+   "verdict": "tp",
+   "reason": "node.type from LLM extraction is unescaped in backticks, and _escape replaces ' before \\ so a backslash re-opens the string"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/falkordb_adapter.py",
+   "line": 124,
+   "fingerprint": "92d73df0e60e99d561a04c6f9a82b1af",
+   "verdict": "tp",
+   "reason": "source/target types from LLM extraction are unescaped in backticks, and _escape replaces ' before \\ so a backslash re-opens the string"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/falkordb_adapter.py",
+   "line": 216,
+   "fingerprint": "7d3e5c034cea3b985be12b16de6c8577",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/memgraph_adapter.py",
+   "line": 84,
+   "fingerprint": "26564e4b265b92cb39eb87ab4f9488fe",
+   "verdict": "tp",
+   "reason": "node/relationship type from LLM graph extraction over ingested documents goes into backticks unescaped: indirect prompt injection into Cypher"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/memgraph_adapter.py",
+   "line": 92,
+   "fingerprint": "26ee9a8b9a7eb82f236d74e2651c4640",
+   "verdict": "tp",
+   "reason": "node/relationship type from LLM graph extraction over ingested documents goes into backticks unescaped: indirect prompt injection into Cypher"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/neptune_pg_adapter.py",
+   "line": 73,
+   "fingerprint": "23832962f37ad3def623d12fa0931675",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/graph/pg_store_adapters/neptune_pg_adapter.py",
+   "line": 93,
+   "fingerprint": "d3ebdab4e141d4a83f275855ee978f0f",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "BE022",
+   "file": "flexible-graphrag/langchain/vector/adapters/neo4j_adapter.py",
+   "line": 128,
+   "fingerprint": "892da3b74ebc8d90d9376f996703460b",
+   "verdict": "fp",
+   "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
   }
  ]
 }
