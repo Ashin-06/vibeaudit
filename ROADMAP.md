@@ -163,7 +163,7 @@ Next, in order:
 | Verdicts for the 28 unreviewed preview findings (BE022 20, BE023 4, BE021 3, BE010 1) | accuracy | done (0.24.0: BE022 6/20, BE023 2/4, BE021 2/3, BE010 0/1) |
 | AUTH003 (0/5) and SEC002 (3/8): fix or return to preview; QA005 (0/5): fix or remove | accuracy | done (0.24.0: all fixed; SEC002 3/3, AUTH003 5 fewer false positives, QA005 0/2 and still preview) |
 | Release 0.24.0; README coverage claims checked against measured recall | release | done (0.24.0: counts and precision corrected, SEC006 back to preview) |
-| Recall on DVWA and the other training apps (about half of DVWA's ~24 classes today) | recall | planned |
+| Recall on DVWA and the other training apps (brute force and stored XSS added; CSP, CSRF, captcha, API and JavaScript classes still missed) | recall | in progress |
 | Studio: triage findings (accept, suppress with expiry, mark false positive), written back to the config | UI/UX | planned |
 | Studio: route map and data-flow view per finding, keyboard navigation, accessible colours | UI/UX | planned |
 | First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | planned |
