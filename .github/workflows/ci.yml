@@ -204,12 +204,26 @@ jobs:
     # accuracy gate (benchmark/README.md): fails when a rule's precision on the labelled corpus drops below
     # benchmark/baseline.json, a labelled true positive is no longer reported, or seeded recall drops.
     # A repository that cannot be fetched is retried, then skipped and listed; it never fails the job.
+    # Runs twice: with the regex fallback, and with the optional tree-sitter parser (vibeaudit[parse]).
+    name: benchmark (${{ matrix.parser }})
     runs-on: ubuntu-latest
+    # report-only with the parser until llamacoder's app/api/s3-upload/complete/route.ts AUTH001 is found
+    # (its write is two helper calls deep; helpers are followed one level)
+    continue-on-error: ${{ matrix.parser == 'tree-sitter' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        parser: [regex, tree-sitter]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
+      - name: Install the parse extra
+        if: matrix.parser == 'tree-sitter'
+        run: |
+          python -m pip install -e ".[parse]"
+          python -c "from vibeaudit.parse import mode; m = mode(); assert set(m.values()) == {'tree-sitter'}, m"
       - name: Restore the corpus checkouts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -223,7 +237,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: benchmark-results
+          name: benchmark-results-${{ matrix.parser }}
           path: benchmark-results.json
           if-no-files-found: ignore
 
