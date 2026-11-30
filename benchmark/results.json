@@ -732,8 +732,8 @@
    "fixed_fp": 0
   },
   "DVWA": {
-   "findings": 128,
-   "labelled": 128,
+   "findings": 134,
+   "labelled": 134,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -1815,16 +1815,21 @@
   "AUTH010": {
    "title": "Login endpoint without rate limiting",
    "preview": false,
-   "tp": 32,
+   "tp": 35,
    "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.9697,
-   "precision_pessimistic": 0.9697,
+   "precision": 0.9722,
+   "precision_pessimistic": 0.9722,
    "seeded_expected": 2,
    "seeded_found": 2,
    "seeded_recall": 1.0,
    "by_repo": {
+    "DVWA": [
+     3,
+     0,
+     0
+    ],
     "TodoApp": [
      1,
      1,
@@ -1947,6 +1952,11 @@
     ]
    },
    "preview_by_repo": {
+    "DVWA": [
+     3,
+     0,
+     0
+    ],
     "TodoApp": [
      1,
      1,
@@ -6708,12 +6718,12 @@
   "FE001": {
    "title": "Cross-site scripting through a raw HTML sink",
    "preview": true,
-   "tp": 84,
+   "tp": 87,
    "fp": 256,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.2471,
-   "precision_pessimistic": 0.2471,
+   "precision": 0.2536,
+   "precision_pessimistic": 0.2536,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -6724,7 +6734,7 @@
      0
     ],
     "DVWA": [
-     26,
+     29,
      7,
      0
     ],
@@ -6906,7 +6916,7 @@
      0
     ],
     "DVWA": [
-     26,
+     29,
      7,
      0
     ],

@@ -358,9 +358,13 @@
    }
   },
   "AUTH010": {
-   "precision": 0.9697,
+   "precision": 0.9722,
    "seeded_recall": 1.0,
    "by_repo": {
+    "DVWA": [
+     3,
+     0
+    ],
     "TodoApp": [
      1,
      1
@@ -2728,7 +2732,7 @@
    "by_repo": {}
   },
   "FE001": {
-   "precision": 0.2471,
+   "precision": 0.2536,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -2736,7 +2740,7 @@
      38
     ],
     "DVWA": [
-     26,
+     29,
      7
     ],
     "LinkAce": [
