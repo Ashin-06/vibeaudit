@@ -656,6 +656,22 @@ class PhpScanner:
             self._weak_crypto_and_cookies(sf, tc, tb, 0)
         self._plain_login_throttle(sf, code)
         self._stored_xss(sf, code)
+        self._plain_csrf(sf, code)
+
+    # a write to anything but a log/audit table (recording an access is not a change an attacker wants)
+    _WRITE_SQL = re.compile(r"(?i)['\"][^'\"\n]*\b(?:UPDATE\s+`?(?!\w*(?:log|audit)\b)\w+`?\s+SET|(?:INSERT\s+INTO|DELETE\s+FROM)\s+`?(?!\w*(?:log|audit)\b)\w)")
+    _CSRF_GUARD = re.compile(r"(?i)token|csrf|nonce|check_admin_referer|HTTP_REFERER|HTTP_ORIGIN")
+
+    def _plain_csrf(self, sf: SourceFile, code: str) -> None:
+        """A plain PHP page (no class or namespace) that writes to the database from request parameters inside a
+        signed-in session, with no CSRF token, nonce or origin check (DVWA csrf/source/low.php)."""
+        m = re.search(r"\$_(?:GET|POST|REQUEST)\s*\[", code)
+        if not m or re.search(r"(?m)^\s*(?:namespace|(?:abstract\s+|final\s+)?class)\s", code):
+            return
+        if self._WRITE_SQL.search(code) and re.search(r"(?i)current_?user|\$_SESSION|session_start", code) \
+                and not self._CSRF_GUARD.search(code):
+            self.add(sf, m.start(), "AUTH012", "This page changes data from request parameters with no CSRF token, so "
+                     "another website can make a signed-in visitor's browser submit it.", "medium")
 
     _ROW_LOOP = re.compile(r"\bwhile\s*\(\s*\$(\w+)\s*=\s*(?:mysqli?_fetch_\w+|pg_fetch_\w+|\$\w+\s*->\s*fetch\w*)\s*\(")
 

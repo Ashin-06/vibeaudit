@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- AUTH012 covers plain PHP pages that write to the database from request parameters inside a session with no CSRF token, nonce or Referer/Origin check (DVWA CSRF low and the captcha password change). Writes to log and audit tables are ignored.
 - AUTH010 now covers plain PHP login scripts: a password read from `$_GET`/`$_POST` and checked against the users table with no delay, lockout, attempt counter or CAPTCHA (DVWA brute force, low level).
 - FE001 reports database rows written into HTML without escaping in PHP (`while ($row = mysqli_fetch_*(...))` then `"<div>{$name}"`): stored XSS, as in DVWA's guestbook.
 

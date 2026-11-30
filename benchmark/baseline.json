@@ -469,9 +469,14 @@
    "by_repo": {}
   },
   "AUTH012": {
-   "precision": null,
+   "precision": 1.0,
    "seeded_recall": 1.0,
-   "by_repo": {}
+   "by_repo": {
+    "DVWA": [
+     3,
+     0
+    ]
+   }
   },
   "AUTH013": {
    "precision": null,

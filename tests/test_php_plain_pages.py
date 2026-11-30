@@ -36,3 +36,18 @@ def test_stored_xss_from_row(tmp_path):
 
 def test_escaped_row_is_fine(tmp_path):
     assert not stored(rules(tmp_path, "book.php", GUESTBOOK % "htmlspecialchars($row[0])"))
+
+
+CHANGE = ("<?php\nif (isset($_GET['Change'])) {\n  $pass_new = $_GET['password_new'];\n%s"
+          "  $current_user = dvwaCurrentUser();\n"
+          "  $q = \"UPDATE `users` SET password = '$pass_new' WHERE user = '\" . $current_user . \"';\";\n}\n")
+
+
+def test_csrf_password_change_without_token(tmp_path):
+    assert any(r == "AUTH012" for r, _ in rules(tmp_path, "low.php", CHANGE % ""))
+
+
+def test_csrf_with_token_or_referer_check(tmp_path):
+    guard = "  checkToken($_REQUEST['user_token'], $_SESSION['session_token'], 'index.php');\n"
+    assert not any(r == "AUTH012" for r, _ in rules(tmp_path, "imp.php", CHANGE % guard))
+    assert not any(r == "AUTH012" for r, _ in rules(tmp_path, "med.php", CHANGE % "  if (stripos($_SERVER['HTTP_REFERER'], 'x')) {}\n"))
