@@ -1078,6 +1078,11 @@ class JsScanner:
             a_code = code[arg[0]:arg[1]].strip()
             if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code):
                 continue  # fixed host or relative path
+            if re.fullmatch(r"[\w$]+", a_code):
+                assigns = re.findall(r"\b(?:const|let|var)\s+%s\s*=\s*([^;\n]+)" % re.escape(a_code), code[:m.start()])
+                # const feedUrl = `https://letterboxd.com/${name}/rss/`; or Replicate's polling URL (prediction.urls.get)
+                if assigns and re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip()):
+                    continue
             k = fs.kinds(a_code, bare[arg[0]:arg[1]], m.start(), sink="url")
             if k & {"user", "llm"}:
                 report("BE005", m.start(), k, "an outbound HTTP request URL", "high")
@@ -1187,7 +1192,7 @@ class JsScanner:
             if self._own_backend(fs, m.start()):
                 continue
             self.add(fs, "FE002", m.start(), "dangerouslyAllowBrowser: true ships the API key to the browser.")
-        if fs.sf.is_client:
+        if fs.sf.is_client and not re.search(r"(?i)(?:^|/)[^/]*(?:prototype|mockup)s?[^/]*/", fs.sf.rel):  # design mockups are not shipped
             seen_lines = set()
             for m in finditer(H.LLM_HOSTS.pattern + r"|\bnew\s+(?:OpenAI|Anthropic|GoogleGenerativeAI|GoogleGenAI|Groq|Mistral|CohereClient|ChatOpenAI|ChatAnthropic)\s*\(", code):
                 line = fs.sf.line_at(m.start())
@@ -1195,6 +1200,9 @@ class JsScanner:
                     continue
                 if PLACEHOLDER_OPEN.search(code, max(0, m.start() - 220), m.start()):
                     continue  # an example shown in an input (placeholder="e.g. https://api.openai.com/v1"), not a call
+                if re.search(r"(?i)\b\w*(?:url|endpoint)\s*:\s*[\w$.?]+\s*(?:\|\||\?\?)\s*['\"`](?:https?://)?$",
+                             code[max(0, m.start() - 120):m.start()]):
+                    continue  # apiUrl: form.apiUrl || 'https://api.openai.com/v1': a form default, not a call
                 seen_lines.add(line)
                 self.add(fs, "FE002", m.start(), "AI provider called directly from browser code; the key is exposed to every visitor.")
             m_sp = re.search(r"\brole\s*:\s*['\"]system['\"]\s*,\s*content\s*:\s*['\"`][^'\"`]{20,}"

@@ -1356,8 +1356,22 @@ class PyScanner:
         """The name is the variable of a `for x in ['a', 'b']:` loop over string literals just above the call."""
         above = "\n".join(self.sf.lines[max(0, getattr(call, "lineno", 1) - 8):getattr(call, "lineno", 1)])
         above = re.split(r"(?m)^\s*(?:async\s+)?def\s", above)[-1]  # not a loop in the function before this one
+        lit = r"['\"][\w.-]{1,60}['\"]\s*,?\s*"
+        item = r"(?:%s|[\[(]\s*(?:%s){1,10}[\])]\s*,?\s*)" % (lit, lit)  # for tab, col in (("a", "b"), ("c", "d")):
         return isinstance(node, ast.Name) and bool(re.search(
-            r"\bfor\s+%s\s+in\s+[\[(]\s*(?:['\"][\w.-]{1,60}['\"]\s*,?\s*){1,60}[\])]\s*:" % re.escape(node.id), above))
+            r"\bfor\s+(?:\w+\s*,\s*)*%s(?:\s*,\s*\w+)*\s+in\s+[\[(]\s*%s{1,60}[\])]\s*:" % (re.escape(node.id), item), above))
+
+    def _literal_list_join(self, node: ast.AST, call: ast.AST) -> bool:
+        """`", ".join(sets)` where every `sets.append(...)` in the function adds a string literal ("status = ?")."""
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
+                and isinstance(node.func.value, ast.Constant) and len(node.args) == 1 and isinstance(node.args[0], ast.Name)):
+            return False
+        name = re.escape(node.args[0].id)
+        above = "\n".join(self.sf.lines[max(0, getattr(call, "lineno", 1) - 40):getattr(call, "lineno", 1)])
+        above = re.split(r"(?m)^\s*(?:async\s+)?def\s", above)[-1]
+        adds = re.findall(r"\b%s\s*(?:\.\s*(?:append|extend|insert)\s*\(|\+=|\[)" % name, above)
+        literal = re.findall(r"\b%s\s*\.\s*append\s*\(\s*(['\"])[^'\"\n{}%%]*\1\s*\)" % name, above)
+        return bool(adds) and len(adds) == len(literal)
 
     def _fixed_host(self, target: ast.AST) -> bool:
         """The URL starts with a literal scheme and host, so request data only reaches its path or query string."""
@@ -1467,7 +1481,8 @@ class PyScanner:
                 elif t_sql and (formatted or ctx.kind == "tool" or not isinstance(src, (ast.Constant, ast.JoinedStr, ast.BinOp))) \
                         and not (isinstance(src, ast.Call) and last_name(src.func) in ORM_BUILDERS):
                     self.sink(call, t_sql, "BE001", "a SQL query", "high", True)
-                elif formatted and all(self._literal_loop_name(p, call) for p in interpolated(src)):
+                elif formatted and all(self._literal_loop_name(p, call) or self._literal_list_join(p, call)
+                                       or fragment_safe(p, ctx.assigned) for p in interpolated(src)):
                     pass  # for table in ['alerts', 'users']: execute('DROP TABLE %s' % table): fixed names
                 elif formatted and not self.sf.is_one_off:  # a migration formats in its own constant identifiers
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
@@ -1719,10 +1734,15 @@ class PyScanner:
             one_way = {id(s) for n in ast.walk(arg) if isinstance(n, ast.Call)
                        and re.search(r"(?i)(?:^|_)(?:sign|hmac|hash|digest|sha\d|blake|fingerprint|redact|mask)", last_name(n.func) or "")
                        for a in (*n.args, *(k.value for k in n.keywords)) for s in ast.walk(a)}
+            # passwd.pw_uid logs the uid, not the password entry
+            attr_of = {id(n.value) for n in ast.walk(arg) if isinstance(n, ast.Attribute) and not SECRET_VAR.match(n.attr)}
+            # a WebDAV lock token is a lock id ("Lock purged dangling: {token}")
+            lock_msg = any(re.search(r"(?i)\blocks?\b", s.value) for s in ast.walk(arg) if isinstance(s, ast.Constant) and isinstance(s.value, str))
             for n in ast.walk(arg):
-                if id(n) in one_way:
+                if id(n) in one_way or id(n) in attr_of:
                     continue
-                if isinstance(n, ast.Name) and SECRET_VAR.match(n.id) and id(n) not in sliced:
+                if isinstance(n, ast.Name) and SECRET_VAR.match(n.id) and id(n) not in sliced \
+                        and not (lock_msg and n.id.lower() in ("token", "lock_token", "locktoken")):
                     self.add("SEC010", call, f"`{n.id}` is written to the logs.")
                     return
                 if isinstance(n, ast.Call) and dotted(n.func) in ("os.getenv", "os.environ.get", "getenv") and n.args and re.search(r"KEY|SECRET|TOKEN|PASSWORD|PASS", const_str(n.args[0]) or ""):
