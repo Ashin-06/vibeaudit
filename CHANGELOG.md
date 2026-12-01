@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Platform packs: the stack line names the AI app builder (Lovable, Bolt, v0, Replit) and Clerk, Auth.js and Resend. A Next.js `middleware.ts` that calls `clerkMiddleware()` without `protect()` gets a note: Clerk protects no route by default.
+
+### Added
 - `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
 - OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
 - Reachability priority: every finding gets `priority` P0 to P3. P0 is critical or high and reachable by anyone (inside a route with no auth check and fed by request data, an access-control gap, a key shipped to the browser, or a committed critical secret). Findings are listed P0 first, and the Top 5 shows the priority.
