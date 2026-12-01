@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Queue job handlers are entry points: parameters of Celery `@shared_task` / `@app.task` and Dramatiq `@dramatiq.actor` functions, and BullMQ/Bull `job.data`, count as untrusted input for the injection rules. A bare `@task` (Prefect, Invoke, Fabric) is not treated as a job.
 - `vibeaudit init` writes the profile picked from the detected stack (`ai-agent` or `vibe-web`) into `.vibeaudit.toml` instead of only suggesting it.
 - The text summary ends with a `Fix first:` line naming the three worst stable findings, one per rule.
 - FE001 reports request data concatenated straight into DVWA-style `$page['body']` page buffers (CSP bypass pages, reflected request headers). Layout wrappers that only append other variables stay quiet.
