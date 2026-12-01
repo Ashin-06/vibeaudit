@@ -143,6 +143,15 @@
    "lines": [
     58,
     70
+   ],
+   "also": [
+    {
+     "file": "views/app/products.ejs",
+     "lines": [
+      20,
+      20
+     ]
+    }
    ]
   },
   {
@@ -152,6 +161,15 @@
    "lines": [
     144,
     150
+   ],
+   "also": [
+    {
+     "file": "routes/app.js",
+     "lines": [
+      58,
+      58
+     ]
+    }
    ]
   },
   {
@@ -179,6 +197,15 @@
    "lines": [
     206,
     210
+   ],
+   "also": [
+    {
+     "file": "routes/app.js",
+     "lines": [
+      42,
+      42
+     ]
+    }
    ]
   },
   {

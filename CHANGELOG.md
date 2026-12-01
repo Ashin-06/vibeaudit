@@ -7,8 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Express: AUTH003 for a record fetched by an id from the request body and then saved, and FE001 for a request value passed to res.render and printed unescaped (`<%- %>`) by the EJS view. DVNA recall is now 9/9.
 - Platform packs: the stack line names the AI app builder (Lovable, Bolt, v0, Replit) and Clerk, Auth.js and Resend. A Next.js `middleware.ts` that calls `clerkMiddleware()` without `protect()` gets a note: Clerk protects no route by default.
-- `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
 - `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
 - `vibeaudit probe --supabase`: checks a live Supabase project with the public anon key it ships, read-only (GET, `limit=1`). It reports each table that returns rows (critical AUTH005, "confirmed live", column names only), public storage buckets (AUTH006) and an "anon" key that is really a service_role key (SEC009). A remote project needs `--i-own-this-target`.
 - AUTH003 reports an unauthenticated GET that reads a private record (document, invoice, order, user, message and similar) by an id from the request. AUTH004 recognises a payment webhook by the provider events it handles (`event.type === "checkout.session.completed"`), whatever its path. AUTH006 reports a SELECT policy `using (true)` on a table with personal or secret columns (email, phone, address, tokens); public catalogues stay quiet.
@@ -910,7 +910,6 @@ Phase 1 adds the remaining access-control checks.
 
 ### Added
 
-- Four preview rules:
   - AUTH015: a password change or reset that keeps the other sessions and refresh tokens valid. Projects
     that revoke sessions or tokens somewhere, and frameworks that do it themselves (Django, Firebase,
     Clerk), are skipped.

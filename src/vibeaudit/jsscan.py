@@ -1178,6 +1178,22 @@ class JsScanner:
                     k = fs.kinds(code[arg[0]:arg[1]], bare[arg[0]:arg[1]], m.start(), sink="html")
                     if k & {"user", "llm"}:
                         judge(m.start(), code[arg[0]:arg[1]], bare[arg[0]:arg[1]], "HTML response")
+        if not fs.sf.is_client:
+            # res.render("search", { term: req.query.q }) and the EJS view prints <%- term %>: reflected XSS
+            for m in finditer(r"\bres\s*\.\s*render\s*\(\s*['\"]([\w/.-]+)['\"]", code):
+                a, b = fs.scope_of(m.start())
+                keys = set(re.findall(r"(\w+)\s*:\s*(?:req|request)\s*\.\s*(?:body|query|params)\b", code[a:b]))
+                view = m.group(1) if m.group(1).endswith(".ejs") else m.group(1) + ".ejs"
+                tpl = next((f for f in self.p.files if f.rel == view or f.rel.endswith("/" + view)), None) if keys else None
+                text = (tpl.text or "") if tpl is not None else ""
+                for t in re.finditer(r"<%-([^%]*)%>", text):
+                    if t.group(1).strip().startswith("include"):
+                        continue  # <%- include(view) %> renders another template, it prints nothing raw
+                    hit = next((k for k in sorted(keys) if re.search(r"\b" + k + r"\b", t.group(1))), None)
+                    if hit and tpl is not None:
+                        self.emit(Finding(rule_id="FE001", file=tpl.rel, line=text.count("\n", 0, t.start()) + 1,
+                                          message=f"{hit} comes from the request ({fs.sf.rel}) and is printed unescaped "
+                                                  "with <%- %>; use <%= %>.", severity="high"))
         if fs.sf.kind == "html":
             # |safe on staff-authored CMS fields or generated docs is the intent (benchmark: 26 of 26 such findings
             # on djangoproject.com and others were false), so only values named like user or model input are reported

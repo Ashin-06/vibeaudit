@@ -177,6 +177,22 @@
    "fingerprint": "e097677a3747e061b022aaa7e12c21d8",
    "verdict": "tp",
    "reason": "libxmljs parses uploaded XML with noent: true (XXE)."
+  },
+  {
+   "rule": "FE001",
+   "file": "views/app/products.ejs",
+   "line": 20,
+   "fingerprint": "ddaaae2b185c9c0cc51ff808c1667a45",
+   "verdict": "tp",
+   "reason": "The search term from req.body.name is printed with <%- %>, unescaped: reflected XSS."
+  },
+  {
+   "rule": "AUTH003",
+   "file": "routes/app.js",
+   "line": 58,
+   "fingerprint": "2301b464ee8470b98f5cc5ab5d15c8d7",
+   "verdict": "tp",
+   "reason": "POST /useredit updates the user whose id is in the request body, with no check that it is the caller."
   }
  ]
 }
