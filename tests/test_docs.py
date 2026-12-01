@@ -142,3 +142,10 @@ def test_benchmark_doc_counts_every_corpus_repository():
 def test_readme_counts_the_preview_rules():
     preview = sum(1 for r in RULES.values() if r.preview)
     assert f"{preview} of {len(RULES)} rules are preview" in " ".join(README.split())
+
+
+def test_npm_wrapper_matches_the_python_version():
+    import json
+
+    pkg = json.loads((Path(__file__).resolve().parent.parent / "npm" / "package.json").read_text(encoding="utf-8"))
+    assert pkg["version"] == vibeaudit.__version__ and pkg["bin"]["vibeaudit"] == "bin/vibeaudit.js"

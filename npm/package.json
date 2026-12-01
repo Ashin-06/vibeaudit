@@ -1,0 +1,12 @@
+{
+  "name": "vibeaudit",
+  "version": "0.27.0",
+  "description": "Security and production-readiness scanner for AI-built apps: npx wrapper for the vibeaudit Python CLI",
+  "license": "MIT",
+  "bin": { "vibeaudit": "bin/vibeaudit.js" },
+  "files": ["bin/", "README.md"],
+  "engines": { "node": ">=18" },
+  "repository": { "type": "git", "url": "git+https://github.com/Ashin-06/vibeaudit.git", "directory": "npm" },
+  "homepage": "https://github.com/Ashin-06/vibeaudit#readme",
+  "keywords": ["security", "sast", "vibe-coding", "supabase", "nextjs", "llm", "ai", "scanner"]
+}
