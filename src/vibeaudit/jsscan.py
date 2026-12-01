@@ -1181,8 +1181,8 @@ class JsScanner:
         if not fs.sf.is_client:
             # res.render("search", { term: req.query.q }) and the EJS view prints <%- term %>: reflected XSS
             for m in finditer(r"\bres\s*\.\s*render\s*\(\s*['\"]([\w/.-]+)['\"]", code):
-                a, b = fs.scope_of(m.start())
-                keys = set(re.findall(r"(\w+)\s*:\s*(?:req|request)\s*\.\s*(?:body|query|params)\b", code[a:b]))
+                lo, hi = fs.scope_of(m.start())
+                keys = set(re.findall(r"(\w+)\s*:\s*(?:req|request)\s*\.\s*(?:body|query|params)\b", code[lo:hi]))
                 view = m.group(1) if m.group(1).endswith(".ejs") else m.group(1) + ".ejs"
                 tpl = next((f for f in self.p.files if f.rel == view or f.rel.endswith("/" + view)), None) if keys else None
                 text = (tpl.text or "") if tpl is not None else ""
