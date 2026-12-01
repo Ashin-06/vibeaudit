@@ -38,9 +38,9 @@ READ_BY_ID = re.compile(r"(?i)\b" + _PRIVATE_MODEL + r"\s*\.\s*(?:findUnique|fin
 ID_FROM_REQUEST = re.compile(r"searchParams\s*\.\s*get\s*\(\s*['\"]\w*id['\"]|\bparams\s*\.\s*\w*id\b|\breq\s*\.\s*(?:query|params)\b",
                              re.I)
 
-SENSITIVE_COLUMN = re.compile(r"(?im)^\s*\"?(email|phone\w*|mobile|address\w*|ssn|date_of_birth|dob|birth\w*|password\w*|"
-                              r"\w*token|\w*secret|api_key|stripe_customer_id|iban|salary|passport\w*|national_id)\"?\s+\w"
-                              r"|[(,]\s*\"?(email|phone\w*|address\w*|ssn|dob|password\w*|\w*token|\w*secret|api_key)\"?\s+\w")
+SENSITIVE_COLUMN = re.compile(r"(?im)^[ 	]*\"?(email|phone\w*|mobile|address\w*|ssn|date_of_birth|dob|birth\w*|password\w*|"
+                              r"\w{0,40}token|\w{0,40}secret|api_key|stripe_customer_id|iban|salary|passport\w*|national_id)\"?\s+\w"
+                              r"|[(,]\s*\"?(email|phone\w*|address\w*|ssn|dob|password\w*|\w{0,40}token|\w{0,40}secret|api_key)\"?\s+\w")
 
 PROVIDER_EVENT = re.compile(r"\.type\s*===?\s*['\"](?:checkout\.session|invoice|customer\.subscription|payment_intent|charge|"
                             r"account|payout|subscription|order)\.[a-z_.]+['\"]|case\s+['\"](?:checkout\.session|invoice|"
