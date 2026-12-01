@@ -263,6 +263,17 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         fixable = sum(1 for f in res.findings if f.rule_id in fix.FIXERS)
         if fixable:
             out.append(f"  Tip: {fixable} findings can be fixed automatically with `vibeaudit fix`.")
+        # the three worst stable findings, one per rule, so a first-time user knows where to start
+        first: List[str] = []
+        seen: set = set()
+        for f in sorted(res.gating, key=lambda f: SEVERITIES.index(f.severity) if f.severity in SEVERITIES else 9):
+            if f.rule_id not in seen and f.severity in ("critical", "high"):
+                seen.add(f.rule_id)
+                first.append(f"{f.rule_id} {f.file}:{f.line}")
+            if len(first) == 3:
+                break
+        if first:
+            out.append("  Fix first: " + ";  ".join(first))
     if res.meta.get("packages"):
         width = max(len(p["path"]) for p in res.meta["packages"])
         out.append("  Packages (monorepo mode, each scanned against its own manifest):")

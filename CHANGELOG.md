@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `vibeaudit init` writes the profile picked from the detected stack (`ai-agent` or `vibe-web`) into `.vibeaudit.toml` instead of only suggesting it.
+- The text summary ends with a `Fix first:` line naming the three worst stable findings, one per rule.
 - FE001 reports request data concatenated straight into DVWA-style `$page['body']` page buffers (CSP bypass pages, reflected request headers). Layout wrappers that only append other variables stay quiet.
 
 ## [0.25.0] - 2026-12-01

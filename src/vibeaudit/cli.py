@@ -461,8 +461,8 @@ def cmd_init(a: argparse.Namespace) -> int:
         print(f"vibeaudit init: stack {', '.join(out['stack'])}")
     if out.get("languages"):
         print("  analyzers: " + ", ".join(f"{k} ({v})" for k, v in out["languages"].items()))
-    if out.get("recommended_profile") and not getattr(a, "profile", None):
-        print(f"  tip: run `vibeaudit scan . --profile {out['recommended_profile']}` for stack-tailored noise reduction")
+    if out.get("recommended_profile") and not getattr(a, "profile", None) and ".vibeaudit.toml" in out["created"]:
+        print(f"  profile: {out['recommended_profile']} (picked from the stack; change it in .vibeaudit.toml)")
     for rel in out["created"]:
         print(f"  created {rel}")
     for item in out["skipped"]:
