@@ -64,6 +64,23 @@ def bandit(root: Path) -> List[dict]:
     return [{"file": _rel(r["filename"], root), "line": r["line_number"], "rule": r["test_id"]} for r in data.get("results", [])]
 
 
+def training_app_recall(tools: Dict[str, List[dict]]) -> Dict[str, Dict]:
+    """Per deliberately vulnerable app: how many of its known vulnerability classes (benchmark/training_apps.json)
+    each tool reports a finding within SLACK lines of, and which classes each tool missed."""
+    gt = json.loads((BENCH / "training_apps.json").read_text(encoding="utf-8"))["locations"]
+    out: Dict[str, Dict] = {}
+    for app in dict.fromkeys(g["repo"] for g in gt):
+        locs = [g for g in gt if g["repo"] == app]
+        row: Dict[str, Dict] = {}
+        for name, findings in tools.items():
+            mine = [f for f in findings if f["repo"] == app]
+            missed = [g["class"] for g in locs if not any(
+                f["file"] == g["file"] and g["lines"][0] - SLACK <= f["line"] <= g["lines"][1] + SLACK for f in mine)]
+            row[name] = {"found": len(locs) - len(missed), "total": len(locs), "missed": missed}
+        out[app] = row
+    return out
+
+
 def main() -> int:
     gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
     labels: Dict[str, str] = {}
@@ -98,6 +115,7 @@ def main() -> int:
         result[name] = {"findings": len(findings), "recall": [hits, len(gt)],
                         "precision_sample": [labelled.count("tp"), len(labelled)] if len(labelled) == len(sample) and sample else None}
     overlap = sum(1 for v in found_by.values() if len(v) > 1)
+    training = training_app_recall(tools)
     out = {
         "method": ("Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations "
                    "(benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every "
@@ -112,10 +130,12 @@ def main() -> int:
                    " All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check."),
         "tools": result, "overlap": overlap,
         "advisory_hits": {f"{g['repo']}:{g['file']}:{g['lines'][0]}": found_by[i] for i, g in enumerate(gt)},
+        "training_apps": training,
     }
     (BENCH / "compare.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     (BENCH / "compare_sample.json").write_text(json.dumps(sample_out, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=1))
+    print(json.dumps({app: {t: f"{v['found']}/{v['total']}" for t, v in row.items()} for app, row in training.items()}, indent=1))
     return 0
 
 
