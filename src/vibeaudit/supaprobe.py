@@ -76,7 +76,7 @@ class SupabaseProbe:
         if wait > 0:
             time.sleep(wait)
         self.last = time.monotonic()
-        req = urllib.request.Request(self.base + path, method="GET", headers={
+        req = urllib.request.Request(self.base + path, method="GET", headers={  # noqa: S310 - scheme checked in __init__
             "apikey": self.key, "Authorization": f"Bearer {self.key}", "Accept": "application/json",
             "User-Agent": "vibeaudit-probe"})
         try:
