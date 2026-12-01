@@ -210,3 +210,27 @@ def test_expired_acceptance_shows_again(tmp_path):
     assert false_positives(tmp_path) == set()
     triage(tmp_path, F(), "accepted", expires="2999-01-01")
     assert false_positives(tmp_path) == {"a" * 32}
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(h: str) -> float:
+        c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_studio_text_colours_meet_wcag_aa():
+    css = (ASSETS / "studio.css").read_text(encoding="utf-8")
+    light, dark = css.split("@media (prefers-color-scheme: dark)", 1)
+    for block in (light, dark):
+        var = dict(re.findall(r"--([a-z]+):\s*(#[0-9a-f]{6})", block))
+        for name in ("fg", "muted", "accent", "critical", "high", "medium", "low", "info", "ok"):
+            for bg in ("bg", "panel"):
+                assert _contrast(var[name], var[bg]) >= 4.5, (name, bg, _contrast(var[name], var[bg]))
+
+
+def test_studio_keyboard_navigation():
+    js = (ASSETS / "studio.js").read_text(encoding="utf-8")
+    assert '"Escape"' in js and "ArrowDown" in js and "/^[1-4]$/" in js

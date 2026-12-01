@@ -200,4 +200,24 @@ async function load(method) {
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => { view = b.dataset.view; render(); }));
 document.getElementById("rescan").addEventListener("click", () => load("POST"));
 document.getElementById("detail").setAttribute("tabindex", "-1");
+
+// Keyboard: 1-4 switch views, j/k or arrow keys move between rows, Enter opens, Escape closes the detail panel.
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  const detail = document.getElementById("detail");
+  if (e.key === "Escape" && !detail.hidden) {
+    detail.hidden = true;
+    document.querySelector("main").classList.remove("with-detail");
+    return;
+  }
+  const views = ["score", "routes", "flows", "findings"];
+  if (/^[1-4]$/.test(e.key)) { view = views[Number(e.key) - 1]; render(); return; }
+  const down = e.key === "j" || e.key === "ArrowDown", up = e.key === "k" || e.key === "ArrowUp";
+  if (!down && !up) return;
+  const rows = [...document.querySelectorAll("#view tr.clickable")];
+  if (!rows.length) return;
+  const i = rows.indexOf(document.activeElement);
+  rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + (down ? 1 : -1)))].focus();
+  e.preventDefault();
+});
 load("GET");

@@ -165,7 +165,7 @@ Next, in order:
 | Release 0.24.0; README coverage claims checked against measured recall | release | done (0.24.0: counts and precision corrected, SEC006 back to preview) |
 | Recall on DVWA and the other training apps (brute force, stored XSS, CSRF and the CSP-page XSS added; captcha logic, API and JavaScript classes still missed) | recall | in progress |
 | Studio: triage findings (accept, suppress with expiry, mark false positive), written back to the config | UI/UX | done |
-| Studio: route map and data-flow view per finding, keyboard navigation, accessible colours | UI/UX | planned |
+| Studio: route map and data-flow view per finding, keyboard navigation, accessible colours | UI/UX | done |
 | First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | done |
 | Backend: queue and job handlers (Celery, BullMQ) checked as entry points, like routes and RPC procedures | backend | done |
 | Frontend: model output treated as untrusted data for FE001 (raw HTML) and UI rendering checks | frontend | done |
