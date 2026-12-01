@@ -206,7 +206,8 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
             loc = f"{f.file}:{f.line}" if f.line else f.file
             cnt = f" (x{len(grp)})" if len(grp) > 1 else ""
             conf = f" [{f.confidence}]" if getattr(f, "confidence", "high") != "high" else ""
-            out.append(f"  [{f.severity.upper()}]{conf} {f.rule_id} {loc} - {f.title}{cnt}")
+            prio = f"{f.priority} " if getattr(f, "priority", "") else ""
+            out.append(f"  [{prio}{f.severity.upper()}]{conf} {f.rule_id} {loc} - {f.title}{cnt}")
         out.append("")
     for grp in groups:
         f = grp[0]
