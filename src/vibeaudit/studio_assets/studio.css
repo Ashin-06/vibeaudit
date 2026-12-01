@@ -48,3 +48,5 @@ pre { margin: 0; font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospa
 code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
 #error { margin: 0 20px; color: var(--critical); }
 details { margin: 4px 0; } summary { cursor: pointer; }
+tr.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+footer { padding: 12px 20px; font-size: 13px; }
