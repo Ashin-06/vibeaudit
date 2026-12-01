@@ -26,3 +26,13 @@ def test_bullmq_job_data_reaches_a_shell(tmp_path):
         "const { Worker } = require('bullmq');\nconst { exec } = require('child_process');\n"
         "new Worker('convert', async (job) => {\n  exec('convert ' + job.data.path);\n});\n")})
     assert ("BE002", "worker.js") in found
+
+
+def test_use_chat_message_rendered_as_html(tmp_path):
+    (tmp_path / "package.json").write_text('{"dependencies": {"next": "14.0.0", "ai": "3.0.0"}}', encoding="utf-8")
+    (tmp_path / "Chat.tsx").write_text(
+        "'use client';\nimport { useChat } from 'ai/react';\nexport default function Chat() {\n  const { messages } = useChat();\n"
+        "  return <div>{messages.map(m => <p key={m.id} dangerouslySetInnerHTML={{ __html: m.content }} />)}</div>;\n}\n",
+        encoding="utf-8")
+    res = scan(str(tmp_path), Options(offline=True, external="none", feedback=False, cache=False, include_preview=True))
+    assert any(f.rule_id == "LLM002" and f.file == "Chat.tsx" for f in res.findings)
