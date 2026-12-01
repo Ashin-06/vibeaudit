@@ -1124,11 +1124,15 @@ class JsScanner:
 
     def check_html_sinks(self, fs: FileState) -> None:
         code, bare = fs.v.code, fs.v.bare
+        ai_hooks = bool(re.search(r"\buse(?:Chat|Completion|Assistant)\s*\(", bare))
 
         def judge(off: int, expr_code: str, expr_bare: str, where: str) -> None:
             if off in fs.handled or is_static_string(expr_code):
                 return
             k = fs.kinds(expr_code, expr_bare, off, sink="html")
+            # in the browser, model output arrives through the AI SDK hooks: useChat's message.content, useCompletion's completion
+            if ai_hooks and re.search(r"\b(?:message|msg|m)\s*\.\s*(?:content|text)\b|\bcompletion\b", expr_code):
+                k = set(k) | {"llm"}
             if not k:
                 if UNIVERSAL_SANITIZER.search(expr_code) or SINK_SANITIZERS["html"].search(expr_code) or H.CUSTOM.is_sanitizer(expr_code):
                     return
