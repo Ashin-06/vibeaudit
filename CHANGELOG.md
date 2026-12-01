@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-01
+
 ### Added
 - LLM002 covers model output in the browser: in a component that calls `useChat`, `useCompletion` or `useAssistant`, rendering `message.content` or `completion` as raw HTML is reported.
 - `--report txt`, `--report docx` (Word) and `--report pdf`: the full text report as a plain-text file, a Word document or a PDF, written with the standard library (no new dependencies). HTML and Markdown were already available.
