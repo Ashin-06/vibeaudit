@@ -104,7 +104,8 @@ jobs:
       - name: Set up QEMU and buildx for multi-arch
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user-static jq
+          # qemu-user-static is a virtual package on newer Ubuntu runners; qemu-user-binfmt provides it there
+          sudo apt-get install -y --no-install-recommends qemu-user-static jq || sudo apt-get install -y --no-install-recommends qemu-user-binfmt jq
           docker buildx create --name vibeaudit-builder --driver docker-container --use
       - name: Build, smoke-test and push multi-arch image
         id: push
