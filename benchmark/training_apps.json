@@ -1,0 +1,239 @@
+{
+ "about": "Known vulnerable code in deliberately vulnerable training apps, one location per vulnerability class (DVWA at its low security level). A tool finds a class when it reports any finding within 3 lines of it, as for benchmark/recall.json. Checked by hand against the pinned commits in benchmark/corpus.json.",
+ "locations": [
+  {
+   "repo": "DVWA",
+   "class": "SQL injection",
+   "file": "vulnerabilities/sqli/source/low.php",
+   "lines": [
+    11,
+    11
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "blind SQL injection",
+   "file": "vulnerabilities/sqli_blind/source/low.php",
+   "lines": [
+    13,
+    13
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "command injection",
+   "file": "vulnerabilities/exec/source/low.php",
+   "lines": [
+    10,
+    10
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "file inclusion",
+   "file": "vulnerabilities/fi/index.php",
+   "lines": [
+    36,
+    36
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "unrestricted file upload",
+   "file": "vulnerabilities/upload/source/low.php",
+   "lines": [
+    9,
+    9
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "reflected XSS",
+   "file": "vulnerabilities/xss_r/source/low.php",
+   "lines": [
+    8,
+    8
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "stored XSS",
+   "file": "dvwa/includes/dvwaPage.inc.php",
+   "lines": [
+    625,
+    625
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "CSRF",
+   "file": "vulnerabilities/csrf/source/low.php",
+   "lines": [
+    3,
+    16
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "brute force",
+   "file": "vulnerabilities/brute/source/low.php",
+   "lines": [
+    8,
+    8
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "open redirect",
+   "file": "vulnerabilities/open_redirect/source/low.php",
+   "lines": [
+    4,
+    4
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "weak session id",
+   "file": "vulnerabilities/weak_id/source/low.php",
+   "lines": [
+    11,
+    11
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "CSP bypass (script injection)",
+   "file": "vulnerabilities/csp/source/low.php",
+   "lines": [
+    13,
+    15
+   ]
+  },
+  {
+   "repo": "DVWA",
+   "class": "insecure CAPTCHA (password change without CSRF token)",
+   "file": "vulnerabilities/captcha/source/low.php",
+   "lines": [
+    3,
+    8
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "SQL injection",
+   "file": "core/appHandler.js",
+   "lines": [
+    10,
+    11
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "command injection",
+   "file": "core/appHandler.js",
+   "lines": [
+    39,
+    39
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "reflected XSS",
+   "file": "core/appHandler.js",
+   "lines": [
+    58,
+    70
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "IDOR (edit another user)",
+   "file": "core/appHandler.js",
+   "lines": [
+    144,
+    150
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "open redirect",
+   "file": "core/appHandler.js",
+   "lines": [
+    188,
+    188
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "code injection (mathjs.eval)",
+   "file": "core/appHandler.js",
+   "lines": [
+    197,
+    197
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "missing admin check",
+   "file": "core/appHandler.js",
+   "lines": [
+    206,
+    210
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "insecure deserialization",
+   "file": "core/appHandler.js",
+   "lines": [
+    218,
+    218
+   ]
+  },
+  {
+   "repo": "dvna",
+   "class": "XXE",
+   "file": "core/appHandler.js",
+   "lines": [
+    235,
+    235
+   ]
+  },
+  {
+   "repo": "nodegoat",
+   "class": "server-side JavaScript injection (eval)",
+   "file": "app/routes/contributions.js",
+   "lines": [
+    32,
+    34
+   ]
+  },
+  {
+   "repo": "nodegoat",
+   "class": "NoSQL injection ($where)",
+   "file": "app/data/allocations-dao.js",
+   "lines": [
+    73,
+    78
+   ]
+  },
+  {
+   "repo": "nodegoat",
+   "class": "open redirect",
+   "file": "app/routes/index.js",
+   "lines": [
+    72,
+    72
+   ]
+  },
+  {
+   "repo": "nodegoat",
+   "class": "SSRF",
+   "file": "app/routes/research.js",
+   "lines": [
+    16,
+    16
+   ]
+  }
+ ]
+}
