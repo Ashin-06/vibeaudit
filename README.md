@@ -55,7 +55,8 @@ vibeaudit scan path/to/your/project --report html
 ```
 
 The first command installs it, the second prints findings in the terminal, the third also writes
-`vibeaudit-report.html`, a self-contained page you can open in a browser. The exit code is 1 when there is
+`vibeaudit-report.html`, a self-contained page you can open in a browser. Use `--report md`, `txt`, `docx`
+(Word) or `pdf` for the same report in other formats; `--report` can be repeated. The exit code is 1 when there is
 a finding at `high` or above, so the same command works as a CI gate.
 
 ## Example output

@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("scan", help="scan a project directory")
     s.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
     s.add_argument("-r", "--report", action="append", default=[], metavar="FORMAT[:PATH]",
-                   help="write a report: json, sarif, md, html, prompt (a fix brief for AI assistants), badge (SVG), junit (test report XML), codeclimate (GitLab Code Quality), aibom (CycloneDX 1.6 AI-BOM JSON) or compliance:FRAMEWORK (an HTML compliance aid for owasp, owasp-llm, eu-ai-act, soc2, hipaa or gdpr; not a certification), optionally with a path ('-' for stdout). Repeatable.")
+                   help="write a report: json, sarif, md, html, txt, docx (Word), pdf, prompt (a fix brief for AI assistants), badge (SVG), junit (test report XML), codeclimate (GitLab Code Quality), aibom (CycloneDX 1.6 AI-BOM JSON) or compliance:FRAMEWORK (an HTML compliance aid for owasp, owasp-llm, eu-ai-act, soc2, hipaa or gdpr; not a certification), optionally with a path ('-' for stdout). Repeatable.")
     s.add_argument("--fail-on", default=None, choices=SEVERITIES[:4] + ["none"],
                    help="exit with code 1 if any finding is at least this severe (default: high)")
     s.add_argument("--min-severity", default=None, choices=SEVERITIES, help="hide findings below this severity (default: low)")
@@ -826,7 +826,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
                 print(f"vibeaudit: unknown compliance framework {framework!r} (use {', '.join(compliance.FRAMEWORKS)})", file=sys.stderr)
                 return 2
         if fmt not in RENDERERS:
-            print(f"vibeaudit: unknown report format {fmt!r} (use json, sarif, md, html, prompt, badge, junit, codeclimate, aibom, compliance:FRAMEWORK)", file=sys.stderr)
+            print(f"vibeaudit: unknown report format {fmt!r} (use json, sarif, md, html, txt, docx, pdf, prompt, badge, junit, codeclimate, aibom, compliance:FRAMEWORK)", file=sys.stderr)
             return 2
         reports.append((fmt, path or default))
     disabled = {
