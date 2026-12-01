@@ -234,3 +234,19 @@ def test_go_nested_receiver_mounts_isolate_public_and_authed(tmp_path):
     by_file = {r.file: r for r in res.routes}
     assert by_file["api/app/account.go"].has_auth is True
     assert by_file["auth/pwdless/api.go"].has_auth is False
+
+
+def test_lsp_hover_shows_finding_fix_and_flow(tmp_path):
+    _write_tree(tmp_path, {"app.py": (
+        "import os\nfrom flask import Flask, request\napp = Flask(__name__)\n"
+        "@app.get('/x')\ndef x():\n    d = request.args.get('d')\n    os.system('ls ' + d)\n    return 'ok'\n")})
+    import io
+
+    srv = lsp.Server(io.BytesIO())
+    srv.dispatch("initialize", {"rootUri": tmp_path.as_uri()})
+    srv.scan()
+    f = next(f for f in srv.findings["app.py"] if f.rule_id == "BE002")
+    hover = srv.dispatch("textDocument/hover", {"textDocument": {"uri": (tmp_path / "app.py").as_uri()},
+                                                "position": {"line": f.line - 1, "character": 4}})
+    value = hover["contents"]["value"]
+    assert "vibeaudit BE002" in value and "*Fix:*" in value and "*Data flow:*" in value
