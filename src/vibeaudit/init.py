@@ -119,7 +119,8 @@ def run(root: Path, ci: str = "github", hook: bool = True, force: bool = False,
     languages = _languages(project)
     ai_markers = ("OpenAI SDK", "Anthropic SDK", "Google GenAI SDK", "LangChain", "LlamaIndex", "LiteLLM", "CrewAI", "MCP", "Vercel AI SDK")
     recommended_profile = "ai-agent" if any(m in stack for m in ai_markers) else "vibe-web"
-    cfg_text = (f'profile = "{profile}"\n' + STARTER_CONFIG) if profile else STARTER_CONFIG
+    # the detected stack picks the profile unless one was asked for
+    cfg_text = f'profile = "{profile or recommended_profile}"\n' + STARTER_CONFIG
     targets: List[tuple] = [(".vibeaudit.toml", cfg_text)]
     if hook:
         targets.append((".pre-commit-config.yaml", _precommit_yaml(__version__)))
