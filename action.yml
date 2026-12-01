@@ -13,6 +13,10 @@ inputs:
   sarif:
     description: Where to write the SARIF report (for github/codeql-action/upload-sarif).
     default: vibeaudit.sarif
+  trust-pr-config:
+    description: Use the pull request's own .vibeaudit.toml instead of the base branch's (default false, so a pull request cannot hide its own findings).
+    required: false
+    default: "false"
   args:
     description: Extra arguments for `vibeaudit scan`, for example "--offline --diff origin/main".
     default: ""
@@ -68,10 +72,33 @@ runs:
         VIBEAUDIT_ARGS: ${{ inputs.args }}
       # Inputs travel through environment variables, never through ${{ }} inside the script. `args` is split
       # on whitespace (set -f stops `--exclude legacy/*` from being expanded by the shell before vibeaudit sees it).
+        VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
       run: |
         set -f
+        cfg=""
+        # On a pull request the scan uses the base branch's .vibeaudit.toml, so the pull request cannot exclude
+        # its own files or disable rules; changes to the config or to ignore comments are called out.
+        if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$GITHUB_BASE_REF" ] && [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
+          git fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+          base="origin/$GITHUB_BASE_REF"
+          if git show "$base:.vibeaudit.toml" > "$RUNNER_TEMP/base-vibeaudit.toml" 2>/dev/null; then
+            cfg="--config $RUNNER_TEMP/base-vibeaudit.toml"
+          else
+            cfg="--no-config"
+          fi
+          changed="$(git diff --name-only "$base...HEAD" -- .vibeaudit.toml .vibeauditignore .vibeaudit/feedback.json pyproject.toml || true)"
+          if [ -n "$changed" ]; then
+            echo "::warning::This pull request changes vibeaudit settings ($(echo $changed)); the scan used the base branch's config. Review the change."
+          fi
+          added="$(git diff "$base...HEAD" | grep -c '^+.*vibeaudit: *ignore' || true)"
+          if [ "${added:-0}" -gt 0 ]; then
+            echo "::warning::This pull request adds $added 'vibeaudit: ignore' comment(s); each one hides a finding. Review them."
+          fi
+          cfg="$cfg --require-ignore-reason"
+        fi
         vibeaudit scan "$VIBEAUDIT_PATH" --fail-on "$VIBEAUDIT_FAIL_ON" --report "sarif:$VIBEAUDIT_SARIF" \
-          --report "md:$RUNNER_TEMP/vibeaudit.md" $VIBEAUDIT_ARGS
+          --report "md:$RUNNER_TEMP/vibeaudit.md" $cfg $VIBEAUDIT_ARGS
     - name: Write the job summary
       if: always() && inputs.summary == 'true'
       shell: bash

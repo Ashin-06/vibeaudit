@@ -427,6 +427,7 @@ class Project:
         self.tracked, self.untracked, self.binary = set(), set(), set()
         self.files, self._by_rel = [], {}
         self.skipped_files = []
+        self.excluded_count = 0  # files the exclude patterns and .vibeauditignore left out
         self._pkg_cache, self._venv_cache = {}, {}
         self.is_git = False
         if self._prediscovered is not None:
@@ -497,6 +498,7 @@ class Project:
             if (skipped and not bundle) or self._in_venv(parts):
                 continue
             if _matches(rel, self.excludes) or (self._outer is not None and _matches(self._outer[0] + rel, self._outer[1])):
+                self.excluded_count += 1
                 continue
             if os.path.splitext(rel)[1].lower() in BINARY_EXTS:
                 self.binary.add(rel)  # not read, but checks on asset links need to know it exists
