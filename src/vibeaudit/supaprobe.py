@@ -27,6 +27,11 @@ SUPABASE_URL = re.compile(r"https://[a-z0-9-]{10,40}\.supabase\.co")
 JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
+# column names that make a world-readable table a data leak rather than a public catalogue
+PRIVATE_COLUMN = re.compile(r"(?i)e_?mail|phone|mobile|address|passw|token|secret|api_?key|ssn|birth|\bdob\b|salary|iban|"
+                            r"passport|national_id|user_?id|owner|customer|stripe|ip_addr|lat(?:itude)?$|lng$|longitude")
+
+
 def jwt_role(token: str) -> str:
     try:
         payload = token.split(".")[1]
@@ -101,9 +106,15 @@ class SupabaseProbe:
             status, data = self.get(f"/rest/v1/{urllib.parse.quote(table)}?select=*&limit=1")
             if status == 200 and isinstance(data, list) and data and isinstance(data[0], dict):
                 cols = ", ".join(sorted(data[0])[:12])
-                out.append(Finding("AUTH005", where, 0, f"Confirmed live: the public anon key can read rows of table "
-                                   f"`{table}` (columns: {cols}). Enable Row Level Security and add a policy that "
-                                   "limits rows to their owner.", "critical"))
+                private = sorted(c for c in data[0] if PRIVATE_COLUMN.search(c))
+                if private:
+                    out.append(Finding("AUTH005", where, 0, f"Confirmed live: the public anon key can read rows of table "
+                                       f"`{table}`, including {', '.join(private[:6])} (columns: {cols}). Enable Row Level "
+                                       "Security and add a policy that limits rows to their owner.", "critical"))
+                else:
+                    out.append(Finding("AUTH005", where, 0, f"The public anon key can read rows of table `{table}` "
+                                       f"(columns: {cols}). None look personal or secret; if the table is not meant "
+                                       "to be public, enable Row Level Security.", "medium"))
         status, data = self.get("/storage/v1/bucket")
         if status == 200 and isinstance(data, list):
             for b in data:

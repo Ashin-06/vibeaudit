@@ -114,3 +114,12 @@ def test_agent_fix_loop_fix_prompt_then_validate_fix(tmp_path):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_validate_fix_rejects_a_file_that_no_longer_parses(tmp_path):
+    from vibeaudit.mcp_server import _syntax_error
+    (tmp_path / "ok.py").write_text("x = 1\n")
+    (tmp_path / "bad.py").write_text("def f(:\n")
+    (tmp_path / "bad.json").write_text("{")
+    assert _syntax_error(tmp_path / "ok.py") == ""
+    assert "line 1" in _syntax_error(tmp_path / "bad.py") and _syntax_error(tmp_path / "bad.json")
