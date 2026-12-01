@@ -242,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "need fingerprint, verdict (false-positive, confirmed, accepted, reopen), "
                                              "optional note and expires (YYYY-MM-DD)"})
         try:
-            return self._json(200, self.studio.triage(fp, verdict, note, expires))
+            return self._json(200, self.studio.triage(str(fp), str(verdict), note, expires))
         except KeyError:
             return self._json(404, {"error": "no such finding"})
         except ValueError as e:
