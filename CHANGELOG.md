@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
+- Reachability priority: every finding gets `priority` P0 to P3. P0 is critical or high and reachable by anyone (inside a route with no auth check and fed by request data, an access-control gap, a key shipped to the browser, or a committed critical secret). Findings are listed P0 first, and the Top 5 shows the priority.
 
 ### Fixed
 - BE001 no longer reports `UPDATE ... SET` built from f-string fragments whose column name passed an `if key in allowed_fields:` check and whose bind marker is an integer counter (`${n}`).

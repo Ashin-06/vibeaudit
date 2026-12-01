@@ -436,6 +436,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     expired_log: List[Dict[str, object]] = []
     findings = finalize(project, raw, opts, suppression_log=suppression_log,
                         missing_reason_log=missing_reason_log, expired_log=expired_log)
+    prioritise(findings, all_routes)
     if missing_reason_log:
         notes.append(
             f"{len(missing_reason_log)} inline ignore comment(s) without a reason were not applied "
@@ -689,3 +690,31 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     out = [f for f in out if FOLLOWED in f.message or (f.rule_id, f.file, f.line) not in followed]
     out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
     return out
+
+
+# rules whose finding is itself an open door: a missing auth check, an open database policy, an unsigned webhook
+ACCESS_GAPS = {"AUTH001", "AUTH002", "AUTH003", "AUTH004", "AUTH005", "AUTH006", "AUTH007", "FE002"}  # FE002: a key every visitor gets
+
+
+def prioritise(findings: List[Finding], routes: list) -> None:
+    """P0: critical or high, and reachable by anyone (inside a route with no auth check and fed by request data,
+    an access-control gap, or a committed critical secret). P1: other critical or high. P2: medium. P3: the rest.
+    The list is re-ordered so P0 comes first; the order within a priority does not change."""
+    by_file: Dict[str, list] = {}
+    for r in routes:
+        by_file.setdefault(getattr(r, "file", ""), []).append(r)
+    for f in findings:
+        severe = f.severity in ("critical", "high")
+        before = [r for r in by_file.get(f.file, ()) if getattr(r, "line", 0) <= f.line]
+        route = max(before, key=lambda r: r.line) if before else None
+        public_route = route is not None and not getattr(route, "has_auth", True)
+        if severe and ((public_route and f.reachable == "external") or f.rule_id in ACCESS_GAPS
+                       or (f.severity == "critical" and f.rule_id.startswith("SEC"))):
+            f.priority = "P0"
+        elif severe:
+            f.priority = "P1"
+        elif f.severity == "medium":
+            f.priority = "P2"
+        else:
+            f.priority = "P3"
+    findings.sort(key=lambda f: f.priority)  # stable: the existing order holds within each priority

@@ -70,6 +70,7 @@ class Finding:
     owasp: str = ""
     asi: str = ""  # OWASP Agentic Top 10 (ASI01-ASI10)
     fingerprint: str = ""
+    priority: str = ""  # P0 (fix now) to P3, from severity and whether the code is publicly reachable
     preview: bool = False  # from a preview rule: reported, but not counted in --fail-on or the score by default
     gates_in_preview: bool = False  # ...except severe preview rules, which count unless --no-gate-severe-preview
     llm_verdict: Optional[str] = None
@@ -108,6 +109,7 @@ class Finding:
             "confidence": self.confidence or "high",
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
+            "priority": self.priority or "P2",
             "fingerprint": self.fingerprint,
         }
         if self.gates is not None:
