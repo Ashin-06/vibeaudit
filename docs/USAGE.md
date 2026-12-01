@@ -414,6 +414,8 @@ read-only:
 | `simulate_migration` | Dry-run a PostgreSQL migration (`path` to a .sql file, or `sql`): per statement the lock, what it blocks, table rewrites, data loss and a safer alternative. |
 | `explain_rule` | What a rule means and how to fix it. |
 | `auto_repair` | The `vibeaudit fix` diff for a directory (optionally one `file` or some `rules`); it writes nothing. |
+| `fix_prompt` | A fix brief for one finding (by `fingerprint`): what is wrong, why, the code, the data flow and how to fix it. |
+| `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? |
 
 ```json
 { "mcpServers": { "vibeaudit": { "command": "vibeaudit", "args": ["mcp"] } } }

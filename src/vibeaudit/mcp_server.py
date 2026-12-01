@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -96,6 +97,37 @@ TOOLS = [
                 "rules": {"type": "array", "items": {"type": "string"}, "description": "Only fix these rule ids."},
             },
             "required": ["path"],
+        },
+    },
+    {
+        "name": "fix_prompt",
+        "description": ("A fix brief for one finding, for you to act on: what is wrong, why it matters, the code around "
+                        "it, the data flow from source to sink, and how to fix it. Pass the finding's fingerprint (from "
+                        "scan_project or scan_file). After editing, call validate_fix to prove the finding is gone."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "fingerprint": {"type": "string", "description": "The finding's fingerprint (32 hex characters)."},
+            },
+            "required": ["path", "fingerprint"],
+        },
+    },
+    {
+        "name": "validate_fix",
+        "description": ("Re-scan after a fix and report whether the finding is gone, and whether the edited file now "
+                        "has findings it did not have before (a fix that adds a new problem is not done)."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "rule_id": {"type": "string", "description": "The rule of the finding that was fixed, e.g. BE001."},
+                "file": {"type": "string", "description": "The file it was in, relative to the project."},
+                "fingerprint": {"type": "string", "description": "Its fingerprint from before the fix (optional)."},
+                "before": {"type": "array", "items": {"type": "string"},
+                           "description": "Fingerprints of that file's findings before the fix, to spot new ones."},
+            },
+            "required": ["path", "rule_id", "file"],
         },
     },
     {
@@ -322,7 +354,7 @@ def _summary(res, findings) -> Dict[str, Any]:
     return {
         "root": res.root, "files_scanned": res.meta.get("files_scanned"), "score": res.score, "grade": res.grade,
         "counts": res.counts, "notes": res.meta.get("notes", []), "coverage": res.meta.get("coverage"),
-        "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix")}
+        "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix", "fingerprint")}
                      for f in findings[:MAX_FINDINGS]],
         "truncated": len(findings) > MAX_FINDINGS,
     }
@@ -449,6 +481,64 @@ def tool_explain_rule(args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError(f"unknown rule: {args.get('rule_id')}")
     return {"id": rule.id, "title": rule.title, "category": CATEGORIES[rule.category], "severity": rule.severity,
             "why": rule.why, "fix": rule.fix, "cwe": rule.cwe, "owasp": rule.owasp, "example": get_example(rule.id)}
+
+
+def tool_fix_prompt(args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import explain
+    from .scanner import scan
+
+    root = _dir(args.get("path"))
+    fp = args.get("fingerprint")
+    if not (isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)):
+        raise ToolError("fingerprint must be 32 hex characters (from scan_project or scan_file)")
+    res = scan(root, _options(root, offline=True, external="none"))
+    f = next((x for x in res.findings if x.fingerprint == fp), None)
+    if f is None:
+        raise ToolError("no such finding in the current scan (already fixed, or the file changed)")
+    sf = Path(root) / f.file
+    text = sf.read_text(encoding="utf-8", errors="replace") if sf.is_file() else ""
+    e = explain.explain(f, text)
+    lines = [f"Fix vibeaudit finding {f.rule_id} ({f.severity}) in {f.file}:{f.line}: {e.get('title', f.title)}.",
+             f"Problem: {f.message}", f"Why it matters: {e.get('why', f.why)}", f"How to fix: {e.get('fix', f.fix)}"]
+    if e.get("flow"):
+        lines.append("Data flow (source to sink):")
+        lines += [f"  line {s['line']}: {s['code'].strip()}" + (f"  ({s['note']})" if s.get("note") else "") for s in e["flow"]]
+    if e.get("code"):
+        lines.append("Code:")
+        lines += [f"  {c['line']:>5} | {c['code']}" for c in e["code"]]
+    lines.append("Change only what the fix needs, keep behaviour the same, then call validate_fix with "
+                 f"rule_id={f.rule_id!r}, file={f.file!r} and fingerprint={f.fingerprint!r}.")
+    before = [x.fingerprint for x in res.findings if x.file == f.file]
+    return {"prompt": "\n".join(lines), "rule_id": f.rule_id, "file": f.file, "line": f.line,
+            "fingerprint": f.fingerprint, "before": before}
+
+
+def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
+    from .rules import RULES
+    from .scanner import scan
+
+    root = _dir(args.get("path"))
+    rule = str(args.get("rule_id", "")).upper()
+    file = args.get("file")
+    if rule not in RULES:
+        raise ToolError(f"unknown rule: {args.get('rule_id')}")
+    if not isinstance(file, str) or not file:
+        raise ToolError("file is required")
+    before = args.get("before") or []
+    if not isinstance(before, list):
+        raise ToolError("before must be a list of fingerprints")
+    rel = Path(file).as_posix().lstrip("./")
+    res = scan(root, _options(root, offline=True, external="none", feedback=False))
+    in_file = [f for f in res.findings if f.file == rel]
+    fp = args.get("fingerprint")
+    still = [f for f in in_file if f.fingerprint == fp] if fp else [f for f in in_file if f.rule_id == rule]
+    new = [f for f in in_file if before and f.fingerprint not in before and f not in still]
+    fixed = not still and not new
+    return {"fixed": fixed,
+            "verdict": ("fixed: the finding is gone and nothing new appeared in the file" if fixed else
+                        "not fixed: the finding is still reported" if still else
+                        "the finding is gone, but the fix added new findings in the file"),
+            "still_reported": [f.to_dict() for f in still], "new_findings": [f.to_dict() for f in new]}
 
 
 def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -630,6 +720,7 @@ def tool_doctor(args: Dict[str, Any]) -> Dict[str, Any]:
 HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "scan_project": tool_scan_project, "scan_file": tool_scan_file, "list_routes": tool_list_routes,
     "check_package": tool_check_package, "explain_rule": tool_explain_rule, "auto_repair": tool_auto_repair,
+    "fix_prompt": tool_fix_prompt, "validate_fix": tool_validate_fix,
     "audit_current_file": tool_audit_current_file, "verify_package": tool_verify_package,
     "simulate_migration": tool_simulate_migration, "doctor": tool_doctor,
 }
