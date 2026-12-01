@@ -215,6 +215,19 @@ evaluated with vibeaudit's rubric ([benchmark/compare.json](benchmark/compare.js
 Methodology, confidence intervals (+-14 pts on 50-finding samples), and shared misses:
 [docs/BENCHMARK.md](docs/BENCHMARK.md#compared-with-semgrep-and-bandit).
 
+### Training apps (DVWA, DVNA, NodeGoat)
+
+Known vulnerable locations in three deliberately insecure apps ([benchmark/training_apps.json](benchmark/training_apps.json)), any finding within 3 lines counts:
+
+| App | vibeaudit | Semgrep (community) | Bandit |
+| --- | --- | --- | --- |
+| DVWA (PHP) | 13/13 | 3/13 | 0/13 |
+| DVNA (Node) | 6/9 | 4/9 | 0/9 |
+| NodeGoat (Node) | 4/4 | 2/4 | 0/4 |
+| Total | 23/26 | 9/26 | 0/26 |
+
+Bandit scans Python only, so it has nothing to report on these PHP and JavaScript apps. vibeaudit's DVNA misses are a reflected XSS, an IDOR on user edit and a missing admin check.
+
 Precision per rule
 on both splits, seeded recall and the status of every rule are in
 [benchmark/RESULTS.md](benchmark/RESULTS.md). Every stable rule with at least 5 held-out findings is at

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- Recall on DVWA, DVNA and NodeGoat against Semgrep and Bandit: 23/26, 9/26 and 0/26.
+
 ### Added
 - Platform packs: the stack line names the AI app builder (Lovable, Bolt, v0, Replit) and Clerk, Auth.js and Resend. A Next.js `middleware.ts` that calls `clerkMiddleware()` without `protect()` gets a note: Clerk protects no route by default.
 - `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.

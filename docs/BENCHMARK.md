@@ -88,6 +88,19 @@ All three tools find the same 6 of the 17 advisory locations (vibe-trading, wsgi
 
 Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. Seventeen advisory locations are too few for a precise recall figure, and they are Python and JavaScript web and agent code, where vibeaudit is strongest; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.
 
+## Training apps (DVWA, DVNA, NodeGoat)
+
+Known vulnerable locations in three deliberately insecure apps ([benchmark/training_apps.json](../benchmark/training_apps.json)), any finding within 3 lines counts:
+
+| App | vibeaudit | Semgrep (community) | Bandit |
+| --- | --- | --- | --- |
+| DVWA (PHP) | 13/13 | 3/13 | 0/13 |
+| DVNA (Node) | 6/9 | 4/9 | 0/9 |
+| NodeGoat (Node) | 4/4 | 2/4 | 0/4 |
+| Total | 23/26 | 9/26 | 0/26 |
+
+Bandit scans Python only, so it has nothing to report on these PHP and JavaScript apps. vibeaudit's DVNA misses are a reflected XSS, an IDOR on user edit and a missing admin check.
+
 ## Limits
 
 - The advisory set has 17 locations in 7 repositories: enough to show the kinds of bug that are missed, not a precise recall figure. More pre-fix repositories are added as advisories are published.
