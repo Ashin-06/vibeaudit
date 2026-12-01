@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Triage memory never lowers a critical finding's confidence, ignores verdicts older than a year, can be turned off with `VIBEAUDIT_MEMORY=off`, and says which file to edit to forget a verdict.
+- `probe --supabase`: a table the anon key can read is critical only when it has personal or secret columns (email, phone, address, tokens, user or owner ids); a table with none, such as a product catalogue, is medium with a note to confirm it is meant to be public.
+- MCP `validate_fix` no longer calls a fix done when the edited Python or JSON file fails to parse, or when the same rule is newly reported in another file (the code was moved, not fixed). Its verdict now asks for a regression test.
+
 ### Documentation
 - Recall on DVWA, DVNA and NodeGoat against Semgrep and Bandit: 23/26, 9/26 and 0/26.
 

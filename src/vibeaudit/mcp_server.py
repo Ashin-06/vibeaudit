@@ -533,12 +533,39 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
     fp = args.get("fingerprint")
     still = [f for f in in_file if f.fingerprint == fp] if fp else [f for f in in_file if f.rule_id == rule]
     new = [f for f in in_file if before and f.fingerprint not in before and f not in still]
-    fixed = not still and not new
-    return {"fixed": fixed,
-            "verdict": ("fixed: the finding is gone and nothing new appeared in the file" if fixed else
-                        "not fixed: the finding is still reported" if still else
-                        "the finding is gone, but the fix added new findings in the file"),
-            "still_reported": [f.to_dict() for f in still], "new_findings": [f.to_dict() for f in new]}
+    # the same rule newly reported in another file: the code was moved or wrapped, not fixed
+    moved = [f for f in res.findings if before and f.file != rel and f.rule_id == rule and f.fingerprint not in before]
+    syntax = _syntax_error(Path(root) / rel)
+    fixed = not still and not new and not moved and not syntax
+    verdict = ("the file no longer parses: " + syntax if syntax else
+               "not fixed: the finding is still reported" if still else
+               "not fixed: the same issue is now reported in another file" if moved else
+               "the finding is gone, but the fix added new findings in the file" if new else
+               "fixed as far as the scanner can tell: the finding is gone, nothing new appeared and the file parses. "
+               "Run the tests, and add one that sends the attack input and expects it to be refused")
+    return {"fixed": fixed, "verdict": verdict, "syntax_error": syntax,
+            "still_reported": [f.to_dict() for f in still], "new_findings": [f.to_dict() for f in new],
+            "moved_to": [f.to_dict() for f in moved]}
+
+
+def _syntax_error(path: Path) -> str:
+    """Parse Python and JSON with the standard library; other languages are left to the project's own build."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    try:
+        if path.suffix == ".py":
+            import ast
+            ast.parse(text, filename=path.name)
+        elif path.suffix == ".json":
+            import json
+            json.loads(text)
+    except SyntaxError as e:
+        return f"{path.name} line {e.lineno}: {e.msg}"
+    except ValueError as e:
+        return f"{path.name}: {e}"
+    return ""
 
 
 def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:

@@ -246,6 +246,9 @@ def memory_path() -> Path:
     return Path(os.environ.get("VIBEAUDIT_MEMORY") or (Path.home() / ".vibeaudit" / "memory.json"))
 
 
+MEMORY_DAYS = 365  # a verdict older than this is not applied: the code and the rule have both moved on
+
+
 def _shape(line: str) -> str:
     # a backslash only matches the escape branch, so the branches never overlap (no backtracking blow-up)
     s = re.sub(r"(['\"`])(?:\\.|(?!\1)[^\\])*\1", "S", line.strip()[:400])
@@ -271,16 +274,27 @@ def recall_all() -> Dict[Tuple[str, str], Dict]:
 
 
 def apply_memory(findings: List[Any], repo: str) -> int:
-    """Mark findings that match a false positive remembered from another repository; returns how many."""
-    memory = recall_all()
+    """Mark findings that match a false positive remembered from another repository; returns how many.
+
+    Memory never hides a finding: it lowers confidence and says where the verdict came from. Critical findings keep
+    their confidence (a look-alike line in another repository is not proof), verdicts older than MEMORY_DAYS are
+    ignored, and VIBEAUDIT_MEMORY=off turns cross-repository memory off."""
+    import os
+
+    if os.environ.get("VIBEAUDIT_MEMORY", "").lower() in ("off", "0", "false", "none"):
+        return 0
+    cutoff = (dt.date.today() - dt.timedelta(days=MEMORY_DAYS)).isoformat()
+    memory = {k: e for k, e in recall_all().items() if str(e.get("date", "")) >= cutoff}
     if not memory:
         return 0
     n = 0
     for f in findings:
         hit = memory.get((f.rule_id, _shape(getattr(f, "snippet", "") or "")))
         if hit and hit.get("repo") != repo:
-            f.confidence = "low"
+            if (getattr(f, "severity", "") or "") != "critical":
+                f.confidence = "low"
             why = f": {hit['note']}" if hit.get("note") else ""
-            f.memory = f"You marked a finding like this a false positive in {hit['repo']} on {hit['date']}{why}"
+            f.memory = (f"You marked a finding like this a false positive in {hit['repo']} on {hit['date']}{why}. "
+                        f"Check it still applies here; delete the entry from {memory_path()} to forget it")
             n += 1
     return n

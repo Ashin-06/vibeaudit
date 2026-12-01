@@ -24,3 +24,22 @@ def test_memory_marks_the_same_shape_in_another_repo(tmp_path, monkeypatch):
 def test_shape_ignores_literals():
     assert _shape("os.system('ls ' + cmd)  ") == _shape('os.system("cat " + cmd)')
     assert _shape("x = 10") == _shape("x = 42")
+
+
+def test_memory_spares_criticals_expires_and_can_be_turned_off(tmp_path, monkeypatch):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from vibeaudit.feedback import apply_memory, remember
+    monkeypatch.setenv("VIBEAUDIT_MEMORY", str(tmp_path / "memory.json"))
+    remember("BE002", "os.system('ls ' + cmd)", "repo-a")
+    f = lambda sev: SimpleNamespace(rule_id="BE002", snippet="os.system('cat ' + cmd)", severity=sev,  # noqa: E731
+                                    confidence="high", memory="")
+    high, crit = f("high"), f("critical")
+    assert apply_memory([high, crit], "repo-b") == 2
+    assert high.confidence == "low" and crit.confidence == "high" and "memory.json" in crit.memory
+    old = tmp_path / "memory.json"
+    old.write_text(old.read_text().replace(dt.date.today().isoformat(), "2000-01-01"))
+    assert apply_memory([f("high")], "repo-b") == 0  # too old to trust
+    monkeypatch.setenv("VIBEAUDIT_MEMORY", "off")
+    assert apply_memory([f("high")], "repo-b") == 0

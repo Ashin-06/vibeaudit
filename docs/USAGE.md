@@ -543,6 +543,11 @@ Static analysis guesses, and some findings will be wrong for your project. In or
 - **Inline**: `# vibeaudit: ignore[AUTH001] -- public webhook verified via HMAC` (or `// vibeaudit: ignore[AUTH001]`, or without the bracket for every rule) on the line or the line above. Pass `--require-ignore-reason` in CI to require an explanation after `--` (or `reason:`).
 - **Paths, rules, existing debt**: `--exclude` or `.vibeauditignore`, `--disable`, and `--baseline` to see
   only new findings.
+- **Memory across repositories**: a false positive you mark is also remembered by rule and code shape (strings and
+  numbers ignored) in `~/.vibeaudit/memory.json` (or `VIBEAUDIT_MEMORY=<path>`). In another repository the same
+  shape is never hidden: it is shown at low confidence with the reason and where you marked it. Critical findings
+  keep their confidence, verdicts older than a year are ignored, and `VIBEAUDIT_MEMORY=off` turns it off. Delete an
+  entry from the file to forget it.
 
 An empty `except`/`catch` with an explanatory comment is treated as deliberate. If a rule is wrong in a way
 that is not specific to your code, please open an issue with a minimal example.
