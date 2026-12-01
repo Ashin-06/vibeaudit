@@ -75,7 +75,8 @@ def training_app_recall(tools: Dict[str, List[dict]]) -> Dict[str, Dict]:
         for name, findings in tools.items():
             mine = [f for f in findings if f["repo"] == app]
             missed = [g["class"] for g in locs if not any(
-                f["file"] == g["file"] and g["lines"][0] - SLACK <= f["line"] <= g["lines"][1] + SLACK for f in mine)]
+                f["file"] == w["file"] and w["lines"][0] - SLACK <= f["line"] <= w["lines"][1] + SLACK
+                for w in [g] + g.get("also", []) for f in mine)]
             row[name] = {"found": len(locs) - len(missed), "total": len(locs), "missed": missed}
         out[app] = row
     return out

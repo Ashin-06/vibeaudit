@@ -35,6 +35,11 @@ _PRIVATE_MODEL = (r"(document|invoice|order|user|profile|account|message|payment
                   r"|transaction|subscription|customer|ticket|conversation|chat|booking|address)s?")
 READ_BY_ID = re.compile(r"(?i)\b" + _PRIVATE_MODEL + r"\s*\.\s*(?:findUnique|findUniqueOrThrow|findFirst|findById|findOne|"
                         r"findByPk|get)\s*\(\s*(?:\{\s*where\s*:\s*\{\s*)?(?:_?id\b|\w*Id\b)")
+# User.find({ where: { id: req.body.id } }) then user.save(): the caller picks whose record changes (DVNA's user edit)
+BODY_ID_FETCH = re.compile(r"(?i)\b" + _PRIVATE_MODEL + r"\s*\.\s*(?:find\w*|get)\s*\(\s*(?:\{\s*where\s*:\s*\{\s*['\"]?_?id"
+                           r"['\"]?\s*:\s*)?(?:req|request)\s*\.\s*body\s*\.\s*(?:_?id|\w*Id)\b")
+BODY_ID_OWNER = re.compile(r"(?:req|request)\s*\.\s*body\s*\.\s*(?:_?id|\w*Id)\s*[!=]==?|[!=]==?\s*(?:req|request)\s*\.\s*body"
+                           r"\s*\.\s*(?:_?id|\w*Id)\b")
 ID_FROM_REQUEST = re.compile(r"searchParams\s*\.\s*get\s*\(\s*['\"]\w*id['\"]|\bparams\s*\.\s*\w*id\b|\breq\s*\.\s*(?:query|params)\b",
                              re.I)
 
@@ -627,6 +632,11 @@ class ProjectScanner:
                 if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
                         and not H.OWNERSHIP_EVIDENCE.search(without_params) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
                     self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
+            fetched = BODY_ID_FETCH.search(r.body)
+            if (fetched and r.has_auth and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
+                    and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
+                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
+                                                    "the request body names, so a user can change another user's record.")
             read = READ_BY_ID.search(r.body)
             if (read and not mutating and not r.has_auth and not public and any(m in ("GET", "ALL") for m in r.methods)
                     and ID_FROM_REQUEST.search(r.body)):
