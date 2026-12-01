@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-02
+
 ### Changed
 - Triage memory never lowers a critical finding's confidence, ignores verdicts older than a year, can be turned off with `VIBEAUDIT_MEMORY=off`, and says which file to edit to forget a verdict.
 - `probe --supabase`: a table the anon key can read is critical only when it has personal or secret columns (email, phone, address, tokens, user or owner ids); a table with none, such as a product catalogue, is medium with a note to confirm it is meant to be public.
