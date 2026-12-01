@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
+
+### Added
 - OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
 
 ### Fixed

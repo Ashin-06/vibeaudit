@@ -176,3 +176,33 @@ jobs:
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "::notice::OVSX_PAT not set; skipped"; exit 0; fi
           npx --yes ovsx@0.10.6 publish vibeaudit.vsix --pat "$OVSX_PAT"
+
+  npm:
+    # Publishes npm/ (the `npx vibeaudit` wrapper, which runs this release from PyPI) after the PyPI upload.
+    # Off until the repository variable NPM_PUBLISH is "true"; needs the NPM_TOKEN secret of the "npm" environment.
+    needs: release
+    if: github.event_name == 'push' && vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write  # npm provenance
+    defaults:
+      run:
+        working-directory: npm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Check the package version against the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(node -p "require('./package.json').version")"
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "::notice::NPM_TOKEN not set; skipped"; exit 0; fi
+          npm publish --provenance --access public

@@ -44,6 +44,9 @@ Contents: [Quickstart](#quickstart) - [Example output](#example-output) - [What 
 pip install vibeaudit
 ```
 
+No Python setup? `uvx vibeaudit scan .` runs it without installing anything permanent, and the
+[`npm/`](npm/) wrapper (`npx vibeaudit`) does the same from Node.
+
 ```bash
 vibeaudit scan path/to/your/project      # or a single file: vibeaudit scan app.py
 vibeaudit init --mcp --agent-hooks       # starter config, CI workflow, MCP & Claude Code hook
