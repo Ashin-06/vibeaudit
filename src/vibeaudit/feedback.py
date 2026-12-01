@@ -247,7 +247,8 @@ def memory_path() -> Path:
 
 
 def _shape(line: str) -> str:
-    s = re.sub(r"(['\"`])(?:\\.|(?!\1).)*\1", "S", line.strip())
+    # a backslash only matches the escape branch, so the branches never overlap (no backtracking blow-up)
+    s = re.sub(r"(['\"`])(?:\\.|(?!\1)[^\\])*\1", "S", line.strip()[:400])
     s = re.sub(r"\b\d+(?:\.\d+)?\b", "0", s)
     return re.sub(r"\s+", " ", s)[:200]
 
