@@ -2737,7 +2737,7 @@
    "by_repo": {}
   },
   "FE001": {
-   "precision": 0.2536,
+   "precision": 0.2686,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -2745,7 +2745,7 @@
      38
     ],
     "DVWA": [
-     29,
+     36,
      7
     ],
     "LinkAce": [

@@ -51,3 +51,10 @@ def test_csrf_with_token_or_referer_check(tmp_path):
     guard = "  checkToken($_REQUEST['user_token'], $_SESSION['session_token'], 'index.php');\n"
     assert not any(r == "AUTH012" for r, _ in rules(tmp_path, "imp.php", CHANGE % guard))
     assert not any(r == "AUTH012" for r, _ in rules(tmp_path, "med.php", CHANGE % "  if (stripos($_SERVER['HTTP_REFERER'], 'x')) {}\n"))
+
+
+def test_page_body_reflects_request(tmp_path):
+    page = ("<?php\nif (isset($_POST['include'])) {\n$page['body'] .= \"\n\t<script src='\" . $_POST['include'] . \"'></script>\";\n}\n"
+            "$page['body'] .= \"<p>\" . htmlspecialchars($_GET['q']) . \"</p>\";\n")
+    found = [m for r, m in rules(tmp_path, "low.php", page) if r == "FE001" and "page body" in m]
+    assert len(found) == 1
