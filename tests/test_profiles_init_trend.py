@@ -112,3 +112,20 @@ def test_parallel_workers_reuse_prediscovered_without_rewalking(tmp_path, monkey
     monkeypatch.setattr(files, "_git", _boom)
     worker_proj = files.Project(tmp_path, prediscovered=snapshot)
     assert [f.rel for f in worker_proj.files] == [f.rel for f in project.files]
+
+
+def test_init_writes_the_detected_profile(tmp_path):
+    from vibeaudit import init
+    (tmp_path / "requirements.txt").write_text("openai==1.0.0\n", encoding="utf-8")
+    out = init.run(tmp_path, ci="none", hook=False)
+    assert f'profile = "{out["recommended_profile"]}"' in (tmp_path / ".vibeaudit.toml").read_text(encoding="utf-8")
+
+
+def test_summary_names_what_to_fix_first(tmp_path):
+    from vibeaudit import Options, scan
+    from vibeaudit.report import render_text
+    (tmp_path / "app.py").write_text("import os\ndef run(cmd):\n    os.system('ls ' + cmd)\n"
+                                     "from flask import Flask, request\napp = Flask(__name__)\n"
+                                     "@app.route('/x')\ndef x():\n    os.system(request.args['c'])\n", encoding="utf-8")
+    text = render_text(scan(str(tmp_path), Options(offline=True, external="none", feedback=False, cache=False)), False)
+    assert "Fix first: BE002 app.py:" in text

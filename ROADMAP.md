@@ -166,7 +166,7 @@ Next, in order:
 | Recall on DVWA and the other training apps (brute force, stored XSS, CSRF and the CSP-page XSS added; captcha logic, API and JavaScript classes still missed) | recall | in progress |
 | Studio: triage findings (accept, suppress with expiry, mark false positive), written back to the config | UI/UX | planned |
 | Studio: route map and data-flow view per finding, keyboard navigation, accessible colours | UI/UX | planned |
-| First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | planned |
+| First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | done |
 | Backend: queue and job handlers (Celery, BullMQ) checked as entry points, like routes and RPC procedures | backend | planned |
 | Frontend: model output treated as untrusted data for FE001 (raw HTML) and UI rendering checks | frontend | planned |
 | VS Code: quick fixes from `vibeaudit fix`, data flow in the hover | editor | planned |
