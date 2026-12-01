@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 - A project's config can no longer hide findings silently. Every scan that excludes files, disables rules or honours `vibeaudit: ignore` comments prints `Config: excluded N files, disabled M rules, K inline suppressions`. On pull requests the GitHub Action now scans with the base branch's `.vibeaudit.toml` (or none), requires a reason on ignore comments, and warns when the pull request changes vibeaudit settings or adds ignore comments. Set `trust-pr-config: true` to keep the old behaviour.
+- Triage memory across repositories: marking a finding a false positive (Studio or `vibeaudit feedback`) also remembers the rule and the shape of the code line in `~/.vibeaudit/memory.json` (override with `VIBEAUDIT_MEMORY`). A later scan of another repository keeps a matching finding but marks it low confidence and says where and why it was dismissed (`memory` in JSON, a Memory line in the text report).
 
 ### Fixed
 - The MCP probe's process-group test treats a zombie grandchild as gone, so the suite passes in containers started without `--init`.

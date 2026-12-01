@@ -235,6 +235,8 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
                 out.append(f"  Why: {f.why}")
             if f.fix:
                 out.append(f"  Fix: {f.fix}")
+            if len(grp) == 1 and f.memory:
+                out.append(f"  Memory: {f.memory}")
             if len(grp) == 1 and f.llm_verdict:
                 out.append(f"  LLM triage: {f.llm_verdict} - {f.llm_reason}")
         out.append("")
