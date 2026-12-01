@@ -1,6 +1,6 @@
 {
   "name": "vibeaudit",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Security and production-readiness scanner for AI-built apps: npx wrapper for the vibeaudit Python CLI",
   "license": "MIT",
   "bin": { "vibeaudit": "bin/vibeaudit.js" },
