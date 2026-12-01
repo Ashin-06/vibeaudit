@@ -24,8 +24,10 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-async function api(path, method) {
-  const resp = await fetch(path, { method: method || "GET", headers: { "X-Studio-Token": token } });
+async function api(path, method, body) {
+  const headers = { "X-Studio-Token": token };
+  if (body) headers["Content-Type"] = "application/json";
+  const resp = await fetch(path, { method: method || "GET", headers, body: body ? JSON.stringify(body) : undefined });
   if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
   return resp.json();
 }
@@ -111,6 +113,39 @@ function renderFindings(root) {
       onclick: () => showFinding(f.fingerprint), onkeydown: (e) => { if (e.key === "Enter") showFinding(f.fingerprint); } },
       el("td", {}, sev(f.severity), f.gating ? "" : el("span", { class: "badge neutral" }, "preview")),
       el("td", {}, el("code", {}, f.rule_id)), el("td", {}, el("code", {}, `${f.file}:${f.line}`)), el("td", {}, f.message)))))));
+  const triaged = data.triaged || [];
+  if (triaged.length) {
+    root.append(el("h2", {}, `${triaged.length} triaged`),
+      el("p", { class: "muted" }, "Stored in .vibeaudit/feedback.json (commit it to share with your team). False positives and accepted risks are hidden from scans; an accepted risk shows again after its expiry date."),
+      wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Verdict", "Rule", "Location", "Note", ""].map((h) => el("th", {}, h)))),
+        el("tbody", {}, triaged.map((t) => el("tr", {},
+          el("td", {}, el("span", { class: "badge neutral" }, t.verdict), t.expires ? ` until ${t.expires}` : ""),
+          el("td", {}, el("code", {}, t.rule || "")), el("td", {}, el("code", {}, `${t.file || ""}:${t.line || ""}`)),
+          el("td", {}, t.note || ""),
+          el("td", {}, el("button", { type: "button", onclick: () => triage(t.fingerprint, "reopen") }, "Reopen"))))))));
+  }
+}
+
+async function triage(fp, verdict, note, expires) {
+  try {
+    data = await api("/api/triage", "POST", { fingerprint: fp, verdict, note: note || "", expires: expires || null });
+    document.getElementById("detail").hidden = true;
+    document.querySelector("main").classList.remove("with-detail");
+    summarize();
+    render();
+  } catch (err) { fail(err); }
+}
+
+function triageForm(fp) {
+  const note = el("input", { type: "text", id: "triage-note", maxlength: "500", placeholder: "Why (optional)" });
+  const expires = el("input", { type: "date", id: "triage-expires" });
+  return [el("h3", {}, "Triage"),
+    el("p", {}, el("label", { for: "triage-note" }, "Note "), note),
+    el("p", {}, el("label", { for: "triage-expires" }, "Accept until "), expires),
+    el("p", { class: "triage-actions" },
+      el("button", { type: "button", onclick: () => triage(fp, "false-positive", note.value) }, "Mark false positive"), " ",
+      el("button", { type: "button", onclick: () => triage(fp, "accepted", note.value, expires.value) }, "Accept risk"), " ",
+      el("button", { type: "button", onclick: () => triage(fp, "confirmed", note.value) }, "Confirm"))];
 }
 
 function codeBlock(lines) {
@@ -120,7 +155,7 @@ function codeBlock(lines) {
 
 function openDetail(...children) {
   const box = document.getElementById("detail");
-  box.replaceChildren(el("button", { type: "button", onclick: () => { box.hidden = true; document.querySelector("main").classList.remove("with-detail"); } }, "Close"), ...children);
+  box.replaceChildren(el("button", { type: "button", onclick: () => { box.hidden = true; document.querySelector("main").classList.remove("with-detail"); } }, "Close"), ...children.flat().filter((c) => c !== "" && c !== null && c !== undefined));
   box.hidden = false;
   document.querySelector("main").classList.add("with-detail");
   box.focus();
@@ -134,6 +169,7 @@ async function showFinding(fp) {
       e.code.length ? [el("h3", {}, "Code"), codeBlock(e.code)] : "",
       e.flow.length ? [el("h3", {}, "Data flow"), el("ol", { class: "flow" }, e.flow.map((s) => el("li", { class: s.role },
         el("code", {}, `${e.file}:${s.line}  ${s.code}`), s.note ? el("div", { class: "muted" }, s.note) : "")))] : "",
+      triageForm(e.fingerprint),
       el("p", { class: "muted" }, `Fingerprint ${e.fingerprint}`));
   } catch (err) { fail(err); }
 }

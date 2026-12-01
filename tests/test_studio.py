@@ -164,3 +164,49 @@ def test_page_never_renders_repository_text_as_html():
 def test_cli_rejects_bad_input(tmp_path):
     assert main(["studio", str(tmp_path / "missing"), "--no-browser"]) == 2
     assert main(["studio", str(tmp_path), "--port", "70000", "--no-browser"]) == 2
+
+
+def _post(srv, path, body, token="t0ken-for-tests"):
+    port = srv.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    conn.request("POST", path, body=json.dumps(body), headers={"Host": f"127.0.0.1:{port}", "X-Studio-Token": token,
+                                                                 "Content-Type": "application/json"})
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp.status, json.loads(data)
+
+
+def test_triage_hides_reopens_and_validates(tmp_path):
+    (tmp_path / "app.py").write_text(APP)
+    st = studio.Studio(str(tmp_path), Options(offline=True, external="none", feedback=True, cache=False))
+    srv = studio.make_server(st, 0, token="t0ken-for-tests")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        f = next(x for x in st.data["findings"] if x["rule_id"] == "BE002")
+        fp = f["fingerprint"]
+        assert _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "accepted"}, token="wrong")[0] == 403
+        assert _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "ignore"})[0] == 400
+        assert _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "accepted", "expires": "soon"})[0] == 400
+        assert _post(srv, "/api/triage", {"fingerprint": "0" * 32, "verdict": "accepted"})[0] == 404
+        code, data = _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "accepted", "note": "ops only",
+                                                 "expires": "2999-01-01"})
+        assert code == 200 and fp not in {x["fingerprint"] for x in data["findings"]}
+        assert data["triaged"][0]["verdict"] == "accepted" and data["triaged"][0]["expires"] == "2999-01-01"
+        assert (tmp_path / ".vibeaudit" / "feedback.json").is_file()
+        code, data = _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "reopen"})
+        assert code == 200 and fp in {x["fingerprint"] for x in data["findings"]} and not data["triaged"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_expired_acceptance_shows_again(tmp_path):
+    from vibeaudit.feedback import false_positives, triage
+
+    class F:
+        fingerprint, rule_id, file, line, message = "a" * 32, "BE002", "app.py", 1, "m"
+    triage(tmp_path, F(), "accepted", expires="2000-01-01")
+    assert false_positives(tmp_path) == set()
+    triage(tmp_path, F(), "accepted", expires="2999-01-01")
+    assert false_positives(tmp_path) == {"a" * 32}
