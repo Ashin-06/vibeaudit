@@ -793,6 +793,14 @@
    "fingerprint": "07758cd65672dbaa3f1e5fd9d0046a88",
    "verdict": "tp",
    "reason": "The foreign key column has no index in any migration or schema file."
+  },
+  {
+   "rule": "AUTH006",
+   "file": "supabase/migrations/20251006054217_f3a5b796-77d4-4ef5-854a-82d0560ece28.sql",
+   "line": 286,
+   "fingerprint": "03cff55a8e781b25002870452252c33a",
+   "verdict": "tp",
+   "reason": "Every signed-in user can read all profiles, including personal columns: the policy uses (true)."
   }
  ]
 }
