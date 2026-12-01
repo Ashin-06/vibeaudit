@@ -88,7 +88,7 @@ def test_cli_write_baseline_then_use_it(tmp_path):
 
 def test_cli_errors(tmp_path, capsys):
     assert main(["scan", str(tmp_path / "missing")]) == 2
-    assert main(["scan", str(tmp_path), "--report", "pdf"]) == 2
+    assert main(["scan", str(tmp_path), "--report", "rtf"]) == 2
     assert main(["scan", str(tmp_path), "--disable", "NOPE1"]) == 2
     assert main([]) == 2
 
