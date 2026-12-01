@@ -474,6 +474,12 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             hidden = before - len(findings)
             if hidden:
                 notes.append(f"{hidden} findings marked as false positives or accepted in .vibeaudit/feedback.json are hidden.")
+        from .feedback import apply_memory
+
+        remembered = apply_memory(findings, project.root.resolve().name)
+        if remembered:
+            notes.append(f"{remembered} findings look like ones you marked false positive in other repositories; "
+                         "they are kept, at low confidence, with the reason.")
         noisy = noisy_rules(project.root)
         if noisy:
             demoted_hits: Set[str] = set()
