@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- BE001 no longer reports `UPDATE ... SET` built from f-string fragments whose column name passed an `if key in allowed_fields:` check and whose bind marker is an integer counter (`${n}`).
+
 ## [0.27.0] - 2026-12-01
 
 ### Added
