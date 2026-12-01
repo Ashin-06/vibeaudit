@@ -8,9 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Platform packs: the stack line names the AI app builder (Lovable, Bolt, v0, Replit) and Clerk, Auth.js and Resend. A Next.js `middleware.ts` that calls `clerkMiddleware()` without `protect()` gets a note: Clerk protects no route by default.
-
-### Added
 - `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
+- `npx vibeaudit`: an npm wrapper in `npm/` that runs the PyPI release of the same version through `uvx`, `pipx` or a private virtual environment it creates once. The release workflow publishes it when the `NPM_PUBLISH` variable is `true` and an `NPM_TOKEN` secret is set.
+- `vibeaudit probe --supabase`: checks a live Supabase project with the public anon key it ships, read-only (GET, `limit=1`). It reports each table that returns rows (critical AUTH005, "confirmed live", column names only), public storage buckets (AUTH006) and an "anon" key that is really a service_role key (SEC009). A remote project needs `--i-own-this-target`.
 - OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
 - Reachability priority: every finding gets `priority` P0 to P3. P0 is critical or high and reachable by anyone (inside a route with no auth check and fed by request data, an access-control gap, a key shipped to the browser, or a committed critical secret). Findings are listed P0 first, and the Top 5 shows the priority.
 - Agent fix loop over MCP: `fix_prompt` returns a fix brief for one finding (what, why, code, data flow, how to fix) and `validate_fix` re-scans and reports whether the finding is gone and whether the fix added new findings in the file. MCP scan results now include each finding's `fingerprint`.
