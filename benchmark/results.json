@@ -81,8 +81,8 @@
    "fixed_fp": 5
   },
   "prompt-sculptor-49": {
-   "findings": 82,
-   "labelled": 82,
+   "findings": 83,
+   "labelled": 83,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 17
@@ -270,8 +270,8 @@
    "fixed_fp": 17
   },
   "careconnect": {
-   "findings": 41,
-   "labelled": 41,
+   "findings": 42,
+   "labelled": 42,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -1728,23 +1728,23 @@
   "AUTH006": {
    "title": "Permissive Supabase policy",
    "preview": false,
-   "tp": 14,
+   "tp": 16,
    "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.9333,
-   "precision_pessimistic": 0.9333,
+   "precision": 0.9412,
+   "precision_pessimistic": 0.9412,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
    "by_repo": {
     "careconnect": [
-     2,
+     3,
      0,
      0
     ],
     "prompt-sculptor-49": [
-     2,
+     3,
      1,
      0
     ],

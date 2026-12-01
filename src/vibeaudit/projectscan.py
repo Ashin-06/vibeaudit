@@ -30,6 +30,22 @@ def env_has_secret(text: str) -> bool:
     return bool(ENV_CRED_URL.search(text)) or any(re.search(r"(?i)KEY|SECRET|TOKEN|PASSW|CREDENTIAL|DSN", m.group(1))
                                                   for m in ENV_VALUE.finditer(text))
 
+# prisma.document.findUnique({ where: { id } }), Invoice.findById(id), db.query.orders.findFirst(...): a private model
+_PRIVATE_MODEL = (r"(document|invoice|order|user|profile|account|message|payment|file|note|record|patient|report|contract"
+                  r"|transaction|subscription|customer|ticket|conversation|chat|booking|address)s?")
+READ_BY_ID = re.compile(r"(?i)\b" + _PRIVATE_MODEL + r"\s*\.\s*(?:findUnique|findUniqueOrThrow|findFirst|findById|findOne|"
+                        r"findByPk|get)\s*\(\s*(?:\{\s*where\s*:\s*\{\s*)?(?:_?id\b|\w*Id\b)")
+ID_FROM_REQUEST = re.compile(r"searchParams\s*\.\s*get\s*\(\s*['\"]\w*id['\"]|\bparams\s*\.\s*\w*id\b|\breq\s*\.\s*(?:query|params)\b",
+                             re.I)
+
+SENSITIVE_COLUMN = re.compile(r"(?im)^[ \t]*\"?(email|phone\w*|mobile|address\w*|ssn|date_of_birth|dob|birth\w*|password\w*|"
+                              r"\w{0,40}token|\w{0,40}secret|api_key|stripe_customer_id|iban|salary|passport\w*|national_id)\"?\s+\w"
+                              r"|[(,]\s*\"?(email|phone\w*|address\w*|ssn|dob|password\w*|\w{0,40}token|\w{0,40}secret|api_key)\"?\s+\w")
+
+PROVIDER_EVENT = re.compile(r"\.type\s*===?\s*['\"](?:checkout\.session|invoice|customer\.subscription|payment_intent|charge|"
+                            r"account|payout|subscription|order)\.[a-z_.]+['\"]|case\s+['\"](?:checkout\.session|invoice|"
+                            r"customer\.subscription|payment_intent|charge)\.[a-z_.]+['\"]")
+
 Emit = Callable[[Finding], None]
 
 LOCKS = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "npm-shrinkwrap.json")
@@ -334,6 +350,7 @@ class ProjectScanner:
             return name if "." in name else "public." + name
 
         created: Dict[str, tuple] = {}
+        columns: Dict[str, str] = {}  # table -> its CREATE TABLE column list
         enable = r"(?i)\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?((?:\"?\w+\"?\.)?\"?\w+\"?)\s+enable\s+row\s+level\s+security"
         # RLS can also be switched on by a setup script that runs the SQL (scripts/implement-rls-security.js)
         rls = {norm(name) for name in self.code_matches(re.compile(enable))}
@@ -342,6 +359,8 @@ class ProjectScanner:
             clean = re.sub(r"--[^\n]*|/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
             for m in finditer(r"(?i)\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?((?:\"?\w+\"?\.)?\"?\w+\"?)", clean):
                 created.setdefault(norm(m.group(1)), (sf, sf.line_at(m.start())))
+                end = clean.find(";", m.end())
+                columns[norm(m.group(1))] = clean[m.end():end if end > 0 else m.end() + 4000]
             for m in finditer(r"(?i)\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?((?:\"?\w+\"?\.)?\"?\w+\"?)\s+(enable|disable|force)\s+row\s+level\s+security", clean):
                 if m.group(2).lower() == "disable":
                     self.add(sf, sf.line_at(m.start()), "AUTH005", f"Row Level Security is disabled on {norm(m.group(1))}.")
@@ -354,6 +373,15 @@ class ProjectScanner:
                 only_service = re.search(r"(?i)\bto\s+service_role\b(?!\s*,)", body)  # service_role bypasses RLS anyway
                 if cmd_name != "select" and not only_service and re.search(r"(?i)\b(?:using|with\s+check)\s*\(\s*true\s*\)", body):
                     self.add(sf, sf.line_at(m.start()), "AUTH006", f"Policy on {norm(m.group(1))} allows {cmd_name.upper()} for every row (true).")
+                elif cmd_name in ("select", "all") and not only_service and re.search(r"(?i)\busing\s*\(\s*true\s*\)", body):
+                    # a public catalogue may be readable by everyone; personal or secret columns may not
+                    private = [c.group(1) or c.group(2) for c in SENSITIVE_COLUMN.finditer(columns.get(norm(m.group(1)), ""))]
+                    if private:
+                        who = "anyone" if re.search(r"(?i)\bto\s+(?:anon|public)\b", body) or not re.search(r"(?i)\bto\s+\w", body) \
+                            else "every signed-in user"
+                        self.add(sf, sf.line_at(m.start()), "AUTH006",
+                                 f"Policy on {norm(m.group(1))} lets {who} read every row, including "
+                                 f"{', '.join(sorted({c.lower() for c in private})[:4])}.")
         for table, (sf, line) in created.items():
             if table.startswith("public.") and table not in rls:
                 self.add(sf, line, "AUTH005", f"Table {table} is created without enabling Row Level Security.")
@@ -576,7 +604,9 @@ class ProjectScanner:
             writes = semantic or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes
             mutating = r.mutating and (writes or r.calls_llm)
             is_admin = bool(re.search(r"(?i)(?:^|/)admin(?:/|$|[-_])", path) or re.search(r"(?i)(?:^|/)admin(?:/|\.|$)", r.file))
-            if H.WEBHOOK_PATH.search(path):
+            # a provider's event handled by type (`event.type === "checkout.session.completed"`) is a webhook
+            # receiver whatever its path is called (/api/stripe, /api/payments/notify)
+            if H.WEBHOOK_PATH.search(path) or (r.mutating and PROVIDER_EVENT.search(r.body)):
                 # an API key or login check on the route (alerta's @permission('write:webhooks')) replaces a signature
                 if not H.WEBHOOK_VERIFY.search(r.body) and not r.has_auth:
                     self.add(r.file, r.line, "AUTH004", f"Webhook {path} does not verify the sender's signature.")
@@ -597,6 +627,12 @@ class ProjectScanner:
                 if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
                         and not H.OWNERSHIP_EVIDENCE.search(without_params) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
                     self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
+            read = READ_BY_ID.search(r.body)
+            if (read and not mutating and not r.has_auth and not public and any(m in ("GET", "ALL") for m in r.methods)
+                    and ID_FROM_REQUEST.search(r.body)):
+                model = read.group(1)
+                self.add(r.file, r.line, "AUTH003", f"GET {path} reads a {model} record by an id from the request with no "
+                                                    "authentication or ownership check, so anyone can read anyone's.")
             if r.calls_llm and not rate_limited:
                 self.add(r.file, r.line, "LLM004", f"{path} calls a model and the project has no rate limiting.",
                          "medium" if r.has_auth else "high")

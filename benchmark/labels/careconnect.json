@@ -329,6 +329,14 @@
    "fingerprint": "1fb51b6c588e77698216f90f80d01eb8",
    "verdict": "tp",
    "reason": "The same function body is copied into another file of the same package."
+  },
+  {
+   "rule": "AUTH006",
+   "file": "supabase/create_customer_table.sql",
+   "line": 28,
+   "fingerprint": "807ac336d389b7551fd1d0d2252bb8a9",
+   "verdict": "tp",
+   "reason": "Every user can read the customer table, including email: the policy uses (true)."
   }
  ]
 }
