@@ -316,15 +316,15 @@
    }
   },
   "AUTH006": {
-   "precision": 0.9333,
+   "precision": 0.9412,
    "seeded_recall": 1.0,
    "by_repo": {
     "careconnect": [
-     2,
+     3,
      0
     ],
     "prompt-sculptor-49": [
-     2,
+     3,
      1
     ],
     "sync-plan-flow": [
