@@ -557,7 +557,7 @@
    }
   },
   "BE001": {
-   "precision": 0.9,
+   "precision": 0.913,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -594,7 +594,7 @@
     ],
     "flexible-graphrag": [
      11,
-     1
+     0
     ],
     "pygoat": [
      1,

@@ -291,6 +291,17 @@ def placeholder_safe(node: ast.AST, assigned: Dict[str, ast.AST], bound: Abstrac
     return False
 
 
+def _allowlisted(name: str, text: str) -> bool:
+    """`name` is checked against a fixed collection before use: `if key in allowed_fields:`."""
+    return bool(re.search(r"\bif\s+%s\s+in\s+[A-Za-z_][\w.]*\s*:" % re.escape(name), text))
+
+
+def _int_counter(name: str, text: str) -> bool:
+    """Every assignment to `name` is an integer literal or an integer increment (a bind-marker counter)."""
+    sets = re.findall(r"\b%s\s*(\+?=)(?!=)\s*([^\n]+)" % re.escape(name), text)
+    return bool(sets) and all(re.fullmatch(r"\d+", v.strip()) for _op, v in sets)
+
+
 def fragment_safe(node: ast.AST, assigned: Dict[str, ast.AST], depth: int = 0) -> bool:
     """True when `node` can only evaluate to fixed SQL text and bind markers, such as
     where = f"tx IN ({','.join('?' * len(chunk))})" + ("" if last is None else " AND id <= ?")."""
@@ -1378,7 +1389,14 @@ class PyScanner:
         above = re.split(r"(?m)^\s*(?:async\s+)?def\s", above)[-1]
         adds = re.findall(r"\b%s\s*(?:\.\s*(?:append|extend|insert)\s*\(|\+=|\[)" % name, above)
         literal = re.findall(r"\b%s\s*\.\s*append\s*\(\s*(['\"])[^'\"\n{}%%]*\1\s*\)" % name, above)
-        return bool(adds) and len(adds) == len(literal)
+        # updates.append(f"{key} = ${n}") where key passed `if key in allowed_fields` and n is a counter
+        fstr = [m for m in re.finditer(r"\b%s\s*\.\s*append\s*\(\s*f(['\"])([^'\"\n]*)\1\s*\)" % name, above)
+                if all(_allowlisted(v, above) or _int_counter(v, above) for v in re.findall(r"\{(\w+)\}", m.group(2)))]
+        return bool(adds) and len(adds) == len(literal) + len(fstr)
+
+    def _int_counter_node(self, node: ast.AST, call: ast.AST) -> bool:
+        above = "\n".join(self.sf.lines[max(0, getattr(call, "lineno", 1) - 40):getattr(call, "lineno", 1)])
+        return isinstance(node, ast.Name) and _int_counter(node.id, re.split(r"(?m)^\s*(?:async\s+)?def\s", above)[-1])
 
     def _fixed_host(self, target: ast.AST) -> bool:
         """The URL starts with a literal scheme and host, so request data only reaches its path or query string."""
@@ -1489,7 +1507,8 @@ class PyScanner:
                         and not (isinstance(src, ast.Call) and last_name(src.func) in ORM_BUILDERS):
                     self.sink(call, t_sql, "BE001", "a SQL query", "high", True)
                 elif formatted and all(self._literal_loop_name(p, call) or self._literal_list_join(p, call)
-                                       or fragment_safe(p, ctx.assigned) for p in interpolated(src)):
+                                       or fragment_safe(p, ctx.assigned) or self._int_counter_node(p, call)
+                                       for p in interpolated(src)):
                     pass  # for table in ['alerts', 'users']: execute('DROP TABLE %s' % table): fixed names
                 elif formatted and not self.sf.is_one_off:  # a migration formats in its own constant identifiers
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")

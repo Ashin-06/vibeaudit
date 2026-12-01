@@ -90,3 +90,15 @@ def test_fe002_form_default_and_prototype(tmp_path):
     fe = {f for r, f in found if r == "FE002"}
     assert "web/src/Modal.tsx" not in fe and "docs/prototype/page.html" not in fe
     assert "web/src/Chat.tsx" in fe
+
+
+def test_be001_allowlisted_columns_and_counter(tmp_path):
+    found = run(tmp_path, {
+        "cfg.py": ("async def upd(self, config_id, **kwargs):\n    allowed = {'name', 'active'}\n    updates, values = [], []\n"
+                   "    n = 1\n    for key, value in kwargs.items():\n        if key in allowed:\n"
+                   "            updates.append(f\"{key} = ${n}\")\n            values.append(value)\n            n += 1\n"
+                   "    await self.conn.execute(f\"UPDATE cfg SET {', '.join(updates)} WHERE id = ${n}\", *values)\n"),
+        "bad.py": ("async def f(conn, cols):\n    updates = []\n    for c in cols:\n        updates.append(f\"{c} = 1\")\n"
+                   "    await conn.execute(f\"UPDATE t SET {', '.join(updates)} WHERE id = 1\")\n"),
+    })
+    assert ("BE001", "cfg.py") not in found and ("BE001", "bad.py") in found

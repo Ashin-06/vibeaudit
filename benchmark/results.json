@@ -368,11 +368,11 @@
    "fixed_fp": 4
   },
   "flexible-graphrag": {
-   "findings": 275,
-   "labelled": 275,
+   "findings": 274,
+   "labelled": 274,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 10
+   "fixed_fp": 11
   },
   "nodegoat": {
    "findings": 14,
@@ -2288,11 +2288,11 @@
    "title": "SQL injection",
    "preview": false,
    "tp": 63,
-   "fp": 7,
+   "fp": 6,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.9,
-   "precision_pessimistic": 0.9,
+   "precision": 0.913,
+   "precision_pessimistic": 0.913,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -2339,7 +2339,7 @@
     ],
     "flexible-graphrag": [
      11,
-     1,
+     0,
      0
     ],
     "pygoat": [
