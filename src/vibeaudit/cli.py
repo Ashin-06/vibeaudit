@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+import urllib.parse
 from typing import List, Optional
 
 from pathlib import Path
@@ -195,6 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
                                     "traces. Targets localhost / 127.0.0.1 / ::1 only unless --i-own-this-target is given; "
                                     "never follows redirects and sends no destructive payloads.")
     pr.add_argument("--url", default=None, help="base URL of the running app, e.g. http://127.0.0.1:3000")
+    pr.add_argument("--supabase", action="store_true",
+                    help="check the live Supabase project with its public anon key (read-only GETs, limit=1): which "
+                         "tables return rows and which storage buckets are public. URL and key are found in the "
+                         "project, or given with --supabase-url/--anon-key; a remote project needs --i-own-this-target")
+    pr.add_argument("--supabase-url", default=None, help="the project URL, e.g. https://abcd.supabase.co")
+    pr.add_argument("--anon-key", default=None, help="the public anon key (defaults to the one the project ships)")
     pr.add_argument("--mcp-cmd", metavar="CMD",
                     help="inspect a local stdio MCP server's tools/list (read-only) for tool poisoning, "
                          "dangerous capabilities, and rug-pull drift")
@@ -504,6 +511,52 @@ def _merge_auth(dst: dict, src: dict) -> None:
             dst[k] = v
 
 
+def _probe_supabase(a: argparse.Namespace) -> int:
+    from . import report, supaprobe
+    from .files import Project
+    from .report import Result
+    from .rules import RULES
+
+    project = Project(Path(a.path)) if os.path.isdir(a.path) else None
+    found_url, found_key, tables = supaprobe.discover(project) if project is not None else (None, None, [])
+    url, key = a.supabase_url or found_url, a.anon_key or found_key
+    if not url or not key:
+        print("vibeaudit: no Supabase URL or anon key found in the project; pass --supabase-url and --anon-key",
+              file=sys.stderr)
+        return 2
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host not in ("localhost", "127.0.0.1", "::1") and not a.own:
+        print(f"vibeaudit: {host} is a remote project; pass --i-own-this-target to confirm it is yours", file=sys.stderr)
+        return 2
+    try:
+        prober = supaprobe.SupabaseProbe(url, key, rate=a.rate, max_requests=a.max_requests)
+    except ValueError as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    found = prober.run(tables)
+    for f in found:
+        rule = RULES.get(f.rule_id)
+        if rule is not None:
+            f.title, f.category, f.severity = rule.title, rule.category, f.severity or rule.severity
+            f.why, f.fix, f.cwe, f.owasp = rule.why, rule.fix, rule.cwe, rule.owasp
+        f.compute_fingerprint()
+    info = supaprobe.summary(found, len(set(tables + supaprobe.COMMON_TABLES)))
+    out = Result(url, found, {"files_scanned": 1, "notes": [], "probe": {"mode": "supabase", **info}}, [])
+    if a.format == "text":
+        lines = [f"vibeaudit probe (supabase): {info['tables_tried']} tables tried, {info['exposed_tables']} readable "
+                 f"with the anon key, {info['public_buckets']} public buckets"]
+        lines += [f"  [{f.severity.upper()}] {f.rule_id} {f.message}" for f in found]
+        text = "\n".join(lines) + "\n"
+        if a.output == "-":
+            sys.stdout.write(text)
+        else:
+            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+    else:
+        report.write_report(out, a.format, a.output)
+    return 1 if any(f.severity in ("critical", "high") for f in found) else 0
+
+
 def cmd_probe(a: argparse.Namespace) -> int:
     from . import mcp_probe, probe, report
     from .config import project_options
@@ -512,6 +565,8 @@ def cmd_probe(a: argparse.Namespace) -> int:
     from .rules import RULES
     from .scanner import scan
 
+    if getattr(a, "supabase", False):
+        return _probe_supabase(a)
     if bool(a.url) == bool(a.mcp_cmd):
         print("vibeaudit: pass either --url or --mcp-cmd (not both)", file=sys.stderr)
         return 2
