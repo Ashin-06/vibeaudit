@@ -810,7 +810,15 @@ class PhpScanner:
         if self.via is None:
             for m in finditer(ASSIGN, body_b):
                 if m.group(1).lower() == "$page":
-                    continue  # outer multi-section layout wrappers (`$page['body'] .= ...`)
+                    # outer multi-section layout wrappers (`$page['body'] .= ...`) only count when a
+                    # superglobal is concatenated in directly: `$page['body'] .= "<script src='" . $_POST['include']`
+                    end = body_b.find(";", m.end())
+                    rhs = body_c[m.end():end if end > 0 else m.end() + 300]
+                    if re.match(r"\$page\s*\[\s*['\"]body['\"]\s*\]", body_c[m.start():m.end()], re.I) and len(rhs) <= 300 \
+                            and SOURCE.search(rhs) and not SANITIZERS.search(rhs):
+                        self.add(sf, pc + m.start(), "FE001",
+                                 "Request data is written into the page body without escaping (XSS).", "high")
+                    continue
                 if re.match(r"^\$(?:html|out(?:put)?|body|content|msg|markup)$", m.group(1), re.I) \
                         and "[" not in m.group(0):
                     end = body_b.find(";", m.end())

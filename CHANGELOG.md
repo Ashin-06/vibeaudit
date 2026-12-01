@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- FE001 reports request data concatenated straight into DVWA-style `$page['body']` page buffers (CSP bypass pages, reflected request headers). Layout wrappers that only append other variables stay quiet.
+
 ## [0.25.0] - 2026-12-01
 
 ### Added

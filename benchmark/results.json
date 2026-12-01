@@ -732,8 +732,8 @@
    "fixed_fp": 0
   },
   "DVWA": {
-   "findings": 137,
-   "labelled": 137,
+   "findings": 144,
+   "labelled": 144,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -6730,12 +6730,12 @@
   "FE001": {
    "title": "Cross-site scripting through a raw HTML sink",
    "preview": true,
-   "tp": 87,
+   "tp": 94,
    "fp": 256,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.2536,
-   "precision_pessimistic": 0.2536,
+   "precision": 0.2686,
+   "precision_pessimistic": 0.2686,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -6746,7 +6746,7 @@
      0
     ],
     "DVWA": [
-     29,
+     36,
      7,
      0
     ],
@@ -6928,7 +6928,7 @@
      0
     ],
     "DVWA": [
-     29,
+     36,
      7,
      0
     ],

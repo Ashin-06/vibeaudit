@@ -1097,6 +1097,62 @@
    "fingerprint": "adb4097bca6bfee66cd18a8f8ac83297",
    "verdict": "tp",
    "reason": "Password change from request parameters with no CSRF token; the session cookie has no SameSite at this level."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/csp/source/high.php",
+   "line": 9,
+   "fingerprint": "0862554588681d984ca2e5367891d614",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/csp/source/impossible.php",
+   "line": 10,
+   "fingerprint": "b34e463f062444e8c16414e15d7ef971",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/csp/source/low.php",
+   "line": 14,
+   "fingerprint": "24f8c3dcfe93123996dc58e9fa102d1e",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/csp/source/medium.php",
+   "line": 15,
+   "fingerprint": "594d58b4f139aff72c59f0667766d14a",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/fi/file3.php",
+   "line": 12,
+   "fingerprint": "d32b840397cc8f8a5c0e41b5a4f7cd73",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/fi/file3.php",
+   "line": 15,
+   "fingerprint": "2f8a0f9b3defff74b5365601dbe3d04e",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "FE001",
+   "file": "vulnerabilities/fi/file3.php",
+   "line": 17,
+   "fingerprint": "34ad221e84fcb021a9015b9955243c1a",
+   "verdict": "tp",
+   "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
   }
  ]
 }
