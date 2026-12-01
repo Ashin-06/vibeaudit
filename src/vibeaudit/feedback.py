@@ -57,6 +57,8 @@ def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Opti
         if verdict == "accepted" and expires:
             entry["expires"] = expires
         entries.append(entry)
+        if verdict == "false-positive":
+            remember(finding.rule_id, getattr(finding, "snippet", ""), Path(root).resolve().name, note)
     write_json(Path(root) / FILE, {"version": 1, "entries": entries})
     return entry
 
@@ -97,6 +99,8 @@ def record(root: Path, rule: str, file: str, line: int, verdict: str, note: str 
              "verdict": verdict, "note": note, "date": dt.date.today().isoformat(), "message": match.message}
     entries = [e for e in load(root) if e["fingerprint"] != match.fingerprint] + [entry]
     write_json(Path(root) / FILE, {"version": 1, "entries": entries})
+    if verdict == "false-positive":
+        remember(match.rule_id, match.snippet, Path(root).resolve().name, note)
     return entry
 
 
@@ -227,3 +231,55 @@ def suggest_auth_helpers(root: Path, config: Optional[str] = None) -> Dict[str, 
         "candidates": [{"name": nm, "count": cnt, "locations": locs[nm]} for nm, cnt in ranked],
         "diff": diff,
     }
+
+
+# ---------------------------------------------------------------- memory across repositories
+# A false-positive verdict also teaches a user-level memory: the rule and the shape of the code line (string
+# and number literals blanked). A later scan of any repository marks a finding of the same shape as low
+# confidence and says where and why it was dismissed. It is not hidden there: another project may differ.
+MEMORY_LIMIT = 2000
+
+
+def memory_path() -> Path:
+    import os
+
+    return Path(os.environ.get("VIBEAUDIT_MEMORY") or (Path.home() / ".vibeaudit" / "memory.json"))
+
+
+def _shape(line: str) -> str:
+    s = re.sub(r"(['\"`])(?:\\.|(?!\1).)*\1", "S", line.strip())
+    s = re.sub(r"\b\d+(?:\.\d+)?\b", "0", s)
+    return re.sub(r"\s+", " ", s)[:200]
+
+
+def remember(rule: str, line: str, repo: str, note: str = "") -> None:
+    shape = _shape(line or "")
+    if not shape:
+        return
+    data = read_json(memory_path())
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    entries = [e for e in entries if not (e.get("rule") == rule and e.get("shape") == shape)]
+    entries.append({"rule": rule, "shape": shape, "repo": repo, "note": note[:200], "date": dt.date.today().isoformat()})
+    write_json(memory_path(), {"version": 1, "entries": entries[-MEMORY_LIMIT:]})
+
+
+def recall_all() -> Dict[Tuple[str, str], Dict]:
+    data = read_json(memory_path())
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    return {(e["rule"], e["shape"]): e for e in entries if isinstance(e, dict) and "rule" in e and "shape" in e}
+
+
+def apply_memory(findings: List[Any], repo: str) -> int:
+    """Mark findings that match a false positive remembered from another repository; returns how many."""
+    memory = recall_all()
+    if not memory:
+        return 0
+    n = 0
+    for f in findings:
+        hit = memory.get((f.rule_id, _shape(getattr(f, "snippet", "") or "")))
+        if hit and hit.get("repo") != repo:
+            f.confidence = "low"
+            why = f": {hit['note']}" if hit.get("note") else ""
+            f.memory = f"You marked a finding like this a false positive in {hit['repo']} on {hit['date']}{why}"
+            n += 1
+    return n

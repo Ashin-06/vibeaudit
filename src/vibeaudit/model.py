@@ -73,6 +73,7 @@ class Finding:
     priority: str = ""  # P0 (fix now) to P3, from severity and whether the code is publicly reachable
     preview: bool = False  # from a preview rule: reported, but not counted in --fail-on or the score by default
     gates_in_preview: bool = False  # ...except severe preview rules, which count unless --no-gate-severe-preview
+    memory: str = ""  # a similar finding dismissed in another repository (feedback memory)
     llm_verdict: Optional[str] = None
     llm_reason: Optional[str] = None
     confirmed: Optional[str] = None  # what `vibeaudit probe` observed when a running app proved the finding
@@ -110,6 +111,7 @@ class Finding:
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
             "priority": self.priority or "P2",
+            **({"memory": self.memory} if self.memory else {}),
             "fingerprint": self.fingerprint,
         }
         if self.gates is not None:
