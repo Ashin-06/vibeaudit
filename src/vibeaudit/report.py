@@ -323,7 +323,7 @@ def render_sarif(res: Result) -> str:
         sample = next(f for f in res.findings if f.rule_id == rid)
         meta = RULES.get(rid)
         sev = meta.severity if meta else sample.severity
-        tags = ["security", sample.category] + [t for t in (sample.cwe, sample.owasp) if t]
+        tags = ["security", sample.category] + [t for t in (sample.cwe, sample.owasp, sample.asi) if t]
         rules.append({
             "id": rid, "name": rid.replace(":", "_"),
             "shortDescription": {"text": sample.title or rid},
@@ -436,7 +436,7 @@ def render_markdown(res: Result) -> str:
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
             ]
-        refs = ", ".join(x for x in (f.cwe, f.owasp) if x)
+        refs = ", ".join(x for x in (f.cwe, f.owasp, f.asi) if x)
         if refs:
             out.append(f"- **References:** {refs}")
         if len(grp) == 1 and f.llm_verdict:
@@ -517,7 +517,7 @@ def render_html(res: Result) -> str:
             parts.append(f"<pre>{e(f.snippet)}</pre>")
         parts.append(f"<dl><dt>Why it matters</dt><dd>{e(f.why)}</dd><dt>Fix</dt><dd>{e(f.fix)}</dd>")
         parts.append(f"<dt>AI assistant fix prompt</dt><dd><details><summary>Copy prompt</summary><pre>{e(ai_fix_prompt(f))}</pre></details></dd>")
-        refs = ", ".join(x for x in (f.cwe, f.owasp) if x)
+        refs = ", ".join(x for x in (f.cwe, f.owasp, f.asi) if x)
         if refs:
             parts.append(f"<dt>References</dt><dd>{e(refs)}</dd>")
         if f.llm_verdict:

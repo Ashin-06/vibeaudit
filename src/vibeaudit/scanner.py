@@ -630,6 +630,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
             f.why = f.why or meta.why
             f.fix = f.fix or meta.fix
             f.cwe = f.cwe or meta.cwe
+            f.asi = f.asi or getattr(meta, "asi", "")
             f.owasp = f.owasp or meta.owasp
         if meta is not None:
             f.preview = meta.preview

@@ -68,6 +68,7 @@ class Finding:
     fix: str = ""
     cwe: str = ""
     owasp: str = ""
+    asi: str = ""  # OWASP Agentic Top 10 (ASI01-ASI10)
     fingerprint: str = ""
     preview: bool = False  # from a preview rule: reported, but not counted in --fail-on or the score by default
     gates_in_preview: bool = False  # ...except severe preview rules, which count unless --no-gate-severe-preview
@@ -102,6 +103,7 @@ class Finding:
             "fix": self.fix,
             "cwe": self.cwe,
             "owasp": self.owasp,
+            "asi": self.asi,
             "source": self.source,
             "confidence": self.confidence or "high",
             "context": self.context or "production",
