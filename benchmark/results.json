@@ -354,8 +354,8 @@
    "fixed_fp": 17
   },
   "dvna": {
-   "findings": 21,
-   "labelled": 21,
+   "findings": 23,
+   "labelled": 23,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 1
@@ -1447,12 +1447,12 @@
   "AUTH003": {
    "title": "Possible insecure direct object reference (IDOR)",
    "preview": false,
-   "tp": 35,
+   "tp": 36,
    "fp": 26,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.5738,
-   "precision_pessimistic": 0.5738,
+   "precision": 0.5806,
+   "precision_pessimistic": 0.5806,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -1483,6 +1483,11 @@
      0
     ],
     "dvcsharp-api": [
+     1,
+     0,
+     0
+    ],
+    "dvna": [
      1,
      0,
      0
@@ -6730,12 +6735,12 @@
   "FE001": {
    "title": "Cross-site scripting through a raw HTML sink",
    "preview": true,
-   "tp": 94,
+   "tp": 95,
    "fp": 256,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.2686,
-   "precision_pessimistic": 0.2686,
+   "precision": 0.2707,
+   "precision_pessimistic": 0.2707,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -6786,7 +6791,7 @@
      0
     ],
     "dvna": [
-     3,
+     4,
      0,
      0
     ],
@@ -6968,7 +6973,7 @@
      0
     ],
     "dvna": [
-     3,
+     4,
      0,
      0
     ],
