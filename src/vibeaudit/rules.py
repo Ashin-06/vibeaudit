@@ -1,6 +1,8 @@
 """The rule catalog: every check vibeaudit can report, with why it matters and how to fix it."""
 from __future__ import annotations
 
+import dataclasses
+
 from dataclasses import dataclass
 from typing import Dict
 
@@ -32,6 +34,7 @@ class Rule:
     fix: str
     cwe: str = ""
     owasp: str = ""
+    asi: str = ""  # OWASP Top 10 for Agentic Applications 2026 (ASI01-ASI10), filled from AGENTIC below
     # A preview rule is reported but does not count toward --fail-on or the score (unless --include-preview).
     # See STABILITY.md: new rules start as preview, and a rule can be moved back to preview with a reason.
     preview: bool = False
@@ -1046,3 +1049,21 @@ RULES: Dict[str, Rule] = {r.id: r for r in _R}
 
 # Used by SARIF / GitHub code scanning to rank results.
 SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0", "info": "1.0"}
+
+
+# OWASP Top 10 for Agentic Applications (2026): ASI01 goal hijack, ASI02 tool misuse, ASI03 identity and privilege
+# abuse, ASI04 agentic supply chain, ASI05 unexpected code execution, ASI06 memory and context poisoning,
+# ASI07 insecure inter-agent communication, ASI08 cascading failures, ASI09 human-agent trust exploitation,
+# ASI10 rogue agents.
+AGENTIC = {
+    "LLM001": "ASI01", "LLM015": "ASI01", "LLM021": "ASI01", "LLM025": "ASI01", "LLM026": "ASI01", "LLM027": "ASI01",
+    "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02",
+    "LLM006": "ASI03", "LLM013": "ASI03", "LLM014": "ASI03", "LLM016": "ASI03",
+    "LLM008": "ASI04", "LLM012": "ASI04",
+    "LLM002": "ASI05",
+    "LLM010": "ASI06", "LLM022": "ASI06",
+    "LLM009": "ASI08", "LLM020": "ASI08",
+}
+for _rid, _asi in AGENTIC.items():
+    if _rid in RULES:
+        RULES[_rid] = dataclasses.replace(RULES[_rid], asi=_asi)  # Rule is frozen

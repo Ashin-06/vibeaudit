@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
+
 ### Fixed
 - BE001 no longer reports `UPDATE ... SET` built from f-string fragments whose column name passed an `if key in allowed_fields:` check and whose bind marker is an integer counter (`${n}`).
 
