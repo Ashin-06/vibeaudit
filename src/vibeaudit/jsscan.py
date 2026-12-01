@@ -33,6 +33,7 @@ USER_SRC = re.compile(
     r"|\bctx\s*\.\s*(?:request\s*\.\s*body|query|params)\b"
     r"|\bc\s*\.\s*req\s*\.\s*(?:json|query|param|parseBody|formData)\s*\("
     r"|\b(?:window\s*\.\s*)?location\s*\.\s*(?:hash|search)\b|\bdocument\s*\.\s*(?:URL|referrer)\b"
+    r"|\bjob\s*\.\s*data\b"  # BullMQ / Bull worker payload, enqueued from request data
 )
 LLM_SRC = re.compile(
     r"\.\s*choices\s*\[\s*\d+\s*\]|\.\s*output_text\b|\.\s*content\s*\[\s*0\s*\]\s*\.\s*text\b"

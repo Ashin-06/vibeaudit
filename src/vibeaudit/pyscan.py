@@ -975,7 +975,14 @@ class PyScanner:
             return
         route = self.route_info(fn)
         tool = self.is_tool(fn)
-        params = [a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs]
+        # Celery @shared_task / @app.task and Dramatiq @dramatiq.actor: a queue job is an entry point like a route.
+        # A bare @task is left out (Prefect, Invoke and Fabric use the name for code run by the operator).
+        job = not route and not tool and any(
+            last_name(d.func if isinstance(d, ast.Call) else d) == "shared_task"
+            or (isinstance(d.func if isinstance(d, ast.Call) else d, ast.Attribute)
+                and (d.func if isinstance(d, ast.Call) else d).attr in ("task", "actor"))  # type: ignore[union-attr]
+            for d in fn.decorator_list)  # type: ignore[attr-defined]
+        params =[a for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs]
         if fn.args.vararg:
             params.append(fn.args.vararg)
         if fn.args.kwarg:
@@ -997,6 +1004,8 @@ class PyScanner:
                 ctx.env[a.arg] = {"user": fn.lineno}
             elif tool:
                 ctx.env[a.arg] = {"tool": fn.lineno}
+            elif job and a.arg not in ("bind",):
+                ctx.env[a.arg] = {"user": fn.lineno}  # queue payloads are enqueued from request data
         self.check_stub(fn)
         self.walk_block(fn.body, ctx)
         if route:
