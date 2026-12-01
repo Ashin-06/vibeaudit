@@ -54,6 +54,8 @@ STACK_MARKERS = {
     "mongoose": "MongoDB", "drizzle-orm": "Drizzle", "stripe": "Stripe", "ai": "Vercel AI SDK",
     "@anthropic-ai/sdk": "Anthropic SDK", "@google/generative-ai": "Google GenAI SDK", "@google/genai": "Google GenAI SDK",
     "@langchain/core": "LangChain", "@modelcontextprotocol/sdk": "MCP",
+    "@clerk/nextjs": "Clerk", "@clerk/clerk-react": "Clerk", "@clerk/express": "Clerk", "next-auth": "Auth.js",
+    "@auth/core": "Auth.js", "resend": "Resend", "lovable-tagger": "Lovable",
 }
 
 
@@ -139,6 +141,14 @@ def _stack(project: Project) -> List[str]:
                 found.append("Phoenix")
     for key, label in STACK_MARKERS.items():
         if key in names and label not in found:
+            found.append(label)
+    # the AI app builder that produced the project, from the files it leaves behind
+    rels = {f.rel for f in project.files}
+    for label, hit in (("Bolt", any(r.startswith(".bolt/") for r in rels)),
+                       ("Replit", ".replit" in rels or "replit.nix" in rels),
+                       ("v0", any(r.lower() == "readme.md" and "v0.dev" in (f.text or "")
+                                  for f in project.files for r in (f.rel,)))):
+        if hit and label not in found:
             found.append(label)
     return found
 
@@ -508,6 +518,11 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             "(use --no-config to audit untrusted code)."
         )
     stack = _stack(project)
+    if "Clerk" in stack:
+        mw = next((f for f in project.files if re.search(r"(?:^|/)(?:src/)?middleware\.[jt]s$", f.rel)), None)
+        if mw is not None and "clerkMiddleware" in (mw.text or "") and not re.search(r"\bprotect\s*\(", mw.text or ""):
+            notes.append(f"{mw.rel} uses clerkMiddleware() without protect(): Clerk protects no route by default, so "
+                         "every page and API route is public unless it checks auth() itself.")
     if history_info and history_info.get("timeline"):
         current_pairs = {(f.file, f.rule_id) for f in findings if "git history" not in f.message}
         for entry in history_info["timeline"]:
