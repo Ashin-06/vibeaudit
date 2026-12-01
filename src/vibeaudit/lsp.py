@@ -248,9 +248,9 @@ class Server:
         except (KeyError, TypeError, ValueError):
             return None
         routes = [r for r in getattr(self.watcher, "routes", []) if r.file == rel and r.line - 1 <= line <= r.line + 1]
-        if not routes:
+        parts = self._finding_hover(rel, line)
+        if not routes and not parts:
             return None
-        parts = []
         for r in routes:
             d = r.to_dict()
             auth = f"authenticated ({d['auth_evidence']})" if d["authenticated"] else "no auth check detected"
@@ -261,6 +261,25 @@ class Server:
                 flags.append("calls AI")
             parts.append(f"**vibeaudit route:** `{'/'.join(d['methods'])} {d['path']}` ({', '.join(flags)})")
         return {"contents": {"kind": "markdown", "value": "\n\n".join(parts)}}
+
+    def _finding_hover(self, rel: str, line: int) -> List[str]:
+        """Markdown for findings on this line: what, how to fix, and the data flow from source to sink."""
+        from . import explain
+
+        here = [f for f in self.findings.get(rel, []) if f.line == line]
+        if not here or self.watcher is None:
+            return []
+        sf = self.watcher.project._by_rel.get(rel)
+        text = sf.text if sf is not None and sf.text is not None else ""
+        out = []
+        for f in here[:3]:
+            e = explain.explain(f, text)
+            md = [f"**vibeaudit {f.rule_id}** ({f.severity}): {e.get('title', '')}", "", f.message, "", f"*Fix:* {e.get('fix', '')}"]
+            if e.get("flow"):
+                md += ["", "*Data flow:*"] + [f"{i}. line {s['line']}: `{s['code'].strip()[:80]}`" + (f" ({s['note']})" if s.get("note") else "")
+                                              for i, s in enumerate(e["flow"], 1)]
+            out.append("\n".join(md))
+        return out
 
     def initialize(self, params: dict) -> dict:
         from .watch import Watcher, main_options

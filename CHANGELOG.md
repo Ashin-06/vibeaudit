@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - Studio keyboard navigation: 1-4 switch views, j/k or the arrow keys move between rows, Enter opens a finding, Esc closes the panel; focused rows are outlined. A test checks that every text colour meets WCAG AA contrast in the light and dark themes.
 - Studio triage: from a finding's detail panel, mark it a false positive, accept the risk (optionally until a date) or confirm it, with a note. Verdicts are written to `.vibeaudit/feedback.json`; false positives and unexpired accepted risks are hidden from every scan, and a Triaged list in the Findings view can reopen them.
+- Editor hover (VS Code, Cursor and any LSP client): hovering a line with a finding shows the rule, the message, how to fix it and the data flow from source to sink. Quick fixes from `vibeaudit fix` were already offered as code actions.
 
 ### Fixed
 - Studio's finding detail showed `[object HTMLElement]` text instead of the Code and Data flow sections.

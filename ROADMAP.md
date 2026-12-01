@@ -169,7 +169,7 @@ Next, in order:
 | First run: `vibeaudit init` detects the stack and picks a profile; the summary says what to fix first | UX | done |
 | Backend: queue and job handlers (Celery, BullMQ) checked as entry points, like routes and RPC procedures | backend | done |
 | Frontend: model output treated as untrusted data for FE001 (raw HTML) and UI rendering checks | frontend | done |
-| VS Code: quick fixes from `vibeaudit fix`, data flow in the hover | editor | planned |
+| VS Code: quick fixes from `vibeaudit fix`, data flow in the hover | editor | done |
 
 vibeaudit is on PyPI: each release's attested wheel and sdist are uploaded by trusted publishing from the release
 workflow (docs/PUBLISHING.md). The VS Code extension is built for the VS Code Marketplace and Open VSX and is published by a release once its
