@@ -501,6 +501,11 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         notes.append(f"Scan timed out after {opts.scan_timeout}s (--scan-timeout); remaining analyzers were skipped.")
     if len(project.files) == 0:
         notes.append("No files were scanned (directory is empty or all files were excluded).")
+    excluded = getattr(project, "excluded_count", 0)
+    if excluded or opts.config_disabled or suppression_log:
+        # always visible: a pull request that adds an exclude or an ignore comment cannot hide findings silently
+        notes.append(f"Config: excluded {excluded} files, disabled {len(opts.config_disabled)} rules, "
+                     f"{len(suppression_log)} inline suppressions (--no-config shows what the project config hides).")
     if opts.config_disabled:
         dis_list = sorted(opts.config_disabled)
         notes.append(

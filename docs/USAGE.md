@@ -302,7 +302,7 @@ jobs:
           sarif_file: vibeaudit.sarif
 ```
 
-Inputs: `path` (default `.`), `fail-on` (default `high`), `sarif` (default `vibeaudit.sarif`), `args` (extra
+Inputs: `path` (default `.`), `fail-on` (default `high`), `sarif` (default `vibeaudit.sarif`), `trust-pr-config` (default `false`: on pull requests the scan uses the base branch's `.vibeaudit.toml`, so a pull request cannot exclude its own files), `args` (extra
 flags, split on spaces), `setup-python` (`true`/`false`), `python-version`, `review` (`true` posts review
 comments on pull requests), `summary` (default `true`: the Markdown report on the job summary page), `comment`
 (`true` keeps one summary comment of the findings on changed lines, updated on every push; needs

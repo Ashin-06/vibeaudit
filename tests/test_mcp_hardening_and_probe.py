@@ -322,5 +322,18 @@ def test_mcp_probe_bounds_giant_lines_stdout_stderr_and_process_group(tmp_path):
         gpid = int(pid_file.read_text(encoding="utf-8"))
         time.sleep(0.3)
         if os.name != "nt":
-            with pytest.raises(ProcessLookupError):
-                os.kill(gpid, 0)
+            assert _gone(gpid), "the grandchild outlived the probe"
+
+
+def _gone(pid: int) -> bool:
+    """Dead or a zombie. In a container whose PID 1 does not reap orphans (docker run without --init), a killed
+    grandchild stays a zombie, which os.kill(pid, 0) still reports as present."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] in ("Z", "X")  # the state after "(comm)"
+    except (OSError, IndexError):
+        return True  # no /proc entry: gone

@@ -13,7 +13,11 @@ All notable changes to this project are documented here. The format follows
 - OWASP Top 10 for Agentic Applications (2026) tags: agent rules carry `asi` (ASI01 goal hijack ... ASI08 cascading failures) next to `cwe` and `owasp`, in JSON findings, SARIF rule tags and the Markdown and HTML references.
 - Reachability priority: every finding gets `priority` P0 to P3. P0 is critical or high and reachable by anyone (inside a route with no auth check and fed by request data, an access-control gap, a key shipped to the browser, or a committed critical secret). Findings are listed P0 first, and the Top 5 shows the priority.
 
+### Security
+- A project's config can no longer hide findings silently. Every scan that excludes files, disables rules or honours `vibeaudit: ignore` comments prints `Config: excluded N files, disabled M rules, K inline suppressions`. On pull requests the GitHub Action now scans with the base branch's `.vibeaudit.toml` (or none), requires a reason on ignore comments, and warns when the pull request changes vibeaudit settings or adds ignore comments. Set `trust-pr-config: true` to keep the old behaviour.
+
 ### Fixed
+- The MCP probe's process-group test treats a zombie grandchild as gone, so the suite passes in containers started without `--init`.
 - BE001 no longer reports `UPDATE ... SET` built from f-string fragments whose column name passed an `if key in allowed_fields:` check and whose bind marker is an integer counter (`${n}`).
 
 ## [0.27.0] - 2026-12-01
