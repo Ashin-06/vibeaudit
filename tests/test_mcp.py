@@ -27,7 +27,7 @@ def test_stdio_session_with_a_real_client_sequence(tmp_path):
         assert init["result"]["serverInfo"]["name"] == "vibeaudit" and "tools" in init["result"]["capabilities"]
         assert rpc(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
         tools = rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-        assert {t["name"] for t in tools} == {"scan_project", "scan_file", "list_routes", "check_package", "explain_rule", "auto_repair",
+        assert {t["name"] for t in tools} == {"scan_project", "scan_file", "list_routes", "check_package", "explain_rule", "auto_repair", "fix_prompt", "validate_fix",
                                                "audit_current_file", "verify_package", "simulate_migration", "doctor"}
         assert all(t["inputSchema"]["type"] == "object" for t in tools)
 
@@ -83,3 +83,34 @@ def test_serve_handles_garbage_batches_and_blank_lines():
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[0]["error"]["code"] == -32700
     assert lines[1] == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
+
+
+def test_agent_fix_loop_fix_prompt_then_validate_fix(tmp_path):
+    (tmp_path / "app.py").write_text("import os\nfrom flask import Flask, request\napp = Flask(__name__)\n\n"
+                                     "@app.get('/x')\ndef x():\n    os.system('ls ' + request.args['d'])\n    return 'ok'\n",
+                                     encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "-m", "vibeaudit", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=str(tmp_path))
+
+    def call(i, name, **args):
+        out = rpc(proc, {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        return json.loads(out["result"]["content"][0]["text"])
+
+    try:
+        rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+        scan = call(2, "scan_project", path=str(tmp_path))
+        f = next(x for x in scan["findings"] if x["rule_id"] == "BE002")
+        brief = call(3, "fix_prompt", path=str(tmp_path), fingerprint=f["fingerprint"])
+        assert "BE002" in brief["prompt"] and "validate_fix" in brief["prompt"]
+        assert call(4, "validate_fix", path=str(tmp_path), rule_id="BE002", file="app.py",
+                    fingerprint=f["fingerprint"])["fixed"] is False
+        (tmp_path / "app.py").write_text("import subprocess\nfrom flask import Flask, request\napp = Flask(__name__)\n\n"
+                                         "@app.get('/x')\ndef x():\n    subprocess.run(['ls', '--', request.args['d']])\n"
+                                         "    return 'ok'\n", encoding="utf-8")
+        done = call(5, "validate_fix", path=str(tmp_path), rule_id="BE002", file="app.py",
+                    fingerprint=f["fingerprint"], before=brief["before"])
+        assert done["fixed"] is True, done
+    finally:
+        proc.kill()
+        proc.wait()
