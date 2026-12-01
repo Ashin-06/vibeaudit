@@ -69,7 +69,19 @@ class Studio:
             w.findings = {f.fingerprint: f for f in res.findings}
             self.res = res
             self.data = build(res, w.project)
+            from .feedback import load
+            self.data["triaged"] = load(w.project.root)
             return self.data
+
+    def triage(self, fingerprint: str, verdict: str, note: str, expires: Optional[str]) -> Dict[str, Any]:
+        """Record a verdict in .vibeaudit/feedback.json and rescan, so the finding hides (or shows again)."""
+        from .feedback import triage
+
+        f = self.watcher.findings.get(fingerprint)
+        if f is None and verdict != "reopen":
+            raise KeyError(fingerprint)
+        triage(self.watcher.project.root, f if f is not None else fingerprint, verdict, note, expires)
+        return self.rescan()
 
     def code(self, rel: str, line: int) -> Optional[Dict[str, Any]]:
         """A window of a file the scan listed; None for anything else (no request path reaches the disk)."""
@@ -203,13 +215,38 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "unexpected Host header"})
         if not self._token_ok():
             return self._json(403, {"error": "missing or wrong token"})
-        if urlparse(self.path).path != "/api/rescan":
+        path = urlparse(self.path).path
+        if path == "/api/triage":
+            return self._triage()
+        if path != "/api/rescan":
             return self._json(404, {"error": "not found"})
         try:
             data = self.studio.rescan()
         except Exception as e:  # noqa: BLE001 - report, keep serving
             return self._json(500, {"error": f"scan failed: {type(e).__name__}"})
         return self._json(200, data)
+
+    def _triage(self) -> None:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n).decode("utf-8")) if 0 < n <= 4096 else None
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict):
+            return self._json(400, {"error": "expected a JSON object of at most 4 KB"})
+        fp, verdict = body.get("fingerprint"), body.get("verdict")
+        note, expires = body.get("note") or "", body.get("expires") or None
+        ok_fp = isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)
+        ok_exp = expires is None or (isinstance(expires, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires))
+        if not ok_fp or not ok_exp or not isinstance(note, str) or verdict not in ("false-positive", "confirmed", "accepted", "reopen"):
+            return self._json(400, {"error": "need fingerprint, verdict (false-positive, confirmed, accepted, reopen), "
+                                             "optional note and expires (YYYY-MM-DD)"})
+        try:
+            return self._json(200, self.studio.triage(str(fp), str(verdict), note, expires))
+        except KeyError:
+            return self._json(404, {"error": "no such finding"})
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
 
     def do_PUT(self) -> None:  # noqa: N802
         self._json(405, {"error": "method not allowed"})

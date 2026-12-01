@@ -462,7 +462,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             findings = [f for f in findings if f.fingerprint not in reviewed]
             hidden = before - len(findings)
             if hidden:
-                notes.append(f"{hidden} findings marked as false positives in .vibeaudit/feedback.json are hidden.")
+                notes.append(f"{hidden} findings marked as false positives or accepted in .vibeaudit/feedback.json are hidden.")
         noisy = noisy_rules(project.root)
         if noisy:
             demoted_hits: Set[str] = set()

@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from .store import read_json, write_json
 
 FILE = Path(".vibeaudit") / "feedback.json"
-VERDICTS = ("false-positive", "confirmed")
+VERDICTS = ("false-positive", "confirmed", "accepted")  # accepted: a known risk, hidden until "expires"
 DEMOTE_MIN_VERDICTS = 3
 DEMOTE_FP_RATE = 0.30
 
@@ -35,7 +35,30 @@ def load(root: Path) -> List[Dict]:
 
 
 def false_positives(root: Path) -> Set[str]:
-    return {e["fingerprint"] for e in load(root) if e["verdict"] == "false-positive"}
+    """Fingerprints to hide: findings marked false positive, and accepted risks whose expiry date has not passed."""
+    today = dt.date.today().isoformat()
+    return {e["fingerprint"] for e in load(root) if e["verdict"] == "false-positive"
+            or (e["verdict"] == "accepted" and str(e.get("expires") or "9999-12-31") >= today)}
+
+
+def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Optional[str] = None) -> Dict:
+    """Record a verdict for a finding object (Studio); verdict "reopen" removes the entry so the finding shows again.
+    `finding` may be None for "reopen", which only needs its fingerprint."""
+    if verdict not in VERDICTS + ("reopen",):
+        raise ValueError(f"unknown verdict {verdict!r}")
+    if expires is not None:
+        dt.date.fromisoformat(expires)  # ValueError on a bad date
+    fp = finding if isinstance(finding, str) else finding.fingerprint
+    entries = [e for e in load(root) if e["fingerprint"] != fp]
+    entry: Dict[str, Any] = {"fingerprint": fp, "verdict": verdict}
+    if verdict != "reopen":
+        entry.update({"rule": finding.rule_id, "file": finding.file, "line": finding.line, "note": note[:500],
+                      "date": dt.date.today().isoformat(), "message": finding.message})
+        if verdict == "accepted" and expires:
+            entry["expires"] = expires
+        entries.append(entry)
+    write_json(Path(root) / FILE, {"version": 1, "entries": entries})
+    return entry
 
 
 def relative_path(root: Path, file: str) -> str:
