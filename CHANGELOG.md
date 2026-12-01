@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - LLM002 covers model output in the browser: in a component that calls `useChat`, `useCompletion` or `useAssistant`, rendering `message.content` or `completion` as raw HTML is reported.
+- `--report txt`, `--report docx` (Word) and `--report pdf`: the full text report as a plain-text file, a Word document or a PDF, written with the standard library (no new dependencies). HTML and Markdown were already available.
 - Queue job handlers are entry points: parameters of Celery `@shared_task` / `@app.task` and Dramatiq `@dramatiq.actor` functions, and BullMQ/Bull `job.data`, count as untrusted input for the injection rules. A bare `@task` (Prefect, Invoke, Fabric) is not treated as a job.
 - `vibeaudit init` writes the profile picked from the detected stack (`ai-agent` or `vibe-web`) into `.vibeaudit.toml` instead of only suggesting it.
 - The text summary ends with a `Fix first:` line naming the three worst stable findings, one per rule.

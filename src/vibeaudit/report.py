@@ -7,7 +7,7 @@ import math
 import os
 import sys
 from collections import Counter
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from . import __version__, compliance
 from .model import SEVERITIES, TEST_FILE_RULES, Finding
@@ -635,11 +635,28 @@ def render_aibom(res: Result) -> str:
     return aibom.render(res)
 
 
-RENDERERS = {"json": render_json, "sarif": render_sarif, "md": render_markdown, "markdown": render_markdown,
-             "html": render_html, "prompt": render_prompt, "badge": render_badge, "codeclimate": render_codeclimate,
-             "junit": render_junit, "aibom": render_aibom}
+def render_txt(res: Result) -> str:
+    return render_text(res, False)
+
+
+def render_docx(res: Result) -> bytes:
+    from .docexport import to_docx
+    return to_docx(render_text(res, False))
+
+
+def render_pdf(res: Result) -> bytes:
+    from .docexport import to_pdf
+    return to_pdf(render_text(res, False))
+
+
+RENDERERS: Dict[str, Any] = {
+    "json": render_json, "sarif": render_sarif, "md": render_markdown, "markdown": render_markdown,
+    "html": render_html, "prompt": render_prompt, "badge": render_badge, "codeclimate": render_codeclimate,
+    "junit": render_junit, "aibom": render_aibom, "txt": render_txt, "text": render_txt, "docx": render_docx,
+    "word": render_docx, "pdf": render_pdf}
 EXTENSIONS = {"json": "json", "sarif": "sarif", "md": "md", "markdown": "md", "html": "html", "prompt": "txt", "badge": "svg",
-              "codeclimate": "json", "junit": "xml", "aibom": "cdx.json"}
+              "codeclimate": "json", "junit": "xml", "aibom": "cdx.json", "txt": "txt", "text": "txt", "docx": "docx",
+              "word": "docx", "pdf": "pdf"}
 for _fw in compliance.FRAMEWORKS:  # --report compliance:soc2 and so on
     def _render_compliance(res, _fw: str = _fw):
         return compliance.render(res, _fw)
@@ -650,6 +667,14 @@ for _fw in compliance.FRAMEWORKS:  # --report compliance:soc2 and so on
 
 def write_report(res: Result, fmt: str, path: str) -> None:
     text = RENDERERS[fmt](res)
+    if isinstance(text, bytes):  # docx, pdf
+        if path == "-":
+            sys.stdout.buffer.write(text)
+            return
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with open(path, "wb") as bfh:
+            bfh.write(text)
+        return
     if path == "-":
         sys.stdout.write(text)
         return
