@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-186 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+192 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-91 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+97 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1599,6 +1599,89 @@ Why it matters: Text retrieved from the vector store is inserted into the system
 How to fix: Keep the system prompt constant and pass retrieved text in a user message inside clear delimiters, telling the model it is reference data, not instructions.
 
 References: CWE-1427, LLM01:2025
+
+## MCP servers and clients
+
+| ID | Severity | Status | Rule |
+| --- | --- | --- | --- |
+| [MCP001](#mcp001) | high | preview | MCP server passes the client's token through to another API |
+| [MCP002](#mcp002) | medium | preview | MCP server launched from an unpinned git ref, URL or image |
+| [MCP003](#mcp003) | high | preview | Remote MCP tool performs a privileged action with no authorization |
+| [MCP004](#mcp004) | high | preview | MCP tool loads state by a model-supplied id with no owner check |
+| [MCP005](#mcp005) | high | preview | SSRF through an MCP tool's URL argument |
+| [MCP006](#mcp006) | medium | preview | MCP server with excessive capability |
+
+### MCP001
+
+**MCP server passes the client's token through to another API** (high, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: The server reads the bearer token the MCP client sent and puts it in the Authorization header of a call to a downstream API. The token was issued for this server, not that API: the downstream service cannot tell who is calling or apply its own limits, a stolen token works in both places, and the server acts as a confused deputy. The MCP specification forbids token passthrough.
+
+How to fix: Call downstream APIs with the server's own credential, or exchange the client's token for one issued to the downstream API (OAuth token exchange, on-behalf-of) and check the audience of every token the server accepts.
+
+References: CWE-441, A07:2021
+
+### MCP002
+
+**MCP server launched from an unpinned git ref, URL or image** (medium, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: An MCP client config starts a server from a git branch, a GitHub shorthand, a tarball URL or a container image with no tag. Whoever can push to that source changes the code that runs with the agent's files, tokens and tools, and nothing records which version ran.
+
+How to fix: Pin git sources to a full commit hash (git+https://...@<sha>), install published packages by exact version, and run images by digest (image@sha256:...).
+
+References: CWE-494, A08:2021
+
+### MCP003
+
+**Remote MCP tool performs a privileged action with no authorization** (high, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: An MCP server reachable over HTTP (streamable HTTP or SSE) exposes a tool that runs commands, writes files, changes the database, sends messages or moves money, and nothing checks who the caller is or what scopes the caller was granted. Anyone who can reach the endpoint can call the tool.
+
+How to fix: Require OAuth on the server (FastMCP(auth=...) or token_verifier, requireBearerAuth in the TypeScript SDK) and check the caller's scopes inside each privileged tool; grant the smallest scope each client needs.
+
+References: CWE-862, A01:2021
+
+### MCP004
+
+**MCP tool loads state by a model-supplied id with no owner check** (high, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: A tool takes a document, session, cart, order or workflow id from its arguments and loads it without tying it to the authenticated caller. The id comes from the model, which an injected instruction controls: another user's state can be read or changed by naming its id (session or state hijacking).
+
+How to fix: Look state up by id and owner together (WHERE id = ? AND owner_id = <caller>), with the caller taken from the verified token, never from the tool arguments; use unguessable ids as defence in depth only.
+
+References: CWE-639, A01:2021
+
+### MCP005
+
+**SSRF through an MCP tool's URL argument** (high, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: A tool fetches a URL that the model passes in. A prompt injection can point it at cloud metadata (169.254.169.254), localhost admin ports or internal services, and the response goes back to the model.
+
+How to fix: Allow only known hosts, resolve the name and refuse private, loopback and link-local addresses before connecting, and do not follow redirects to other hosts.
+
+References: CWE-918, A10:2021
+
+### MCP006
+
+**MCP server with excessive capability** (medium, preview)
+
+Preview: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Why it matters: One server gives the agent a shell, file writes and network access together, or a client config runs a server container with the root or home directory mounted. One injected instruction is then enough to download, install and run anything, with the user's whole file system in reach.
+
+How to fix: Split capabilities across servers the user enables separately, mount only the project directory, and keep shell tools behind approval or a sandbox.
+
+References: CWE-250, LLM06:2025
 
 ## Code quality and tests
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, iacscan as iac, opsscan, promptscan, slopscan, storagescan
+from . import accessscan, agentscan, apiscan, iacscan as iac, mcpscan, opsscan, promptscan, slopscan, storagescan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, Project, SourceFile, read_ignore_file, _matches
 from .lexer import py_views
@@ -454,6 +454,8 @@ class ProjectScanner:
             raw_args = cfg.get("args")
             args = [str(a) for a in raw_args if isinstance(a, (str, int))] if isinstance(raw_args, list) else []
             self._mcp_exposure(sf, str(name), cfg, args)
+            if mcpscan.config_server(sf, str(name), cmd, args, self.add):
+                continue  # a git ref or URL source: MCP002, not DEP007
             if cmd.rsplit("/", 1)[-1] not in ("npx", "bunx", "pnpx", "uvx", "pipx", "dlx") and not (cmd in ("pnpm", "yarn") and "dlx" in args):
                 continue
             pkgs = [a for a in args if not a.startswith("-") and a not in ("dlx", "run")]
@@ -627,6 +629,7 @@ class ProjectScanner:
     def api_checks(self) -> None:
         apiscan.run(self.p, self.routes, self.any_code(apiscan.CSRF_EVIDENCE), self.add)
         agentscan.run(self.p, self.routes, self.add)
+        mcpscan.run(self.p, self.add)
         promptscan.run(self.p, self.routes, self.add)
         accessscan.run(self.p, self.routes, self.add)
         opsscan.run(self.p, self.add)

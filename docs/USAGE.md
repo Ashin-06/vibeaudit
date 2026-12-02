@@ -662,6 +662,16 @@ How it reads code:
 - RAG isolation: LLM010 covers LangChain retrievers, LlamaIndex query and chat engines, pgvector, Pinecone, Chroma,
   Qdrant and Weaviate searches in signed-in routes; LLM031 flags an upload indexed with no owner or tenant in its
   metadata; LLM032 flags retrieved text placed in the system prompt instead of a delimited user message.
+- MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
+  forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
+  `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL
+  without a commit hash, or runs an image with no tag or digest (MCP002; unpinned registry packages stay DEP007); a
+  server reachable over HTTP with a shell, file-write, database, message or payment tool and no caller
+  authentication or scope check (MCP003); a tool that loads a document, session, cart or order by a model-supplied
+  id with no owner condition (MCP004); a tool that fetches a model-supplied URL with no host allowlist or
+  private-address check (MCP005); and one server with shell, file write and network access together, or a server
+  container mounting `/` or the home directory (MCP006). Python (FastMCP, `mcp` SDK) and TypeScript
+  (`@modelcontextprotocol/sdk`) servers are covered; tools are found the same way as for `vibeaudit agents`.
 - UI rules cover React, Next.js, Vue and Svelte single-file components (templates and `onMounted`/`onMount`
   hooks) and HTML templates; Astro files get only the alt-text and placeholder checks.
 - Go (net/http, Gin, Echo, Fiber, Chi, GORM), Java/Kotlin (Spring Boot, Quarkus), C#/.NET (ASP.NET Core, EF Core),
