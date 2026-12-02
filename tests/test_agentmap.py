@@ -85,3 +85,9 @@ def test_benchmark_fixtures():
     for split in ("tuned", "heldout"):
         for rule, c in agent_bench.score(split).items():
             assert c["precision"] == 1.0 and c["recall"] == 1.0, (split, rule, c)
+
+
+def test_fixtures_ship_no_dependency_manifests():
+    # GitHub reads any package.json or requirements file as a real dependency and opens security alerts for it
+    names = ("package.json", "requirements.txt", "pyproject.toml", "package-lock.json")
+    assert not [p for p in (ROOT / "benchmark/agents").rglob("*") if p.name in names]

@@ -1,5 +1,6 @@
 # Only the real manifests. The sample apps under tests/fixtures and benchmark/seeded are vulnerable or
-# unpinned on purpose and are never installed, so they get no update pull requests.
+# unpinned on purpose and are never installed, so they get no update pull requests. benchmark/agents ships no
+# manifests at all, so the dependency graph does not raise alerts for its fixtures.
 version: 2
 updates:
   - package-ecosystem: github-actions
