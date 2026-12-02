@@ -1,5 +1,5 @@
 {
- "about": "Hand-labelled AI-agent mini projects for measuring LLM029 and LLM030 precision and recall on tuned, heldout and heldout2 splits.",
+ "about": "Hand-labelled AI-agent mini projects for measuring LLM029 and LLM030 precision and recall on tuned, heldout, heldout2 and heldout3 splits.",
  "cases": [
   {
    "id": "t01",
@@ -345,6 +345,104 @@
     "LLM030"
    ],
    "why": "Front desk agent reads pages and hands off to an agent that reads env settings and POSTs to a model-chosen URL."
+  },
+  {
+   "id": "k01",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [],
+   "why": "Two modules each define a tool named `run`: the web-reading agent gets the allowlisted one, the shell `run` belongs to an operator agent with no untrusted input."
+  },
+  {
+   "id": "k02",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Page fetcher plus a shell runner imported under an alias (`run_cmd as execute`); another module defines a harmless `execute`."
+  },
+  {
+   "id": "k03",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [],
+   "why": "Two factories each return a nested tool named `lookup`: the web one goes to the researcher, the shell one to a separate operator."
+  },
+  {
+   "id": "k04",
+   "lang": "js",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Vercel AI SDK generateText with imported tools, one under an alias: page fetcher plus shell exec."
+  },
+  {
+   "id": "k05",
+   "lang": "js",
+   "split": "heldout3",
+   "expect": [],
+   "why": "Web search and a file writer are given to two separate streamText/generateText calls in different files."
+  },
+  {
+   "id": "k06",
+   "lang": "js",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "ToolLoopAgent given an imported tool collection holding a search tool and a writer to a model-chosen path."
+  },
+  {
+   "id": "k07",
+   "lang": "js",
+   "split": "heldout3",
+   "expect": [
+    "LLM030"
+   ],
+   "why": "LangChain.js createReactAgent with an inbox reader, a customer lookup and a POST to a model-chosen URL."
+  },
+  {
+   "id": "k08",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [],
+   "why": "CrewAI sequential crew, no delegation: the operator task runs before the researcher task, so news never reaches the shell."
+  },
+  {
+   "id": "k09",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "OpenAI Agents SDK: a triage agent that fetches URLs is given to the ops agent as a tool; its result returns to the agent with the shell."
+  },
+  {
+   "id": "k10",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "CrewAI crew with shared memory and sequential tasks: scraped pages reach the writer that writes to a model-chosen path."
+  },
+  {
+   "id": "k11",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Front desk reads web search results and hands off to billing, which issues Stripe refunds with model-chosen arguments."
+  },
+  {
+   "id": "k12",
+   "lang": "py",
+   "split": "heldout3",
+   "expect": [],
+   "why": "A registered plain function `send` only logs; a class method of the same name sends mail but is not a tool."
   }
  ]
 }
