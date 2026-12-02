@@ -8,21 +8,34 @@ LLM029  a tool returns untrusted content to the model (a web page, an email, an 
         uploaded documents) and another tool passes a model-chosen argument to a shell, code, file-write, database,
         message or payment call with no approval step, allowlist, path confinement or sandbox.
 LLM030  the exfiltration trifecta: untrusted content, a tool that reads private data, and a tool that sends data to a
-        destination the model chooses.
+        destination the model chooses. A capability warning: no data flow between the three is traced.
 
-`vibeaudit agents PATH` prints the inventory; the scan reports the chains.
+Agents are found by matching the calls that build them (heuristic discovery, `evidence.discovery`) and linked by edge
+kind: can_invoke and delegates_to give an agent another agent's tools; returns_context_to and shares_memory_with only
+carry context, so untrusted content travels along them without granting authority. Each tool has a qualified identity
+(module, scope, name, line), and names in tool lists are resolved through the file's own definitions and imports;
+what cannot be traced is recorded as unresolved, never matched by name elsewhere. `evidence.tier` says how strong a
+chain is: capability_combination (the parts are present, LLM030 and unverified groups), plausible_path (one agent's
+model can carry the content to the action), data_flow_evidence (the tool's own code passes what it read to the action).
+
+JavaScript/TypeScript coverage is narrower than Python: tools are inventoried everywhere, and generateText/streamText/
+generateObject/streamObject, `new ...Agent({ tools })` and LangChain.js createReactAgent/createAgent link tools to an
+agent (object, array, variable and imported collections), but no handoff, delegation or agent-as-tool edges are built.
+
+`vibeaudit agents PATH` prints the inventory (`--tree` as supervisor -> agents -> tools); the scan reports the chains.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Set, Tuple, cast
+from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar, cast
 
 from .files import Project, SourceFile
 from .guard import finditer
 from .model import Finding
 
 Emit = Callable[[Finding], None]
+T = TypeVar("T")
 
 # ---------------------------------------------------------------- tool definitions
 PY_TOOL_DECORATOR = re.compile(r"(?m)^[ \t]*@[\w.]*\b(?:tool|function_tool|tool_plain)\b[^\n]*\n(?:[ \t]*@[^\n]*\n)*"
@@ -43,7 +56,7 @@ ACTIONS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("code", re.compile(r"(?<![\w.])(?:eval|exec)\s*\(|\bnew\s+Function\s*\(|\bvm\s*\.\s*run\w*\s*\(")),
     ("file write", re.compile(r"\bopen\s*\([^()\n]*,\s*['\"][wax]b?\+?['\"]|\.\s*write_(?:text|bytes)\s*\(|\bos\s*\.\s*(?:remove|unlink|rmdir)\s*\("
                               r"|\bshutil\s*\.\s*(?:rmtree|move|copy\w*)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:writeFile|appendFile|unlink|rm|rename)"
-                              r"(?:Sync)?\s*\(|\b(?:writeFile|appendFile|unlink|rm)\s*\(")),
+                              r"(?:Sync)?\s*\(|\b(?:writeFile|appendFile|unlink|rm)(?:Sync)?\s*\(")),
     ("database", re.compile(r"\b(?:cursor|cur|conn\w*|db|database|session|client|engine|pool|knex|pg|sql|mysql|sqlite\w*|"
                             r"prisma|kusto\w*|\w+_db|\w+Db|\w+_client)\s*(?:\(\s*\))?\s*\.\s*(?:execute|executemany|executescript|"
                             r"query|raw|sql|\$executeRawUnsafe|\$queryRawUnsafe)\s*\("
@@ -63,7 +76,7 @@ NETWORK = re.compile(r"\brequests\s*\.\s*(?:get|post|put|patch|delete|request)\s
 UNTRUSTED_SOURCE = re.compile(
     r"(?i)\bWebBaseLoader\b|\bAsyncHtmlLoader\b|\bpage\s*\.\s*goto\s*\(|\bBeautifulSoup\s*\(|\bimaplib\b|\bfetch_?mail|\binbox\b"
     r"|gmail|\bmessages\s*\(\s*\)\s*\.\s*list\b|\bget_issues?\b|\bget_comments\b|\bissues\s*\.\s*(?:get|list\w*)\b|\bget_pull\b"
-    r"|\bconversations[._]history\b|\btavily\b|\bserpapi\b|\bduckduckgo\b|\bDDGS\b|\bexa\s*\.\s*search\b|\bbing\w*search\b"
+    r"|\bconversations[._]history\b|\btavily\w*|\bserp(?:er|api)\w*|\bduckduckgo\b|\bDDGS\b|\bexa\s*\.\s*search\b|\bbing\w*search\b"
     r"|\bgoogle\w*search\b|\bsimilarity_search\w*\s*\(|\bretriever\b|\bas_retriever\s*\(|\bquery_engine\b|\.\s*invoke\s*\(\s*query"
     r"|\bvector_?store\b|\.\s*query\s*\(\s*(?:query_texts|query_embeddings|vector|queryVector|topK|top_k)\b"
     r"|\.\s*search\s*\(\s*collection_name\b|\bUploadFile\b|\buploads?/|\brequest\s*\.\s*files\b|\bReadability\s*\(|\bfirecrawl\w*\s*\.|\bFirecrawl\w*\s*\(")
@@ -123,14 +136,28 @@ class Tool:
     egress_guarded: bool = False
     ident: str = ""  # the name code uses to register the tool (function, class or variable name)
     bound: str = ""  # the agent or server object a decorator binds it to (`@agent.tool`, `server.tool(...)`)
+    scope: str = ""  # the def or class it is nested in (a tool factory's body), "" at module level
+    env: List[str] = field(default_factory=list)  # environment keys (credentials) its code reads
+    action_args: Dict[str, str] = field(default_factory=dict)  # capability -> the arguments of that call
+
+    @property
+    def module(self) -> str:
+        return re.sub(r"(?:/__init__)?\.(?:py|[cm]?[jt]sx?)$", "", self.file).replace("/", ".")
+
+    @property
+    def qualname(self) -> str:
+        """module:scope.name:line, unique per definition: two tools with one name in two modules never merge."""
+        return f"{self.module}:{self.scope + '.' if self.scope else ''}{self.ident or self.name}:{self.line}"
 
     def unguarded(self) -> Dict[str, str]:
         return {c: call for c, call in self.actions.items() if not self.guards.get(c)}
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "file": self.file, "line": self.line, "params": self.params,
+        return {"id": self.qualname, "name": self.name, "module": self.module, "file": self.file, "line": self.line,
+                "params": self.params,
                 "actions": self.actions, "reads_untrusted": self.untrusted, "reads_private": self.private,
-                "sends_out": self.egress, "guards": sorted({g for gs in self.guards.values() for g in gs})}
+                "sends_out": self.egress, "guards": sorted({g for gs in self.guards.values() for g in gs}),
+                "credentials": self.env}
 
 
 def _close(text: str, i: int, py: bool = False) -> int:
@@ -255,22 +282,49 @@ def _blank(text: str) -> str:
 
 Def = Tuple[str, str, List[str]]  # file, body, params
 
+# How two agents are connected. Only can_invoke and delegates_to give an agent another agent's tools (authority);
+# every kind carries context, so untrusted content travels along all of them (context flow).
+#   can_invoke          A calls B as a tool (`b.as_tool()`, a tool that runs `b.run(...)`): A writes B's input
+#   delegates_to        A hands work to B (handoffs=, a supervisor and its members, CrewAI allow_delegation)
+#   returns_context_to  A's output becomes B's context (an agent-as-tool result, a delegated result, task context)
+#   shares_memory_with  A and B read and write the same memory (CrewAI memory=True, one store or checkpointer)
+AUTHORITY = ("can_invoke", "delegates_to")
+JS_AGENT_CALL = re.compile(r"\b(generateText|streamText|generateObject|streamObject|createReactAgent|createAgent"
+                           r"|createToolCallingAgent)\s*\(|\bnew\s+(\w{0,40}Agent)\s*\(")
+ENV_KEY = re.compile(r"""\benviron\s*(?:\[|\.\s*get\s*\()\s*['"](\w+)|\bgetenv\s*\(\s*['"](\w+)"""
+                     r"""|\bprocess\s*\.\s*env\s*(?:\.\s*(\w+)|\[\s*['"](\w+))""")
+PY_SCOPE = re.compile(r"(?m)^([ \t]*)(?:async[ \t]+)?(def|class)[ \t]+(\w+)")
+PY_FROM = re.compile(r"(?m)^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]{0,2000}\)|[^\n]*)")
+PY_IMPORT = re.compile(r"(?m)^[ \t]*import[ \t]+([\w.]+)[ \t]+as[ \t]+(\w+)[ \t]*$")
+JS_IMPORT = re.compile(r"\bimport[ \t]+(?:type[ \t]+)?([\w$*{][^;'\"]{0,400}?)[ \t\n]*from[ \t]*['\"]([^'\"\n]+)['\"]")
+JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+KEYWORDS = {"True", "False", "None", "lambda", "for", "in", "if", "else", "and", "or", "not", "true", "false", "null",
+            "undefined", "new", "await", "async", "function", "return"}
+
 
 @dataclass
 class Node:
-    """An agent (or a team, crew or task) found where it is built. `to` holds the nodes its context flows into: a
-    handoff, a delegation, a supervisor and its members, a task whose output is another task's context."""
+    """An agent (or a team, crew or task) found where it is built, the tools it is given and its edges to other
+    nodes by kind (see AUTHORITY). Found by matching constructor calls (heuristic discovery, not an import-checked
+    call graph)."""
     name: str
     file: str
     line: int
     kind: str  # agent, team, crew, task
     args: Dict[str, str]  # keyword -> expression; positional arguments under "0", "1", ...
+    pos: int = 0
+    end: int = 0
     tools: List[Tool] = field(default_factory=list)
-    to: Set[str] = field(default_factory=set)
+    edges: Dict[str, Set[str]] = field(default_factory=dict)  # kind -> node keys
+    unresolved: List[str] = field(default_factory=list)  # names in its tool list nothing could be traced to
+
+    def out(self, *kinds: str) -> Set[str]:
+        return {k for kind in kinds for k in self.edges.get(kind, set())}
 
 
-def _split_args(inner: str) -> Dict[str, str]:
-    """Top-level arguments of a call: keyword -> expression, positional ones keyed "0", "1", ..."""
+def _split_args(inner: str, js: bool = False) -> Dict[str, str]:
+    """Top-level arguments of a call: keyword -> expression, positional ones keyed "0", "1", ... With js, the
+    properties of an object literal (`{ model, tools: x, ...rest }`; a shorthand property maps to its own name)."""
     inner = STRING.sub('""', inner)
     parts, depth, start = [], 0, 0
     for i, c in enumerate(inner):
@@ -285,9 +339,11 @@ def _split_args(inner: str) -> Dict[str, str]:
     out: Dict[str, str] = {}
     pos = 0
     for part in parts:
-        m = re.match(r"\s*(\w+)\s*=(?!=)\s*", part)
+        m = re.match(r"\s*(\w+)\s*:(?!:)\s*" if js else r"\s*(\w+)\s*=(?!=)\s*", part)
         if m:
             out[m.group(1)] = part[m.end():].strip()
+        elif js and re.fullmatch(r"\s*[\w$]+\s*", part):
+            out[part.strip()] = part.strip()
         elif part.strip():
             out[str(pos)] = part.strip()
             pos += 1
@@ -311,13 +367,29 @@ def _statement(text: str, start: int) -> str:
     return text[start:end]
 
 
+def _py_scopes(text: str) -> Dict[int, str]:
+    """Position of each `def`/`class` keyword -> the name of the def or class it is nested in ("" at module level)."""
+    out: Dict[int, str] = {}
+    stack: List[Tuple[int, str]] = []
+    for m in PY_SCOPE.finditer(text):
+        indent = len(m.group(1).expandtabs(4))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        out[m.start(2)] = stack[-1][1] if stack else ""
+        stack.append((indent, m.group(3)))
+    return out
+
+
 class AgentMap:
     def __init__(self, project: Project):
         self.p = project
         self.tools: List[Tool] = []
         self.defs: Dict[str, List[Def]] = {}  # function or class name -> every definition in the project
+        self.scoped: Dict[Tuple[str, str, str], Def] = {}  # (file, enclosing def or class, name) -> definition
         self.registrations: List[Tuple[str, Set[str]]] = []  # (file, names handed to one agent)
         self.nodes: Dict[str, Node] = {}  # agent, team, crew or task -> what it holds and where its context flows
+        self.unresolved: List[Dict[str, str]] = []  # registration references nothing could be traced to
+        self._imp: Dict[str, Dict[str, Tuple[str, str]]] = {}
 
     # ------------------------------------------------------------ discovery
     def build(self) -> "AgentMap":
@@ -327,9 +399,12 @@ class AgentMap:
         for sf in files:
             text = sf.text or ""
             if sf.kind == "py":
+                scopes = _py_scopes(text)
                 for m in PY_DEF.finditer(text):
                     body = _py_body(text, m.start(2) - len("def "))
-                    self.defs.setdefault(m.group(2), []).append((sf.rel, body, _py_params(body[:body.find(":\n") + 1 or 200])))
+                    d = (sf.rel, body, _py_params(body[:body.find(":\n") + 1 or 200]))
+                    self.defs.setdefault(m.group(2), []).append(d)
+                    self.scoped.setdefault((sf.rel, scopes.get(text.rfind("def", 0, m.start(2)), ""), m.group(2)), d)
             else:
                 for m in JS_FUNC.finditer(text):
                     name = m.group(1) or m.group(2)
@@ -337,7 +412,9 @@ class AgentMap:
                     close = _close(text, brace) if 0 <= brace < m.end() + 200 else -1
                     if close > 0:
                         sig = text[m.start():brace]
-                        self.defs.setdefault(name, []).append((sf.rel, text[m.start():close + 1], _js_params(sig + "{}")))
+                        d = (sf.rel, text[m.start():close + 1], _js_params(sig + "{}"))
+                        self.defs.setdefault(name, []).append(d)
+                        self.scoped.setdefault((sf.rel, "", name), d)
             for m in REGISTRATION.finditer(_blank(text)):
                 listed = m.group(1) or m.group(2) or m.group(3) or ""
                 names = set(re.findall(r"(?<![\w.'\"])([A-Za-z_$][\w$]*)\s*(?:\(\s*\))?\s*(?=,|$|\.)", listed.strip()))
@@ -349,13 +426,14 @@ class AgentMap:
                 self._py_class_tools(sf)
             else:
                 self._js_tools(sf)
-        self._graph([sf for sf in files if sf.kind == "py"])
+        self._graph(files)
         for t in self.tools:
             self._classify(t)
         return self
 
     def _py_tools(self, sf: SourceFile) -> None:
         text = sf.text or ""
+        scopes = _py_scopes(text)
         for m in PY_TOOL_DECORATOR.finditer(text):
             def_at = text.rfind("def", m.start(), m.end())
             body = _py_body(text, def_at)
@@ -364,10 +442,12 @@ class AgentMap:
             header = text[m.start():def_at]
             obj = re.search(r"@(\w+)\s*\.\s*(?:tool|tool_plain)\b", header)
             self.tools.append(Tool(m.group(1), sf.rel, sf.line_at(def_at), params, body, header=header,
-                                   ident=m.group(1), bound=f"{sf.rel}:{obj.group(1)}" if obj else ""))
+                                   ident=m.group(1), bound=f"{sf.rel}:{obj.group(1)}" if obj else "",
+                                   scope=scopes.get(def_at, "")))
 
     def _py_class_tools(self, sf: SourceFile) -> None:
         text = sf.text or ""
+        scopes = _py_scopes(text)
         for m in PY_TOOL_CLASS.finditer(text):
             cls = _py_body(text, m.start(2) - len("class "))
             run = PY_RUN_METHOD.search(cls)
@@ -378,7 +458,8 @@ class AgentMap:
             params = _py_params(body[:sig_end + 1 if sig_end > 0 else 300])
             named = re.search(r"(?m)^[ \t]+name[ \t]*(?::[^=\n]*)?=[ \t]*['\"]([\w.-]+)", cls)
             self.tools.append(Tool(named.group(1) if named else m.group(2), sf.rel, sf.line_at(m.start(2)), params, body,
-                                   header=cls[:400], ident=m.group(2)))
+                                   header=cls[:400], ident=m.group(2),
+                                   scope=scopes.get(text.rfind("class", 0, m.start(2)), "")))
             self.defs.setdefault(m.group(2), []).append((sf.rel, body, params))  # `BashTool().execute(command=cmd)`
 
     def _js_tools(self, sf: SourceFile) -> None:
@@ -427,6 +508,126 @@ class AgentMap:
                 return hit[0]
         return cands[0] if len(cands) == 1 else None
 
+    def _imports(self, file: str) -> Dict[str, Tuple[str, str]]:
+        """Local name -> (module, imported name) for one file; the imported name is "" for a whole module
+        (`import x.y as m`, `import * as m from './m'`) and "*" under the key "*N" for `from m import *`."""
+        if file in self._imp:
+            return self._imp[file]
+        out: Dict[str, Tuple[str, str]] = {}
+        sf = self.p.get(file)
+        text = (sf.text or "") if sf is not None else ""
+        if file.endswith(".py"):
+            for m in PY_FROM.finditer(text):
+                for part in m.group(2).strip("() \t").split(","):
+                    bits = part.split("#")[0].split()
+                    if bits == ["*"]:
+                        out[f"*{len(out)}"] = (m.group(1), "*")
+                    elif len(bits) == 3 and bits[1] == "as":
+                        out[bits[2]] = (m.group(1), bits[0])
+                    elif len(bits) == 1 and bits[0].isidentifier():
+                        out[bits[0]] = (m.group(1), bits[0])
+            for m in PY_IMPORT.finditer(text):
+                out[m.group(2)] = (m.group(1), "")
+        else:
+            for m in JS_IMPORT.finditer(text):
+                clause, mod = m.group(1), m.group(2)
+                ns = re.search(r"\*\s*as\s+([\w$]+)", clause)
+                if ns:
+                    out[ns.group(1)] = (mod, "")
+                braces = re.search(r"\{([^}]*)\}", clause)
+                for part in (braces.group(1).split(",") if braces else []):
+                    bits = part.split()
+                    if bits and bits[0] == "type":
+                        bits = bits[1:]
+                    if len(bits) == 3 and bits[1] == "as":
+                        out[bits[2]] = (mod, bits[0])
+                    elif len(bits) == 1:
+                        out[bits[0]] = (mod, bits[0])
+                default = re.match(r"([\w$]+)\s*(?:,|$)", clause)
+                if default:
+                    out[default.group(1)] = (mod, "default")
+        self._imp[file] = out
+        return out
+
+    def _module_file(self, module: str, file: str) -> Optional[str]:
+        """The project file an import names: relative imports from the importing file's directory, absolute Python
+        modules and `@/` aliases by path suffix (unique, or unresolved)."""
+        here = file.split("/")[:-1]
+        if file.endswith(".py"):
+            dots = len(module) - len(module.lstrip("."))
+            rest = module.lstrip(".").replace(".", "/")
+            if dots:
+                base = here[:len(here) - (dots - 1)] if dots - 1 <= len(here) else []
+                stem = "/".join(base + ([rest] if rest else []))
+                for c in (f"{stem}.py", f"{stem}/__init__.py"):
+                    if self.p.get(c.lstrip("/")) is not None:
+                        return c.lstrip("/")
+                return None
+            hits = [sf.rel for sf in self.p.files if sf.rel == f"{rest}.py" or sf.rel == f"{rest}/__init__.py"
+                    or sf.rel.endswith((f"/{rest}.py", f"/{rest}/__init__.py"))]
+            return hits[0] if len(hits) == 1 else None
+        if module.startswith("."):
+            parts = list(here)
+            for seg in module.split("/"):
+                if seg == "..":
+                    parts = parts[:-1]
+                elif seg not in (".", ""):
+                    parts.append(seg)
+            stem = "/".join(parts)
+            for c in [stem] + [stem + e for e in JS_EXT] + [f"{stem}/index{e}" for e in JS_EXT]:
+                if self.p.get(c) is not None:
+                    return c
+            return None
+        if module.startswith(("@/", "~/")):
+            rest = module[2:]
+            hits = [sf.rel for sf in self.p.files if any(sf.rel.endswith(f"{rest}{e}") or sf.rel.endswith(f"{rest}/index{e}")
+                                                        for e in JS_EXT)]
+            return hits[0] if len(hits) == 1 else None
+        return None
+
+    def _find(self, name: str, file: str, here: Callable[[str, str], Optional[T]], depth: int = 0) -> Optional[T]:
+        """What `name` means in `file`: `here(name, file)` for a definition in the file itself, else through its
+        imports (aliases, `module.name`, star imports, re-exports; four hops at most). None when nothing is found:
+        an unresolved reference, never a project-wide guess by name."""
+        hit = here(name, file)
+        if hit is not None or depth > 3:
+            return hit
+        imps = self._imports(file)
+        if "." in name:  # `mod.name` where `mod` is an imported module
+            head, _, attr = name.partition(".")
+            imp = imps.get(head)
+            target = self._module_file(imp[0], file) if imp is not None and not imp[1] else None
+            return self._find(attr, target, here, depth + 1) if target is not None else None
+        imp = imps.get(name)
+        if imp is not None and imp[1] and imp[1] != "*":
+            target = self._module_file(imp[0], file)
+            if target is None:
+                return None
+            real = imp[1]
+            if real == "default":
+                sf = self.p.get(target)
+                d = re.search(r"\bexport\s+default\s+([\w$]+)\s*;?\s*$", (sf.text or "") if sf is not None else "", re.M)
+                real = d.group(1) if d else ""
+            return self._find(real, target, here, depth + 1) if real else None
+        if imp is None:
+            for key, (mod, real) in imps.items():
+                if key.startswith("*") and real == "*":
+                    target = self._module_file(mod, file)
+                    found = self._find(name, target, here, depth + 1) if target is not None else None
+                    if found is not None:
+                        return found
+        return None
+
+    def _tool_here(self, scope: str = "") -> Callable[[str, str], Optional[List[Tool]]]:
+        """Tools named `name` defined in `file` in this scope (a factory's body) or at module level."""
+        def here(name: str, file: str) -> Optional[List[Tool]]:
+            for sc in dict.fromkeys((scope, "")):
+                hit = [t for t in self.tools if t.file == file and t.ident == name and t.scope == sc]
+                if hit:
+                    return hit[:1]
+            return None
+        return here
+
     def _expand(self, t: Tool, body: str, file: str, params: List[str], depth: int = 0) -> List[Tuple[str, str, List[str]]]:
         """The tool body plus project functions it calls with model-chosen arguments (two levels, resolved by import)."""
         out = [(body, file, params)]
@@ -459,112 +660,182 @@ class AgentMap:
         return rejects or strips
 
     # ------------------------------------------------------------ registration graph
+    def _link(self, a: str, kind: str, b: str) -> None:
+        if a != b:
+            self.nodes[a].edges.setdefault(kind, set()).add(b)
+
     def _graph(self, files: List[SourceFile]) -> None:
-        """Agents, teams, crews and tasks built in Python, the tools each is given (literal lists, list variables,
-        toolsets, factory functions that return a list, plain functions) and where each one's context flows."""
+        """Agents, teams, crews and tasks, the tools each is given (literal lists and objects, list variables,
+        toolsets, imported tool collections, factory functions that return a list, plain functions) and their edges.
+        Python: LangGraph, OpenAI Agents SDK, PydanticAI, CrewAI, smolagents, AutoGen. JavaScript/TypeScript: Vercel
+        AI SDK generateText/streamText/generateObject/streamObject and `new ...Agent({ tools })`, LangChain.js
+        createReactAgent; tools only, no handoff or delegation edges."""
         for sf in files:
             code = _blank(sf.text or "")
-            for m in finditer(AGENT_CALL, code):
-                close = _close(code, m.end() - 1, py=True)
+            py = sf.kind == "py"
+            for m in finditer(AGENT_CALL if py else JS_AGENT_CALL, code):
+                close = _close(code, m.end() - 1, py=py)
                 if close < 0:
                     continue
                 line_start = code.rfind("\n", 0, m.start()) + 1
-                var = re.match(r"[ \t]*(\w+)[ \t]*(?::[^=\n]*)?=(?!=)[^\n]*$", code[line_start:m.start()])
+                var = re.match(r"[ \t]*(?:export[ \t]+)?(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*(?::[^=\n]*)?=(?!=)[^\n]*$",
+                               code[line_start:m.start()])
                 if code[:line_start].rstrip().endswith(("(", ",", "[")):  # a keyword argument, not an assignment
                     var = None
-                callee = m.group(1)
-                kind = "team" if callee in TEAM else "crew" if callee == "Crew" else "task" if callee == "Task" else "agent"
+                callee = m.group(1) or (m.group(2) if not py else "")
                 line = sf.line_at(m.start())
-                name = var.group(1) if var else callee
-                node = Node(name, sf.rel, line, kind, _split_args(code[m.end():close]))
+                if py:
+                    kind = "team" if callee in TEAM else "crew" if callee == "Crew" else "task" if callee == "Task" else "agent"
+                    args = _split_args(code[m.end():close])
+                else:
+                    kind = "agent"
+                    inner = code[m.end():close].strip()
+                    args = _split_args(inner[1:inner.rfind("}")], js=True) if inner.startswith("{") else {}
+                name = var.group(1) if var else callee if py else f"{callee}@{line}"
+                node = Node(name, sf.rel, line, kind, args, pos=m.start(), end=close)
                 if kind == "agent":
-                    exprs = [node.args.get("tools", ""), node.args.get("toolsets", "")]
+                    exprs = [args.get("tools", ""), args.get("toolsets", "")]
                     if callee in ("ToolNode", "bind_tools"):
-                        exprs.append(node.args.get("0", ""))
-                    elif callee.startswith("create_"):
-                        exprs.append(node.args.get("1", ""))
+                        exprs.append(args.get("0", ""))
+                    elif py and callee.startswith("create_"):
+                        exprs.append(args.get("1", ""))
                     node.args["_tools"] = " , ".join(e for e in exprs if e)
-                self.nodes[f"{sf.rel}:{line}:{name}"] = node
-        idents = {t.ident: t for t in self.tools}
+                # unnamed calls (inline tasks) can share a line
+                self.nodes[f"{sf.rel}:{line}:{name}" + ("" if var else f"@{m.start()}")] = node
         for key, node in self.nodes.items():
             if node.kind == "agent":
-                tools, refs = self._tool_list(node.args.get("_tools", ""), node.file, idents)
+                tools, refs = self._tool_list(node.args.get("_tools", ""), node.file, node=node)
                 node.tools = tools + [t for t in self.tools if t.bound == f"{node.file}:{node.name}" and t not in tools]
-                for r in refs:  # another agent given as a tool (`ops.as_tool()`): its result comes back
-                    node.to.add(r)
-                    self.nodes[r].to.add(key)
-                node.to.update(self._agent_refs(node.args.get("handoffs", ""), node.file))
-            elif node.kind == "team":  # a supervisor or swarm passes work and results between all its members
-                members = self._agent_refs(node.args.get("0", "") or node.args.get("agents", ""), node.file)
-                node.to.update(members)
-                for m_key in members:
-                    self.nodes[m_key].to.add(key)
+                for r in refs:  # another agent given as a tool (`ops.as_tool()`): A invokes B, B's result comes back
+                    self._link(key, "can_invoke", r)
+                    self._link(r, "returns_context_to", key)
+                for r in self._agent_refs(node.args.get("handoffs", ""), node.file):
+                    self._link(key, "delegates_to", r)
+            elif node.kind == "team":  # a supervisor or swarm hands work to its members and gets their results
+                for m_key in self._agent_refs(node.args.get("0", "") or node.args.get("agents", ""), node.file):
+                    self._link(key, "delegates_to", m_key)
+                    self._link(m_key, "returns_context_to", key)
             elif node.kind == "crew":
-                members = self._agent_refs(node.args.get("agents", ""), node.file)
-                everyone = "hierarchical" in node.args.get("process", "")
-                for a in members:
-                    if everyone or self.nodes[a].args.get("allow_delegation") == "True":
-                        for b in members:
-                            if a != b:
-                                self.nodes[a].to.add(b)
-                                self.nodes[b].to.add(a)
+                self._crew(key, node)
             else:  # a task's output is the context of every task that lists it in context=[...]
                 for x in self._agent_refs(node.args.get("agent", ""), node.file):
                     for ctx in self._refs(node.args.get("context", ""), node.file, "task"):
                         for y in self._agent_refs(self.nodes[ctx].args.get("agent", ""), node.file):
-                            self.nodes[y].to.add(x)
+                            self._link(y, "returns_context_to", x)
+        shared: Dict[Tuple[str, str], List[str]] = {}  # agents built with one memory, store or checkpointer object
+        for key, node in self.nodes.items():
+            for kw in ("memory", "store", "checkpointer"):
+                expr = node.args.get(kw, "")
+                if node.kind == "agent" and re.fullmatch(r"[A-Za-z_]\w*", expr) and expr not in KEYWORDS:
+                    shared.setdefault((node.file, expr), []).append(key)
+        for keys in shared.values():
+            for a in keys:
+                for b in keys:
+                    self._link(a, "shares_memory_with", b)
         agent_names = {n.name for n in self.nodes.values() if n.kind == "agent"}
         for key, node in self.nodes.items():  # a tool that runs another agent (`await ops_agent.run(q)`)
             for t in node.tools:
                 for other in re.findall(r"(?<![\w.])(\w+)\s*\.\s*(?:run|run_sync|arun|invoke|ainvoke|kickoff)\s*\(", t.body):
                     if other in agent_names:
                         for r in self._agent_refs(other, t.file):
-                            if r != key:
-                                node.to.add(r)
-                                self.nodes[r].to.add(key)
+                            self._link(key, "can_invoke", r)
+                            self._link(r, "returns_context_to", key)
+
+    def _crew(self, key: str, node: Node) -> None:
+        """CrewAI: an agent with allow_delegation=True (every agent, in a hierarchical crew) delegates to the others
+        and gets their results back; in a sequential crew each task's output is the context of the tasks after it
+        (unless a task names its context); memory=True shares one memory between all the agents."""
+        members = self._agent_refs(node.args.get("agents", ""), node.file)
+        everyone = "hierarchical" in node.args.get("process", "")
+        for a in members:
+            if everyone or self.nodes[a].args.get("allow_delegation") == "True":
+                for b in members:
+                    self._link(a, "delegates_to", b)
+                    self._link(b, "returns_context_to", a)
+        if node.args.get("memory") == "True":
+            for a in members:
+                for b in members:
+                    self._link(a, "shares_memory_with", b)
+        if everyone:
+            return
+        listed = self._refs(node.args.get("tasks", ""), node.file, "task")
+        inline = sorted((k for k, n in self.nodes.items() if n.kind == "task" and n.file == node.file
+                         and node.pos < n.pos < node.end), key=lambda k: self.nodes[k].pos)
+        tasks = inline or listed
+        for i, later in enumerate(tasks):
+            if self.nodes[later].args.get("context"):
+                continue
+            for y in self._agent_refs(self.nodes[later].args.get("agent", ""), node.file):
+                for earlier in tasks[:i]:
+                    for x in self._agent_refs(self.nodes[earlier].args.get("agent", ""), node.file):
+                        self._link(x, "returns_context_to", y)
 
     def _refs(self, expr: str, file: str, kind: str) -> List[str]:
-        """Nodes of this kind the names in `expr` refer to: one in the same file, else the only one anywhere."""
+        """Nodes of this kind the names in `expr` refer to: built in the same file or imported from the module that
+        builds them."""
         kinds = (kind, "team") if kind == "agent" else (kind,)
+
+        def here(name: str, f: str) -> Optional[str]:
+            return next((k for k, n in self.nodes.items() if n.name == name and n.kind in kinds and n.file == f), None)
         out = []
         for name in re.findall(r"(?<![\w.])([A-Za-z_]\w*)", STRING.sub("", expr)):
-            keys = [k for k, n in self.nodes.items() if n.name == name and n.kind in kinds]
-            same = [k for k in keys if self.nodes[k].file == file]
-            if same or len(keys) == 1:
-                out.append((same or keys)[0])
+            k = self._find(name, file, here)
+            if k is not None:
+                out.append(k)
         return out
 
     def _agent_refs(self, expr: str, file: str) -> List[str]:
         return self._refs(expr, file, "agent")
 
     def _assigned(self, name: str, file: str) -> Optional[Tuple[str, str]]:
-        """(file, expression) a variable is assigned: in the same file, else the only module-level assignment."""
-        rx = re.compile(r"(?m)^([ \t]*)" + re.escape(name) + r"[ \t]*(?::[^=\n]*)?=(?!=)[ \t]*")
-        hits = []
-        for sf in self.p.files:
-            if sf.kind != "py" or not sf.text or sf.is_test:
-                continue
+        """(file, expression) a variable is assigned, in this file or the module it is imported from."""
+        def here(n: str, f: str) -> Optional[Tuple[str, str]]:
+            sf = self.p.get(f)
+            if sf is None or not sf.text or sf.kind not in ("py", "js"):
+                return None
             code = _blank(sf.text)
-            m = rx.search(code)
-            if m and sf.rel == file:
-                return file, _statement(code, m.end())
-            if m and not m.group(1):
-                hits.append((sf.rel, _statement(code, m.end())))
-        return hits[0] if len(hits) == 1 else None
+            m = re.search(r"(?m)^[ \t]*(?:export[ \t]+)?(?:(?:const|let|var)[ \t]+)?" + re.escape(n)
+                          + r"[ \t]*(?::[^=\n]*)?=(?!=)[ \t]*", code)
+            return (f, _statement(code, m.end())) if m else None
+        return self._find(name, file, here)
 
-    def _tool_list(self, expr: str, file: str, idents: Dict[str, Tool], depth: int = 0) -> Tuple[List[Tool], List[str]]:
-        """The tools an expression names, and the agents it names. Follows list variables, toolsets and factory
-        functions (`get_tools()` -> its `return [...]`); a plain function in the list is itself a tool."""
+    def _tool_list(self, expr: str, file: str, depth: int = 0, scope: str = "",
+                   node: Optional[Node] = None) -> Tuple[List[Tool], List[str]]:
+        """The tools an expression names, and the agents it names. Each name is resolved where it is used: a tool
+        defined in that file (in the factory's own body first) or imported from another module (aliases, namespace
+        imports of a whole tool collection), a list or object variable, a factory function (`get_tools()` -> its
+        `return [...]`), or a plain function, which is itself a tool. A name nothing can be traced to is recorded as
+        unresolved, not matched by name elsewhere in the project."""
         tools: List[Tool] = []
         refs: List[str] = []
-        code = re.sub(r"\b\w+\s*=(?!=)", " ", STRING.sub('""', expr))
-        for m in re.finditer(r"(?<![\w.])([A-Za-z_]\w*)(\s*\()?", code):
+        code = re.sub(r"\b\w+\s*[=:](?![=:])", " ", STRING.sub('""', expr))
+        for m in re.finditer(r"(?<![\w.$])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)(\s*\()?", code):
             name, call = m.group(1), bool(m.group(2))
-            if name in ("True", "False", "None", "lambda", "for", "in", "if", "else", "and", "or", "not"):
+            if name in KEYWORDS:
                 continue
-            if name in idents:
-                tools.append(idents[name])
+            if "." in name:  # `mod.tool`, or an agent given as a tool (`ops.as_tool()`, `ops.as_tool`)
+                head, _, attr = name.partition(".")
+                if attr in ("as_tool", "asTool"):
+                    refs += self._agent_refs(head, file)
+                    continue
+                hit = self._find(name, file, self._tool_here())
+                if hit:
+                    tools += hit
+                elif head not in self._imports(file):
+                    continue  # a method call on a local object
+                elif node is not None:
+                    self._unresolved(node, name)
                 continue
+            hit = self._find(name, file, self._tool_here(scope))
+            if hit:
+                tools += hit
+                continue
+            ns = self._imports(file).get(name)
+            if ns is not None and not ns[1] and not call:  # `import * as webTools from './web'`: every tool in it
+                target = self._module_file(ns[0], file)
+                if target is not None:
+                    tools += [t for t in self.tools if t.file == target and not t.scope]
+                    continue
             agent = [] if call else self._agent_refs(name, file)
             if agent:
                 refs += agent
@@ -574,34 +845,66 @@ class AgentMap:
             if not call:
                 rhs = self._assigned(name, file)
                 if rhs is not None:
-                    more, r2 = self._tool_list(rhs[1], rhs[0], idents, depth + 1)
+                    more, r2 = self._tool_list(rhs[1], rhs[0], depth + 1, node=node)
                     tools += more
                     refs += r2
                     continue
-            d = self._resolve(name, file)
-            if d is None or not d[0].endswith(".py"):
+
+            def def_here(n: str, f: str, sc: str = scope) -> Optional[Tuple[str, Def]]:
+                d = self.scoped.get((f, sc, n)) or self.scoped.get((f, "", n))
+                return (n, d) if d is not None else None
+            found = self._find(name, file, def_here)
+            if found is None:
+                if node is not None and name[:1].islower() and not call:
+                    self._unresolved(node, name)
                 continue
+            real, d = found
             if call:
                 body = _blank(d[1])
-                ret = re.search(r"(?m)^[ \t]+return[ \t]+", body)
+                # the factory's own return, not one in a tool it defines: the least indented
+                ret = min(re.finditer(r"(?m)^([ \t]+)return[ \t]+", body), key=lambda r: len(r.group(1)), default=None)
                 if ret:
-                    more, r2 = self._tool_list(_statement(body, ret.end()), d[0], idents, depth + 1)
+                    more, r2 = self._tool_list(_statement(body, ret.end()), d[0], depth + 1, scope=real, node=node)
                     tools += more
                     refs += r2
             elif re.match(r"(?:async[ \t]+)?def\b", d[1]):
+                existing = [t for t in self.tools if t.file == d[0] and t.body is d[1]]
+                if existing:
+                    tools.append(existing[0])
+                    continue
                 sf = self.p.get(d[0])
                 at = (sf.text or "").find(d[1]) if sf is not None else -1
-                t = Tool(name, d[0], sf.line_at(at) if sf is not None and at >= 0 else 1, d[2], d[1], ident=name)
+                t = Tool(real, d[0], sf.line_at(at) if sf is not None and at >= 0 else 1, d[2], d[1], ident=real,
+                         scope=scope if self.scoped.get((d[0], scope, real)) is d else "")
                 self.tools.append(t)
-                idents[name] = t
                 tools.append(t)
         return _uniq(tools), refs
 
-    def _reach(self, key: str) -> List[str]:
-        seen = [key]
-        for k in seen:
-            seen += [n for n in sorted(self.nodes[k].to) if n not in seen]
-        return seen
+    def _unresolved(self, node: Node, name: str) -> None:
+        if name not in node.unresolved:
+            node.unresolved.append(name)
+            self.unresolved.append({"agent": node.name, "file": node.file, "line": str(node.line), "name": name})
+
+    def _walk(self, key: str, kinds: Tuple[str, ...],
+              incoming: Optional[Dict[str, List[Tuple[str, str]]]] = None) -> Dict[str, List[Tuple[str, str, str]]]:
+        """Nodes reachable from `key` along these edge kinds, or, given `incoming`, the nodes whose context reaches
+        `key` along any edge; each with its path as (from, kind, to) steps."""
+        paths: Dict[str, List[Tuple[str, str, str]]] = {key: []}
+        queue = [key]
+        for k in queue:
+            if incoming is not None:
+                nxt = [(o, kind, k) for o, kind in incoming[k]]
+            else:
+                nxt = [(k, kind, o) for kind in kinds for o in sorted(self.nodes[k].edges.get(kind, ()))]
+            for step in nxt:
+                other = step[0] if incoming is not None else step[2]
+                if other not in paths:
+                    paths[other] = [step] + paths[k] if incoming is not None else paths[k] + [step]
+                    queue.append(other)
+        return paths
+
+    def _path(self, steps: List[Tuple[str, str, str]]) -> List[str]:
+        return [f"{self.nodes[a].name} {kind} {self.nodes[b].name}" for a, kind, b in steps]
 
     # ------------------------------------------------------------ classification
     def _guards_for(self, t: Tool, cap: str, code: str, file: str, pos: int, args: str, tainted: List[str]) -> List[str]:
@@ -662,6 +965,7 @@ class AgentMap:
                     if cap not in t.actions or (t.guards.get(cap) and not guards):  # the weakest call decides
                         t.actions[cap] = m.group(0).strip(" (")
                         t.guards[cap] = guards
+                        t.action_args[cap] = args
             for m in NETWORK.finditer(code):
                 args = _call_args(body, m)
                 first = args[1:].split(",")[0] if args.startswith("(") else args
@@ -681,6 +985,10 @@ class AgentMap:
                 if m.group(1) in tainted and ACTIONS[4][1].search(code) and not t.egress:
                     t.egress = "a message to a model-chosen recipient"
                     t.egress_guarded = bool(self._guards_for(t, "egress", code, file, m.start(), m.group(1), tainted))
+            for m in ENV_KEY.finditer(code):
+                key = next(g for g in m.groups() if g)
+                if key not in t.env:
+                    t.env.append(key)
             src = UNTRUSTED_SOURCE.search(code)
             if src and not t.untrusted:
                 t.untrusted = src.group(0).strip(" (")
@@ -688,8 +996,9 @@ class AgentMap:
             if priv and not t.private:
                 t.private = priv.group(0).strip(" (")
             for m in FILE_READ.finditer(code):
-                if not t.private and tainted and _uses(_call_args(code, m), tainted) and \
-                        not re.search(r"['\"][wax]b?\+?['\"]", _call_args(code, m)):
+                # `environ["KEY"]` names its key inside the brackets; the rest of the line is not its argument
+                read = code[m.end():code.find("]", m.end())] if m.group(0).endswith("[") else _call_args(code, m)
+                if not t.private and tainted and _uses(read, tainted) and not re.search(r"['\"][wax]b?\+?['\"]", read):
                     t.private = f"a file or secret the model names ({m.group(0).strip(' ([')})"
 
     # ------------------------------------------------------------ agents
@@ -702,30 +1011,52 @@ class AgentMap:
                 return d
         return ""
 
-    def agents(self) -> List[Tuple[List[Tool], bool, List[Tool]]]:
-        """Groups of tools one agent can reach, whether that was verified, and the tools whose output enters that
-        agent's context. Verified: an agent built with its tools (`Agent(tools=[...])`, toolsets, `ToolNode(tools)`,
-        factory functions) plus the tools of every agent its context flows into (handoffs, supervisors, CrewAI
-        delegation and task context); tools listed together (`generateText({ tools })`) or bound to one agent or
-        server object (`@agent.tool`, `server.tool(...)`). Tools with no registration found are grouped by package,
-        unverified."""
-        groups: List[Tuple[List[Tool], bool, List[Tool]]] = []
+    def agents(self) -> List[Group]:
+        """What each agent can make run and what reaches its context. Verified: an agent built with its tools plus
+        the tools of every agent it can invoke or delegates to (authority); the untrusted content that reaches it is
+        what its own tools return plus what flows in along any edge (a result returned to it, a delegator's context,
+        shared memory). Tools listed together (`generateText({ tools })`) or bound to one agent or server object
+        (`@agent.tool`, `server.tool(...)`) also form a verified group. Tools with no registration found are grouped
+        by package, unverified."""
+        groups: List[Group] = []
         placed: Set[int] = set()
+        incoming: Dict[str, List[Tuple[str, str]]] = {k: [] for k in self.nodes}
+        for a, n in self.nodes.items():
+            for kind, targets in n.edges.items():
+                for b in targets:
+                    incoming[b].append((a, kind))
         for key, node in self.nodes.items():
-            if node.kind == "agent" and node.tools:
-                reach = _uniq([t for k in self._reach(key) for t in self.nodes[k].tools])
-                groups.append((reach, True, node.tools))
-                placed.update(id(t) for t in reach)
+            if node.kind not in ("agent", "team"):
+                continue
+            tools: List[Tool] = []
+            via: Dict[int, List[str]] = {}
+            for k, steps in self._walk(key, AUTHORITY).items():
+                for t in self.nodes[k].tools:
+                    if id(t) not in via:
+                        via[id(t)] = self._path(steps)
+                        tools.append(t)
+            if not tools:
+                continue
+            ctx: Dict[int, List[str]] = {}
+            entry: List[Tool] = []
+            for k, steps in self._walk(key, (), incoming=incoming).items():
+                for t in self.nodes[k].tools:
+                    if t.untrusted and id(t) not in ctx:
+                        ctx[id(t)] = self._path(steps)
+                        entry.append(t)
+            groups.append(Group(tools, True, entry, node.tools, key, via, ctx))
+            placed.update(id(t) for t in tools)
         by_pkg: Dict[str, List[Tool]] = {}
         for t in self.tools:
             by_pkg.setdefault(self._package(t.file), []).append(t)
         for pkg, tools in by_pkg.items():
             found = any(id(t) in placed for t in tools)
-            reg = [(f, names) for f, names in self.registrations if self._package(f) == pkg]
-            for _f, names in reg:
-                members = [t for t in tools if t.ident in names or t.name in names]
+            for f, names in self.registrations:
+                if self._package(f) != pkg:
+                    continue
+                members = _uniq([t for n in sorted(names) for t in self._find(n, f, self._tool_here()) or []])
                 if members:
-                    groups.append((members, True, members))
+                    groups.append(Group(members, True, members, members))
                     placed.update(id(t) for t in members)
                     found = True
             bound: Dict[str, List[Tool]] = {}
@@ -733,74 +1064,135 @@ class AgentMap:
                 if t.bound:
                     bound.setdefault(t.bound, []).append(t)
             for members in bound.values():
-                groups.append((members, True, members))
+                groups.append(Group(members, True, members, members))
                 placed.update(id(t) for t in members)
                 found = True
             rest = [t for t in tools if id(t) not in placed]
             if len(rest) > 1 or (rest and not found):
-                groups.append((rest, False, rest))
+                groups.append(Group(rest, False, rest, rest))
         return groups
 
     def chains(self) -> List[Finding]:
         out: List[Finding] = []
         seen: Set[Tuple[str, str, int]] = set()
-        for tools, verified, entry in self.agents():
-            for f in self._chains(tools, verified, entry):
+        for g in self.agents():
+            for f in self._chains(g):
                 if (f.rule_id, f.file, f.line) not in seen:
                     seen.add((f.rule_id, f.file, f.line))
                     out.append(f)
         return out
 
-    def _chains(self, tools: List[Tool], verified: bool, entry: List[Tool]) -> List[Finding]:
-        """Chains in one agent's reach. Untrusted content must enter through `entry`, the agent's own tools: an agent
-        that hands off to a reader never sees what the reader read."""
+    def _chains(self, g: Group) -> List[Finding]:
+        """Chains in one agent's reach. Untrusted content must reach the agent's context: its own tools, or a result,
+        delegation or shared memory that flows into it. An agent that hands off to a reader never sees what the
+        reader read; a tool of another agent counts only when this agent can invoke or delegate to that agent."""
         out: List[Finding] = []
-        sources = [t for t in entry if t.untrusted]
+        sources = [t for t in g.entry if t.untrusted]
         if not sources:
             return out
-        scope = "" if verified else (" These tools are in the same package; that one agent is given both could not "
-                                     "be verified.")
-        for t in tools:
+        scope = "" if g.verified else (" These tools are in the same package; that one agent is given both could not "
+                                       "be verified.")
+        name = self.nodes[g.agent].name if g.agent else ""
+        own = {id(t) for t in g.own}
+        for t in g.tools:
             danger = t.unguarded()
             if not danger:
                 continue
             src = next((s for s in sources if s is not t), sources[0])
             caps = ", ".join(f"{c} ({call})" for c, call in danger.items())
             sev = "critical" if SEVERE & set(danger) else "high"
-            protected = {c: g for c, g in t.guards.items() if g}
-            steps = [{"step": "untrusted content", "tool": src.name, "file": src.file, "line": src.line, "via": src.untrusted},
-                     {"step": "model chooses the arguments", "tool": t.name, "file": t.file, "line": t.line},
+            protected = {c: g2 for c, g2 in t.guards.items() if g2}
+            source_step: Dict[str, object] = {"step": "untrusted content", "tool": src.name, "file": src.file,
+                                              "line": src.line, "via": src.untrusted}
+            extra = ""
+            if g.agent and id(src) not in own:
+                source_step["context_flow"] = g.ctx.get(id(src), [])
+                extra += (f" `{src.name}` is not this agent's tool: its output reaches agent `{name}` through "
+                          f"{'; '.join(g.ctx.get(id(src), []))} (context flow).")
+            if g.agent and id(t) not in own:
+                extra += (f" `{t.name}` belongs to another agent that `{name}` can invoke or delegates to "
+                          f"({'; '.join(g.via.get(id(t), []))}).")
+            steps = [source_step, {"step": "model chooses the arguments", "tool": t.name, "file": t.file, "line": t.line},
                      {"step": "action", "capabilities": danger, "guards": "none"}]
             f = Finding("LLM029", t.file, t.line,
                         f"Untrusted content can drive tool `{t.name}`: `{src.name}` ({src.file}:{src.line}) returns "
                         f"{src.untrusted} to the model, and `{t.name}` passes a model-chosen argument to {caps} with no "
-                        "approval step, allowlist, path check or sandbox on that call." + scope
-                        + ("" if any(t is e for e in entry) else f" `{t.name}` belongs to another agent that the "
-                           "reading agent hands work to (a handoff, delegation, supervisor or task context)."), sev)
-            f.evidence = {"chain": steps, "same_agent": "verified" if verified else "unverified",
-                          "handoff": not any(t is e for e in entry),
-                          "guarded_elsewhere_in_tool": protected}
-            if not verified:
+                        "approval step, allowlist, path check or sandbox on that call." + scope + extra, sev)
+            tier = ("capability_combination" if not g.verified else
+                    "data_flow_evidence" if src is t and _reads_into(t, danger) else "plausible_path")
+            f.evidence = {"chain": steps, "same_agent": "verified" if g.verified else "unverified",
+                          "handoff": bool(g.agent) and (id(t) not in own or id(src) not in own),
+                          "guarded_elsewhere_in_tool": protected,
+                          "tier": tier, "discovery": "heuristic"}
+            if g.agent:
+                f.evidence["agent"] = name
+                f.evidence["authority_path"] = g.via.get(id(t), [])
+            if not g.verified:
                 f.confidence = "medium"
             out.append(f)
-        private = [t for t in tools if t.private]
-        egress = [t for t in tools if t.egress and not t.egress_guarded]
+        private = [t for t in g.tools if t.private]
+        egress = [t for t in g.tools if t.egress and not t.egress_guarded]
         if private and egress:
             e, p = egress[0], private[0]
             src = next((s for s in sources if s is not e), sources[0])
             f = Finding("LLM030", e.file, e.line,
-                        f"This agent has all three parts of a data-exfiltration path: `{src.name}` returns untrusted "
-                        f"content ({src.untrusted}), `{p.name}` ({p.file}:{p.line}) reads private data ({p.private}), and "
-                        f"`{e.name}` sends data to a destination the model chooses ({e.egress}). A prompt injection in "
-                        "that content can ask the model to read the data and send it there; the model relays it, so "
-                        "the flow is not visible in the code." + scope, "high")
+                        f"Capability warning: this agent holds all three parts of a data-exfiltration path: `{src.name}` "
+                        f"returns untrusted content ({src.untrusted}), `{p.name}` ({p.file}:{p.line}) reads private data "
+                        f"({p.private}), and `{e.name}` sends data to a destination the model chooses ({e.egress}). No "
+                        "data flow between them is traced in the code: a prompt injection in that content can ask the "
+                        "model to read the data and send it there, and the model relays it." + scope, "high")
             f.evidence = {"chain": [{"step": "untrusted content", "tool": src.name, "file": src.file, "line": src.line},
                                     {"step": "private data", "tool": p.name, "file": p.file, "line": p.line},
                                     {"step": "egress", "tool": e.name, "file": e.file, "line": e.line, "via": e.egress}],
-                          "kind": "capability combination", "same_agent": "verified" if verified else "unverified"}
+                          "kind": "capability combination", "tier": "capability_combination", "discovery": "heuristic",
+                          "same_agent": "verified" if g.verified else "unverified"}
+            if g.agent:
+                f.evidence["agent"] = name
             f.confidence = "medium"
             out.append(f)
         return out
+
+
+@dataclass
+class Group:
+    """What one agent can make run (tools, with the authority path to each tool of another agent in `via`) and the
+    tools whose output reaches its context (entry, with the context-flow path in `ctx`)."""
+    tools: List[Tool]
+    verified: bool
+    entry: List[Tool]
+    own: List[Tool]
+    agent: str = ""
+    via: Dict[int, List[str]] = field(default_factory=dict)
+    ctx: Dict[int, List[str]] = field(default_factory=dict)
+
+
+def _reads_into(t: Tool, caps: Dict[str, str]) -> bool:
+    """The tool's own code assigns what it read from an untrusted source and passes it to the action."""
+    code = _blank(t.body)
+    read = [m.group(1) for m in re.finditer(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*=(?!=)([^\n]*)", code)
+            if UNTRUSTED_SOURCE.search(m.group(2)) or NETWORK.search(m.group(2))]
+    if not read:
+        return False
+    tainted = _tainted_locals(code, read)
+    return any(_uses(t.action_args.get(c, ""), tainted) for c in caps)
+
+
+def _privileges(tools: List[Tool]) -> List[str]:
+    out: Set[str] = set()
+    for t in tools:
+        out.update(t.actions)
+        out.update(["private data"] if t.private else [])
+        out.update(["egress"] if t.egress else [])
+        out.update(f"credential {k}" for k in t.env)
+    return sorted(out)
+
+
+def _lower(a: List[str], b: List[str]) -> bool:
+    """Agent a holds less than agent b: its capabilities are a strict subset of b's, or the same with a strict
+    subset of b's credentials (credentials for different services alone do not rank two agents)."""
+    caps_a = {x for x in a if not x.startswith("credential ")}
+    caps_b = {x for x in b if not x.startswith("credential ")}
+    return caps_a < caps_b or (caps_a == caps_b and set(a) < set(b))
 
 
 def run(project: Project, emit: Emit) -> None:
@@ -813,13 +1205,37 @@ def run(project: Project, emit: Emit) -> None:
 
 
 def inventory(project: Project) -> Dict[str, object]:
+    """Tools (each with a qualified id), agents with their edges by kind, credentials, privileges and privilege
+    escalations through handoffs, the chains, and the registration references that could not be resolved."""
     amap = AgentMap(project).build()
-    agents = [{"name": n.name, "file": n.file, "line": n.line, "kind": n.kind, "tools": [t.name for t in n.tools],
-               "handoffs": [amap.nodes[k].name for k in sorted(n.to)]}
-              for n in amap.nodes.values() if n.kind in ("agent", "team") and (n.tools or n.to)]
+    agents = []
+    for key, n in amap.nodes.items():
+        if n.kind not in ("agent", "team") or not (n.tools or n.edges):
+            continue
+        priv = _privileges(n.tools)
+        escalations = []
+        for kind in ("delegates_to", "can_invoke", "returns_context_to", "shares_memory_with"):
+            for b in sorted(n.edges.get(kind, ())):
+                other = amap.nodes[b]
+                theirs = _privileges(other.tools)
+                if other.kind == "agent" and n.kind == "agent" and _lower(priv, theirs):
+                    escalations.append({"to": other.name, "to_id": b, "edge": kind,
+                                        "gains": sorted(set(theirs) - set(priv))})
+        agents.append({"id": key, "name": n.name, "file": n.file, "line": n.line, "kind": n.kind,
+                       "discovery": "heuristic", "tools": [t.name for t in n.tools], "tool_ids": [t.qualname for t in n.tools],
+                       "handoffs": [amap.nodes[k].name for k in sorted(n.out(*AUTHORITY))],
+                       "edges": [{"kind": kind, "to": amap.nodes[b].name, "id": b}
+                                 for kind in sorted(n.edges) for b in sorted(n.edges[kind])],
+                       "credentials": sorted({k for t in n.tools for k in t.env}), "privileges": priv,
+                       "escalations": escalations, "unresolved": n.unresolved})
     return {"tools": [t.to_dict() for t in amap.tools], "agents": agents, "chains": [
         {"rule_id": f.rule_id, "severity": f.severity, "file": f.file, "line": f.line, "message": f.message,
-         "evidence": f.evidence} for f in amap.chains()]}
+         "evidence": f.evidence} for f in amap.chains()], "unresolved": amap.unresolved}
+
+
+def _what(t: dict) -> str:
+    what = ", ".join(f"{k} via {v}" for k, v in t["actions"].items()) or "no dangerous action"
+    return what + (f" [guards: {', '.join(t['guards'])}]" if t["guards"] else "")
 
 
 def render(inv: Dict[str, object]) -> str:
@@ -828,12 +1244,10 @@ def render(inv: Dict[str, object]) -> str:
         return "No agent tools found.\n"
     lines = [f"{len(tools)} agent tools"]
     for t in tools:
-        what = ", ".join(f"{k} via {v}" for k, v in t["actions"].items()) or "no dangerous action"
         extra = [x for x in (f"reads untrusted: {t['reads_untrusted']}" if t["reads_untrusted"] else "",
                              f"reads private: {t['reads_private']}" if t["reads_private"] else "",
                              f"sends out: {t['sends_out']}" if t["sends_out"] else "") if x]
-        guard = f" [guards: {', '.join(t['guards'])}]" if t["guards"] else ""
-        lines.append(f"  {t['name']}  {t['file']}:{t['line']}  {what}{guard}")
+        lines.append(f"  {t['name']}  {t['file']}:{t['line']}  {_what(t)}")
         lines += [f"      {x}" for x in extra]
     for a in cast(List[dict], inv.get("agents", [])):
         to = f" -> {', '.join(a['handoffs'])}" if a["handoffs"] else ""
@@ -841,4 +1255,52 @@ def render(inv: Dict[str, object]) -> str:
     chains = cast(List[dict], inv["chains"])
     lines.append(f"{len(chains)} chains" if chains else "No untrusted-content-to-action chain found.")
     lines += [f"  [{c['severity'].upper()}] {c['rule_id']} {c['file']}:{c['line']} {c['message']}" for c in chains]
+    return "\n".join(lines) + "\n"
+
+
+def render_tree(inv: Dict[str, object]) -> str:
+    """Supervisor -> agents -> tools, with each agent's credentials and sensitive resources, then the risks."""
+    agents = {a["id"]: a for a in cast(List[dict], inv["agents"])}
+    if not agents:
+        return render(inv)
+    tools = {t["id"]: t for t in cast(List[dict], inv["tools"])}
+    child = {e["id"] for a in agents.values() for e in a["edges"] if e["kind"] in AUTHORITY}
+    lines = ["Agent graph (agents found by matching constructor calls: heuristic discovery)"]
+    seen: Set[str] = set()
+
+    def show(key: str, depth: int, via: str) -> None:
+        a, pad = agents[key], "  " * depth
+        lines.append(f"{pad}{via}{a['kind']} {a['name']}  {a['file']}:{a['line']}" + ("  (shown above)" if key in seen else ""))
+        if key in seen:
+            return
+        seen.add(key)
+        for tid in a["tool_ids"]:
+            t = tools[tid]
+            lines.append(f"{pad}    tool {t['name']}  {t['file']}:{t['line']}  {_what(t)}")
+            lines.extend(f"{pad}      {label}: {t[k]}" for k, label in (("reads_untrusted", "reads untrusted"),
+                      ("reads_private", "reads private"), ("sends_out", "sends out")) if t[k])
+        if a["credentials"]:
+            lines.append(f"{pad}    credentials: {', '.join(a['credentials'])}")
+        for e in a["edges"]:
+            if e["kind"] in AUTHORITY and e["id"] in agents:
+                show(e["id"], depth + 1, f"{e['kind']} -> ")
+            elif e["kind"] not in AUTHORITY:
+                lines.append(f"{pad}    {e['kind']} -> {e['to']}")
+    for key in agents:
+        if key not in child:
+            show(key, 0, "")
+    for key in agents:  # cycles with no root
+        if key not in seen:
+            show(key, 0, "")
+    chains = cast(List[dict], inv["chains"])
+    escalations = [(a["name"], e) for a in agents.values() for e in a["escalations"]]
+    lines.append("Risks" if chains or escalations else "No risks found.")
+    lines += [f"  [{c['severity'].upper()}] {c['rule_id']} {c['file']}:{c['line']} ({c['evidence'].get('tier', '')}) "
+              f"{c['message']}" for c in chains]
+    lines += [f"  privilege escalation: {name} -> {e['to']} ({e['edge']}) gains {', '.join(e['gains'])}"
+              for name, e in escalations]
+    unresolved = cast(List[dict], inv.get("unresolved", []))
+    if unresolved:
+        lines.append("Unresolved tool references (not found in the project; not counted)")
+        lines += [f"  {u['file']}:{u['line']} agent {u['agent']}: {u['name']}" for u in unresolved]
     return "\n".join(lines) + "\n"

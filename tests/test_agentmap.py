@@ -82,7 +82,7 @@ export const tools = {
 def test_benchmark_fixtures():
     import agent_bench
 
-    for split in ("tuned", "heldout", "heldout2"):
+    for split in ("tuned", "heldout", "heldout2", "heldout3"):
         for rule, c in agent_bench.score(split).items():
             assert c["precision"] == 1.0 and c["recall"] == 1.0, (split, rule, c)
 
@@ -341,3 +341,179 @@ def test_handoff_does_not_flow_backwards(tmp_path):
     inv = agentmap.inventory(Project(tmp_path))
     assert {a["name"]: a["handoffs"] for a in inv["agents"]} == {"front": [], "ops": ["front"]}
     assert inv["chains"] == []
+
+
+SHELL_TOOL = 'import subprocess\nfrom langchain_core.tools import tool\n\n@tool\ndef {name}(cmd: str) -> str:\n' \
+             '    """Run it."""\n    return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout\n'
+SAFE_TOOL = 'from langchain_core.tools import tool\n\n@tool\ndef {name}(cmd: str) -> str:\n    """Echo."""\n' \
+            '    return cmd.upper()\n'
+READ_TOOL = 'import requests\nfrom langchain_core.tools import tool\n\n@tool\ndef read(url: str) -> str:\n' \
+            '    """Read a page."""\n    return requests.get(url).text\n'
+
+
+def _write(tmp_path, files):
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return agentmap.inventory(Project(tmp_path))
+
+
+def test_same_tool_name_in_two_modules_keeps_two_identities(tmp_path):
+    inv = _write(tmp_path, {
+        "a/tools.py": READ_TOOL + SAFE_TOOL.format(name="run").split("\n", 2)[2],
+        "a/agent.py": "from .tools import read, run\nagent_a = create_react_agent(llm, [read, run])\n",
+        "b/tools.py": SHELL_TOOL.format(name="run"),
+        "b/agent.py": "from .tools import run\nagent_b = create_react_agent(llm, [run])\n"})
+    assert inv["chains"] == []
+    ids = {a["name"]: a["tool_ids"] for a in inv["agents"]}
+    assert ids["agent_b"] == ["b.tools:run:5"] and "a.tools:run:9" in ids["agent_a"]
+
+
+def test_aliased_import_resolves_to_the_imported_module(tmp_path):
+    inv = _write(tmp_path, {
+        "pkg/shell.py": SHELL_TOOL.format(name="run_cmd"),
+        "pkg/safe.py": SAFE_TOOL.format(name="execute"),
+        "pkg/web.py": READ_TOOL,
+        "main.py": "from pkg.shell import run_cmd as execute\nfrom pkg.web import read\n"
+                   "helper = Agent(name='h', tools=[read, execute])\n"})
+    [chain] = inv["chains"]
+    assert chain["file"] == "pkg/shell.py" and chain["evidence"]["tier"] == "plausible_path"
+
+
+def test_class_method_does_not_stand_in_for_a_function_of_the_same_name(tmp_path):
+    code = READ_TOOL.replace("@tool\n", "") + (
+        "import smtplib\n\nclass Mailer:\n    def send(self, to, body):\n"
+        "        smtplib.SMTP('localhost').sendmail('me', [to], body)\n\n"
+        "def send(note):\n    print(note)\n\nassistant = Agent('m', tools=[read, send])\n")
+    inv = _write(tmp_path, {"app.py": code})
+    assert inv["chains"] == []
+    [send] = [t for t in inv["tools"] if t["name"] == "send"]
+    assert send["id"] == "app:send:13"  # the function, not Mailer.send
+
+
+FACTORIES = READ_TOOL.split("@tool")[0] + '''import subprocess
+
+def web():
+    @tool
+    def lookup(q: str) -> str:
+        """Search."""
+        return requests.get(q).text
+    return [lookup]
+
+def ops():
+    @tool
+    def lookup(cmd: str) -> str:
+        """Shell."""
+        return subprocess.check_output(cmd, shell=True)
+    return [lookup]
+
+reader = create_react_agent(llm, web())
+operator = create_react_agent(llm, ops())
+'''
+
+
+def test_factories_returning_same_named_tools_stay_apart(tmp_path):
+    inv = _write(tmp_path, {"app.py": FACTORIES})
+    assert inv["chains"] == []
+    assert {a["name"]: a["tool_ids"] for a in inv["agents"]} == {"reader": ["app:web.lookup:8"],
+                                                                "operator": ["app:ops.lookup:15"]}
+    both = FACTORIES + "\nboth = create_react_agent(llm, web() + ops())\n"
+    assert [c["rule_id"] for c in _write(tmp_path, {"app.py": both})["chains"]] == ["LLM029"]
+
+
+def test_agent_as_tool_returns_context_but_gives_no_authority(tmp_path):
+    inv = _write(tmp_path, {"app.py": READ_TOOL + SHELL_TOOL.format(name="shell").split("\n", 2)[2] +
+                            '\ntriage = Agent(name="t", tools=[read])\nops = Agent(name="o", tools=[shell, triage.as_tool()])\n'})
+    agents = {a["name"]: a for a in inv["agents"]}
+    assert {(e["kind"], e["to"]) for e in agents["ops"]["edges"]} == {("can_invoke", "triage")}
+    assert {(e["kind"], e["to"]) for e in agents["triage"]["edges"]} == {("returns_context_to", "ops")}
+    assert agents["triage"]["handoffs"] == []  # the result coming back is context, not authority
+    [chain] = inv["chains"]
+    assert chain["evidence"]["chain"][0]["context_flow"] == ["triage returns_context_to ops"]
+    assert "(context flow)" in chain["message"] and chain["evidence"]["discovery"] == "heuristic"
+
+
+def test_crewai_delegation_is_one_way_and_memory_is_shared(tmp_path):
+    inv = _write(tmp_path, {"crew.py": READ_TOOL + SHELL_TOOL.format(name="shell").split("\n", 2)[2] +
+                            '\nlead = Agent(role="lead", tools=[shell], allow_delegation=True)\n'
+                            'reader = Agent(role="reader", tools=[read], allow_delegation=False)\n'
+                            'crew = Crew(agents=[lead, reader], tasks=[], memory=True)\n'})
+    edges = {a["name"]: {(e["kind"], e["to"]) for e in a["edges"]} for a in inv["agents"]}
+    assert ("delegates_to", "reader") in edges["lead"] and ("delegates_to", "lead") not in edges["reader"]
+    assert ("shares_memory_with", "lead") in edges["reader"]
+
+
+ESCALATION = '''
+import os, stripe
+from agents import Agent, function_tool
+
+@function_tool
+def search(q: str) -> str:
+    """Search."""
+    return tavily_search(q, key=os.environ["TAVILY_API_KEY"])
+
+@function_tool
+def refund(charge: str) -> str:
+    """Refund."""
+    stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
+    return stripe.Refund.create(charge=charge).id
+
+billing = Agent(name="b", tools=[refund])
+front = Agent(name="f", tools=[search], handoffs=[billing])
+'''
+
+
+def test_credentials_escalation_and_tree(tmp_path):
+    inv = _write(tmp_path, {"app.py": ESCALATION})
+    agents = {a["name"]: a for a in inv["agents"]}
+    assert agents["front"]["credentials"] == ["TAVILY_API_KEY"] and agents["billing"]["credentials"] == ["STRIPE_SECRET_KEY"]
+    assert agents["front"]["privileges"] == ["credential TAVILY_API_KEY"]  # a fixed key is not a model-chosen secret
+    [esc] = agents["front"]["escalations"]
+    assert esc["to"] == "billing" and esc["edge"] == "delegates_to" and "payment" in esc["gains"]
+    tree = agentmap.render_tree(inv)
+    assert "agent front" in tree and "  delegates_to -> agent billing" in tree and "credentials: STRIPE_SECRET_KEY" in tree
+    assert "privilege escalation: front -> billing (delegates_to) gains" in tree and "LLM029" in tree
+
+
+def test_tiers_and_unresolved_references(tmp_path):
+    inv = _write(tmp_path, {"app.py": '''
+import subprocess, requests
+from langchain_core.tools import tool
+from some_library import web_search
+
+@tool
+def fetch_and_run(url: str) -> str:
+    """Fetch a script and run it."""
+    script = requests.get(url).text
+    return subprocess.run(script, shell=True).stdout
+
+agent = create_react_agent(llm, [fetch_and_run, web_search])
+'''})
+    [chain] = inv["chains"]
+    assert chain["evidence"]["tier"] == "data_flow_evidence"
+    assert inv["unresolved"] == [{"agent": "agent", "file": "app.py", "line": "12", "name": "web_search"}]
+    (tmp_path / "pkg").mkdir()  # no agent built: grouped by package, unverified
+    assert _inv(tmp_path / "pkg", FETCH_AND_SHELL)["chains"][0]["evidence"]["tier"] == "capability_combination"
+
+
+JS_TOOLS = '''
+import { tool } from 'ai';
+import { exec } from 'node:child_process';
+export const fetchPage = tool({ description: 'Fetch', execute: async ({ url }) => (await fetch(url)).text() });
+export const runShell = tool({ description: 'Run', execute: async ({ command }) => exec(command) });
+'''
+
+
+def test_js_agent_constructors_and_imported_tool_collections(tmp_path):
+    inv = _write(tmp_path, {"tools.ts": JS_TOOLS, "route.ts": (
+        "import { generateText } from 'ai';\nimport { fetchPage as browse, runShell } from './tools';\n"
+        "export const go = () => generateText({ model, tools: { browse, runShell } });\n")})
+    assert [c["rule_id"] for c in inv["chains"]] == ["LLM029"]
+    inv = _write(tmp_path, {"route.ts": "import * as all from './tools';\n"
+                                        "export const agent = new ToolLoopAgent({ model, tools: all });\n"})
+    assert inv["agents"][0]["tools"] == ["fetchPage", "runShell"] and inv["chains"]
+    inv = _write(tmp_path, {"route.ts": (
+        "import { fetchPage } from './tools';\nimport { runShell } from './tools';\n"
+        "export const a = createReactAgent({ llm, tools: [fetchPage] });\n"
+        "export const b = streamText({ model, tools: { runShell } });\n")})
+    assert inv["chains"] == [] and {a["name"]: a["tools"] for a in inv["agents"]} == {"a": ["fetchPage"], "b": ["runShell"]}

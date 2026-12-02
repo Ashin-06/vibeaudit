@@ -35,6 +35,6 @@
    "fp": 0,
    "fn": 0
   },
-  "note": "Third held-out split (agent security graph v2: same-named tools in different modules and factories, aliased imports, a class method named like a tool, Vercel AI SDK generateText/streamText and ToolLoopAgent with imported tool collections, LangChain.js createReactAgent, agent-as-tool, CrewAI shared memory, handoff to a payment agent), written before graph v2 was built. The first run merged same-named tools into one identity (three false positives), saw no JS/TS agent constructors or imported tool collections, no CrewAI memory or sequential task order, and did not recognise a TavilyClient search as untrusted content."
+  "note": "Third held-out split (agent security graph v2: same-named tools in different modules and factories, aliased imports, a class method named like a tool, Vercel AI SDK generateText/streamText and ToolLoopAgent with imported tool collections, LangChain.js createReactAgent, agent-as-tool, CrewAI shared memory, handoff to a payment agent), written before graph v2 was built. The first run resolved tool names by name alone (three false positives: same-named tools in two modules and in two factories, and a class method taken for the registered function), missed a JS tool list naming an aliased import and a ToolLoopAgent given an imported tool collection (whose writer used a bare writeFileSync), saw no CrewAI shared memory or sequential task order, and did not recognise a TavilyClient search as untrusted content."
  }
 }
