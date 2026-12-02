@@ -1481,6 +1481,14 @@
    "fingerprint": "ab94ebed07795578b28d0d5e958b3b19",
    "verdict": "tp",
    "reason": "sets feature_external_ges True and parses request.data"
+  },
+  {
+   "rule": "AUTH019",
+   "file": "dockerized_labs/broken_access_lab/main.py",
+   "line": 35,
+   "fingerprint": "fc7dc7d829b2f3e7fc28ba651ba73463",
+   "verdict": "tp",
+   "reason": "request.cookies.get('admin') == '1' grants the admin page; the client sets the cookie."
   }
  ]
 }

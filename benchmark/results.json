@@ -389,8 +389,8 @@
    "fixed_fp": 0
   },
   "pygoat": {
-   "findings": 169,
-   "labelled": 169,
+   "findings": 170,
+   "labelled": 170,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 16
@@ -2286,6 +2286,33 @@
      0,
      0,
      1
+    ]
+   }
+  },
+  "AUTH019": {
+   "title": "Role taken from the client request",
+   "preview": true,
+   "tp": 1,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": 1.0,
+   "precision_pessimistic": 1.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     1,
+     0,
+     0
+    ]
+   },
+   "preview_by_repo": {
+    "pygoat": [
+     1,
+     0,
+     0
     ]
    }
   },
@@ -8359,6 +8386,36 @@
   },
   "LLM028": {
    "title": "Dynamic tool dispatch invokes an arbitrary function from model output",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "LLM031": {
+   "title": "User upload indexed into a shared vector store without an owner",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "LLM032": {
+   "title": "Retrieved documents placed in the system prompt",
    "preview": true,
    "tp": 0,
    "fp": 0,

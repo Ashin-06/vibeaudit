@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Object-level authorization: AUTH003 now also flags a signed-in route that loads a private record by an id from the request with no owner, user or tenant condition (Prisma, Mongoose, SQLAlchemy, Flask-SQLAlchemy, Django, service-role Supabase).
+- `AUTH019` (preview): a role or admin flag read from the request body, query, headers or cookies decides access.
+- RAG isolation: LLM010 covers LlamaIndex query and chat engines, Qdrant `query_points`, Weaviate `near_text` and pgvector distance queries, and accepts LlamaIndex `filters=`. `LLM031` (preview): an upload indexed into a shared vector store with no owner or tenant metadata. `LLM032` (preview): retrieved documents placed in the system prompt.
+
 ## [0.28.0] - 2026-12-02
 
 ### Changed
