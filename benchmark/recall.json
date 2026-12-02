@@ -3,7 +3,7 @@
  "locations": [
   {"repo": "adx-mcp-server", "advisory": "GHSA-vphc-468g-8rfp", "cwe": "CWE-943", "class": "injection", "category": "llm", "framework": "mcp-python",
    "file": "src/adx_mcp_server/server.py", "lines": [217, 222], "rules": ["BE001", "LLM002", "LLM005", "LLM015"],
-   "note": "KQL built with an f-string from an MCP tool argument; no rule models KQL as a query language."},
+   "note": "KQL built with an f-string from an MCP tool argument. LLM005 reports the tool 8 to 12 lines above, and `vibeaudit agents` lists it as a model-written database query, but no finding sits on the query line."},
   {"repo": "adx-mcp-server", "advisory": "GHSA-vphc-468g-8rfp", "cwe": "CWE-943", "class": "injection", "category": "llm", "framework": "mcp-python",
    "file": "src/adx_mcp_server/server.py", "lines": [237, 242], "rules": ["BE001", "LLM002", "LLM005", "LLM015"],
    "note": "Same pattern in a second tool."},
