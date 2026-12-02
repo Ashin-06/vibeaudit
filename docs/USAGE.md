@@ -188,6 +188,35 @@ Data flow (traced back from the line, best effort):
   to    app.py:19  exec(script)
 ```
 
+### Evidence on data-flow findings
+
+Findings where tainted data reaches a sink carry one `evidence` object, the same shape from every scanner.
+Python fills it for BE001, BE002, BE003, BE005, BE008, LLM002, LLM005 and LLM019 (with the source line and the
+calls the value went through); JavaScript and TypeScript fill it for BE001, BE002, BE003, BE005, BE008, FE001,
+LLM002, LLM005 and LLM019 (source kind only, `line` 0, no call steps yet).
+
+```json
+"evidence": {
+  "source": {"kind": "request", "expr": "name = request.args.get(\"name\")", "file": "app.py", "line": 10},
+  "sink": {"kind": "sql", "call": "db.execute", "file": "db.py", "line": 6},
+  "flow": [{"file": "app.py", "line": 11, "note": "call"}],
+  "sanitizers": [],
+  "reachability": "external"
+}
+```
+
+- `source.kind`: request, model_output, tool_argument, retrieved_document, env or file. `line` 0 means unknown.
+- `sink.kind`: sql, shell, code, fs_write, network, html, redirect, deserialize or other.
+- `flow`: the calls between source and sink, in order (empty when both are in one function).
+- `reachability`: external (anyone who can send a request), model (whoever controls the model's input),
+  internal or unknown.
+- `merged`: present when several flows reach the same sink for the same rule; the finding is reported once
+  with the other sources listed here and the widest reachability.
+
+JSON and SARIF reports carry it (SARIF as `codeFlows`: source, calls, sink), the Markdown and HTML reports and
+`vibeaudit explain` show it as one `source -> sink` line, and attack paths use a traced flow from model output
+to a sink in preference to pairing two unrelated findings.
+
 ### Watch mode
 
 ```bash

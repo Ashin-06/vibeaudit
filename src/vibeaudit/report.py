@@ -10,7 +10,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from . import __version__, compliance
-from .model import SEVERITIES, TEST_FILE_RULES, Finding
+from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY
 
 TOOL_URL = "https://github.com/Ashin-06/vibeaudit"
@@ -317,6 +317,20 @@ def render_json(res: Result) -> str:
 
 
 # ------------------------------------------------------------------ sarif
+def _code_flows(ev: Optional[dict]) -> List[dict]:
+    """SARIF codeFlows for a data-flow finding: source, the calls it went through, then the sink."""
+    if ev is None or not evidence_summary(ev):
+        return []
+    src, snk = ev["source"], ev["sink"]
+    steps = ([(src.get("file"), src.get("line"), f"source: {src.get('kind')}")] if src.get("line") else [])         + [(s.get("file"), s.get("line"), s.get("note") or "call") for s in ev.get("flow") or [] if isinstance(s, dict)]         + [(snk.get("file"), snk.get("line"), f"sink: {snk.get('kind')}")]
+    if len(steps) < 2:
+        return []
+    return [{"threadFlows": [{"locations": [{"location": {
+        "physicalLocation": {"artifactLocation": {"uri": str(f), "uriBaseId": "%SRCROOT%"},
+                             "region": {"startLine": max(1, int(n or 1))}},
+        "message": {"text": note}}} for f, n, note in steps]}]}]
+
+
 def render_sarif(res: Result) -> str:
     level = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
     rule_ids = sorted({f.rule_id for f in res.findings})
@@ -346,6 +360,7 @@ def render_sarif(res: Result) -> str:
                 "artifactLocation": {"uri": f.file, "uriBaseId": "%SRCROOT%"},
                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
+            **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
             "properties": {"severity": f.severity, "confidence": f.confidence or "high",
                            "context": getattr(f, "context", "production") or "production",
                            "reachable": getattr(f, "reachable", "unknown") or "unknown",
@@ -432,6 +447,8 @@ def render_markdown(res: Result) -> str:
         else:
             loc = f"{f.file}:{f.line}" if f.line else f.file
             out += [f"### [{f.severity.upper()}] {f.rule_id} {_md(f.title)}", "", f"`{loc}` - {_md(f.message)}", ""]
+            if evidence_summary(f.evidence):
+                out += [f"Flow: `{evidence_summary(f.evidence)}`", ""]
             if f.snippet:
                 out += ["```", f.snippet.replace("```", "'''"), "```", ""]
             out += [
@@ -516,6 +533,8 @@ def render_html(res: Result) -> str:
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
                      f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
+        if evidence_summary(f.evidence):
+            parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")
         if f.snippet:
             parts.append(f"<pre>{e(f.snippet)}</pre>")
         parts.append(f"<dl><dt>Why it matters</dt><dd>{e(f.why)}</dd><dt>Fix</dt><dd>{e(f.fix)}</dd>")

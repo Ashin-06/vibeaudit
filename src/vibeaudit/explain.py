@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set
 
-from .model import Finding
+from .model import Finding, evidence_summary
 
 MAX_DEPTH = 8
 ORIGINS = ("source", "parameter")
@@ -396,12 +396,9 @@ def render(e: dict) -> str:
     out = [f"{e['rule_id']} {e['severity']}{conf}{ctx}  {e['file']}:{e['line']}  {e['title']}"
            + (" (preview)" if e["preview"] else "") + gate_s,
            f"  {e['message']}", "", f"Why: {e['why']}", f"Fix: {e['fix']}"]
-    ev = e.get("evidence")
-    if isinstance(ev, dict):
-        hops = " -> ".join(ev.get("flow") or [])
-        out.append(f"Evidence: source={ev.get('source')} -> sink={ev.get('sink')}"
-                   + (f" via [{hops}]" if hops else "")
-                   + f" (sanitization: {ev.get('sanitization', 'unknown')})")
+    summary = evidence_summary(e.get("evidence"))
+    if summary:
+        out.append(f"Evidence: {summary}")
     if e.get("rule_url"):
         out.append(f"Docs: {e['rule_url']}")
     if e.get("ai_prompt"):

@@ -17,6 +17,20 @@ def _loc(f: Finding) -> str:
     return f"{f.file}:{f.line}" if f.line else f.file
 
 
+def _traced(f: Finding, reach: str) -> bool:
+    ev = f.evidence
+    return isinstance(ev, dict) and isinstance(ev.get("source"), dict) and ev.get("reachability") == reach
+
+
+def _evidence_steps(f: Finding) -> List[str]:
+    """source, the calls it went through, then the sink of a finding with the common evidence shape."""
+    ev = f.evidence or {}
+    src = ev.get("source") or {}
+    steps = [f"{src.get('file')}:{src.get('line')} (source: {src.get('kind')})"] if src.get("line") else []
+    steps += [f"{s.get('file')}:{s.get('line')} ({s.get('note') or 'call'})" for s in ev.get("flow") or [] if isinstance(s, dict)]
+    return steps + [_loc(f) + f" ({f.rule_id})"]
+
+
 def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
     """Correlate individual findings into high-impact multi-step attack paths without altering raw findings."""
     paths: List[dict] = []
@@ -27,7 +41,8 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
     for rel in sorted(by_file):
         fs = by_file[rel]
         entries = [f for f in fs if f.rule_id in AUTH_ENTRY_RULES]
-        sinks = [f for f in fs if f.rule_id in EXPLOIT_SINK_RULES]
+        # a sink traced back to request data comes first: it is the one the unauthenticated entry actually feeds
+        sinks = sorted((f for f in fs if f.rule_id in EXPLOIT_SINK_RULES), key=lambda f: not _traced(f, "external"))
         if entries and sinks:
             paths.append({
                 "id": "unauthenticated-exploit-chain",
@@ -40,7 +55,20 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
 
     prompt_entries = [f for f in findings if f.rule_id in PROMPT_ENTRY_RULES]
     agent_actions = [f for f in findings if f.rule_id in AGENT_ACTION_RULES]
-    if prompt_entries and agent_actions:
+    traced = [f for f in agent_actions if _traced(f, "model")]
+    if traced:
+        # a traced flow from model output or a tool argument to the sink beats pairing two unrelated findings
+        f = traced[0]
+        paths.append({
+            "id": "agentic-prompt-to-action",
+            "severity": "critical",
+            "title": "Model output or a model-chosen tool argument traced into a dangerous sink",
+            "steps": _evidence_steps(f),
+            "files": sorted({f.file, str((f.evidence or {}).get("source", {}).get("file") or f.file)}),
+            "rules": [f.rule_id],
+            "evidence": True,
+        })
+    elif prompt_entries and agent_actions:
         paths.append({
             "id": "agentic-prompt-to-action",
             "severity": "critical",
