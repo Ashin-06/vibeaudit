@@ -505,6 +505,14 @@
    "fingerprint": "a9839a78864d0e8ad37e3fe636c258ad",
    "verdict": "tp",
    "reason": "FactorAnalysisTool passes model-chosen output_dir directly into Path(output_dir).write_text() without path confinement."
+  },
+  {
+   "rule": "LLM029",
+   "file": "agent/src/tools/bash_tool.py",
+   "line": 16,
+   "fingerprint": "008aaa1e290b28b4a6d819b7aab13d41",
+   "verdict": "tp",
+   "reason": "web_search returns DuckDuckGo results to the model and the bash tool runs subprocess.run(command, shell=True) with no approval, allowlist or sandbox."
   }
  ]
 }

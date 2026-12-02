@@ -121,13 +121,16 @@ split also scores 100%; those later numbers are no longer held out, so the first
 fixtures were written by the maintainers and are small; precision on real repositories is tracked by the main
 benchmark like every other rule.
 
-On the main benchmark corpus the analysis inventories 3,277 agent tools and reports no chain. A first draft reported
-seven, all false: tools from different apps of one monorepo were linked into one agent, a function named
-`transfer_domain` counted as a payment, words in docstrings counted as untrusted or private data, and a weather API
-call counted as a model-chosen URL. Chains now stay within one package (the nearest manifest), payments are provider
-calls, docstrings and tool descriptions are ignored, and a fixed host is untrusted only when its path serves content
-other people wrote (issues, comments, messages, search). How often LLM029 and LLM030 fire on real agent code, and how
-often correctly, is not yet measured beyond this.
+On the main benchmark corpus the analysis inventories 3,336 agent tools, including class-based tools
+(`class BashTool(BaseTool)` with `execute()` or `_run()`), and reports one chain, which is real: vibe-trading's
+`web_search` returns DuckDuckGo results to the model and its `bash` tool runs `subprocess.run(command, shell=True)`
+with no approval, allowlist or sandbox (labelled true positive). It also finds the model-written KQL query tools of
+adx-mcp-server, a published advisory. Earlier drafts reported false chains, each fixed in general form: tools of
+different apps in one monorepo linked into one agent (chains now stay within one package), `dict.update()` counted as a
+database write (writes now need a database receiver), file tools that confine paths through the project's own helper
+(`safe_path()`, `_sanitize_skill_name()`) counted as unguarded, the app reading its own configuration from the
+environment counted as private data (only a key or path the model chooses counts), words in docstrings, and a fixed
+weather API counted as a model-chosen URL. One true chain is too few to estimate recall on real code.
 
 ## Limits
 
