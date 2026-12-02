@@ -1,5 +1,5 @@
 {
- "about": "Hand-labelled AI-agent mini projects for measuring LLM029 and LLM030 precision and recall on tuned and heldout splits.",
+ "about": "Hand-labelled AI-agent mini projects for measuring LLM029 and LLM030 precision and recall on tuned, heldout and heldout2 splits.",
  "cases": [
   {
    "id": "t01",
@@ -238,6 +238,113 @@
    "split": "heldout",
    "expect": [],
    "why": "Untrusted PR comments but the only action is a fixed-command log rotation."
+  },
+  {
+   "id": "g01",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "LangGraph StateGraph with ToolNode(tools) over a page reader and a shell=True command runner (plain functions, list in a variable)."
+  },
+  {
+   "id": "g02",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Web search agent and file-deleting agent joined by a LangGraph supervisor."
+  },
+  {
+   "id": "g03",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [],
+   "why": "Same two react agents as g02 but never joined: no agent has both tools."
+  },
+  {
+   "id": "g04",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "OpenAI Agents SDK: URL-fetching triage agent hands off to an agent with an unguarded shell tool."
+  },
+  {
+   "id": "g05",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [],
+   "why": "Handoff runs the other way: the shell agent hands off to the reader, which cannot reach the shell."
+  },
+  {
+   "id": "g06",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "CrewAI: scraping agent with allow_delegation=True in a crew with a script-running agent."
+  },
+  {
+   "id": "g07",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "CrewAI: scraped notes flow as task context into the script-running agent's task."
+  },
+  {
+   "id": "g08",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [],
+   "why": "CrewAI: scraper and script runner in separate crews, no delegation, no task context."
+  },
+  {
+   "id": "g09",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "PydanticAI agent with two FunctionToolsets: page fetcher and unconfined file write."
+  },
+  {
+   "id": "g10",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [],
+   "why": "Same toolsets as g09 given to two separate PydanticAI agents."
+  },
+  {
+   "id": "g11",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Tools returned by a get_tools() factory: URL fetch plus unconfined open(path, 'w'), cross-file."
+  },
+  {
+   "id": "g12",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [],
+   "why": "Two factories each feed one agent: the reader agent cannot write files."
+  },
+  {
+   "id": "g13",
+   "lang": "py",
+   "split": "heldout2",
+   "expect": [
+    "LLM030"
+   ],
+   "why": "Front desk agent reads pages and hands off to an agent that reads env settings and POSTs to a model-chosen URL."
   }
  ]
 }

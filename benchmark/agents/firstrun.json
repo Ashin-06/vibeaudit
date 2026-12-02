@@ -10,5 +10,18 @@
   "fp": 1,
   "fn": 0
  },
- "note": "The first held-out run missed a Chroma `collection.query(query_texts=...)` retrieval and counted a POST upload as reading untrusted content. Both were fixed in general form, so the later held-out numbers are no longer held out: the first run is the honest estimate."
+ "note": "The first held-out run missed a Chroma `collection.query(query_texts=...)` retrieval and counted a POST upload as reading untrusted content. Both were fixed in general form, so the later held-out numbers are no longer held out: the first run is the honest estimate.",
+ "heldout2": {
+  "LLM029": {
+   "tp": 1,
+   "fp": 1,
+   "fn": 6
+  },
+  "LLM030": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1
+  },
+  "note": "Second held-out split (agent registration graph: LangGraph ToolNode and supervisors, OpenAI Agents SDK handoffs, CrewAI delegation and task context, PydanticAI toolsets, tool factories), written before the graph was built. The first run saw tools only where a decorator or a literal list named them, so handoffs, delegation, toolsets and plain-function tools were missed, and two factory-fed agents were merged into one by package."
+ }
 }
