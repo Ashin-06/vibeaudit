@@ -75,7 +75,7 @@ def test_statuses(result, monkeypatch):
     assert sql, "the sample app should have a SQL injection finding"
     soc2 = compliance.render(result, "soc2")
     assert re.search(r'<tr class="findings"><td><b>CC6.6</b>', soc2)
-    quiet = Result(result.root, [], dict(result.meta, disabled=["backend", "frontend", "auth", "config", "llm"]))
+    quiet = Result(result.root, [], dict(result.meta, disabled=["backend", "frontend", "auth", "config", "llm", "mcp"]))
     page = compliance.render(quiet, "soc2")
     assert re.search(r'<tr class="unchecked"><td><b>CC6.6</b>', page)  # every rule mapped to CC6.6 was disabled
     assert re.search(r'<tr class="clear"><td><b>CC8.1</b>', page)  # quality rules still ran and found nothing

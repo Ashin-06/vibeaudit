@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MCP security rules MCP001-MCP006 (preview, new `mcp` category) after the MCP security best practices: token passthrough to a downstream API (MCP001), servers installed from an unpinned git ref, URL or untagged image (MCP002; DEP007 no longer reports git and URL sources), privileged tools on an HTTP-reachable server with no authorization (MCP003), state loaded by a model-supplied id with no owner check (MCP004), SSRF through a tool's URL argument (MCP005), and one server combining shell, file write and network access or a container mounting `/` or home (MCP006). Python (FastMCP, `mcp`) and TypeScript (`@modelcontextprotocol/sdk`) servers.
+
 ## [0.29.2] - 2026-12-02
 
 ### Documentation

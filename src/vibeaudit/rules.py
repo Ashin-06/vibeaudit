@@ -14,6 +14,7 @@ CATEGORIES = {
     "auth": "Authentication and authorization",
     "config": "Configuration and deployment",
     "llm": "LLM and AI-specific risks",
+    "mcp": "MCP servers and clients",
     "quality": "Code quality and tests",
     "llm-review": "LLM review (model-generated, unverified)",
     "data": "Data and database",
@@ -44,6 +45,7 @@ class Rule:
     gates_in_preview: bool = False
 
 
+NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_0150 = "New in 0.15.0: not yet measured on enough held-out findings in the benchmark."
@@ -1074,6 +1076,48 @@ _R = [
          "Keep the system prompt constant and pass retrieved text in a user message inside clear delimiters, "
          "telling the model it is reference data, not instructions.", "CWE-1427", "LLM01:2025", preview=True,
          preview_reason=NEW_IN_AUTHZ),
+    Rule("MCP001", "MCP server passes the client's token through to another API", "mcp", "high",
+         "The server reads the bearer token the MCP client sent and puts it in the Authorization header of a call to a "
+         "downstream API. The token was issued for this server, not that API: the downstream service cannot tell who is "
+         "calling or apply its own limits, a stolen token works in both places, and the server acts as a confused "
+         "deputy. The MCP specification forbids token passthrough.",
+         "Call downstream APIs with the server's own credential, or exchange the client's token for one issued to the "
+         "downstream API (OAuth token exchange, on-behalf-of) and check the audience of every token the server accepts.",
+         "CWE-441", "A07:2021", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP002", "MCP server launched from an unpinned git ref, URL or image", "mcp", "medium",
+         "An MCP client config starts a server from a git branch, a GitHub shorthand, a tarball URL or a container "
+         "image with no tag. Whoever can push to that source changes the code that runs with the agent's files, "
+         "tokens and tools, and nothing records which version ran.",
+         "Pin git sources to a full commit hash (git+https://...@<sha>), install published packages by exact "
+         "version, and run images by digest (image@sha256:...).",
+         "CWE-494", "A08:2021", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP003", "Remote MCP tool performs a privileged action with no authorization", "mcp", "high",
+         "An MCP server reachable over HTTP (streamable HTTP or SSE) exposes a tool that runs commands, writes files, "
+         "changes the database, sends messages or moves money, and nothing checks who the caller is or what scopes "
+         "the caller was granted. Anyone who can reach the endpoint can call the tool.",
+         "Require OAuth on the server (FastMCP(auth=...) or token_verifier, requireBearerAuth in the TypeScript SDK) and "
+         "check the caller's scopes inside each privileged tool; grant the smallest scope each client needs.",
+         "CWE-862", "A01:2021", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP004", "MCP tool loads state by a model-supplied id with no owner check", "mcp", "high",
+         "A tool takes a document, session, cart, order or workflow id from its arguments and loads it without tying "
+         "it to the authenticated caller. The id comes from the model, which an injected instruction controls: "
+         "another user's state can be read or changed by naming its id (session or state hijacking).",
+         "Look state up by id and owner together (WHERE id = ? AND owner_id = <caller>), with the caller taken from "
+         "the verified token, never from the tool arguments; use unguessable ids as defence in depth only.",
+         "CWE-639", "A01:2021", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP005", "SSRF through an MCP tool's URL argument", "mcp", "high",
+         "A tool fetches a URL that the model passes in. A prompt injection can point it at cloud metadata "
+         "(169.254.169.254), localhost admin ports or internal services, and the response goes back to the model.",
+         "Allow only known hosts, resolve the name and refuse private, loopback and link-local addresses before "
+         "connecting, and do not follow redirects to other hosts.",
+         "CWE-918", "A10:2021", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP006", "MCP server with excessive capability", "mcp", "medium",
+         "One server gives the agent a shell, file writes and network access together, or a client config runs a "
+         "server container with the root or home directory mounted. One injected instruction is then enough to "
+         "download, install and run anything, with the user's whole file system in reach.",
+         "Split capabilities across servers the user enables separately, mount only the project directory, and "
+         "keep shell tools behind approval or a sandbox.",
+         "CWE-250", "LLM06:2025", preview=True, preview_reason=NEW_MCP),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1099,6 +1143,7 @@ AGENTIC = {
     "LLM002": "ASI05",
     "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
+    "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03",
 }
 for _rid, _asi in AGENTIC.items():
     if _rid in RULES:

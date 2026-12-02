@@ -276,6 +276,12 @@
   "UI017": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "note": "User-experience check: no control in these frameworks."},
   "API001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "note": "A functional defect between the frontend and the API: no control in these frameworks."},
   "API002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "note": "A functional defect between the frontend and the API: no control in these frameworks."},
+  "MCP001": {"owasp": ["A07:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"]},
+  "MCP002": {"owasp": ["A08:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC8.1"], "hipaa": [], "gdpr": ["Art. 32"]},
+  "MCP003": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"]},
+  "MCP004": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"]},
+  "MCP005": {"owasp": ["A10:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"]},
+  "MCP006": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 25", "Art. 32"]},
   "AI001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "note": "An unverified issue from the LLM review: the controls depend on what it reports."}
 }
 }
