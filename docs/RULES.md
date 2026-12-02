@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-193 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+196 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-98 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+101 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1248,6 +1248,9 @@ References: CWE-215, A05:2021
 | [LLM031](#llm031) | medium | preview | User upload indexed into a shared vector store without an owner |
 | [LLM032](#llm032) | medium | preview | Retrieved documents placed in the system prompt |
 | [LLM033](#llm033) | high | preview | Vector search filter not bound to the signed-in user |
+| [LLM034](#llm034) | high | preview | Agent memory shared across users |
+| [LLM035](#llm035) | medium | preview | Untrusted content written to persistent agent memory |
+| [LLM036](#llm036) | high | preview | Agent memory retrieved without user isolation |
 
 ### LLM001
 
@@ -1610,6 +1613,42 @@ Preview: New: measured on unit fixtures only, not yet on held-out repos.
 Why it matters: A signed-in route filters its vector search, but not on the signed-in user: the owner or tenant id in the filter comes from the request, a project helper builds a filter that never uses the user, or documents are stored with an owner field that the search never checks. Any user can then retrieve other users' documents.
 
 How to fix: Take the owner or tenant id from the session or verified token (current_user.id, the auth dependency, getServerSession) and filter every search on it; never accept it from the request body or query.
+
+References: CWE-639, LLM08:2025
+
+### LLM034
+
+**Agent memory shared across users** (high, preview)
+
+Preview: New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: Long-term agent memory (a LangGraph store, mem0, Zep, Letta or a chat message history) is read or written under a fixed key or namespace, with no user id, or with a key the caller supplies. Every user then shares one memory: what one user's session saves, including injected instructions, another user's session reads back as context.
+
+How to fix: Key every memory namespace, user_id or session_id on the signed-in user or tenant taken from the session or verified token, for example `("memories", user.id)` or `memory.add(..., user_id=current_user.id)`.
+
+References: CWE-639, LLM08:2025
+
+### LLM035
+
+**Untrusted content written to persistent agent memory** (medium, preview)
+
+Preview: New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: Tool output, a fetched web page, retrieved documents or model output steered by them is saved to long-term memory with no provenance marker and no review step. Later sessions load it as trusted context, so one injected page keeps steering the agent long after the conversation that read it.
+
+How to fix: Store memories with a provenance field (source, trust level) and treat untrusted entries as data when they are recalled, or put a review, moderation or human approval step before the write.
+
+References: CWE-1427, LLM04:2025
+
+### LLM036
+
+**Agent memory retrieved without user isolation** (high, preview)
+
+Preview: New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: A signed-in route reads long-term memory under a key that comes from the request, or from a project helper whose body never uses the signed-in user. Any user can name another user's id or thread and read their memories. A helper's name is not trusted; its body must use the session user.
+
+How to fix: Derive the memory namespace, user_id or session_id from the session or verified token inside the route (current_user.id, the auth dependency), never from the body, query or path.
 
 References: CWE-639, LLM08:2025
 

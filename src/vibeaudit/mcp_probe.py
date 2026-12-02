@@ -360,6 +360,7 @@ def probe_stdio(
     argv: List[str],
     timeout: float = 15.0,
     pin_hash: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Start a local stdio MCP server, read `tools/list` safely without invoking tools, and audit its definitions."""
     if not argv or not argv[0].strip():
@@ -374,6 +375,8 @@ def probe_stdio(
         popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         popen_kw["start_new_session"] = True
+    if env:
+        popen_kw["env"] = {**os.environ, **env}
     try:
         proc = subprocess.Popen(argv, **popen_kw)  # noqa: S603 - explicit user-provided MCP server command, shell=False
     except OSError as exc:
@@ -397,7 +400,7 @@ def probe_stdio(
                 "clientInfo": {"name": "vibeaudit-probe", "version": __version__},
             },
         })
-        _wait_response(out_q, 1, deadline)
+        init = _wait_response(out_q, 1, deadline).get("result")
         _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
         _send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         resp = _wait_response(out_q, 2, deadline)
@@ -422,4 +425,7 @@ def probe_stdio(
         drainer.join(timeout=0.5)
     out = analyse_tools(" ".join(argv), tools, pin_hash=pin_hash)
     out["stderr_truncated"] = bool(stderr_diag.get("truncated"))
+    out["raw_tools"] = [t for t in tools if isinstance(t, dict)]
+    info = init.get("serverInfo") if isinstance(init, dict) else None
+    out["server_info"] = info if isinstance(info, dict) else {}
     return out

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, iacscan as iac, mcpscan, opsscan, promptscan, slopscan, storagescan
+from . import accessscan, agentscan, apiscan, iacscan as iac, mcpscan, memoryscan, opsscan, promptscan, slopscan, storagescan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, Project, SourceFile, read_ignore_file, _matches
 from .lexer import py_views
@@ -630,6 +630,7 @@ class ProjectScanner:
         apiscan.run(self.p, self.routes, self.any_code(apiscan.CSRF_EVIDENCE), self.add)
         agentscan.run(self.p, self.routes, self.add)
         mcpscan.run(self.p, self.add)
+        memoryscan.run(self.p, self.routes, self.add)
         promptscan.run(self.p, self.routes, self.add)
         accessscan.run(self.p, self.routes, self.add)
         opsscan.run(self.p, self.add)

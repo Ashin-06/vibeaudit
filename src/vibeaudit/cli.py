@@ -163,6 +163,18 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_p = sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
     mcp_p.add_argument("--root", action="append", default=[], metavar="DIR",
                        help="confine filesystem tools to DIR (repeatable; defaults to current working directory)")
+    mpin = sub.add_parser("mcp-pin", help="start stdio MCP servers (read-only tools/list) and pin a SHA-256 of every tool "
+                                          "definition in mcp-manifest.lock.json")
+    mpin.add_argument("target", nargs="*", help="a server command (quoted, or after --), or with --config the server names "
+                                                "to pin (default: every stdio server in the config)")
+    mpin.add_argument("--config", metavar="FILE", help="an MCP client config (.mcp.json, claude_desktop_config.json, ...)")
+    mpin.add_argument("-o", "--output", default="mcp-manifest.lock.json", metavar="FILE", help="lockfile to write")
+    mpin.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for each server (default: 15)")
+    mdiff = sub.add_parser("mcp-diff", help="re-fetch pinned MCP servers and report changed, added, removed or newly "
+                                            "dangerous tools and tool-name shadowing; exits 1 on any change")
+    mdiff.add_argument("lockfile", nargs="?", default="mcp-manifest.lock.json")
+    mdiff.add_argument("--format", choices=["text", "json"], default="text")
+    mdiff.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for each server (default: 15)")
     sub.add_parser("lsp", help="run a Language Server Protocol server on stdio (diagnostics and fix code actions for editors)")
 
     st = sub.add_parser("studio", help="open a local web UI: routes, data flows and the score of one project",
@@ -1119,6 +1131,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         inv = agentmap.inventory(Project(Path(a.path)))
         sys.stdout.write(json.dumps(inv, indent=2) + "\n" if a.format == "json" else agentmap.render(inv))
         return 1 if inv["chains"] else 0
+    if a.command == "mcp-pin":
+        from . import mcppin
+
+        return mcppin.cli_pin(a.target, a.config, a.output, a.timeout)
+    if a.command == "mcp-diff":
+        from . import mcppin
+
+        return mcppin.cli_diff(a.lockfile, a.format, a.timeout)
     if a.command == "lsp":
         from .lsp import main as lsp_main
 

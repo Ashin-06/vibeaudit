@@ -3504,6 +3504,51 @@
    "seeded_recall": null,
    "by_repo": {}
   },
+  "LLM034": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM035": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM036": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP001": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP002": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP003": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP004": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP005": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP006": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
   "QA001": {
    "precision": 1.0,
    "seeded_recall": 1.0,
