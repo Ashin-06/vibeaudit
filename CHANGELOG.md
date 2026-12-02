@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Agent chain analysis on real code: class-based tools (`class BashTool(BaseTool)` with `execute()`/`_run()`) are found; a query the model writes is caught in any argument (`client.execute(db, query)`); `dict.update()` is no longer a database write; the project's own confinement helpers (`safe_path()`, `sanitize_*()`, `secure_filename()`) count as a guard; reading the app's configuration from the environment is no longer private data, while a file or variable the model names is. On the benchmark corpus: 3,336 tools, one chain, which is real (vibe-trading, web search to `shell=True`).
+
 ### Added
 - `vibeaudit regress` writes security regression tests from findings, so a fixed vulnerability cannot silently return: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Covers IDOR (AUTH003), missing auth (AUTH001, AUTH002), SQL and command injection (BE001, BE002), SSRF (BE005), path traversal (BE006) and reflected XSS (FE001); each test names the finding's fingerprint, and app-specific setup is a marked TODO. MCP gains `regression_test`, and `validate_fix` points to it.
 - One evidence shape on data-flow findings (source, sink, flow, sanitizers, reachability) from the Python and JavaScript scanners, carried in JSON and SARIF (`codeFlows`), shown as a `source -> sink` line in Markdown, HTML and `explain`. Findings of one rule that reach the same sink are merged, and attack paths prefer a traced model-output flow. See docs/USAGE.md "Evidence on data-flow findings".

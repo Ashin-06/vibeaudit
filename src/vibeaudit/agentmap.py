@@ -28,6 +28,9 @@ Emit = Callable[[Finding], None]
 PY_TOOL_DECORATOR = re.compile(r"(?m)^[ \t]*@[\w.]*\b(?:tool|function_tool|tool_plain)\b[^\n]*\n(?:[ \t]*@[^\n]*\n)*"
                                r"[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(")
 JS_TOOL_CALL = re.compile(r"\btool\s*\(|\.\s*(?:tool|registerTool|addTool)\s*\(|\bnew\s+Dynamic(?:Structured)?Tool\s*\(")
+PY_TOOL_CLASS = re.compile(r"(?m)^([ \t]*)class[ \t]+(\w+)[ \t]*\(([^()\n]*\b\w*Tool\b[^()\n]*)\)[ \t]*:")
+PY_RUN_METHOD = re.compile(r"(?m)^[ \t]+(?:async[ \t]+)?def[ \t]+(_run|_arun|run|arun|execute|aexecute|__call__|invoke|forward)"
+                           r"[ \t]*\(")
 PY_DEF = re.compile(r"(?m)^([ \t]*)(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(")
 JS_FUNC = re.compile(r"\bfunction\s+(\w+)\s*\(|\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>")
 
@@ -41,9 +44,10 @@ ACTIONS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("file write", re.compile(r"\bopen\s*\([^()\n]*,\s*['\"][wax]b?\+?['\"]|\.\s*write_(?:text|bytes)\s*\(|\bos\s*\.\s*(?:remove|unlink|rmdir)\s*\("
                               r"|\bshutil\s*\.\s*(?:rmtree|move|copy\w*)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:writeFile|appendFile|unlink|rm|rename)"
                               r"(?:Sync)?\s*\(|\b(?:writeFile|appendFile|unlink|rm)\s*\(")),
-    ("database write", re.compile(r"(?i)\.\s*(?:execute|executemany|executescript|query|raw|\$executeRawUnsafe|\$queryRawUnsafe)\s*\("
-                                  r"|\.\s*(?:delete|deleteMany|update|updateMany|insert|insert_one|delete_one|delete_many|update_one|"
-                                  r"drop|destroy)\s*\(")),
+    ("database", re.compile(r"\.\s*(?:execute|executemany|executescript|query|raw|sql|\$executeRawUnsafe|\$queryRawUnsafe)\s*\("
+                            r"|\b(?:db|database|session|cursor|conn\w*|collection|coll|table|tx|knex|supabase|objects|repo\w*|"
+                            r"prisma\s*\.\s*\w+|\w+Model|\w+Repository)\s*\.\s*(?:delete\w*|update\w*|insert\w*|upsert|drop|destroy|"
+                            r"remove|bulk_\w+)\s*\(|\.\s*(?:filter|from|where|table)\s*\([^()\n]*\)\s*\.\s*(?:delete|update|insert|upsert)\s*\(")),
     ("message", re.compile(r"\bsend_mail\s*\(|\bsendmail\s*\(|\.\s*send_message\s*\(|\.\s*sendMail\s*\(|\bemails\s*\.\s*send\s*\("
                            r"|\bchat_postMessage\s*\(|\bchat\s*\.\s*postMessage\s*\(|\bmessages\s*\.\s*create\s*\(|\.\s*send\s*\(\s*\{")),
     ("payment", re.compile(r"(?i)\bstripe\s*\.\s*(?:Refund|Charge|PaymentIntent|Transfer|Payout|refunds|charges|paymentIntents|"
@@ -64,13 +68,19 @@ UNTRUSTED_SOURCE = re.compile(
 PRIVATE_READ = re.compile(
     r"(?i)\bselect\b[^\n]{0,80}\bfrom\s+\w*(?:user|customer|account|order|patient|employee|profile|invoice|payment|member)"
     r"|\b(?:users?|customers?|accounts?|orders?|patients?|employees?|profiles?|invoices?|payments?|members?)\s*\.\s*"
-    r"(?:find\w*|filter|get|all|select|query|objects|fetch\w*|aggregate)\b|\bos\s*\.\s*environ\b|\bgetenv\s*\(|\bprocess\s*\.\s*env\b"
-    r"|\bget_secret\w*\s*\(|\bsecrets?manager\b|\bopen\s*\([^()\n]*\)\s*(?:\.\s*read|as\b)|\.\s*read_text\s*\(|\breadFile(?:Sync)?\s*\(")
+    r"(?:find\w*|filter|get|all|select|query|objects|fetch\w*|aggregate)\b|\bget_secret\w*\s*\(|\bsecrets?manager\b")
+# a file or environment variable the model names: private when the path or key is model-chosen (checked against the
+# call's arguments); the app reading its own configuration is not data the model can leak
+FILE_READ = re.compile(r"\bopen\s*\(|\.\s*read_(?:text|bytes)\s*\(|\breadFile(?:Sync)?\s*\(|\bPath\s*\(|\bgetenv\s*\("
+                       r"|\benviron\s*\.\s*get\s*\(|\benviron\s*\[|\bprocess\s*\.\s*env\s*\[")
 # guards that make a dangerous tool safe enough to stop reporting it
 APPROVAL = re.compile(r"(?i)needs_?approval\s*[=:]\s*(?:True|true|lambda|async|\w)|require[sd]?_?approval|human_in_the_loop|"
                       r"\binterrupt\s*\(|(?<![\w.])input\s*\(|\bconfirm\s*\(|ask_?human|await_?approval|approve\w*\s*\(")
 CONFINED = re.compile(r"\bis_relative_to\s*\(|\bcommonpath\s*\(|\.\s*startswith\s*\(\s*(?:str\s*\()?\s*\w*(?:base|root|dir|BASE|ROOT|DIR)"
-                      r"|\.\s*startsWith\s*\(\s*\w*(?:base|root|dir|Base|Root|Dir|BASE|ROOT|DIR)|\bpath\s*\.\s*relative\s*\(")
+                      r"|\.\s*startsWith\s*\(\s*\w*(?:base|root|dir|Base|Root|Dir|BASE|ROOT|DIR)|\bpath\s*\.\s*relative\s*\("
+                      # the project's own confinement helper: safe_path(), _sanitize_name(), secure_filename(), ...
+                      r"|\b_?(?:safe_?(?:join|path|resolve)|sanitize_?\w{0,30}|secure_filename|validate_?\w{0,20}path|"
+                      r"ensure_?(?:inside|within)\w{0,20}|resolve_?(?:inside|within|safe)\w{0,20})\s*\(")
 ALLOWLISTED = re.compile(r"(?i)\bin\s+(?:\w{1,40}\.){0,3}\w{0,30}(?:allow|safe|permit|whitelist)"
                          r"|(?:allow|safe|permit|whitelist)\w{0,30}\s*\.\s*(?:includes|has|contains|__contains__)\s*\("
                          r"|\b(?:allowed|safe)_?\w{0,30}\s*\[")
@@ -196,7 +206,7 @@ def _uses(call_args: str, params: List[str]) -> bool:
 
 def _call_args(body: str, m: "re.Match[str]") -> str:
     """The text of the call's argument list (or the rest of the line for a template literal)."""
-    open_at = body.find("(", m.start(), m.end())
+    open_at = body.rfind("(", m.start(), m.end())
     if open_at < 0:
         nl = body.find("\n", m.end())
         return body[m.end():len(body) if nl < 0 else nl]
@@ -241,7 +251,11 @@ class AgentMap:
                         sig = text[m.start():brace]
                         self.js_defs.setdefault(name, (text[m.start():close + 1], _js_params(sig + "{}")))
         for sf in files:
-            (self._py_tools if sf.kind == "py" else self._js_tools)(sf)
+            if sf.kind == "py":
+                self._py_tools(sf)
+                self._py_class_tools(sf)
+            else:
+                self._js_tools(sf)
         for t in self.tools:
             self._classify(t)
         return self
@@ -254,6 +268,21 @@ class AgentMap:
             sig_end = body.find(":\n")
             params = _py_params(body[:sig_end + 1 if sig_end > 0 else 300])
             self.tools.append(Tool(m.group(1), sf.rel, sf.line_at(def_at), params, body, header=text[m.start():def_at]))
+
+    def _py_class_tools(self, sf: SourceFile) -> None:
+        text = sf.text or ""
+        for m in PY_TOOL_CLASS.finditer(text):
+            cls = _py_body(text, m.start(2) - len("class "))
+            run = PY_RUN_METHOD.search(cls)
+            if run is None:
+                continue
+            body = _py_body(cls, run.start(1) - len("def "))
+            sig_end = body.find(":\n")
+            params = _py_params(body[:sig_end + 1 if sig_end > 0 else 300])
+            named = re.search(r"(?m)^[ \t]+name[ \t]*(?::[^=\n]*)?=[ \t]*['\"]([\w.-]+)", cls)
+            tool = Tool(named.group(1) if named else m.group(2), sf.rel, sf.line_at(m.start(2)), params, body, header=cls[:400])
+            self.tools.append(tool)
+            self.py_defs.setdefault(m.group(2), (body, params))  # `BashTool().execute(command=cmd)` follows into it
 
     def _js_tools(self, sf: SourceFile) -> None:
         text = sf.text or ""
@@ -282,6 +311,9 @@ class AgentMap:
             if target is None or target[0] is body or m.group(1) == t.name:
                 continue
             args = _call_args(body, m)
+            if m.group(1)[:1].isupper():  # `Tool().execute(x=param)`: the arguments go to the method, on the same line
+                line_end = body.find("\n", m.end())
+                args = body[m.start():len(body) if line_end < 0 else line_end]
             callee_params = target[1] if _uses(args, params) else []
             out += self._expand(t, target[0], callee_params, depth + 1)
         return out
@@ -294,12 +326,11 @@ class AgentMap:
             for cap, rx in ACTIONS:
                 for m in rx.finditer(body):
                     args = _call_args(body, m)
-                    if cap == "database write":
-                        # a bound parameter (`execute("... WHERE id = ?", (name,))`) is safe, and a read is not a write;
-                        # model-written SQL or an ORM write with model-chosen values is the action
-                        first = args[1:].split(",")[0] if args.startswith("(") else args
-                        orm_write = not re.search(r"execute|query|raw|Unsafe", m.group(0))
-                        if not (orm_write and _uses(args, tainted) or _uses(first, tainted)):
+                    if cap == "database" and re.search(r"execute|query|raw|sql|Unsafe", m.group(0)):
+                        # a fixed statement with bound parameters (`execute("... WHERE id = ?", (name,))`) is safe; a
+                        # statement the model writes (SQL, KQL, Cypher), in any argument, is the action
+                        first = args[1:].split(",")[0].strip() if args.startswith("(") else args
+                        if STRING.fullmatch(first) and not re.search(r"[{]", first):
                             continue
                     if tainted and _uses(args, tainted) and cap not in t.actions:
                         t.actions[cap] = m.group(0).strip(" (")
@@ -326,6 +357,10 @@ class AgentMap:
             priv = PRIVATE_READ.search(code)
             if priv and not t.private:
                 t.private = priv.group(0).strip(" (")
+            for m in FILE_READ.finditer(code):
+                if not t.private and tainted and _uses(_call_args(code, m), tainted) and \
+                        not re.search(r"['\"][wax]b?\+?['\"]", _call_args(code, m)):
+                    t.private = f"a file or secret the model names ({m.group(0).strip(' ([')})"
         t.guards = [name for name, rx in GUARD_NAMES.items() if rx.search(guards_text)]
 
     # ------------------------------------------------------------ chains
