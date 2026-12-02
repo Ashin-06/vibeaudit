@@ -134,7 +134,8 @@ def test_benchmark_doc_counts_every_corpus_repository():
     # docs/BENCHMARK.md is written by `tools/benchmark.py report` from results.json; a corpus change without a
     # re-run leaves it describing an older corpus
     import json
-    repos = len(json.loads((ROOT / "benchmark" / "corpus.json").read_text(encoding="utf-8"))["repos"])
+    repos = len([r for r in json.loads((ROOT / "benchmark" / "corpus.json").read_text(encoding="utf-8"))["repos"]
+                 if not r.get("recall_only")])
     doc = (ROOT / "docs" / "BENCHMARK.md").read_text(encoding="utf-8")
     assert f" on {repos} pinned repositories" in doc
 

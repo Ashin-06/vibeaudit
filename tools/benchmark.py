@@ -59,8 +59,14 @@ def cache_dir() -> Path:
     return Path(os.environ.get("VIBEAUDIT_BENCH_DIR") or Path.home() / ".cache" / "vibeaudit-bench")
 
 
-def corpus() -> List[dict]:
+def all_repos() -> List[dict]:
     return json.loads(CORPUS.read_text(encoding="utf-8"))["repos"]
+
+
+def corpus() -> List[dict]:
+    """The precision corpus. Repositories marked recall_only are pinned only for advisory recall (recall.json):
+    their findings are not labelled, so they are left out of precision and the gate."""
+    return [r for r in all_repos() if not r.get("recall_only")]
 
 
 def checkout_path(repo: dict) -> Path:
@@ -103,10 +109,10 @@ def fetch(repo: dict, attempts: int = 3) -> Tuple[bool, str]:
     return False, "unreachable"
 
 
-def fetch_all(quiet: bool = False) -> Dict[str, str]:
+def fetch_all(quiet: bool = False, repos: Optional[List[dict]] = None) -> Dict[str, str]:
     cache_dir().mkdir(parents=True, exist_ok=True)
     skipped = {}
-    for repo in corpus():
+    for repo in corpus() if repos is None else repos:
         ok, msg = fetch(repo)
         if not quiet:
             print(f"{'ok  ' if ok else 'SKIP'} {repo['name']}: {msg}")
@@ -415,14 +421,17 @@ def readme_comparison(results: dict) -> str:
             s = t.get("precision_sample")
             prec = f"~{s[0] / max(1, s[1]):.0%} ({s[0]}/{s[1]} random sample)" if s else "not yet labelled"
             name = "Semgrep (community)" if tool == "semgrep" else "Bandit (Python)"
-        rows.append(f"| {name} | {t['recall'][0]}/{t['recall'][1]} | {t['findings']:,} | {prec} |")
+        held = t.get("recall_heldout")
+        rows.append(f"| {name} | {t['recall'][0]}/{t['recall'][1]} | {f'{held[0]}/{held[1]}' if held else 'not run'} | "
+                    f"{t['findings']:,} | {prec} |")
     return "\n".join([
         "### Compared with Semgrep and Bandit", "",
         "Each tool scanned the same pinned benchmark corpus (community `p/default` rules for Semgrep; Python-only for "
         "Bandit), evaluated with vibeaudit's rubric ([benchmark/compare.json](benchmark/compare.json), "
         "[labels](benchmark/compare_labels.json)):", "",
-        "| Tool | Advisory recall (any finding within 3 lines) | Corpus findings | Measured precision |",
-        "| --- | --- | --- | --- |", *rows, "",
+        "| Tool | Original advisory recall (any finding within 3 lines) | Held-out advisory recall (same rule) | "
+        "Corpus findings | Measured precision |",
+        "| --- | --- | --- | --- | --- |", *rows, "",
         "Methodology, confidence intervals (+-14 pts on 50-finding samples), and shared misses:",
         "[docs/BENCHMARK.md](docs/BENCHMARK.md#compared-with-semgrep-and-bandit).", "",
         "### Training apps (DVWA, DVNA, NodeGoat)", "",
@@ -476,7 +485,8 @@ def results_markdown(results: dict) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("fetch")
+    f = sub.add_parser("fetch")
+    f.add_argument("--all", action="store_true", help="also the recall-only advisory repositories")
     r = sub.add_parser("run")
     r.add_argument("--json", metavar="FILE")
     c = sub.add_parser("check")
@@ -492,14 +502,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         from vibeaudit.rules import RULES
 
         results = json.loads((BENCH / "results.json").read_text(encoding="utf-8"))
-        fetch_all(quiet=True)
-        text = bench_report.build(results, corpus(), checkout_path, scan_repo, RULES)
+        fetch_all(quiet=True, repos=all_repos())
+        text = bench_report.build(results, corpus(), checkout_path, scan_repo, RULES, all_repos())
         (ROOT / "docs" / "BENCHMARK.md").write_text(text, encoding="utf-8", newline="\n")
         print("wrote docs/BENCHMARK.md")
         return 0
     if a.cmd == "fetch":
-        skipped = fetch_all()
-        print(f"{len(corpus()) - len(skipped)} of {len(corpus())} repositories available")
+        repos = all_repos() if a.all else corpus()
+        skipped = fetch_all(repos=repos)
+        print(f"{len(repos) - len(skipped)} of {len(repos)} repositories available")
         return 0
     if a.cmd == "review":
         repo = next(x for x in corpus() if x["name"] == a.name)

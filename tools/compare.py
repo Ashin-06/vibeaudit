@@ -88,7 +88,8 @@ def main() -> int:
     if (BENCH / "compare_labels.json").is_file():
         labels = json.loads((BENCH / "compare_labels.json").read_text(encoding="utf-8"))
     tools = {"vibeaudit": [], "semgrep": [], "bandit": []}
-    for repo in B.corpus():
+    recall_only = {r["name"] for r in B.all_repos() if r.get("recall_only")}
+    for repo in B.all_repos():
         root = B.checkout_path(repo)
         if not root.is_dir():
             continue
@@ -101,32 +102,45 @@ def main() -> int:
     found_by: Dict[int, List[str]] = {i: [] for i in range(len(gt))}
     result: Dict[str, dict] = {}
     sample_out: Dict[str, List[dict]] = {}
-    rnd = random.Random(SEED)
-    for name, findings in tools.items():
-        hits = 0
+    for name, everything in tools.items():
+        hits = {"original": 0, "heldout": 0}
+        by_class: Dict[str, List[int]] = {}
         for i, g in enumerate(gt):
             a, b = g["lines"]
-            if any(f["repo"] == g["repo"] and f["file"] == g["file"] and a - SLACK <= f["line"] <= b + SLACK for f in findings):
-                hits += 1
+            split = "heldout" if g.get("split") == "heldout" else "original"
+            hit = any(f["repo"] == g["repo"] and f["file"] == g["file"] and a - SLACK <= f["line"] <= b + SLACK for f in everything)
+            if hit:
+                hits[split] += 1
                 found_by[i].append(name)
+            if split == "heldout":
+                by_class.setdefault(g["class"], [0, 0])[0] += hit
+                by_class[g["class"]][1] += 1
+        # counts and the precision sample come from the precision corpus only, sorted and seeded per tool so the
+        # sample of one tool does not move when another tool's findings change
+        findings = sorted((f for f in everything if f["repo"] not in recall_only),
+                          key=lambda f: (f["repo"], f["file"], f["line"], f["rule"]))
+        rnd = random.Random(f"{SEED}-{name}")
         sample = rnd.sample(findings, min(SAMPLE, len(findings))) if name != "vibeaudit" else []
         sample_out[name] = sample
         keyed = [labels.get(f"{name}|{s['repo']}|{s['file']}|{s['line']}|{s['rule']}") for s in sample]
         labelled = [k for k in keyed if k in ("tp", "fp")]
-        result[name] = {"findings": len(findings), "recall": [hits, len(gt)],
+        n_held = sum(v[1] for v in by_class.values())
+        result[name] = {"findings": len(findings), "recall": [hits["original"], len(gt) - n_held],
+                        "recall_heldout": [hits["heldout"], n_held], "heldout_by_class": dict(sorted(by_class.items())),
                         "precision_sample": [labelled.count("tp"), len(labelled)] if len(labelled) == len(sample) and sample else None}
     overlap = sum(1 for v in found_by.values() if len(v) > 1)
     training = training_app_recall(tools)
     out = {
         "method": ("Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations "
                    "(benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every "
-                   "tool (looser than vibeaudit's own recall, which needs a matching rule). Semgrep runs `--config "
+                   "tool (looser than vibeaudit's own recall, which needs a matching rule), separately for the original "
+                   "advisory locations and for the held-out set added later, which no tool was tuned on. Semgrep runs `--config "
                    "p/default` with no login (the community rules); Bandit runs on Python only, tests excluded. "
                    f"Precision is estimated from {SAMPLE} findings per tool drawn with a fixed seed ({SEED}) and labelled "
                    "by the rubric in benchmark/README.md; vibeaudit's precision is the full labelled count in RESULTS.md."),
-        "limits": ("Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. Seventeen advisory locations "
-                   "are too few for a precise recall figure, and they are Python and JavaScript web and agent code, where "
-                   "vibeaudit is strongest; Semgrep covers far more languages, and Bandit covers Python only. A sample of "
+        "limits": ("Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. The original advisory "
+                   "locations are few and are Python and JavaScript web and agent code, where vibeaudit is strongest; the "
+                   "held-out set is larger and also covers PHP and Go, but is weighted toward the classes vibeaudit targets; Semgrep covers far more languages, and Bandit covers Python only. A sample of "
                    f"{SAMPLE} gives a precision estimate within about +-14 points at 95% confidence."
                    " All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check."),
         "tools": result, "overlap": overlap,
