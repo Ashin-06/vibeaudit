@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-02
+
+### Fixed
+- The npm wrapper is published as `@ashin06/vibeaudit` (`npx @ashin06/vibeaudit scan .`): npm refuses the unscoped name as too similar to an existing package. The command it installs is still `vibeaudit`.
+
 ## [0.29.0] - 2026-12-02
 
 ### Fixed

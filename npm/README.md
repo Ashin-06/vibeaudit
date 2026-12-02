@@ -3,8 +3,8 @@
 Run the [vibeaudit](https://github.com/Ashin-06/vibeaudit) security scanner without installing Python packages yourself:
 
 ```bash
-npx vibeaudit scan .
-npx vibeaudit scan . --report html --report pdf
+npx @ashin06/vibeaudit scan .
+npx @ashin06/vibeaudit scan . --report html --report pdf
 ```
 
 This package runs the vibeaudit release with the same version from PyPI. It uses `uvx` if you have
