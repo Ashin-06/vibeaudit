@@ -131,6 +131,21 @@ TOOLS = [
         },
     },
     {
+        "name": "regression_test",
+        "description": ("A permanent security regression test for one finding: pytest with the framework's test client "
+                        "(Flask, FastAPI, Django) or node:test + fetch (Express, Next.js) that sends the attack request "
+                        "and fails while it succeeds. Covers IDOR, missing auth, SQL and command injection, SSRF, path "
+                        "traversal and XSS. Add the returned text to the project's tests, fill in any TODO."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "fingerprint": {"type": "string", "description": "The finding's fingerprint (32 hex characters)."},
+            },
+            "required": ["path", "fingerprint"],
+        },
+    },
+    {
         "name": "audit_current_file",
         "description": ("Audit the file you are editing, optionally from its unsaved or not yet written content, in "
                         "the context of its project. Fast on repeated calls: unchanged files are not analysed again."),
@@ -542,7 +557,8 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
                "not fixed: the same issue is now reported in another file" if moved else
                "the finding is gone, but the fix added new findings in the file" if new else
                "fixed as far as the scanner can tell: the finding is gone, nothing new appeared and the file parses. "
-               "Run the tests, and add one that sends the attack input and expects it to be refused")
+               "Run the tests, and add the regression_test tool's test for this fingerprint (taken before the fix) "
+               "so the attack stays refused")
     return {"fixed": fixed, "verdict": verdict, "syntax_error": syntax,
             "still_reported": [f.to_dict() for f in still], "new_findings": [f.to_dict() for f in new],
             "moved_to": [f.to_dict() for f in moved]}
@@ -738,6 +754,26 @@ def tool_simulate_migration(args: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def tool_regression_test(args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import regress
+    from .scanner import scan
+
+    root = _dir(args.get("path"))
+    fp = args.get("fingerprint")
+    if not (isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)):
+        raise ToolError("fingerprint must be 32 hex characters (from scan_project or scan_file)")
+    res = scan(root, _options(root, offline=True, external="none", min_severity="info", include_preview=True))
+    f = next((x for x in res.findings if x.fingerprint == fp), None)
+    if f is None:
+        raise ToolError("no such finding in the current scan (already fixed, or the file changed)")
+    files = regress.build(root, [f], res.routes)
+    if not files:
+        raise ToolError(f"no regression test for {f.rule_id} here: covered are {', '.join(regress.COVERED)} on an HTTP route")
+    name, text = next(iter(files.items()))
+    return {"file": "tests/" + name, "test": text, "rule_id": f.rule_id, "fingerprint": fp,
+            "run": "python -m pytest -q tests/" + name if name.endswith(".py") else "node --test tests/" + name}
+
+
 def tool_doctor(args: Dict[str, Any]) -> Dict[str, Any]:
     from . import doctor
 
@@ -747,7 +783,7 @@ def tool_doctor(args: Dict[str, Any]) -> Dict[str, Any]:
 HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "scan_project": tool_scan_project, "scan_file": tool_scan_file, "list_routes": tool_list_routes,
     "check_package": tool_check_package, "explain_rule": tool_explain_rule, "auto_repair": tool_auto_repair,
-    "fix_prompt": tool_fix_prompt, "validate_fix": tool_validate_fix,
+    "fix_prompt": tool_fix_prompt, "validate_fix": tool_validate_fix, "regression_test": tool_regression_test,
     "audit_current_file": tool_audit_current_file, "verify_package": tool_verify_package,
     "simulate_migration": tool_simulate_migration, "doctor": tool_doctor,
 }

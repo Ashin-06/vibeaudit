@@ -48,6 +48,7 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
+| `vibeaudit regress [PATH] [--rule R] [--finding F] [--out DIR]` | Write security regression tests for findings: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Each sends the attack request and fails while it succeeds. |
 | `vibeaudit explain TARGET` | Explain a rule (`BE001`) with unsafe/safe examples, or one finding (`FILE:LINE`, `FILE:LINE:RULE` or a fingerprint prefix) with its data flow (`--format json`, `--path DIR` for another project). |
 | `vibeaudit routes [PATH]` | List every HTTP entry point with method, path, location and whether it has a visible auth check, writes data or calls a paid AI API (`--format text\|json\|md`). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
@@ -417,6 +418,7 @@ read-only:
 | `auto_repair` | The `vibeaudit fix` diff for a directory (optionally one `file` or some `rules`); it writes nothing. |
 | `fix_prompt` | A fix brief for one finding (by `fingerprint`): what is wrong, why, the code, the data flow and how to fix it. |
 | `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? |
+| `regression_test` | A runnable regression test for one finding (by `fingerprint`): pytest or `node:test` that sends the attack request and fails while it succeeds. |
 
 ```json
 { "mcpServers": { "vibeaudit": { "command": "vibeaudit", "args": ["mcp"] } } }
@@ -629,6 +631,15 @@ How it reads code:
   template XSS (FE001), loop N+1 queries (DATA001) and HTTP client timeout checks (REL001). Go, Java/Kotlin,
   C#, Rust and PHP also follow request data into file paths, outbound URLs and redirects and have a labelled corpus;
   findings in these languages stay preview until measured on held-out repositories (injection and XSS still gate; PHP SQL injection, BE001, has left preview, see STABILITY.md).
+- `vibeaudit regress PATH [--rule AUTH003,BE001] [--out tests/security]` turns findings into permanent security
+  regression tests, one per finding, named after its fingerprint: IDOR (AUTH003: a signed-in user must get 401, 403
+  or 404 on another user's record), missing auth (AUTH001, AUTH002: refused), SQL injection (BE001: no 500 or SQL
+  error), command injection (BE002), SSRF (BE005: an internal URL is rejected with 4xx), path traversal (BE006) and
+  reflected XSS (FE001: the payload is escaped). Python apps get pytest with the framework test client; Express and
+  Next.js get `node:test` + fetch against the running app (`VIBEAUDIT_BASE_URL`). Setup that cannot be read from the
+  code (the `login_as` helper, another user's record id, Django settings) is marked TODO and defaults to an anonymous
+  request, so the file runs as generated. Without `--out` the files are printed; the MCP tool `regression_test`
+  returns the same test for one fingerprint.
 - `vibeaudit test-exploit FINDING --url http://127.0.0.1:8000 [--send]` builds (and with `--send`, runs) a single
   non-destructive localhost proof-of-concept request without following redirects; `vibeaudit.runtime` offers
   double-gated staging-only observability middleware for FastAPI and Express (`VIBEAUDIT_RUNTIME=1`).

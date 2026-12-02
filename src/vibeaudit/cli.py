@@ -189,6 +189,16 @@ def build_parser() -> argparse.ArgumentParser:
     tx.add_argument("--format", choices=["text", "json"], default="text")
     tx.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
 
+    rg = sub.add_parser("regress", help="write security regression tests (pytest or node:test) that fail while a finding is exploitable",
+                        description="Turn findings into framework-native regression tests: IDOR, missing auth, SQL and "
+                                    "command injection, SSRF, path traversal and XSS. pytest with the test client for "
+                                    "Flask, FastAPI and Django; node:test + fetch for Express and Next.js.")
+    rg.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    rg.add_argument("--rule", default="", help="only these rules, comma-separated (e.g. AUTH003,BE001)")
+    rg.add_argument("--finding", default="", help="only this finding: FILE:LINE, FILE:LINE:RULE or a fingerprint prefix")
+    rg.add_argument("--out", metavar="DIR", help="write the test files into DIR (default: print them)")
+    rg.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+
     pr = sub.add_parser("probe", help="run non-destructive dynamic checks against your running app (localhost by default)",
                         description="Enumerate the app's routes from the source, then send rate-limited GET/POST probes to "
                                     "the running app: auth bypass, SQL injection (error and time-based), path traversal, "
@@ -439,6 +449,39 @@ def cmd_test_exploit(a: argparse.Namespace) -> int:
         print(json.dumps(results, indent=2))
     else:
         print("\n\n".join(exploit.render_text(p) for p in results))
+    return 0
+
+
+def cmd_regress(a: argparse.Namespace) -> int:
+    from . import explain, regress
+    from .config import project_options
+    from .scanner import scan
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    try:
+        opts = project_options(a.path, a.config, offline=True, external="none", min_severity="info", include_preview=True)
+    except ConfigError as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    res = scan(a.path, opts)
+    found = explain.select(res.findings, a.finding) if a.finding else res.findings
+    rules = {r.strip().upper() for r in a.rule.split(",") if r.strip()}
+    found = [f for f in found if not rules or f.rule_id in rules]
+    files = regress.build(a.path, found, res.routes, a.out)
+    if not files:
+        print("vibeaudit: no finding of a class with a regression test (" + ", ".join(regress.COVERED) + ")", file=sys.stderr)
+        return 1
+    for name, text in files.items():
+        if a.out:
+            os.makedirs(a.out, exist_ok=True)
+            dest = os.path.join(a.out, name)
+            with open(dest, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+            print(f"wrote {dest}")
+        else:
+            print(f"# ---- {name}\n{text}")
     return 0
 
 
@@ -1041,6 +1084,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_probe(a)
     if a.command == "test-exploit":
         return cmd_test_exploit(a)
+    if a.command == "regress":
+        return cmd_regress(a)
     if a.command == "studio":
         from . import studio
         from .config import project_options
