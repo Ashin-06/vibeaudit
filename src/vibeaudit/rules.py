@@ -44,7 +44,8 @@ class Rule:
     gates_in_preview: bool = False
 
 
-NEW_IN_0160 = "New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
+NEW_IN_AUTHZ = "New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
+NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_0150 = "New in 0.15.0: not yet measured on enough held-out findings in the benchmark."
 NEW_JVM = "New with Java and Kotlin support: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_089 = "New in 0.8.9: not yet measured on enough held-out findings in the benchmark."
@@ -453,6 +454,11 @@ _R = [
          "API routes without inline auth checks exist.",
          "Remove the `api` exclusion from `config.matcher` or enforce authentication inside every API route handler.",
          "CWE-863", "A01:2021", preview=True, preview_reason="New in 0.17.0: waiting for held-out benchmark validation."),
+    Rule("AUTH019", "Role taken from the client request", "auth", "high",
+         "The code decides access by a role or admin flag read from the request body, query, headers or cookies. "
+         "The client sets those, so any user can send `role: admin` and pass the check.",
+         "Read the role from the server-side session, a verified token's claims or the database, never from the "
+         "request.", "CWE-807", "A01:2021", preview=True, preview_reason=NEW_IN_AUTHZ),
     Rule("JAVA001", "Spring controllers with no security configuration", "auth", "high",
          "The project has no Spring Security filter chain, so every controller endpoint without @PreAuthorize, "
          "@Secured or @RolesAllowed answers anyone. (A single endpoint left open by an existing configuration is "
@@ -1057,6 +1063,17 @@ _R = [
          "sending, or keep untrusted content away from an agent that holds private data.",
          "CWE-200", "LLM02:2025", preview=True,
          preview_reason="New in 0.29.0: whole-project tool inventory, measured on the benchmark/agents fixtures only."),
+    Rule("LLM031", "User upload indexed into a shared vector store without an owner", "llm", "medium",
+         "A signed-in route embeds an uploaded file into the vector store with no user or tenant id in its metadata, "
+         "so the file cannot be filtered out of other users' searches and its text reaches their answers.",
+         "Store the uploader's user or tenant id in every chunk's metadata (or a per-tenant namespace or collection) "
+         "and filter on it when searching.", "CWE-639", "LLM08:2025", preview=True, preview_reason=NEW_IN_AUTHZ),
+    Rule("LLM032", "Retrieved documents placed in the system prompt", "llm", "medium",
+         "Text retrieved from the vector store is inserted into the system prompt. Anyone who can get a document "
+         "indexed can write instructions that the model treats with system-level authority.",
+         "Keep the system prompt constant and pass retrieved text in a user message inside clear delimiters, "
+         "telling the model it is reference data, not instructions.", "CWE-1427", "LLM01:2025", preview=True,
+         preview_reason=NEW_IN_AUTHZ),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1076,10 +1093,11 @@ SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "
 AGENTIC = {
     "LLM001": "ASI01", "LLM015": "ASI01", "LLM021": "ASI01", "LLM025": "ASI01", "LLM026": "ASI01", "LLM027": "ASI01",
     "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02", "LLM029": "ASI01", "LLM030": "ASI01",
+    "LLM032": "ASI01",
     "LLM006": "ASI03", "LLM013": "ASI03", "LLM014": "ASI03", "LLM016": "ASI03",
     "LLM008": "ASI04", "LLM012": "ASI04",
     "LLM002": "ASI05",
-    "LLM010": "ASI06", "LLM022": "ASI06",
+    "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
 }
 for _rid, _asi in AGENTIC.items():

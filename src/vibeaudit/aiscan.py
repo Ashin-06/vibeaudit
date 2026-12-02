@@ -15,9 +15,26 @@ Emit = Callable[[Finding], None]
 VECTOR_QUERY = re.compile(
     r"\.\s*similarity_search(?:_with_score|_by_vector)?\s*\(|\.\s*as_retriever\s*\(|\.\s*max_marginal_relevance_search\s*\("
     r"|\bcollection\s*\.\s*query\s*\(|\bindex\s*\.\s*query\s*\(|\.\s*search\s*\(\s*collection_name\b"
-    r"|\.\s*rpc\s*\(\s*['\"]match_\w*['\"]|\bORDER\s+BY\s+\w*embedding\w*\s*(?:<->|<=>|<#>)", re.I)
-TENANT_FILTER = re.compile(r"(?i)\bfilter\b|\bwhere\b|\bnamespace\b|query_filter|user_?id|tenant|org_?id|owner|account_?id")  # search_kwargs alone is not a filter
+    r"|\.\s*rpc\s*\(\s*['\"]match_\w*['\"]|\bORDER\s+BY\s+\w*embedding\w*\s*(?:<->|<=>|<#>)"
+    # LlamaIndex engines, Qdrant query_points, Weaviate near_text / withNearText, pgvector's SQLAlchemy comparators
+    r"|\.\s*as_(?:query|chat)_engine\s*\(|\.\s*query_points\s*\(|\.\s*near_(?:text|vector)\s*\(|\.\s*withNear(?:Text|Vector)\s*\("
+    r"|\.\s*(?:cosine|l2)_distance\s*\(", re.I)
+TENANT_FILTER = re.compile(r"(?i)\bfilters?\b|metadata_?filter|\bwhere\b|\bnamespace\b|query_filter|user_?id|tenant|org_?id|owner|account_?id")  # search_kwargs alone is not a filter
 SERVICE_ROLE = re.compile(r"(?i)service_?role|supabaseAdmin|admin_?client")
+# a signed-in route that takes a file upload and writes it to a vector store (LLM031)
+UPLOAD = re.compile(r"request\.files\b|\bUploadFile\b|\breq\.files?\b|\.formData\s*\(|\bFileStorage\b|\bupload\.(?:single|array)\s*\(")
+INGEST = re.compile(r"\.\s*(?:a?add_documents|add_texts|from_documents|from_texts|addDocuments|fromDocuments|fromTexts|insert_nodes)\s*\("
+                    r"|\b(?:collection|index|vector_?store|vectorStore|qdrant|pinecone|chroma)\w*\s*\.\s*(?:upsert|add|insert)\s*\(")
+OWNER_META = re.compile(r"(?i)user_?id|tenant|org_?id|owner|account_?id|namespace|\buser\s*\.\s*(?:id|_id|sub)\b|\bsub\b")
+# a system prompt (LLM032): an OpenAI-style message, LangChain's SystemMessage or ("system", ...) tuple, Anthropic's
+# `system=`, a `system_prompt = f"..."` assignment; it ends at the next message or Anthropic's `messages=`
+SYSTEM_MSG = re.compile(r"""(?i)['"]?role['"]?\s*[:=]\s*['"]system['"]|\bSystemMessage\s*\(|\(\s*['"]system['"]\s*,"""
+                        r"""|\bsystem(?:_?prompt)?\s*[:=]\s*[fF]?['"`]""")
+MSG_END = re.compile(r"""(?i)\brole\b|['"](?:human|user|assistant)['"]|HumanMessage|\bmessages\s*[:=]""")
+RAG_SLOT = re.compile(r"(?i)(?:\$\{|\{|\+)\s*(?:\w+\.)?(?:context|docs|documents?|chunks?|retrieved\w*|sources|passages"
+                      r"|search_results|relevant_\w+|snippets?)\b")
+RAG_FILE = re.compile(r"(?i)\bretriever\b|similarity_search|vector_?store|vectorStore|as_query_engine|pinecone|chromadb|qdrant"
+                      r"|weaviate|pgvector|\bembeddings?\b")
 _RETIRED: List["re.Pattern[str]"] = []
 
 
@@ -72,6 +89,12 @@ class AiScanner:
         for r in self.routes:
             if not r.has_auth:
                 continue  # a public docs bot shares one index on purpose
+            ingest = INGEST.search(r.body) if UPLOAD.search(r.body) and not OWNER_META.search(r.body) else None
+            usf = self.p.get(r.file) if ingest else None
+            if ingest and usf is not None:
+                self.add(usf, "LLM031", self._call_line(usf, r, ingest),
+                         f"{r.path} indexes the uploaded file in a shared vector store with no owner or tenant in its "
+                         "metadata, so every user's searches can retrieve it.")
             for m in finditer(VECTOR_QUERY, r.body):
                 if ".rpc" in m.group(0) and not SERVICE_ROLE.search(r.body):
                     continue  # a Supabase client carrying the user's JWT is filtered by row-level security
@@ -104,6 +127,14 @@ class AiScanner:
             if m.group(1) not in self.retired_seen:  # model lists repeat ids across files; once per project is enough
                 self.retired_seen.add(m.group(1))
                 self.add(sf, "LLM012", sf.line_at(m.start()), _retired_message(m.group(1)))
+        if RAG_FILE.search(code):
+            for m in finditer(SYSTEM_MSG, code):
+                end = MSG_END.search(code, m.end(), m.end() + 600)
+                slot = RAG_SLOT.search(code, m.end(), end.start() if end else m.end() + 600)
+                if slot:
+                    self.add(sf, "LLM032", sf.line_at(slot.start()), "Retrieved documents are placed in the system "
+                             "prompt, so instructions hidden in a document carry system-level authority.")
+                    break
         agent = AGENT.search(code)
         if agent is None:
             return

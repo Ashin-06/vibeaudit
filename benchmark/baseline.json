@@ -560,6 +560,16 @@
     ]
    }
   },
+  "AUTH019": {
+   "precision": 1.0,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     1,
+     0
+    ]
+   }
+  },
   "BE001": {
    "precision": 0.913,
    "seeded_recall": 1.0,
@@ -3456,6 +3466,26 @@
    "by_repo": {}
   },
   "LLM028": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM029": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM030": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM031": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM032": {
    "precision": null,
    "seeded_recall": null,
    "by_repo": {}

@@ -52,6 +52,20 @@ ROLE_CHECK = re.compile(
     r"(?i)admin|\brole|is_?staff|is_?superuser|superuser|permission|\bcan\s*\(|authori[sz]e|ability|polic(?:y|ies)|has_?perm"
     r"|requireRole|require_role|is_?owner|isOwner|owner_?only|staff_?member_required|user_passes_test|\bscopes?\b|\bclaims?\b")
 
+# a role or admin flag read from what the client sent: `req.body.role`, `req.headers['x-user-role']`,
+# `request.headers.get("X-Role")`, `request.json["is_admin"]`
+_CLIENT_ROLE = (r"(?:req|request)\s*\.\s*(?:body|query|headers|cookies|json|form|args|values|GET|POST|params)\s*"
+                r"(?:\.\s*get\s*\(\s*|\[\s*|\.\s*)['\"]?(?:x-)?(?:user[-_]?)?(?:role|is_?admin|admin)['\"]?(?![\w-])")
+CLIENT_ROLE_CHECK = re.compile(
+    r"(?i)" + _CLIENT_ROLE + r"\s*[\])]?\s*(?:===?|!==?)|(?:===?|!==?)\s*" + _CLIENT_ROLE
+    + r"|\bif\s*\(?\s*(?:not\s+|!\s*)?" + _CLIENT_ROLE)
+# the same value put in a variable first: `const role = req.headers['x-role']`, `const { role } = req.body`
+CLIENT_ROLE_VAR = re.compile(r"(?i)\b(\w+)\s*=\s*" + _CLIENT_ROLE
+                             + r"|\{([^{}]{0,200})\}\s*=\s*(?:req|request)\s*\.\s*(?:body|query|headers|cookies)\b")
+
+SERVER_ROLE = re.compile(r"(?i)\b(?:user|session|auth|token|claims|principal)\s*\??\.\s*(?:roles?|is_?admin)\b"
+                         r"|current_?user|currentUser")
+
 USE_SERVER_FILE = re.compile(r"""\A\s*(?:/\*[\s\S]*?\*/\s*|//[^\n]*\n\s*)*['"]use server['"]""")
 SECRET_ENV = re.compile(r"\bprocess\.env\.(?!NEXT_PUBLIC_)(\w*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE)\w*)")
 RETURN_SECRET = re.compile(r"\breturn\b[^;\n]{0,200}?\bprocess\.env\.(?!NEXT_PUBLIC_)(\w*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE)\w*)")
@@ -75,6 +89,29 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     for sf in files:
         if sf.kind == "js":
             GUARD.run(sf.rel, "server action secrets", _server_actions, sf, add)
+        if sf.kind in ("py", "js") and not sf.is_client:
+            GUARD.run(sf.rel, "client-supplied role", _client_role, sf, add)
+
+
+def _client_role(sf: SourceFile, add: Add) -> None:
+    v = sf.cache.get("views")
+    code = v.code if v is not None else (sf.text or "")
+    if "role" not in code.lower() and "admin" not in code.lower():
+        return
+    hit = CLIENT_ROLE_CHECK.search(code)
+    if hit is None:
+        for m in finditer(CLIENT_ROLE_VAR, code):
+            names = [m.group(1)] if m.group(1) else re.findall(r"(?i)\b\w*(?:role|admin)\b", m.group(2) or "")
+            for name in names:
+                hit = re.compile(r"\b%s\b\s*(?:===?|!==?)|\bif\s*\(?\s*(?:not\s+|!\s*)?%s\b" % (name, name)).search(code, m.end())
+                if hit:
+                    break
+            if hit:
+                break
+    # `req.body.role === 'admin' && req.user.role !== 'admin'`: a requested role checked against the server's own
+    if hit and not SERVER_ROLE.search(code, max(0, hit.start() - 300), hit.end() + 300):
+        add(sf, sf.line_at(hit.start()), "AUTH019", "A role or admin flag taken from the request decides access; the "
+                                                    "client sets it, so any user can claim to be an admin.")
 
 
 def _password_changes(project: Project, routes: List[Route], add: Add) -> None:
