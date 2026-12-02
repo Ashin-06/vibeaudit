@@ -654,6 +654,14 @@ How it reads code:
   maps, Strawberry, graphene; a shield, auth directive or a context that throws makes them authenticated) and
   gRPC handlers (Go, Python, Node, Java/Kotlin; an auth interceptor counts for its language). The method comes from
   the kind (a query is a GET) or the name (`deleteX` is a DELETE).
+- Object-level authorization: a signed-in route that loads a private record (document, invoice, order, ...)
+  by an id from the request with no user, owner or tenant condition is AUTH003 (Prisma `where: { id }`, Mongoose
+  `findById`, SQLAlchemy `session.get` / `query(...).filter_by(id=...)` / `Model.query.get`, Django
+  `objects.get(pk=...)`, Supabase `.eq('id', ...)` with a service-role client). A role or admin flag read from the
+  request body, query, headers or cookies and used in a check is AUTH019.
+- RAG isolation: LLM010 covers LangChain retrievers, LlamaIndex query and chat engines, pgvector, Pinecone, Chroma,
+  Qdrant and Weaviate searches in signed-in routes; LLM031 flags an upload indexed with no owner or tenant in its
+  metadata; LLM032 flags retrieved text placed in the system prompt instead of a delimited user message.
 - UI rules cover React, Next.js, Vue and Svelte single-file components (templates and `onMounted`/`onMount`
   hooks) and HTML templates; Astro files get only the alt-text and placeholder checks.
 - Go (net/http, Gin, Echo, Fiber, Chi, GORM), Java/Kotlin (Spring Boot, Quarkus), C#/.NET (ASP.NET Core, EF Core),

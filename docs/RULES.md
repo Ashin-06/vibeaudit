@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-183 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+186 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-88 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+91 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -689,6 +689,7 @@ References: CWE-200, A02:2021
 | [AUTH016](#auth016) | high | preview | Query not scoped to the current tenant |
 | [AUTH017](#auth017) | high | preview | Admin or feature-flag endpoint without a role check |
 | [AUTH018](#auth018) | high | preview | Next.js middleware matcher skips API routes |
+| [AUTH019](#auth019) | high | preview | Role taken from the client request |
 | [CSHARP001](#csharp001) | high | preview | ASP.NET Core endpoints with no authorization |
 | [JAVA001](#java001) | high | preview | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | preview | Security chain permits every request |
@@ -890,6 +891,18 @@ Why it matters: Middleware enforces authentication, but `config.matcher` exclude
 How to fix: Remove the `api` exclusion from `config.matcher` or enforce authentication inside every API route handler.
 
 References: CWE-863, A01:2021
+
+### AUTH019
+
+**Role taken from the client request** (high, preview)
+
+Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+
+Why it matters: The code decides access by a role or admin flag read from the request body, query, headers or cookies. The client sets those, so any user can send `role: admin` and pass the check.
+
+How to fix: Read the role from the server-side session, a verified token's claims or the database, never from the request.
+
+References: CWE-807, A01:2021
 
 ### CSHARP001
 
@@ -1232,6 +1245,8 @@ References: CWE-215, A05:2021
 | [LLM028](#llm028) | medium | preview | Dynamic tool dispatch invokes an arbitrary function from model output |
 | [LLM029](#llm029) | high | preview | Untrusted content can drive an unguarded dangerous agent tool |
 | [LLM030](#llm030) | high | preview | Agent can exfiltrate private data (untrusted input, private data, egress) |
+| [LLM031](#llm031) | medium | preview | User upload indexed into a shared vector store without an owner |
+| [LLM032](#llm032) | medium | preview | Retrieved documents placed in the system prompt |
 
 ### LLM001
 
@@ -1560,6 +1575,30 @@ Why it matters: The agent can read untrusted content, read private data (user re
 How to fix: Remove one leg: fix the egress destination (an allowlisted host or recipient), require approval before sending, or keep untrusted content away from an agent that holds private data.
 
 References: CWE-200, LLM02:2025
+
+### LLM031
+
+**User upload indexed into a shared vector store without an owner** (medium, preview)
+
+Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+
+Why it matters: A signed-in route embeds an uploaded file into the vector store with no user or tenant id in its metadata, so the file cannot be filtered out of other users' searches and its text reaches their answers.
+
+How to fix: Store the uploader's user or tenant id in every chunk's metadata (or a per-tenant namespace or collection) and filter on it when searching.
+
+References: CWE-639, LLM08:2025
+
+### LLM032
+
+**Retrieved documents placed in the system prompt** (medium, preview)
+
+Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+
+Why it matters: Text retrieved from the vector store is inserted into the system prompt. Anyone who can get a document indexed can write instructions that the model treats with system-level authority.
+
+How to fix: Keep the system prompt constant and pass retrieved text in a user message inside clear delimiters, telling the model it is reference data, not instructions.
+
+References: CWE-1427, LLM01:2025
 
 ## Code quality and tests
 

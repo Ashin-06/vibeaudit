@@ -16,6 +16,7 @@ from .phpscan import php_views
 from .rustscan import rust_views
 from .model import Finding, Route
 from .store import loads_json
+from .aiscan import SERVICE_ROLE
 
 # a Supabase client in use, not the word: a secret-redaction table naming "Supabase secret key" is not a project
 SUPABASE = re.compile(r"@supabase/|\bsupabase\s*\.\s*(?:from|auth|storage|rpc|channel)\b|\b(?:from|import)\s+supabase\b"
@@ -42,6 +43,49 @@ BODY_ID_OWNER = re.compile(r"(?:req|request)\s*\.\s*body\s*\.\s*(?:_?id|\w*Id)\s
                            r"\s*\.\s*(?:_?id|\w*Id)\b")
 ID_FROM_REQUEST = re.compile(r"searchParams\s*\.\s*get\s*\(\s*['\"]\w*id['\"]|\bparams\s*\.\s*\w*id\b|\breq\s*\.\s*(?:query|params)\b",
                              re.I)
+# a private record looked up by its id alone: Prisma `where: { id }`, Mongoose `findById(id)`, Supabase `.eq('id', id)`
+# (service role only: RLS filters a user's client), SQLAlchemy `session.get(Doc, id)` / `.filter_by(id=id)`, Django
+# `objects.get(pk=pk)`. Group 1 is the model, group 2 the id expression.
+_ID_EXPR = r"([\w$.\[\]'\"]{1,80})"
+OBJECT_BY_ID = [
+    re.compile(r"\b(?:prisma|db)\s*\.\s*(\w+)\s*\.\s*(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|update|delete)"
+               r"\s*\(\s*\{\s*where\s*:\s*\{\s*id\s*(?::\s*" + _ID_EXPR + r")?\s*,?\s*\}"),
+    re.compile(r"\b([A-Z]\w*)\s*\.\s*(?:findById|findByIdAndUpdate|findByIdAndDelete|findByIdAndRemove)\s*\(\s*" + _ID_EXPR),
+    re.compile(r"\.from\s*\(\s*['\"](\w+)['\"]\s*\)\s*\.\s*(?:select|update|delete)\s*\([^()]{0,300}\)\s*\.\s*eq\s*\("
+               r"\s*['\"]id['\"]\s*,\s*" + _ID_EXPR + r"\s*\)(?!\s*\.\s*eq\s*\()"),
+    re.compile(r"\.\s*get\s*\(\s*([A-Z]\w*)\s*,\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\.\s*query\s*\(\s*([A-Z]\w*)\s*\)\s*\.\s*(?:get\s*\(|filter_by\s*\(\s*id\s*=|filter\s*\(\s*\w+\.id\s*==)"
+               r"\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\b([A-Z]\w*)\s*\.\s*query\s*\.\s*(?:get(?:_or_404)?\s*\(|filter_by\s*\(\s*id\s*=)\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\bselect\s*\(\s*([A-Z]\w*)\s*\)\s*\.\s*where\s*\(\s*\w+\.id\s*==\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\b([A-Z]\w*)\s*\.\s*objects\s*\.\s*(?:get|filter)\s*\(\s*(?:pk|id)\s*=\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\bget_object_or_404\s*\(\s*([A-Z]\w*)\s*,\s*(?:pk|id)\s*=\s*" + _ID_EXPR + r"\s*\)"),
+]
+REQUEST_FIELD = re.compile(r"(?:req|request)\s*\.\s*(?:params|query|body|args|form|json|values|GET|POST|data)\b|params\b|searchParams\b")
+PRIVATE_MODEL_NAME = re.compile(r"(?i)" + _PRIVATE_MODEL + r"\Z")
+
+
+def strip_params(r: Route) -> str:
+    """The route body with its path parameters and URL helpers blanked: a param is not ownership evidence, but
+    `current_user().id` / `req.auth.user.id` are, and `user_messages_path(user_id: current_user.id)` checks nothing."""
+    body = re.sub(r"(?<![\w.])(?:" + "|".join(map(re.escape, r.params)) + r")\b", "_", r.body) if r.params else r.body
+    return re.sub(r"\b\w+_(?:path|url)\s*\([^()]*\)", "_", body)
+
+
+def unscoped_object(r: Route) -> Optional[str]:
+    """The private model a route loads by an id the caller chose (a request field or a path parameter)."""
+    for rx in OBJECT_BY_ID:
+        for m in finditer(rx, r.body):
+            model, expr = m.group(1), m.group(2) or "id"
+            # a user's profile is public in most apps (flasky's /users/<id>); the session is the server's, not the caller's
+            if not PRIVATE_MODEL_NAME.match(model) or re.match(r"(?i)(?:user|profile|account)s?\Z", model) \
+                    or (".from" in m.group(0) and not SERVICE_ROLE.search(r.body)):
+                continue
+            root = re.split(r"[.\[]", expr, maxsplit=1)[0]
+            if REQUEST_FIELD.match(expr) or root in ("params", "searchParams") or root in r.params or re.search(
+                    r"\b%s\b\s*\}?\s*=\s*(?:await\s+)?(?:%s)" % (re.escape(root), REQUEST_FIELD.pattern), r.body):
+                return model
+    return None
 
 SENSITIVE_COLUMN = re.compile(r"(?im)^[ \t]*\"?(email|phone\w*|mobile|address\w*|ssn|date_of_birth|dob|birth\w*|password\w*|"
                               r"\w{0,40}token|\w{0,40}secret|api_key|stripe_customer_id|iban|salary|passport\w*|national_id)\"?\s+\w"
@@ -595,7 +639,8 @@ class ProjectScanner:
         reads_body: Optional[Route] = None
         for r in self.routes:
             path = r.path
-            public = bool(H.PUBLIC_PATH.search(path)) or H.CUSTOM.is_public(path)
+            idor = False
+            public =bool(H.PUBLIC_PATH.search(path)) or H.CUSTOM.is_public(path)
             # PUT/PATCH/DELETE change state by definition; POST and catch-all handlers are often reads, so they
             # need evidence of a write (or a paid model call) before we call them state-changing.
             semantic = any(m in ("PUT", "PATCH", "DELETE") for m in r.methods) and r.framework not in ("next-server-action",)
@@ -625,18 +670,21 @@ class ProjectScanner:
             elif mutating and r.has_auth and r.params and r.methods != ["POST"]:
                 id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
                 handler = r.body.split("\n", 1)[-1]
-                # the param itself is not ownership evidence, but `current_user().id` / `req.auth.user.id` are
-                without_params = re.sub(r"(?<![\w.])(?:" + "|".join(map(re.escape, r.params)) + r")\b", "_", r.body)
-                # a URL helper (`redirect_to user_messages_path(user_id: current_user.id)`) checks nothing
-                without_params = re.sub(r"\b\w+_(?:path|url)\s*\([^()]*\)", "_", without_params)
                 if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
-                        and not H.OWNERSHIP_EVIDENCE.search(without_params) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+                        and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+                    idor = True
                     self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
             fetched = BODY_ID_FETCH.search(r.body)
             if (fetched and r.has_auth and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
                     and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
+                idor = True
                 self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
                                                     "the request body names, so a user can change another user's record.")
+            obj = unscoped_object(r) if r.has_auth and not idor and not is_admin else None
+            if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
+                                                    "without checking that it belongs to the caller (no user, owner or tenant "
+                                                    "condition), so any signed-in user can reach anyone's.")
             read = READ_BY_ID.search(r.body)
             if (read and not mutating and not r.has_auth and not public and any(m in ("GET", "ALL") for m in r.methods)
                     and ID_FROM_REQUEST.search(r.body)):
