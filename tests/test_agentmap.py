@@ -91,3 +91,67 @@ def test_fixtures_ship_no_dependency_manifests():
     # GitHub reads any package.json or requirements file as a real dependency and opens security alerts for it
     names = ("package.json", "requirements.txt", "pyproject.toml", "package-lock.json")
     assert not [p for p in (ROOT / "benchmark/agents").rglob("*") if p.name in names]
+
+
+CLASS_TOOLS = '''
+import subprocess
+from pathlib import Path
+from duckduckgo_search import DDGS
+from .base import BaseTool
+from .paths import safe_path
+
+
+class WebSearchTool(BaseTool):
+    name = "web_search"
+
+    def execute(self, **kwargs):
+        return str(DDGS().text(kwargs["query"]))
+
+
+class BashTool(BaseTool):
+    name = "bash"
+
+    def execute(self, **kwargs):
+        command = kwargs["command"]
+        return subprocess.run(command, shell=True, capture_output=True, text=True).stdout
+
+
+class WriteFileTool(BaseTool):
+    name = "write_file"
+
+    def execute(self, **kwargs):
+        target = safe_path(kwargs["path"], Path(kwargs["run_dir"]))
+        target.write_text(kwargs["content"])
+        return "ok"
+
+
+class ConfigTool(BaseTool):
+    name = "config"
+
+    def execute(self, **kwargs):
+        headers = {}
+        headers.update(kwargs)  # a dict, not a database
+        return str(headers)
+'''
+
+
+def test_class_based_tools_confinement_helpers_and_dict_update(tmp_path):
+    inv = _inv(tmp_path, CLASS_TOOLS)
+    by_name = {t["name"]: t for t in inv["tools"]}
+    assert set(by_name) == {"web_search", "bash", "write_file", "config"}
+    assert by_name["bash"]["actions"] == {"shell": "subprocess.run"}
+    assert by_name["write_file"]["guards"] == ["path confinement"]
+    assert by_name["config"]["actions"] == {}
+    assert [(c["rule_id"], c["message"].split("`")[1]) for c in inv["chains"]] == [("LLM029", "bash")]
+
+
+def test_model_written_query_in_any_argument(tmp_path):
+    code = FETCH_AND_SHELL.split("@tool\ndef diagnose")[0] + '''
+@tool
+def run_kql(query: str) -> str:
+    """Run a KQL query."""
+    return str(client.execute(DATABASE, query))
+'''
+    inv = _inv(tmp_path, code)
+    assert {t["name"]: t["actions"] for t in inv["tools"]}["run_kql"] == {"database": ".execute"}
+    assert [c["rule_id"] for c in inv["chains"]] == ["LLM029"]
