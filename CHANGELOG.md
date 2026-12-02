@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-02
+
 ### Fixed
 - Agent chain analysis on real code: class-based tools (`class BashTool(BaseTool)` with `execute()`/`_run()`) are found; a query the model writes is caught in any argument (`client.execute(db, query)`); `dict.update()` is no longer a database write; the project's own confinement helpers (`safe_path()`, `sanitize_*()`, `secure_filename()`) count as a guard; reading the app's configuration from the environment is no longer private data, while a file or variable the model names is. On the benchmark corpus: 3,336 tools, one chain, which is real (vibe-trading, web search to `shell=True`).
 
