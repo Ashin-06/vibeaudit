@@ -8399,6 +8399,36 @@
    "by_repo": {},
    "preview_by_repo": {}
   },
+  "LLM029": {
+   "title": "Untrusted content can drive an unguarded dangerous agent tool",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "LLM030": {
+   "title": "Agent can exfiltrate private data (untrusted input, private data, egress)",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
   "LLM031": {
    "title": "User upload indexed into a shared vector store without an owner",
    "preview": true,
