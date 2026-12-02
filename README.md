@@ -45,7 +45,7 @@ pip install vibeaudit
 ```
 
 No Python setup? `uvx vibeaudit scan .` runs it without installing anything permanent, and the
-[`npm/`](npm/) wrapper (`npx vibeaudit`) does the same from Node.
+[`npm/`](npm/) wrapper (`npx @ashin06/vibeaudit`) does the same from Node.
 
 ```bash
 vibeaudit scan path/to/your/project      # or a single file: vibeaudit scan app.py
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: Ashin-06/vibeaudit@v0.29.0
+      - uses: Ashin-06/vibeaudit@v0.29.1
         with:
           fail-on: high
           comment: "true"
@@ -166,7 +166,7 @@ jobs:
 ```yaml
 repos:
   - repo: https://github.com/Ashin-06/vibeaudit
-    rev: v0.29.0
+    rev: v0.29.1
     hooks:
       - id: vibeaudit
 ```

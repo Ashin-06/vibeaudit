@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npx vibeaudit scan .` for people who do not use Python: runs the vibeaudit release with this package's
+// `npx @ashin06/vibeaudit scan .` for people who do not use Python: runs the vibeaudit release with this package's
 // version from PyPI. It tries uvx, then pipx, then a private virtual environment it creates once in the
 // user's cache folder. vibeaudit itself has no runtime dependencies; only Python 3.11+ is needed.
 "use strict";
