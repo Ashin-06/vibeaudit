@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-181 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+183 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-86 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+88 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1230,6 +1230,8 @@ References: CWE-215, A05:2021
 | [LLM026](#llm026) | high | preview | System prompt disclosed through prompt injection |
 | [LLM027](#llm027) | high | preview | MCP or agent tool description contains covert prompt-injection instructions |
 | [LLM028](#llm028) | medium | preview | Dynamic tool dispatch invokes an arbitrary function from model output |
+| [LLM029](#llm029) | high | preview | Untrusted content can drive an unguarded dangerous agent tool |
+| [LLM030](#llm030) | high | preview | Agent can exfiltrate private data (untrusted input, private data, egress) |
 
 ### LLM001
 
@@ -1534,6 +1536,30 @@ Why it matters: Passing a model-chosen tool name straight into getattr(), global
 How to fix: Map declared tool names in an explicit allow-list dictionary (TOOLS = {'search': search_fn}) and look up handlers with TOOLS.get(name), rejecting unknown names.
 
 References: CWE-470, LLM06:2025
+
+### LLM029
+
+**Untrusted content can drive an unguarded dangerous agent tool** (high, preview)
+
+Preview: New in 0.29.0: whole-project tool inventory, measured on the benchmark/agents fixtures only.
+
+Why it matters: One tool returns content the model must not trust (a web page, an email, an issue, search results, retrieved or uploaded documents), and another tool passes a model-chosen argument to a shell, code, file-write, database, message or payment call. Instructions hidden in that content become actions: the model cannot tell the user's request from text an attacker planted, so the model is not a security boundary.
+
+How to fix: Put a deterministic guard on the dangerous tool: human approval (needs_approval=True, interrupt()), an allowlist of commands, hosts or tables, a path check that keeps writes under one directory, or a sandbox. Or split the work so the agent that reads untrusted content has no dangerous tools.
+
+References: CWE-74, LLM01:2025
+
+### LLM030
+
+**Agent can exfiltrate private data (untrusted input, private data, egress)** (high, preview)
+
+Preview: New in 0.29.0: whole-project tool inventory, measured on the benchmark/agents fixtures only.
+
+Why it matters: The agent can read untrusted content, read private data (user records, files, environment secrets) and send data to a destination the model chooses. A prompt injection in the untrusted content can ask the model to read the private data and send it out: the three together are enough for exfiltration.
+
+How to fix: Remove one leg: fix the egress destination (an allowlisted host or recipient), require approval before sending, or keep untrusted content away from an agent that holds private data.
+
+References: CWE-200, LLM02:2025
 
 ## Code quality and tests
 

@@ -1,0 +1,3 @@
+langchain-core
+e2b-code-interpreter
+requests

@@ -101,6 +101,34 @@ Known vulnerable locations in three deliberately insecure apps ([benchmark/train
 
 Bandit scans Python only, so it has nothing to report on these PHP and JavaScript apps. vibeaudit's DVNA misses are a reflected XSS, an IDOR on user edit and a missing admin check.
 
+## Agent chains (LLM029, LLM030)
+
+benchmark/agents holds 30 small agent projects (18 Python, 12 JavaScript/TypeScript; LangChain, OpenAI Agents SDK,
+PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript, LangChain.js), each labelled with the chains it really
+has: 10 with an untrusted-content-to-action chain (LLM029), 5 with the exfiltration trifecta (LLM030), and 17 near
+misses (approval, allowlists, path checks, fixed arguments, bound SQL parameters, uploads that only send, fixed
+hosts). 18 cases were used to build the analysis; 12 were written at the same time in a different style and held
+out. `python tools/agent_bench.py --split heldout -v` reproduces the numbers.
+
+| Split | LLM029 precision | LLM029 recall | LLM030 precision | LLM030 recall |
+| --- | --- | --- | --- | --- |
+| tuned (18) | 6/6 | 6/6 | 3/3 | 3/3 |
+| held out, first run (12) | 3/3 | 3/4 | 2/3 | 2/2 |
+
+The first held-out run missed a Chroma `collection.query(query_texts=...)` retrieval and counted a POST upload as
+reading untrusted content. Both were fixed in general form (retrieval APIs, request method), after which the held-out
+split also scores 100%; those later numbers are no longer held out, so the first run is the honest estimate. The
+fixtures were written by the maintainers and are small; precision on real repositories is tracked by the main
+benchmark like every other rule.
+
+On the main benchmark corpus the analysis inventories 3,277 agent tools and reports no chain. A first draft reported
+seven, all false: tools from different apps of one monorepo were linked into one agent, a function named
+`transfer_domain` counted as a payment, words in docstrings counted as untrusted or private data, and a weather API
+call counted as a model-chosen URL. Chains now stay within one package (the nearest manifest), payments are provider
+calls, docstrings and tool descriptions are ignored, and a fixed host is untrusted only when its path serves content
+other people wrote (issues, comments, messages, search). How often LLM029 and LLM030 fire on real agent code, and how
+often correctly, is not yet measured beyond this.
+
 ## Limits
 
 - The advisory set has 17 locations in 7 repositories: enough to show the kinds of bug that are missed, not a precise recall figure. More pre-fix repositories are added as advisories are published.

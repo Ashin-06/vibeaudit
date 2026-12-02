@@ -34,6 +34,7 @@ from .pyscan import PyScanner
 from .qualityscan import QualityScanner
 from .datascan import DataScanner
 from .relscan import ReliabilityScanner
+from . import agentmap
 from .aiscan import AiScanner
 from .uiscan import UiScanner
 from .contracts import ContractScanner
@@ -369,6 +370,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                 lambda: DataScanner(project, emit, all_routes).run(),
                 lambda: ReliabilityScanner(project, emit, all_routes).run(),
                 lambda: AiScanner(project, emit, all_routes).run(),
+                lambda: GUARD.run("<project>", "agent chains", agentmap.run, project, emit),
                 lambda: UiScanner(project, emit).run(),
                 lambda: ContractScanner(project, emit, all_routes).run(),
             ]
