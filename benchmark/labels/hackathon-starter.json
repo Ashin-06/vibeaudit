@@ -193,6 +193,14 @@
    "fingerprint": "80a4f841a572745d4fa5832e6894b3ab",
    "verdict": "tp",
    "reason": "postAIAgentChat streams globalAgent.stream() over SSE with no abort signal and no close check, so the agent keeps running after the client leaves."
+  },
+  {
+   "rule": "LLM010",
+   "file": "app.js",
+   "line": 333,
+   "fingerprint": "04f046c8475fe6a322d50420cfc0756b",
+   "verdict": "fp",
+   "reason": "/ai/rag/ask searches one shared demo knowledge base indexed from a fixed server folder; no per-user documents exist, and the route has no isAuthenticated."
   }
  ]
 }

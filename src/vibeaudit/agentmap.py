@@ -99,6 +99,12 @@ MANIFESTS = ("package.json", "pyproject.toml", "setup.py", "setup.cfg", "require
 # ToolNode([...]), generateText({ tools: { a, b } })
 REGISTRATION = re.compile(r"\btools\s*[=:]\s*[\[{]([^\]{}]{0,2000})[\]}]|\bcreate_\w{0,30}agent\s*\([^,()]{0,200},\s*\[([^\]]{0,2000})\]"
                           r"|\b(?:bind_tools|ToolNode|Toolkit|ToolRegistry)\s*\(\s*\[([^\]]{0,2000})\]")
+# Python calls that build an agent, a team of agents or a task (the registration graph, see AgentMap._graph):
+# LangGraph (ToolNode, bind_tools, create_react_agent, create_supervisor, create_swarm), OpenAI Agents SDK and
+# PydanticAI (Agent, handoffs=, toolsets=), CrewAI (Agent, Crew, Task), smolagents and AutoGen (*Agent)
+AGENT_CALL = re.compile(r"\b(\w{0,40}Agent|AgentExecutor|ToolNode|bind_tools|create_\w{0,30}agent|create_supervisor|create_swarm"
+                        r"|Crew|Task)\s*\(")
+TEAM = ("create_supervisor", "create_swarm")
 
 
 @dataclass
@@ -250,12 +256,68 @@ def _blank(text: str) -> str:
 Def = Tuple[str, str, List[str]]  # file, body, params
 
 
+@dataclass
+class Node:
+    """An agent (or a team, crew or task) found where it is built. `to` holds the nodes its context flows into: a
+    handoff, a delegation, a supervisor and its members, a task whose output is another task's context."""
+    name: str
+    file: str
+    line: int
+    kind: str  # agent, team, crew, task
+    args: Dict[str, str]  # keyword -> expression; positional arguments under "0", "1", ...
+    tools: List[Tool] = field(default_factory=list)
+    to: Set[str] = field(default_factory=set)
+
+
+def _split_args(inner: str) -> Dict[str, str]:
+    """Top-level arguments of a call: keyword -> expression, positional ones keyed "0", "1", ..."""
+    inner = STRING.sub('""', inner)
+    parts, depth, start = [], 0, 0
+    for i, c in enumerate(inner):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(inner[start:i])
+            start = i + 1
+    parts.append(inner[start:])
+    out: Dict[str, str] = {}
+    pos = 0
+    for part in parts:
+        m = re.match(r"\s*(\w+)\s*=(?!=)\s*", part)
+        if m:
+            out[m.group(1)] = part[m.end():].strip()
+        elif part.strip():
+            out[str(pos)] = part.strip()
+            pos += 1
+    return out
+
+
+def _uniq(tools: List[Tool]) -> List[Tool]:
+    return list({id(t): t for t in tools}.values())
+
+
+def _statement(text: str, start: int) -> str:
+    """The expression from `start` to the end of its line, continued while brackets are open (50 lines at most)."""
+    end = start
+    for _ in range(50):
+        nl = text.find("\n", end)
+        end = len(text) if nl < 0 else nl
+        seg = text[start:end]
+        if nl < 0 or seg.count("(") + seg.count("[") + seg.count("{") <= seg.count(")") + seg.count("]") + seg.count("}"):
+            break
+        end += 1
+    return text[start:end]
+
+
 class AgentMap:
     def __init__(self, project: Project):
         self.p = project
         self.tools: List[Tool] = []
         self.defs: Dict[str, List[Def]] = {}  # function or class name -> every definition in the project
         self.registrations: List[Tuple[str, Set[str]]] = []  # (file, names handed to one agent)
+        self.nodes: Dict[str, Node] = {}  # agent, team, crew or task -> what it holds and where its context flows
 
     # ------------------------------------------------------------ discovery
     def build(self) -> "AgentMap":
@@ -287,6 +349,7 @@ class AgentMap:
                 self._py_class_tools(sf)
             else:
                 self._js_tools(sf)
+        self._graph([sf for sf in files if sf.kind == "py"])
         for t in self.tools:
             self._classify(t)
         return self
@@ -395,6 +458,151 @@ class AgentMap:
         strips = bool(SAFE_CHARS.search(d[1]) or re.search(r"\bbasename\s*\(|\.\s*name\b", body))
         return rejects or strips
 
+    # ------------------------------------------------------------ registration graph
+    def _graph(self, files: List[SourceFile]) -> None:
+        """Agents, teams, crews and tasks built in Python, the tools each is given (literal lists, list variables,
+        toolsets, factory functions that return a list, plain functions) and where each one's context flows."""
+        for sf in files:
+            code = _blank(sf.text or "")
+            for m in finditer(AGENT_CALL, code):
+                close = _close(code, m.end() - 1, py=True)
+                if close < 0:
+                    continue
+                line_start = code.rfind("\n", 0, m.start()) + 1
+                var = re.match(r"[ \t]*(\w+)[ \t]*(?::[^=\n]*)?=(?!=)[^\n]*$", code[line_start:m.start()])
+                if code[:line_start].rstrip().endswith(("(", ",", "[")):  # a keyword argument, not an assignment
+                    var = None
+                callee = m.group(1)
+                kind = "team" if callee in TEAM else "crew" if callee == "Crew" else "task" if callee == "Task" else "agent"
+                line = sf.line_at(m.start())
+                name = var.group(1) if var else callee
+                node = Node(name, sf.rel, line, kind, _split_args(code[m.end():close]))
+                if kind == "agent":
+                    exprs = [node.args.get("tools", ""), node.args.get("toolsets", "")]
+                    if callee in ("ToolNode", "bind_tools"):
+                        exprs.append(node.args.get("0", ""))
+                    elif callee.startswith("create_"):
+                        exprs.append(node.args.get("1", ""))
+                    node.args["_tools"] = " , ".join(e for e in exprs if e)
+                self.nodes[f"{sf.rel}:{line}:{name}"] = node
+        idents = {t.ident: t for t in self.tools}
+        for key, node in self.nodes.items():
+            if node.kind == "agent":
+                tools, refs = self._tool_list(node.args.get("_tools", ""), node.file, idents)
+                node.tools = tools + [t for t in self.tools if t.bound == f"{node.file}:{node.name}" and t not in tools]
+                for r in refs:  # another agent given as a tool (`ops.as_tool()`): its result comes back
+                    node.to.add(r)
+                    self.nodes[r].to.add(key)
+                node.to.update(self._agent_refs(node.args.get("handoffs", ""), node.file))
+            elif node.kind == "team":  # a supervisor or swarm passes work and results between all its members
+                members = self._agent_refs(node.args.get("0", "") or node.args.get("agents", ""), node.file)
+                node.to.update(members)
+                for m_key in members:
+                    self.nodes[m_key].to.add(key)
+            elif node.kind == "crew":
+                members = self._agent_refs(node.args.get("agents", ""), node.file)
+                everyone = "hierarchical" in node.args.get("process", "")
+                for a in members:
+                    if everyone or self.nodes[a].args.get("allow_delegation") == "True":
+                        for b in members:
+                            if a != b:
+                                self.nodes[a].to.add(b)
+                                self.nodes[b].to.add(a)
+            else:  # a task's output is the context of every task that lists it in context=[...]
+                for x in self._agent_refs(node.args.get("agent", ""), node.file):
+                    for ctx in self._refs(node.args.get("context", ""), node.file, "task"):
+                        for y in self._agent_refs(self.nodes[ctx].args.get("agent", ""), node.file):
+                            self.nodes[y].to.add(x)
+        agent_names = {n.name for n in self.nodes.values() if n.kind == "agent"}
+        for key, node in self.nodes.items():  # a tool that runs another agent (`await ops_agent.run(q)`)
+            for t in node.tools:
+                for other in re.findall(r"(?<![\w.])(\w+)\s*\.\s*(?:run|run_sync|arun|invoke|ainvoke|kickoff)\s*\(", t.body):
+                    if other in agent_names:
+                        for r in self._agent_refs(other, t.file):
+                            if r != key:
+                                node.to.add(r)
+                                self.nodes[r].to.add(key)
+
+    def _refs(self, expr: str, file: str, kind: str) -> List[str]:
+        """Nodes of this kind the names in `expr` refer to: one in the same file, else the only one anywhere."""
+        kinds = (kind, "team") if kind == "agent" else (kind,)
+        out = []
+        for name in re.findall(r"(?<![\w.])([A-Za-z_]\w*)", STRING.sub("", expr)):
+            keys = [k for k, n in self.nodes.items() if n.name == name and n.kind in kinds]
+            same = [k for k in keys if self.nodes[k].file == file]
+            if same or len(keys) == 1:
+                out.append((same or keys)[0])
+        return out
+
+    def _agent_refs(self, expr: str, file: str) -> List[str]:
+        return self._refs(expr, file, "agent")
+
+    def _assigned(self, name: str, file: str) -> Optional[Tuple[str, str]]:
+        """(file, expression) a variable is assigned: in the same file, else the only module-level assignment."""
+        rx = re.compile(r"(?m)^([ \t]*)" + re.escape(name) + r"[ \t]*(?::[^=\n]*)?=(?!=)[ \t]*")
+        hits = []
+        for sf in self.p.files:
+            if sf.kind != "py" or not sf.text or sf.is_test:
+                continue
+            code = _blank(sf.text)
+            m = rx.search(code)
+            if m and sf.rel == file:
+                return file, _statement(code, m.end())
+            if m and not m.group(1):
+                hits.append((sf.rel, _statement(code, m.end())))
+        return hits[0] if len(hits) == 1 else None
+
+    def _tool_list(self, expr: str, file: str, idents: Dict[str, Tool], depth: int = 0) -> Tuple[List[Tool], List[str]]:
+        """The tools an expression names, and the agents it names. Follows list variables, toolsets and factory
+        functions (`get_tools()` -> its `return [...]`); a plain function in the list is itself a tool."""
+        tools: List[Tool] = []
+        refs: List[str] = []
+        code = re.sub(r"\b\w+\s*=(?!=)", " ", STRING.sub('""', expr))
+        for m in re.finditer(r"(?<![\w.])([A-Za-z_]\w*)(\s*\()?", code):
+            name, call = m.group(1), bool(m.group(2))
+            if name in ("True", "False", "None", "lambda", "for", "in", "if", "else", "and", "or", "not"):
+                continue
+            if name in idents:
+                tools.append(idents[name])
+                continue
+            agent = [] if call else self._agent_refs(name, file)
+            if agent:
+                refs += agent
+                continue
+            if depth >= 3:
+                continue
+            if not call:
+                rhs = self._assigned(name, file)
+                if rhs is not None:
+                    more, r2 = self._tool_list(rhs[1], rhs[0], idents, depth + 1)
+                    tools += more
+                    refs += r2
+                    continue
+            d = self._resolve(name, file)
+            if d is None or not d[0].endswith(".py"):
+                continue
+            if call:
+                body = _blank(d[1])
+                ret = re.search(r"(?m)^[ \t]+return[ \t]+", body)
+                if ret:
+                    more, r2 = self._tool_list(_statement(body, ret.end()), d[0], idents, depth + 1)
+                    tools += more
+                    refs += r2
+            elif re.match(r"(?:async[ \t]+)?def\b", d[1]):
+                sf = self.p.get(d[0])
+                at = (sf.text or "").find(d[1]) if sf is not None else -1
+                t = Tool(name, d[0], sf.line_at(at) if sf is not None and at >= 0 else 1, d[2], d[1], ident=name)
+                self.tools.append(t)
+                idents[name] = t
+                tools.append(t)
+        return _uniq(tools), refs
+
+    def _reach(self, key: str) -> List[str]:
+        seen = [key]
+        for k in seen:
+            seen += [n for n in sorted(self.nodes[k].to) if n not in seen]
+        return seen
+
     # ------------------------------------------------------------ classification
     def _guards_for(self, t: Tool, cap: str, code: str, file: str, pos: int, args: str, tainted: List[str]) -> List[str]:
         """The guards that protect this one action: nothing else in the tool counts."""
@@ -494,47 +702,60 @@ class AgentMap:
                 return d
         return ""
 
-    def agents(self) -> List[Tuple[List[Tool], bool]]:
-        """Groups of tools one agent can call, and whether that was verified. Verified: tools listed together where an
-        agent is built (`Agent(tools=[...])`, `generateText({ tools })`) or bound to one agent or server object
-        (`@agent.tool`, `server.tool(...)`). Tools with no registration found are grouped by package, unverified."""
-        groups: List[Tuple[List[Tool], bool]] = []
+    def agents(self) -> List[Tuple[List[Tool], bool, List[Tool]]]:
+        """Groups of tools one agent can reach, whether that was verified, and the tools whose output enters that
+        agent's context. Verified: an agent built with its tools (`Agent(tools=[...])`, toolsets, `ToolNode(tools)`,
+        factory functions) plus the tools of every agent its context flows into (handoffs, supervisors, CrewAI
+        delegation and task context); tools listed together (`generateText({ tools })`) or bound to one agent or
+        server object (`@agent.tool`, `server.tool(...)`). Tools with no registration found are grouped by package,
+        unverified."""
+        groups: List[Tuple[List[Tool], bool, List[Tool]]] = []
         placed: Set[int] = set()
+        for key, node in self.nodes.items():
+            if node.kind == "agent" and node.tools:
+                reach = _uniq([t for k in self._reach(key) for t in self.nodes[k].tools])
+                groups.append((reach, True, node.tools))
+                placed.update(id(t) for t in reach)
         by_pkg: Dict[str, List[Tool]] = {}
         for t in self.tools:
             by_pkg.setdefault(self._package(t.file), []).append(t)
         for pkg, tools in by_pkg.items():
+            found = any(id(t) in placed for t in tools)
             reg = [(f, names) for f, names in self.registrations if self._package(f) == pkg]
             for _f, names in reg:
                 members = [t for t in tools if t.ident in names or t.name in names]
                 if members:
-                    groups.append((members, True))
+                    groups.append((members, True, members))
                     placed.update(id(t) for t in members)
+                    found = True
             bound: Dict[str, List[Tool]] = {}
             for t in tools:
                 if t.bound:
                     bound.setdefault(t.bound, []).append(t)
             for members in bound.values():
-                groups.append((members, True))
+                groups.append((members, True, members))
                 placed.update(id(t) for t in members)
+                found = True
             rest = [t for t in tools if id(t) not in placed]
-            if len(rest) > 1 or (rest and not groups):
-                groups.append((rest, False))
+            if len(rest) > 1 or (rest and not found):
+                groups.append((rest, False, rest))
         return groups
 
     def chains(self) -> List[Finding]:
         out: List[Finding] = []
         seen: Set[Tuple[str, str, int]] = set()
-        for tools, verified in self.agents():
-            for f in self._chains(tools, verified):
+        for tools, verified, entry in self.agents():
+            for f in self._chains(tools, verified, entry):
                 if (f.rule_id, f.file, f.line) not in seen:
                     seen.add((f.rule_id, f.file, f.line))
                     out.append(f)
         return out
 
-    def _chains(self, tools: List[Tool], verified: bool) -> List[Finding]:
+    def _chains(self, tools: List[Tool], verified: bool, entry: List[Tool]) -> List[Finding]:
+        """Chains in one agent's reach. Untrusted content must enter through `entry`, the agent's own tools: an agent
+        that hands off to a reader never sees what the reader read."""
         out: List[Finding] = []
-        sources = [t for t in tools if t.untrusted]
+        sources = [t for t in entry if t.untrusted]
         if not sources:
             return out
         scope = "" if verified else (" These tools are in the same package; that one agent is given both could not "
@@ -553,8 +774,11 @@ class AgentMap:
             f = Finding("LLM029", t.file, t.line,
                         f"Untrusted content can drive tool `{t.name}`: `{src.name}` ({src.file}:{src.line}) returns "
                         f"{src.untrusted} to the model, and `{t.name}` passes a model-chosen argument to {caps} with no "
-                        "approval step, allowlist, path check or sandbox on that call." + scope, sev)
+                        "approval step, allowlist, path check or sandbox on that call." + scope
+                        + ("" if any(t is e for e in entry) else f" `{t.name}` belongs to another agent that the "
+                           "reading agent hands work to (a handoff, delegation, supervisor or task context)."), sev)
             f.evidence = {"chain": steps, "same_agent": "verified" if verified else "unverified",
+                          "handoff": not any(t is e for e in entry),
                           "guarded_elsewhere_in_tool": protected}
             if not verified:
                 f.confidence = "medium"
@@ -590,7 +814,10 @@ def run(project: Project, emit: Emit) -> None:
 
 def inventory(project: Project) -> Dict[str, object]:
     amap = AgentMap(project).build()
-    return {"tools": [t.to_dict() for t in amap.tools], "chains": [
+    agents = [{"name": n.name, "file": n.file, "line": n.line, "kind": n.kind, "tools": [t.name for t in n.tools],
+               "handoffs": [amap.nodes[k].name for k in sorted(n.to)]}
+              for n in amap.nodes.values() if n.kind in ("agent", "team") and (n.tools or n.to)]
+    return {"tools": [t.to_dict() for t in amap.tools], "agents": agents, "chains": [
         {"rule_id": f.rule_id, "severity": f.severity, "file": f.file, "line": f.line, "message": f.message,
          "evidence": f.evidence} for f in amap.chains()]}
 
@@ -608,6 +835,9 @@ def render(inv: Dict[str, object]) -> str:
         guard = f" [guards: {', '.join(t['guards'])}]" if t["guards"] else ""
         lines.append(f"  {t['name']}  {t['file']}:{t['line']}  {what}{guard}")
         lines += [f"      {x}" for x in extra]
+    for a in cast(List[dict], inv.get("agents", [])):
+        to = f" -> {', '.join(a['handoffs'])}" if a["handoffs"] else ""
+        lines.append(f"  agent {a['name']}  {a['file']}:{a['line']}  tools: {', '.join(a['tools']) or 'none'}{to}")
     chains = cast(List[dict], inv["chains"])
     lines.append(f"{len(chains)} chains" if chains else "No untrusted-content-to-action chain found.")
     lines += [f"  [{c['severity'].upper()}] {c['rule_id']} {c['file']}:{c['line']} {c['message']}" for c in chains]

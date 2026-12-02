@@ -396,8 +396,8 @@
    "fixed_fp": 16
   },
   "vibe-trading": {
-   "findings": 62,
-   "labelled": 62,
+   "findings": 63,
+   "labelled": 63,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 1
@@ -837,8 +837,8 @@
    "fixed_fp": 1
   },
   "hackathon-starter": {
-   "findings": 24,
-   "labelled": 24,
+   "findings": 25,
+   "labelled": 25,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -7925,11 +7925,11 @@
    "title": "Vector search without a user or tenant filter",
    "preview": false,
    "tp": 1,
-   "fp": 0,
+   "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 1.0,
-   "precision_pessimistic": 1.0,
+   "precision": 0.5,
+   "precision_pessimistic": 0.5,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -7937,6 +7937,11 @@
     "chatbot-ui": [
      1,
      0,
+     0
+    ],
+    "hackathon-starter": [
+     0,
+     1,
      0
     ]
    },
@@ -8402,17 +8407,29 @@
   "LLM029": {
    "title": "Untrusted content can drive an unguarded dangerous agent tool",
    "preview": true,
-   "tp": 0,
+   "tp": 1,
    "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": null,
-   "precision_pessimistic": null,
+   "precision": 1.0,
+   "precision_pessimistic": 1.0,
    "seeded_expected": 0,
    "seeded_found": 0,
    "seeded_recall": null,
-   "by_repo": {},
-   "preview_by_repo": {}
+   "by_repo": {
+    "vibe-trading": [
+     1,
+     0,
+     0
+    ]
+   },
+   "preview_by_repo": {
+    "vibe-trading": [
+     1,
+     0,
+     0
+    ]
+   }
   },
   "LLM030": {
    "title": "Agent can exfiltrate private data (untrusted input, private data, egress)",
@@ -8446,6 +8463,21 @@
   },
   "LLM032": {
    "title": "Retrieved documents placed in the system prompt",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "LLM033": {
+   "title": "Vector search filter not bound to the signed-in user",
    "preview": true,
    "tp": 0,
    "fp": 0,

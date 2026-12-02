@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-192 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+193 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-97 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+98 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1247,6 +1247,7 @@ References: CWE-215, A05:2021
 | [LLM030](#llm030) | high | preview | Agent can exfiltrate private data (untrusted input, private data, egress) |
 | [LLM031](#llm031) | medium | preview | User upload indexed into a shared vector store without an owner |
 | [LLM032](#llm032) | medium | preview | Retrieved documents placed in the system prompt |
+| [LLM033](#llm033) | high | preview | Vector search filter not bound to the signed-in user |
 
 ### LLM001
 
@@ -1599,6 +1600,18 @@ Why it matters: Text retrieved from the vector store is inserted into the system
 How to fix: Keep the system prompt constant and pass retrieved text in a user message inside clear delimiters, telling the model it is reference data, not instructions.
 
 References: CWE-1427, LLM01:2025
+
+### LLM033
+
+**Vector search filter not bound to the signed-in user** (high, preview)
+
+Preview: New: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: A signed-in route filters its vector search, but not on the signed-in user: the owner or tenant id in the filter comes from the request, a project helper builds a filter that never uses the user, or documents are stored with an owner field that the search never checks. Any user can then retrieve other users' documents.
+
+How to fix: Take the owner or tenant id from the session or verified token (current_user.id, the auth dependency, getServerSession) and filter every search on it; never accept it from the request body or query.
+
+References: CWE-639, LLM08:2025
 
 ## MCP servers and clients
 

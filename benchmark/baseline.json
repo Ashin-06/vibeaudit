@@ -3276,12 +3276,16 @@
    }
   },
   "LLM010": {
-   "precision": 1.0,
+   "precision": 0.5,
    "seeded_recall": 1.0,
    "by_repo": {
     "chatbot-ui": [
      1,
      0
+    ],
+    "hackathon-starter": [
+     0,
+     1
     ]
    }
   },
@@ -3471,9 +3475,14 @@
    "by_repo": {}
   },
   "LLM029": {
-   "precision": null,
+   "precision": 1.0,
    "seeded_recall": null,
-   "by_repo": {}
+   "by_repo": {
+    "vibe-trading": [
+     1,
+     0
+    ]
+   }
   },
   "LLM030": {
    "precision": null,
@@ -3486,6 +3495,11 @@
    "by_repo": {}
   },
   "LLM032": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "LLM033": {
    "precision": null,
    "seeded_recall": null,
    "by_repo": {}

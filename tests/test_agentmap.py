@@ -82,7 +82,7 @@ export const tools = {
 def test_benchmark_fixtures():
     import agent_bench
 
-    for split in ("tuned", "heldout"):
+    for split in ("tuned", "heldout", "heldout2"):
         for rule, c in agent_bench.score(split).items():
             assert c["precision"] == 1.0 and c["recall"] == 1.0, (split, rule, c)
 
@@ -298,3 +298,46 @@ def backtest(run_dir: str) -> str:
     tools = {t["name"]: t for t in inv["tools"]}
     assert tools["delete_skill"]["guards"] == ["path confinement"] and tools["backtest"]["actions"] == {}
     assert not inv["chains"]
+
+
+GRAPH = """
+import subprocess
+import requests
+from agents import Agent, function_tool
+
+
+def fetch(url: str) -> str:
+    return requests.get(url).text
+
+
+def shell(cmd: str) -> str:
+    return subprocess.run(cmd, shell=True).stdout
+
+
+def get_ops_tools():
+    return [shell]
+
+
+ops = Agent(name="Ops", tools=get_ops_tools())
+front = Agent(name="Front", tools=[fetch], handoffs=[ops])
+"""
+
+
+def test_agent_graph_follows_factories_and_handoffs(tmp_path):
+    (tmp_path / "app.py").write_text(GRAPH)
+    inv = agentmap.inventory(Project(tmp_path))
+    agents = {a["name"]: a for a in inv["agents"]}
+    assert agents["front"]["tools"] == ["fetch"] and agents["front"]["handoffs"] == ["ops"]
+    assert agents["ops"]["tools"] == ["shell"] and agents["ops"]["handoffs"] == []
+    [chain] = inv["chains"]
+    assert chain["rule_id"] == "LLM029" and chain["evidence"]["handoff"] is True
+
+
+def test_handoff_does_not_flow_backwards(tmp_path):
+    # the reader is handed work by the shell agent; what the reader reads never reaches the shell agent
+    head = GRAPH[:GRAPH.index("ops = Agent")]
+    (tmp_path / "app.py").write_text(head + 'front = Agent(name="Front", tools=[fetch])\n'
+                                     'ops = Agent(name="Ops", tools=get_ops_tools(), handoffs=[front])\n')
+    inv = agentmap.inventory(Project(tmp_path))
+    assert {a["name"]: a["handoffs"] for a in inv["agents"]} == {"front": [], "ops": ["front"]}
+    assert inv["chains"] == []

@@ -1118,6 +1118,14 @@ _R = [
          "Split capabilities across servers the user enables separately, mount only the project directory, and "
          "keep shell tools behind approval or a sandbox.",
          "CWE-250", "LLM06:2025", preview=True, preview_reason=NEW_MCP),
+    Rule("LLM033", "Vector search filter not bound to the signed-in user", "llm", "high",
+         "A signed-in route filters its vector search, but not on the signed-in user: the owner or tenant id in the "
+         "filter comes from the request, a project helper builds a filter that never uses the user, or documents are "
+         "stored with an owner field that the search never checks. Any user can then retrieve other users' documents.",
+         "Take the owner or tenant id from the session or verified token (current_user.id, the auth dependency, "
+         "getServerSession) and filter every search on it; never accept it from the request body or query.",
+         "CWE-639", "LLM08:2025", preview=True,
+         preview_reason="New: measured on unit fixtures only, not yet on held-out repos."),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1141,7 +1149,7 @@ AGENTIC = {
     "LLM006": "ASI03", "LLM013": "ASI03", "LLM014": "ASI03", "LLM016": "ASI03",
     "LLM008": "ASI04", "LLM012": "ASI04",
     "LLM002": "ASI05",
-    "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06",
+    "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06", "LLM033": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
     "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03",
 }

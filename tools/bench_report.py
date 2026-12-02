@@ -187,11 +187,12 @@ def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[
 
     cases = json.loads((BENCH / "agents" / "cases.json").read_text(encoding="utf-8"))["cases"]
     first = json.loads((BENCH / "agents" / "firstrun.json").read_text(encoding="utf-8"))
-    now = {split: agent_bench.score(split) for split in ("tuned", "heldout")}
+    now = {split: agent_bench.score(split) for split in ("tuned", "heldout", "heldout2")}
 
     def cell(c: dict) -> str:
         return f"{c['tp']}/{c['tp'] + c['fp']} | {c['tp']}/{c['tp'] + c['fn']}"
-    n = {s: sum(1 for c in cases if c["split"] == s) for s in ("tuned", "heldout")}
+    n = {s: sum(1 for c in cases if c["split"] == s) for s in ("tuned", "heldout", "heldout2")}
+    first2 = first["heldout2"]
     tools = chains = 0
     real = []
     for repo in corpus:
@@ -204,13 +205,17 @@ def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[
                 real.append(f"{repo['name']} `{ch['file']}:{ch['line']}` ({ch['rule_id']})")
     return ["## Agent chains (LLM029, LLM030)", "",
             f"benchmark/agents holds {len(cases)} small agent projects labelled with the chains they really have; "
-            f"{n['tuned']} were used to build the analysis and {n['heldout']} were held out. "
-            "`python tools/agent_bench.py --split heldout -v` reproduces the numbers.", "",
+            f"{n['tuned']} were used to build the analysis, {n['heldout']} were held out, and {n['heldout2']} more "
+            "(heldout2: handoffs, supervisors, CrewAI delegation and task context, toolsets, tool factories) were "
+            "written before the agent registration graph was built. "
+            "`python tools/agent_bench.py --split heldout2 -v` reproduces the numbers.", "",
             "| Split | LLM029 precision | LLM029 recall | LLM030 precision | LLM030 recall |", "| --- | --- | --- | --- | --- |",
             f"| tuned ({n['tuned']}) | {cell(now['tuned']['LLM029'])} | {cell(now['tuned']['LLM030'])} |",
             f"| held out, first run ({n['heldout']}) | {cell(first['LLM029'])} | {cell(first['LLM030'])} |",
-            f"| held out, now ({n['heldout']}) | {cell(now['heldout']['LLM029'])} | {cell(now['heldout']['LLM030'])} |", "",
-            first["note"], "",
+            f"| held out, now ({n['heldout']}) | {cell(now['heldout']['LLM029'])} | {cell(now['heldout']['LLM030'])} |",
+            f"| heldout2, first run ({n['heldout2']}) | {cell(first2['LLM029'])} | {cell(first2['LLM030'])} |",
+            f"| heldout2, now ({n['heldout2']}) | {cell(now['heldout2']['LLM029'])} | {cell(now['heldout2']['LLM030'])} |", "",
+            first["note"], "", first2["note"], "",
             f"On the main corpus the analysis inventories {tools:,} agent tools and reports {chains} chain"
             f"{'' if chains == 1 else 's'}: {', '.join(real) or 'none'}. Each is labelled in benchmark/labels. One real "
             "chain is too few to estimate recall on real code.", ""]
