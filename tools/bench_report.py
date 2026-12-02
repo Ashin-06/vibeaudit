@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "benchmark"
@@ -40,18 +40,23 @@ def _pct(x: float) -> str:
 
 
 def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], scan_repo: Callable[[dict], List[dict]],
-          rules_meta: Dict[str, object]) -> str:
-    gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
-    repos = {r["name"]: r for r in corpus}
+          rules_meta: Dict[str, object], recall_corpus: Optional[List[dict]] = None) -> str:
+    all_gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+    repos = {r["name"]: r for r in recall_corpus or corpus}
     found_by_repo: Dict[str, List[dict]] = {}
-    for name in sorted({g["repo"] for g in gt}):
-        found_by_repo[name] = scan_repo(repos[name])
-    detected: List[Tuple[dict, bool]] = []
-    for g in gt:
+    for name in sorted({g["repo"] for g in all_gt}):
+        found_by_repo[name] = scan_repo(repos[name]) if checkout(repos[name]).is_dir() else []
+    detected_all: List[Tuple[dict, bool, bool]] = []  # (location, matching rule within 3 lines, any finding within 3 lines)
+    for g in all_gt:
         a, b = g["lines"]
-        hit = any(f["file"] == g["file"] and f["rule"] in g["rules"] and a - SLACK <= f["line"] <= b + SLACK
-                  for f in found_by_repo[g["repo"]])
-        detected.append((g, hit))
+        near = [f for f in found_by_repo[g["repo"]] if f["file"] == g["file"] and a - SLACK <= f["line"] <= b + SLACK]
+        detected_all.append((g, any(f["rule"] in g["rules"] for f in near), bool(near)))
+    # the original set feeds the per-category tables and the explained misses; the newer set is reported apart
+    detected = [(g, hit) for g, hit, _ in detected_all if g.get("split") not in NEW_SPLITS]
+    held = [(g, hit, near) for g, hit, near in detected_all if g.get("split") in NEW_SPLITS]
+    gt = [g for g, _ in detected]
+    now = new_split_counts(held)
+    h2 = now["heldout2"]
 
     # precision per rule category and per framework, from the labelled findings
     cat_pr: Dict[str, List[int]] = defaultdict(lambda: [0, 0])
@@ -92,18 +97,25 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         "## What is measured", "",
         f"- **Precision** comes from {tp + fp:,} findings on {results['scanned']} pinned repositories, each read in the code and "
         "labelled true or false (both splits, preview rules included).",
-        f"- **Recall** comes from two ground-truth sets: {len(gt)} known vulnerable locations in the repositories pinned at "
-        "the commit before a published security advisory ([benchmark/recall.json](../benchmark/recall.json)), and "
-        f"{seeded_total[1]} seeded cases (`expect:` markers in tests/fixtures and benchmark/seeded).",
+        "- **Recall** comes from known vulnerable locations in repositories pinned at the commit before a published "
+        "security advisory ([benchmark/recall.json](../benchmark/recall.json)), and from "
+        f"{seeded_total[1]} seeded cases (`expect:` markers in tests/fixtures and benchmark/seeded). The advisory "
+        f"locations come in two sets: the original {len(gt)}, which the analysis was developed against, and a newer "
+        f"set of {len(held)} in {len({g['repo'] for g, _, _ in held})} repositories, split by repository into tuned2 "
+        f"({now['tuned2']['locations']}, which later work may tune on) and heldout2 ({h2['locations']}, never used to "
+        "change a rule) (see [Newer advisory set](#newer-advisory-set-tuned2-and-heldout2)).",
         "- Seeded cases are written by us, so seeded recall is optimistic: it shows that a rule works on the case it was "
-        "written for. The advisory set is small but independent: nobody wrote those bugs for this tool.", "",
+        "written for. The advisory sets are independent: nobody wrote those bugs for this tool.", "",
         "## Overall", "",
         "| Measure | Value |", "| --- | --- |",
         f"| Precision, all labelled findings | {_pct(tp / max(1, tp + fp))} ({tp}/{tp + fp}) |",
-        f"| Recall on the advisory locations (a matching rule within 3 lines) | {_pct(adv_hit / max(1, len(gt)))} ({adv_hit}/{len(gt)}) |",
+        f"| Recall on the original advisory locations (a matching rule within 3 lines) | {_pct(adv_hit / max(1, len(gt)))} ({adv_hit}/{len(gt)}) |",
+        f"| Recall on the heldout2 advisory locations (a matching rule within 3 lines) | {_pct(h2['matching_rule'] / max(1, h2['locations']))} ({h2['matching_rule']}/{h2['locations']}) |",
         f"| Recall on the seeded cases | {_pct(seeded_total[0] / max(1, seeded_total[1]))} ({seeded_total[0]}/{seeded_total[1]}) |",
-        f"| F1, precision with advisory recall | {_pct(_f1(tp / max(1, tp + fp), adv_hit / max(1, len(gt))))} |", "",
+        f"| F1, precision with heldout2 advisory recall | {_pct(_f1(tp / max(1, tp + fp), h2['matching_rule'] / max(1, h2['locations'])))} |",
+        f"| F1, precision with original advisory recall | {_pct(_f1(tp / max(1, tp + fp), adv_hit / max(1, len(gt))))} |", "",
         "## Per category", "",
+        "Advisory recall here is on the original set; the newer set has its own tables below.", "",
         "| Category | Precision | Advisory recall | Seeded recall | F1 (advisory) |", "| --- | --- | --- | --- | --- |",
     ]
     for cat in sorted(set(cat_pr) | set(cat_rc) | set(seeded_cat)):
@@ -114,7 +126,8 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
                      f"{'n/a' if r is None else f'{_pct(r)} ({cat_rc[cat][0]}/{cat_rc[cat][1]})'} | "
                      f"{f'{s[0]}/{s[1]}' if s[1] else 'n/a'} | {'n/a' if r is None else _pct(_f1(p, r))} |")
     lines += ["", "## Per framework", "",
-              "Frameworks are read from each repository's manifests; advisory recall uses the framework of the vulnerable code.", "",
+              "Frameworks are read from each repository's manifests; advisory recall (original set) uses the framework of the "
+              "vulnerable code.", "",
               "| Framework | Precision | Advisory recall |", "| --- | --- | --- |"]
     for fw in sorted(set(fw_pr) | set(fw_rc)):
         p = fw_pr[fw]
@@ -130,6 +143,7 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
     lines += ["", "Seeded misses (expected but not found): "
               + (", ".join(f"{rid} {r['seeded_found']}/{r['seeded_expected']}" for rid, r in sorted(results["rules"].items())
                            if r.get("seeded_expected") and r["seeded_found"] < r["seeded_expected"]) or "none") + ".", ""]
+    lines += heldout_section(held)
     lines += _comparison((tp, tp + fp))
     lines += ["## Training apps (DVWA, DVNA, NodeGoat)", "",
               "Known vulnerable locations in three deliberately insecure apps (benchmark/training_apps.json); a tool finds "
@@ -137,8 +151,9 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
     lines += training_table(compare_data()) + [""]
     lines += agent_section(checkout, corpus)
     lines += ["## Limits", "",
-              "- The advisory set has 17 locations in 7 repositories: enough to show the kinds of bug that are missed, not a "
-              "precise recall figure. More pre-fix repositories are added as advisories are published.",
+              f"- The original advisory set has {len(gt)} locations in {len({g['repo'] for g in gt})} repositories and the "
+              f"newer set {len(held)}: recall per class is rough (a class with 10 locations is +-30 points). The "
+              "newer set was chosen for the classes vibeaudit targets, so it is not a sample of all vulnerabilities.",
               "- Precision labels were made by the maintainers; a blind second labelling is in [docs/LABELLING.md](LABELLING.md).",
               "- The tuned split flatters precision (rules were fixed while looking at it); the held-out split does not "
               "(see benchmark/RESULTS.md).",
@@ -147,12 +162,105 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
     return "\n".join(lines)
 
 
+NEW_SPLITS = ("tuned2", "heldout2")
+
+
+def new_split_counts(held: List[Tuple[dict, bool, bool]]) -> Dict[str, dict]:
+    """vibeaudit recall per half of the newer advisory set; the shape of benchmark/recall_firstrun.json."""
+    out: Dict[str, dict] = {}
+    for split in NEW_SPLITS:
+        rows = [(g, h, n) for g, h, n in held if g.get("split") == split]
+        by_class: Dict[str, List[int]] = {}
+        for g, h, n in rows:
+            c = by_class.setdefault(g["class"], [0, 0, 0])
+            c[0], c[1], c[2] = c[0] + h, c[1] + n, c[2] + 1
+        out[split] = {"locations": len(rows), "repositories": len({g["repo"] for g, _, _ in rows}),
+                      "matching_rule": sum(h for _, h, _ in rows), "any_finding": sum(n for _, _, n in rows),
+                      "by_class": dict(sorted(by_class.items()))}
+    return out
+
+
+def first_run() -> dict:
+    """The first measurement of the newer set, recorded once and never regenerated."""
+    path = BENCH / "recall_firstrun.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def new_recall_cell(tool: str, t: dict) -> str:
+    """'tuned2 / heldout2' recall (any finding within 3 lines) for one tool in compare.json; pending until it is run."""
+    r = t.get("recall_new")
+    if not r and tool == "vibeaudit" and first_run():
+        f = first_run()
+        r = {s: [f[s]["any_finding"], f[s]["locations"]] for s in NEW_SPLITS}
+    return f"{r['tuned2'][0]}/{r['tuned2'][1]} / {r['heldout2'][0]}/{r['heldout2'][1]}" if r else "pending"
+
+
+def heldout_section(held: List[Tuple[dict, bool, bool]]) -> List[str]:
+    """Recall on the newer advisory set, per half: the recorded first run, now, per class, and Semgrep and Bandit."""
+    if not held:
+        return []
+    now, first = new_split_counts(held), first_run()
+    c = compare_data().get("tools", {})
+    out = ["## Newer advisory set (tuned2 and heldout2)", "",
+           f"{len(held)} vulnerable locations from {len({g['advisory'] for g, _, _ in held})} published GitHub security "
+           "advisories, each pinned at the commit before its fix in an open-source web app, LLM or agent app, or MCP "
+           "server (Python, JavaScript/TypeScript, PHP, Go). Each location is the code the fix removed or guarded, read "
+           "in the fix commit and checked against the pinned checkout. They were added after the analysis was written. "
+           "Before anyone looked at a single miss they were split by repository with a fixed seed into two halves "
+           "(`\"split\"` in recall.json): **tuned2**, which later work may study and tune on, and **heldout2**, which "
+           "stays untouched for measurement. Their repositories are `recall_only` in corpus.json, so they do not count "
+           "toward precision. The first run is recorded in "
+           "[benchmark/recall_firstrun.json](../benchmark/recall_firstrun.json) and is not regenerated.", "",
+           "| Half | Locations | Repositories | First run, matching rule | First run, any finding | Now, matching rule | "
+           "Now, any finding | Semgrep (community), any finding | Bandit, any finding |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for split in NEW_SPLITS:
+        n, f = now[split], first.get(split, {})
+        cell = (lambda k: f"{f[k]}/{f['locations']}") if f else (lambda k: "not recorded")
+        others = [f"{c[t]['recall_new'][split][0]}/{c[t]['recall_new'][split][1]}" if c.get(t, {}).get("recall_new")
+                  else "pending" for t in ("semgrep", "bandit")]
+        out.append(f"| {split} | {n['locations']} | {n['repositories']} | {cell('matching_rule')} | {cell('any_finding')} | "
+                   f"{n['matching_rule']}/{n['locations']} ({_pct(n['matching_rule'] / max(1, n['locations']))}) | "
+                   f"{n['any_finding']}/{n['locations']} | {' | '.join(others)} |")
+    classes = sorted({g["class"] for g, _, _ in held})
+    out += ["", "Per class, now (vibeaudit, matching rule within 3 lines):", "",
+            "| Class | tuned2 | heldout2 |", "| --- | --- | --- |"]
+    for cls in classes:
+        cells = []
+        for split in NEW_SPLITS:
+            v = now[split]["by_class"].get(cls)
+            cells.append(f"{v[0]}/{v[2]}" if v else "-")
+        out.append(f"| {cls} | {' | '.join(cells)} |")
+    out += ["", "Classes: idor (an object reached by id without an owner check), tenant (data of another tenant or "
+            "workspace), auth (an endpoint or route without the authentication or role check it needs), mcp-tool (an MCP "
+            "tool that acts without the approval the others require), rag (a knowledge base written without access "
+            "control), and the injection classes.", "",
+            "Missed tuned2 locations (no matching vibeaudit rule within 3 lines). heldout2 misses are deliberately not "
+            "listed here.", "",
+            "| Advisory | Location | Class |", "| --- | --- | --- |"]
+    out += [f"| {g['advisory']} ({g['repo']}) | `{g['file']}:{g['lines'][0]}` | {g['class']} |"
+            for g, h, _ in held if not h and g.get("split") == "tuned2"]
+    return out + [""]
+
+
 APP_LABEL = {"DVWA": "DVWA (PHP)", "dvna": "DVNA (Node)", "nodegoat": "NodeGoat (Node)"}
 
 
 def compare_data() -> dict:
+    """benchmark/compare.json, with each tool's precision filled in from compare_sample.json and compare_labels.json
+    once every sampled finding is labelled (the labels are committed after the CI run that drew the sample)."""
     path = BENCH / "compare.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not path.is_file():
+        return {}
+    c = json.loads(path.read_text(encoding="utf-8"))
+    sp, lp = BENCH / "compare_sample.json", BENCH / "compare_labels.json"
+    if sp.is_file() and lp.is_file():
+        samples, labels = json.loads(sp.read_text(encoding="utf-8")), json.loads(lp.read_text(encoding="utf-8"))
+        for tool, t in c.get("tools", {}).items():
+            keyed = [labels.get(f"{tool}|{x['repo']}|{x['file']}|{x['line']}|{x['rule']}") for x in samples.get(tool) or []]
+            if keyed and all(k in ("tp", "fp") for k in keyed):
+                t["precision_sample"] = [keyed.count("tp"), len(keyed)]
+    return c
 
 
 def training_table(c: dict) -> List[str]:
@@ -222,29 +330,28 @@ def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[
 
 
 def _comparison(own: Tuple[int, int] = (0, 0)) -> List[str]:
-    path = BENCH / "compare.json"
     head = ["## Compared with Semgrep and Bandit", ""]
-    if not path.is_file():
+    c = compare_data()
+    if not c:
         return head + ["Not yet run: the comparison runs in CI (`.github/workflows/compare.yml`, Linux, manual and weekly) "
                        "and its results are committed to benchmark/compare.json.", ""]
-    c = json.loads(path.read_text(encoding="utf-8"))
-    out = head + [c.get("method", ""), "",
-                  "| Tool | Advisory recall | Findings on the corpus | Precision |", "| --- | --- | --- | --- |"]
+    title = ("| Tool | Original advisory recall (any finding within 3 lines) | Newer advisory recall, tuned2 / heldout2 (same rule) | "
+             "Findings on the corpus | Precision |")
+    out = head + [c.get("method", ""), "", title, "| --- | --- | --- | --- | --- |"]
     for tool, t in c["tools"].items():
         prec = t.get("precision_sample")
         if tool == "vibeaudit":
             cell = f"{_pct(own[0] / max(1, own[1]))} ({own[0]}/{own[1]}, every finding labelled)"
         else:
             cell = f"about {_pct(prec[0] / max(1, prec[1]))} ({prec[0]}/{prec[1]} in a random sample)" if prec else "not yet labelled"
-        out.append(f"| {tool} | {t['recall'][0]}/{t['recall'][1]} | {t['findings']:,} | {cell} |")
-    out[out.index("| Tool | Advisory recall | Findings on the corpus | Precision |")] = \
-        "| Tool | Advisory recall (any finding within 3 lines) | Findings on the corpus | Precision |"
+        out.append(f"| {tool} | {t['recall'][0]}/{t['recall'][1]} | {new_recall_cell(tool, t)} | "
+                   f"{t['findings']:,} | {cell} |")
     recalls = {tool: tuple(t["recall"]) for tool, t in c["tools"].items()}
     hits = c.get("advisory_hits", {})
     if len(set(recalls.values())) == 1:
         r = next(iter(recalls.values()))
         found = sorted({k.split(":", 1)[0] for k, v in hits.items() if v})
-        out += ["", f"All three tools find the same {r[0]} of the {r[1]} advisory locations ({', '.join(found)}) and miss the "
+        out += ["", f"All three tools find the same {r[0]} of the {r[1]} original advisory locations ({', '.join(found)}) and miss the "
                     f"same {r[1] - r[0]}. Recall on these advisories is low for every tool, for the same reasons: the misses are "
                     "injections into query languages none of them models as a sink (KQL, Cypher, MongoDB filters reached "
                     "through an ORM or a JSON-parsed parameter), and flows that start at a library or agent-tool parameter "

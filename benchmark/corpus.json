@@ -1135,6 +1135,876 @@
    "licence": "MIT",
    "kind": "well-maintained",
    "language": "ruby"
+  },
+  {
+   "name": "praktor",
+   "url": "https://github.com/mtzanidakis/praktor",
+   "commit": "3902d29e22d8baa9e9932f9f88c2b7e3a8a3c225",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-48v2-6jcm-fc99",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mem0",
+   "url": "https://github.com/mem0ai/mem0",
+   "commit": "35a125585e5e9ec31ee60094a08ae92337cff75a",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-5324-3w58-qpp2",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "ckan-mcp-server",
+   "url": "https://github.com/ondata/ckan-mcp-server",
+   "commit": "ccfecb8f0504babf49655d02169e505908d32bff",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-83x6-42hr-jc76",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "kirby",
+   "url": "https://github.com/getkirby/kirby",
+   "commit": "e90257fd7504053e13e93a1e9a5a9a5137aed966",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6j4c-mgqr-qv76",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mantisbt",
+   "url": "https://github.com/mantisbt/mantisbt",
+   "commit": "2d3a5537605487a1ec5178aba9fe9b5623b6a4e0",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-c2xg-qjqw-2v98",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "wger",
+   "url": "https://github.com/wger-project/wger",
+   "commit": "85e12a6137121ff16eb9bbd5a9323c14be1f05f0",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-cj9g-27ph-4cgv",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "grav-plugin-api",
+   "url": "https://github.com/getgrav/grav-plugin-api",
+   "commit": "76d7b62e9450c517caed709260b2d03393778ce4",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-r945-h4vm-h736",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "new-api",
+   "url": "https://github.com/QuantumNous/new-api",
+   "commit": "c0a0285f7429090be7641ac9aa1323355edd526e",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-f35r-v9x5-r8mc",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "khoj",
+   "url": "https://github.com/khoj-ai/khoj",
+   "commit": "b8eeefa0b1e8795e21ded99f2ffb7b34c6ab063c",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6whj-7qmg-86qj",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "filebrowser",
+   "url": "https://github.com/filebrowser/filebrowser",
+   "commit": "99aeb766c3b8e4520acbdb51e16f0ef28f1e21be",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6cqf-cfhv-659g",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "torrentpier",
+   "url": "https://github.com/torrentpier/torrentpier",
+   "commit": "76905554ddee6c4a838bcfde12f8bdc9e16b3da6",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4rwr-8c3m-55f6",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "create-mcp-server-stdio",
+   "url": "https://github.com/akoskm/create-mcp-server-stdio",
+   "commit": "32e03b895cbbcf02baa656d72e8bfdf91a2d2a24",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-3ch2-jxxc-v4xf",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-cli",
+   "url": "https://github.com/wong2/mcp-cli",
+   "commit": "10e3cc3c22aba65a51b2a3d1365490454be95f07",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p6rm-483j-37jf",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "sequa-mcp",
+   "url": "https://github.com/sequa-ai/sequa-mcp",
+   "commit": "aa343a5013d274c88eca48be703531ea8d621195",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-9pw5-wx67-q964",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "ai-controller-frontend",
+   "url": "https://github.com/aimeos/ai-controller-frontend",
+   "commit": "ae7baa3f2fbf594c2c1e4b1aae83364a84b241a6",
+   "licence": "LGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-rw3j-574h-mrcq",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "silverstripe-versioned",
+   "url": "https://github.com/silverstripe/silverstripe-versioned",
+   "commit": "98e2bb9e5f3a42b1e7b677c0347b4660ecdc0b39",
+   "licence": "BSD-3-Clause",
+   "kind": "pre-fix",
+   "advisory": "GHSA-m4g4-86qc-v8w7",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "prompty",
+   "url": "https://github.com/microsoft/prompty",
+   "commit": "70912ce716e00d64cf5eff31ad3aabab8b1365c7",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-w28w-gp39-m4p6",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "panel",
+   "url": "https://github.com/pterodactyl/panel",
+   "commit": "07eb320b4fac47a1c6d13c6173f89cd202e0e533",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-24wv-6c99-f843",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "openhole",
+   "url": "https://github.com/bablilayoub/openhole",
+   "commit": "d0ca8050416df69abe4095497b9ebe8f1078f3de",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-fh2f-xfxc-q9cc",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "langroid",
+   "url": "https://github.com/langroid/langroid",
+   "commit": "56e2756ecab70a70a7e6edbee2f2187b8484683e",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-pmch-g965-grmr",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-server",
+   "url": "https://github.com/pinepaper/mcp-server",
+   "commit": "7d5408c789d198eacc5594098e5d60b920b2fc67",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-r32g-3hfv-h4jj",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-ssh-manager",
+   "url": "https://github.com/bvisible/mcp-ssh-manager",
+   "commit": "8328ef47b6b41715176a4b3afdd796ae073efd3e",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4jx9-2fwj-pg4j",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "agent-router",
+   "url": "https://github.com/theagentrouter/agent-router",
+   "commit": "780fcf46b2a39a42b2c4cf67c987b318a86b77b6",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-953h-535j-jg2v",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "LightRAG",
+   "url": "https://github.com/HKUDS/LightRAG",
+   "commit": "a25862177a9b00e0edb870778a42b4155924de09",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vv3m-f8x4-7377",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "magento2-dev-mcp",
+   "url": "https://github.com/elgentos/magento2-dev-mcp",
+   "commit": "8e4561b1dc6784cdca84172272df4e6adc355d1f",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xqv9-qr76-hfq2",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-maigret",
+   "url": "https://github.com/w0h1v/mcp-maigret",
+   "commit": "f086de5eb7d95af73ff8ba0de9eb3e8827ed4e1b",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-2g7v-hghf-grg4",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "serverless",
+   "url": "https://github.com/serverless/serverless",
+   "commit": "79f2d160c245504208c7f53e24200f433fc3876d",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-rwc2-f344-q6w6",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "adb-mcp",
+   "url": "https://github.com/srmorete/adb-mcp",
+   "commit": "d7e6cf007a590be44a6d812c55314d2876595644",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-54j7-grvr-9xwg",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "markdownify-mcp",
+   "url": "https://github.com/zcaceres/markdownify-mcp",
+   "commit": "8408f2326e46f92b1da3c8041aebdaf19bc80a91",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-45qj-4xq3-3c45",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "qwed-mcp",
+   "url": "https://github.com/QWED-AI/qwed-mcp",
+   "commit": "54ac682699407310b5a71fbaed8c33f581b84301",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-mw6r-2hvm-4rp2",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "aegra",
+   "url": "https://github.com/aegra/aegra",
+   "commit": "d7d80c850010a9c5a3d2be59254c19b9eb0e25dd",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-m98r-6667-4wq7",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "PraisonAI",
+   "url": "https://github.com/MervinPraison/PraisonAI",
+   "commit": "2c2678d192a46309a635e011115400d3c3417728",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xxgv-vgvj-qvxh",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "LightRAG-xpjq",
+   "url": "https://github.com/HKUDS/LightRAG",
+   "commit": "a1cd6b44d25cb20665859a0e0f1bc5bbfce460a9",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xpjq-3w4w-w5wr",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "atomic-agents-stack",
+   "url": "https://github.com/dep0we/atomic-agents-stack",
+   "commit": "da861310c27c87e1a0187e71ea7ff53817e54648",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-rm43-82j9-r4mj",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-for-stata",
+   "url": "https://github.com/SepineTam/mcp-for-stata",
+   "commit": "3553a42677855f99514392eaf3a90d56d27a2037",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4p62-hqp5-g644",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "heim-mcp",
+   "url": "https://github.com/Nor2-io/heim-mcp",
+   "commit": "3c08b7234b902b467adb7e888a5119104401a44c",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-wx4p-jr66-jfp9",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "nmap-mcp-server",
+   "url": "https://github.com/PhialsBasement/nmap-mcp-server",
+   "commit": "bee6d23547d57ae02460022f7c78ac0893092e38",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xc68-rrqc-qgq3",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "Figma-Context-MCP",
+   "url": "https://github.com/GLips/Figma-Context-MCP",
+   "commit": "5b0d10e76eafafe972dddc40bfb601b50d5953f0",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-gxw4-4fc5-9gr5",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "line-desktop-mcp",
+   "url": "https://github.com/dtwang/line-desktop-mcp",
+   "commit": "4023b0c85004507e28ae08999aac689293db63a5",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4hf8-5mjm-rfgq",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "frontmcp",
+   "url": "https://github.com/agentfront/frontmcp",
+   "commit": "d0337a416d199aaacacefdfecfa9b60a6c1db0ba",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-8q49-2h5h-434x",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "Flowise",
+   "url": "https://github.com/FlowiseAI/Flowise",
+   "commit": "e9bf04ac748dbcd9b7db6616bfee8080e0190739",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-gmmw-qg98-6j6p",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "khoj-hq4h",
+   "url": "https://github.com/khoj-ai/khoj",
+   "commit": "d7027109a5f3894cc4f4f90cd571092a5b8b75d4",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-hq4h-w933-jm6c",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "openwisp-controller",
+   "url": "https://github.com/openwisp/openwisp-controller",
+   "commit": "71ea75d0830520d3209d7bb58b86f578d1da173e",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-9gh4-xw24-9xh5",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "listmonk",
+   "url": "https://github.com/knadh/listmonk",
+   "commit": "e3499cf722155a11b8ca1a2baec3c09a61b9e1ed",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xgjr-7j9q-2h4r",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "signalk-server",
+   "url": "https://github.com/SignalK/signalk-server",
+   "commit": "535104f655304c697d535252da397948e5101dc6",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4xm8-rg9h-jhq2",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "sharp",
+   "url": "https://github.com/code16/sharp",
+   "commit": "c78601329097101aa3db7faa9189b6dd058218c0",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-g6f8-c3x9-jv7f",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "Network-AI",
+   "url": "https://github.com/Jovancoding/Network-AI",
+   "commit": "344fb17362e873eefcdacb83415dbb3487bd1841",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-mxjx-28vx-xjjj",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "wger-c72h",
+   "url": "https://github.com/wger-project/wger",
+   "commit": "e1d329ff4ef6213b0a1adc5daf115e6d8981190c",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-c72h-82w6-rqfp",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "convoy",
+   "url": "https://github.com/frain-dev/convoy",
+   "commit": "8c38a84fb8e649a5ca500349ef6bc4e8b3bf6be6",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p5vg-v7mj-f6q4",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "openwisp-ipam",
+   "url": "https://github.com/openwisp/openwisp-ipam",
+   "commit": "8b082134d60deb7d2410fe8fd44da71ef4cfd2f1",
+   "licence": "BSD-3-Clause",
+   "kind": "pre-fix",
+   "advisory": "GHSA-x287-5c68-36wp",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "django-cms",
+   "url": "https://github.com/django-cms/django-cms",
+   "commit": "1b164a4887768809d771828950517fc70291f683",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vgxm-h9gx-h9w7",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "froxlor",
+   "url": "https://github.com/froxlor/froxlor",
+   "commit": "9bf03de643a2edee4642bfc6c94db1f05253da02",
+   "licence": "LGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-w27m-rmmf-g5w4",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "cms",
+   "url": "https://github.com/statamic/cms",
+   "commit": "aea68053cedab5c79d10102820b57345a7d7102e",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-qh8c-7588-qfrv",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "filebrowser-vvp7",
+   "url": "https://github.com/gtsteffaniak/filebrowser",
+   "commit": "863f8f64a3d055ac8fb712c0e7bfcf3ac7f173f0",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vvp7-h4fj-m28w",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "cloudreve",
+   "url": "https://github.com/cloudreve/cloudreve",
+   "commit": "0b00dd308f132d6e6e8476857ef79f4865600bbc",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-hq88-5x99-x3gf",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "gonic",
+   "url": "https://github.com/sentriz/gonic",
+   "commit": "37090aa71c5e0bb7a322313fc8622c828fd9916b",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-hmgp-w9jm-vp95",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "kimai-v33r",
+   "url": "https://github.com/kimai/kimai",
+   "commit": "5b320bf2ead19d62c271dfc789bd628d70b68a86",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-v33r-r6h2-8wr7",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "commerce-pmgj",
+   "url": "https://github.com/craftcms/commerce",
+   "commit": "9f0638a4fb29ed8295a463385a7cc49ec986e33a",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-pmgj-gmm4-jh6j",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "arcane",
+   "url": "https://github.com/getarcaneapp/arcane",
+   "commit": "6006dbefd64e437e4935c80e38006b96d53c4b93",
+   "licence": "BSD-3-Clause",
+   "kind": "pre-fix",
+   "advisory": "GHSA-mp22-58ff-6fhr",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "pyload",
+   "url": "https://github.com/pyload/pyload",
+   "commit": "a293f8c1c0c84bf80fd35ea444c00cb658c9c74b",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p3pr-8f3m-4qp8",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "MolliePlugin",
+   "url": "https://github.com/Sylius/MolliePlugin",
+   "commit": "7400f1489a4b699df97ced9499acde4faaa476d5",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-x83g-979r-f5fh",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "koillection",
+   "url": "https://github.com/benjaminjonard/koillection",
+   "commit": "d2a244068046c65001d429d0d27e58262255cc00",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-gmxh-hjfv-qc2w",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "connect-cms",
+   "url": "https://github.com/opensource-workshop/connect-cms",
+   "commit": "c04dc40f814eff891915752ef1ec00ba6612441c",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-qr6x-wvxr-8hm9",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "postgraas_server",
+   "url": "https://github.com/blue-yonder/postgraas_server",
+   "commit": "bd4f1b88e7008a3abd4dbe05c26e7b20bbb99649",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vghm-8cjp-hjw6",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mantisbt-vcrw",
+   "url": "https://github.com/mantisbt/mantisbt",
+   "commit": "0f32ceabadc745239754962df91a51d5d51e3fd7",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vcrw-4xvv-jh49",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "listmonk-jmr4",
+   "url": "https://github.com/knadh/listmonk",
+   "commit": "d8027932649d1f38897f248bb30960c4963631f9",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-jmr4-p576-v565",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "core-bundle-dev-app",
+   "url": "https://github.com/roadiz/core-bundle-dev-app",
+   "commit": "17ddb5934cdfe9aa617707081ca4765dc988b1d6",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-rc55-58f4-687g",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "neko",
+   "url": "https://github.com/m1k1o/neko",
+   "commit": "a2f5f7ec79b4ba13222bfc7d33b3f4c7f26cc2f1",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-2gw9-c2r2-f5qf",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "dynatrace-mcp",
+   "url": "https://github.com/dynatrace-oss/dynatrace-mcp",
+   "commit": "650ba47d1fe20e5e708a1635856e03b7bf134f55",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-pc2w-4mq8-32qw",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "OpenList",
+   "url": "https://github.com/OpenListTeam/OpenList",
+   "commit": "5a5d8d6e0ea9df89237be0a313b74211bb5c72c1",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-95cv-r8x4-vh75",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "sqladmin",
+   "url": "https://github.com/smithyhq/sqladmin",
+   "commit": "984b7458c10fccd1379f8bc876e985bcc4461634",
+   "licence": "BSD-3-Clause",
+   "kind": "pre-fix",
+   "advisory": "GHSA-54mc-gghv-4cfj",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "froxlor-jvx4",
+   "url": "https://github.com/froxlor/froxlor",
+   "commit": "77d04badf549d5f8429828f0fbc69bc37a35e07a",
+   "licence": "LGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-jvx4-xv3m-hrj4",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "admidio",
+   "url": "https://github.com/Admidio/admidio",
+   "commit": "058691609bcd5df3a25ad034f1b2b75aade821ff",
+   "licence": "GPL-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-7pfv-hr63-h7cw",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "INSATutorat",
+   "url": "https://github.com/Romitou/INSATutorat",
+   "commit": "99e9db7a894792b61c8523ba8cb28e6a47956370",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xfx2-prg5-jq3g",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "opencve",
+   "url": "https://github.com/opencve/opencve",
+   "commit": "928bbadbb1672051bcfc2a6289a9e6a8f029c106",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-ch3g-4xvr-674q",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "MineAdmin",
+   "url": "https://github.com/mineadmin/MineAdmin",
+   "commit": "ac0dcad616c5d304c249d1db4a6675f65cf736dc",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-59xm-4m8c-g3xj",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "langchain-nvidia",
+   "url": "https://github.com/langchain-ai/langchain-nvidia",
+   "commit": "7ebc4cb23a756cd54931b6deb8c6f0450f32ff02",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-g28h-2cmm-rj9x",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "langgraphjs",
+   "url": "https://github.com/langchain-ai/langgraphjs",
+   "commit": "428c4e3f2946cc2b06f8550aa6974d5bdb2352c2",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-98xf-r82g-9mhx",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "atlantis",
+   "url": "https://github.com/runatlantis/atlantis",
+   "commit": "06b90ef7850c2075f2d1009c593f90c7ebcd8b9c",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-26w5-6g95-gj28",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "goploy",
+   "url": "https://github.com/zhenorzz/goploy",
+   "commit": "5438ef05777e1d3b1e1ed2fa0892a39b4cb3161a",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4g5x-hcwm-82jw",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "Open-Web-Analytics",
+   "url": "https://github.com/Open-Web-Analytics/Open-Web-Analytics",
+   "commit": "dabd997a319cddf9284ddd12f3924cf33c941092",
+   "licence": "GPL-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6w8r-xgqq-qg6g",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-ssh-manager-qwwm",
+   "url": "https://github.com/bvisible/mcp-ssh-manager",
+   "commit": "34f603b9d5316dd0eea2b6c4d0055423a2f7f458",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-qwwm-vrm9-4mw8",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-server-kubernetes",
+   "url": "https://github.com/Flux159/mcp-server-kubernetes",
+   "commit": "25c01dd171ecc07126cb95ccadca2e0ccf56bafb",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-wvxp-jp4w-w8wg",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-atlassian",
+   "url": "https://github.com/sooperset/mcp-atlassian",
+   "commit": "4067d1db4097755cc6add87f95fe3f0746c98c0b",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-f4p7-qx46-wc5j",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "PraisonAI-gxmw",
+   "url": "https://github.com/MervinPraison/PraisonAI",
+   "commit": "9991e00f5245de182321288918e7ac1add390d0d",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-gxmw-5f7x-6g22",
+   "split": "tuned2",
+   "recall_only": true
+  },
+  {
+   "name": "open-webui",
+   "url": "https://github.com/open-webui/open-webui",
+   "commit": "1fc0e3ade79510d5b03c231e48b1ff118bd7b2b4",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-7r7x-gjvr-448g",
+   "split": "heldout2",
+   "recall_only": true
+  },
+  {
+   "name": "token-optimizer-mcp",
+   "url": "https://github.com/ooples/token-optimizer-mcp",
+   "commit": "4ae7c351659b3a1a7f741f6dc427577aead9fdd8",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-76pc-mqxp-3rq5",
+   "split": "tuned2",
+   "recall_only": true
   }
  ]
 }

@@ -134,7 +134,8 @@ def test_benchmark_doc_counts_every_corpus_repository():
     # docs/BENCHMARK.md is written by `tools/benchmark.py report` from results.json; a corpus change without a
     # re-run leaves it describing an older corpus
     import json
-    repos = len(json.loads((ROOT / "benchmark" / "corpus.json").read_text(encoding="utf-8"))["repos"])
+    repos = len([r for r in json.loads((ROOT / "benchmark" / "corpus.json").read_text(encoding="utf-8"))["repos"]
+                 if not r.get("recall_only")])
     doc = (ROOT / "docs" / "BENCHMARK.md").read_text(encoding="utf-8")
     assert f" on {repos} pinned repositories" in doc
 
@@ -149,3 +150,14 @@ def test_npm_wrapper_matches_the_python_version():
 
     pkg = json.loads((Path(__file__).resolve().parent.parent / "npm" / "package.json").read_text(encoding="utf-8"))
     assert pkg["version"] == vibeaudit.__version__ and pkg["bin"]["vibeaudit"] == "bin/vibeaudit.js"
+
+
+def test_newer_advisory_first_run_is_kept():
+    # benchmark/recall_firstrun.json records the first run on tuned2 and heldout2, made before any miss was studied;
+    # it is a record, so changing these numbers needs a reason in review, not a re-run
+    import json
+    first = json.loads((ROOT / "benchmark" / "recall_firstrun.json").read_text(encoding="utf-8"))
+    got = {s: (first[s]["matching_rule"], first[s]["any_finding"], first[s]["locations"]) for s in ("tuned2", "heldout2")}
+    assert got == {"tuned2": (3, 3, 47), "heldout2": (1, 1, 42)}
+    locs = json.loads((ROOT / "benchmark" / "recall.json").read_text(encoding="utf-8"))["locations"]
+    assert {s: sum(1 for g in locs if g.get("split") == s) for s in ("tuned2", "heldout2")} == {"tuned2": 47, "heldout2": 42}

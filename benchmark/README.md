@@ -112,6 +112,23 @@ Since 0.8.0 also not fixed: QA006 reports a TypeScript import ending in `.js` th
 file (waline, 23 findings; QA006 is preview because of it); FE001 on comment HTML that the project
 sanitizes before storing (waline).
 
+## Newer advisory set: tuned2 and heldout2 (2026-12)
+
+89 more vulnerable locations in recall.json, from GitHub security advisories in open-source web apps
+(Python, JavaScript/TypeScript, PHP, Go), LLM and agent apps and MCP servers, weighted toward IDOR,
+tenant isolation, missing authorization, SSRF, path traversal, command and query injection, XSS, MCP
+tool abuse and RAG leakage. Each repository is pinned at the parent of the fix commit (`fix` in each
+location), and each location is the code the fix removed or guarded, read in the fix and checked in
+the pinned checkout. The repositories are `recall_only` in corpus.json: `benchmark.py fetch --all`
+fetches them, but they are not scanned for precision, the gate or labelling.
+
+Before any miss was studied, the 79 upstream repositories were shuffled with a fixed seed
+(`vibeaudit-advisories-2026-12-02`) and cut in half: **tuned2** (47 locations) may be studied and
+tuned on; **heldout2** (42 locations) is only measured. Splitting by repository keeps two advisories
+in one codebase on the same side. The first run of vibeaudit on both halves is recorded in
+recall_firstrun.json, which no tool writes; docs/BENCHMARK.md shows it next to the current numbers
+and lists only tuned2 misses.
+
 ## Pre-fix commits and training apps (0.8.0)
 
 Real vulnerabilities are rare in the original corpus, so 13 repositories were added in 0.8.0:

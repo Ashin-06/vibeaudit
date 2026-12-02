@@ -208,11 +208,11 @@ Preview rules are reported but do not gate, and most false positives are theirs.
 
 Each tool scanned the same pinned benchmark corpus (community `p/default` rules for Semgrep; Python-only for Bandit), evaluated with vibeaudit's rubric ([benchmark/compare.json](benchmark/compare.json), [labels](benchmark/compare_labels.json)):
 
-| Tool | Advisory recall (any finding within 3 lines) | Corpus findings | Measured precision |
-| --- | --- | --- | --- |
-| vibeaudit | 8/17 | 4,295 | 77% overall (3,293/4,290 labelled; 95.7% on held-out stable rules) |
-| Semgrep (community) | 6/17 | 4,078 | not yet labelled |
-| Bandit (Python) | 6/17 | 912 | not yet labelled |
+| Tool | Original advisory recall (any finding within 3 lines) | Newer advisory recall, tuned2 / heldout2 (same rule) | Corpus findings | Measured precision |
+| --- | --- | --- | --- | --- |
+| vibeaudit | 8/17 | 3/47 / 1/42 | 4,295 | 77% overall (3,293/4,290 labelled; 95.7% on held-out stable rules) |
+| Semgrep (community) | 6/17 | pending | 4,078 | ~22% (11/50 random sample) |
+| Bandit (Python) | 6/17 | pending | 912 | ~34% (17/50 random sample) |
 
 Methodology, confidence intervals (+-14 pts on 50-finding samples), and shared misses:
 [docs/BENCHMARK.md](docs/BENCHMARK.md#compared-with-semgrep-and-bandit).

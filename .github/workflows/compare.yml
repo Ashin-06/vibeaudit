@@ -25,7 +25,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e . "semgrep==1.100.0" "bandit==1.8.0" "setuptools<81"  # semgrep 1.100 imports pkg_resources
       - name: Fetch the pinned corpus
-        run: python tools/benchmark.py fetch
+        run: python tools/benchmark.py fetch --all
       - name: Compare
         run: python tools/compare.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
