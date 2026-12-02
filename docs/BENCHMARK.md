@@ -183,19 +183,23 @@ Bandit scans Python only, so it has nothing to report on these PHP and JavaScrip
 
 ## Agent chains (LLM029, LLM030)
 
-benchmark/agents holds 43 small agent projects labelled with the chains they really have; 18 were used to build the analysis, 12 were held out, and 13 more (heldout2: handoffs, supervisors, CrewAI delegation and task context, toolsets, tool factories) were written before the agent registration graph was built. `python tools/agent_bench.py --split heldout2 -v` reproduces the numbers.
+benchmark/agents holds 55 small agent projects labelled with the chains they really have; 18 were used to build the analysis and 12 were held out. Two more splits were each written before a feature was built: heldout2 (13: handoffs, supervisors, CrewAI delegation and task context, toolsets, tool factories) before the agent registration graph, and heldout3 (12: same-named tools in different modules, aliased imports, JS/TS agent constructors and imported tool collections, agent-as-tool, shared memory, handoff to a payment agent) before graph v2. Only a split's first run is held out; once the analysis was fixed against a split, its later numbers are development results. `python tools/agent_bench.py --split heldout3 -v` reproduces the numbers.
 
 | Split | LLM029 precision | LLM029 recall | LLM030 precision | LLM030 recall |
 | --- | --- | --- | --- | --- |
 | tuned (18) | 6/6 | 6/6 | 3/3 | 3/3 |
 | held out, first run (12) | 3/3 | 3/4 | 2/3 | 2/2 |
-| held out, now (12) | 4/4 | 4/4 | 2/2 | 2/2 |
+| held out, now: development (12) | 4/4 | 4/4 | 2/2 | 2/2 |
 | heldout2, first run (13) | 1/2 | 1/7 | 0/0 | 0/1 |
-| heldout2, now (13) | 7/7 | 7/7 | 1/1 | 1/1 |
+| heldout2, now: development (13) | 7/7 | 7/7 | 1/1 | 1/1 |
+| heldout3, first run (12) | 2/5 | 2/6 | 1/1 | 1/1 |
+| heldout3, now: development (12) | 6/6 | 6/6 | 1/1 | 1/1 |
 
 The first held-out run missed a Chroma `collection.query(query_texts=...)` retrieval and counted a POST upload as reading untrusted content. Both were fixed in general form, so the later held-out numbers are no longer held out: the first run is the honest estimate.
 
 Second held-out split (agent registration graph: LangGraph ToolNode and supervisors, OpenAI Agents SDK handoffs, CrewAI delegation and task context, PydanticAI toolsets, tool factories), written before the graph was built. The first run saw tools only where a decorator or a literal list named them, so handoffs, delegation, toolsets and plain-function tools were missed, and two factory-fed agents were merged into one by package.
+
+Third held-out split (agent security graph v2: same-named tools in different modules and factories, aliased imports, a class method named like a tool, Vercel AI SDK generateText/streamText and ToolLoopAgent with imported tool collections, LangChain.js createReactAgent, agent-as-tool, CrewAI shared memory, handoff to a payment agent), written before graph v2 was built. The first run resolved tool names by name alone (three false positives: same-named tools in two modules and in two factories, and a class method taken for the registered function), missed a JS tool list naming an aliased import and a ToolLoopAgent given an imported tool collection (whose writer used a bare writeFileSync), saw no CrewAI shared memory or sequential task order, and did not recognise a TavilyClient search as untrusted content.
 
 On the main corpus the analysis inventories 80 agent tools and reports 1 chain: vibe-trading `agent/src/tools/bash_tool.py:16` (LLM029). Each is labelled in benchmark/labels. One real chain is too few to estimate recall on real code.
 

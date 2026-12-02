@@ -23,5 +23,18 @@
    "fn": 1
   },
   "note": "Second held-out split (agent registration graph: LangGraph ToolNode and supervisors, OpenAI Agents SDK handoffs, CrewAI delegation and task context, PydanticAI toolsets, tool factories), written before the graph was built. The first run saw tools only where a decorator or a literal list named them, so handoffs, delegation, toolsets and plain-function tools were missed, and two factory-fed agents were merged into one by package."
+ },
+ "heldout3": {
+  "LLM029": {
+   "tp": 2,
+   "fp": 3,
+   "fn": 4
+  },
+  "LLM030": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0
+  },
+  "note": "Third held-out split (agent security graph v2: same-named tools in different modules and factories, aliased imports, a class method named like a tool, Vercel AI SDK generateText/streamText and ToolLoopAgent with imported tool collections, LangChain.js createReactAgent, agent-as-tool, CrewAI shared memory, handoff to a payment agent), written before graph v2 was built. The first run resolved tool names by name alone (three false positives: same-named tools in two modules and in two factories, and a class method taken for the registered function), missed a JS tool list naming an aliased import and a ToolLoopAgent given an imported tool collection (whose writer used a bare writeFileSync), saw no CrewAI shared memory or sequential task order, and did not recognise a TavilyClient search as untrusted content."
  }
 }

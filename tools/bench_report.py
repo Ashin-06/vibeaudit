@@ -295,12 +295,13 @@ def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[
 
     cases = json.loads((BENCH / "agents" / "cases.json").read_text(encoding="utf-8"))["cases"]
     first = json.loads((BENCH / "agents" / "firstrun.json").read_text(encoding="utf-8"))
-    now = {split: agent_bench.score(split) for split in ("tuned", "heldout", "heldout2")}
+    splits = ("tuned", "heldout", "heldout2", "heldout3")
+    now = {split: agent_bench.score(split) for split in splits}
 
     def cell(c: dict) -> str:
         return f"{c['tp']}/{c['tp'] + c['fp']} | {c['tp']}/{c['tp'] + c['fn']}"
-    n = {s: sum(1 for c in cases if c["split"] == s) for s in ("tuned", "heldout", "heldout2")}
-    first2 = first["heldout2"]
+    n = {s: sum(1 for c in cases if c["split"] == s) for s in splits}
+    first2, first3 = first["heldout2"], first["heldout3"]
     tools = chains = 0
     real = []
     for repo in corpus:
@@ -313,17 +314,22 @@ def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[
                 real.append(f"{repo['name']} `{ch['file']}:{ch['line']}` ({ch['rule_id']})")
     return ["## Agent chains (LLM029, LLM030)", "",
             f"benchmark/agents holds {len(cases)} small agent projects labelled with the chains they really have; "
-            f"{n['tuned']} were used to build the analysis, {n['heldout']} were held out, and {n['heldout2']} more "
-            "(heldout2: handoffs, supervisors, CrewAI delegation and task context, toolsets, tool factories) were "
-            "written before the agent registration graph was built. "
-            "`python tools/agent_bench.py --split heldout2 -v` reproduces the numbers.", "",
+            f"{n['tuned']} were used to build the analysis and {n['heldout']} were held out. Two more splits were each "
+            f"written before a feature was built: heldout2 ({n['heldout2']}: handoffs, supervisors, CrewAI delegation "
+            f"and task context, toolsets, tool factories) before the agent registration graph, and heldout3 "
+            f"({n['heldout3']}: same-named tools in different modules, aliased imports, JS/TS agent constructors and "
+            "imported tool collections, agent-as-tool, shared memory, handoff to a payment agent) before graph v2. "
+            "Only a split's first run is held out; once the analysis was fixed against a split, its later numbers are "
+            "development results. `python tools/agent_bench.py --split heldout3 -v` reproduces the numbers.", "",
             "| Split | LLM029 precision | LLM029 recall | LLM030 precision | LLM030 recall |", "| --- | --- | --- | --- | --- |",
             f"| tuned ({n['tuned']}) | {cell(now['tuned']['LLM029'])} | {cell(now['tuned']['LLM030'])} |",
             f"| held out, first run ({n['heldout']}) | {cell(first['LLM029'])} | {cell(first['LLM030'])} |",
-            f"| held out, now ({n['heldout']}) | {cell(now['heldout']['LLM029'])} | {cell(now['heldout']['LLM030'])} |",
+            f"| held out, now: development ({n['heldout']}) | {cell(now['heldout']['LLM029'])} | {cell(now['heldout']['LLM030'])} |",
             f"| heldout2, first run ({n['heldout2']}) | {cell(first2['LLM029'])} | {cell(first2['LLM030'])} |",
-            f"| heldout2, now ({n['heldout2']}) | {cell(now['heldout2']['LLM029'])} | {cell(now['heldout2']['LLM030'])} |", "",
-            first["note"], "", first2["note"], "",
+            f"| heldout2, now: development ({n['heldout2']}) | {cell(now['heldout2']['LLM029'])} | {cell(now['heldout2']['LLM030'])} |",
+            f"| heldout3, first run ({n['heldout3']}) | {cell(first3['LLM029'])} | {cell(first3['LLM030'])} |",
+            f"| heldout3, now: development ({n['heldout3']}) | {cell(now['heldout3']['LLM029'])} | {cell(now['heldout3']['LLM030'])} |", "",
+            first["note"], "", first2["note"], "", first3["note"], "",
             f"On the main corpus the analysis inventories {tools:,} agent tools and reports {chains} chain"
             f"{'' if chains == 1 else 's'}: {', '.join(real) or 'none'}. Each is labelled in benchmark/labels. One real "
             "chain is too few to estimate recall on real code.", ""]

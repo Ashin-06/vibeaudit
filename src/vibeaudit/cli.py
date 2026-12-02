@@ -112,6 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "untrusted-content-to-action chains (LLM029, LLM030)")
     ag.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
     ag.add_argument("--format", choices=["text", "json"], default="text")
+    ag.add_argument("--tree", action="store_true", help="text view of the agent graph: supervisor -> agents -> tools, "
+                    "each agent's credentials and sensitive resources, then the risks")
 
     w = sub.add_parser("watch", help="re-scan whenever a file changes and print new and fixed findings",
                        description="Scan once, then poll the project and re-scan after every change, reusing what "
@@ -1117,7 +1119,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
             return 2
         inv = agentmap.inventory(Project(Path(a.path)))
-        sys.stdout.write(json.dumps(inv, indent=2) + "\n" if a.format == "json" else agentmap.render(inv))
+        sys.stdout.write(json.dumps(inv, indent=2) + "\n" if a.format == "json"
+                         else agentmap.render_tree(inv) if a.tree else agentmap.render(inv))
         return 1 if inv["chains"] else 0
     if a.command == "lsp":
         from .lsp import main as lsp_main

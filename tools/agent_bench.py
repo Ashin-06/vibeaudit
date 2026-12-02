@@ -1,6 +1,6 @@
 """Score the agent chain analysis (LLM029, LLM030) on benchmark/agents.
 
-    python tools/agent_bench.py [--split tuned|heldout|heldout2|all] [-v]
+    python tools/agent_bench.py [--split tuned|heldout|heldout2|heldout3|all] [-v]
 
 Each case is a small agent project labelled with the chains it really has (benchmark/agents/cases.json). A case
 counts as a true positive for a rule when the rule fires and the label expects it, a false positive when it fires
@@ -45,7 +45,7 @@ def score(split: str, verbose: bool = False) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", default="tuned", choices=("tuned", "heldout", "heldout2", "all"))
+    ap.add_argument("--split", default="tuned", choices=("tuned", "heldout", "heldout2", "heldout3", "all"))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     for r, c in score(a.split, a.verbose).items():
