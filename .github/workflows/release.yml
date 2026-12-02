@@ -178,7 +178,7 @@ jobs:
           npx --yes ovsx@0.10.6 publish vibeaudit.vsix --pat "$OVSX_PAT"
 
   npm:
-    # Publishes npm/ (the `npx vibeaudit` wrapper, which runs this release from PyPI) after the PyPI upload.
+    # Publishes npm/ (the `npx @ashin06/vibeaudit` wrapper, which runs this release from PyPI) after the PyPI upload.
     # Off until the repository variable NPM_PUBLISH is "true"; needs the NPM_TOKEN secret of the "npm" environment.
     needs: release
     if: github.event_name == 'push' && vars.NPM_PUBLISH == 'true'
