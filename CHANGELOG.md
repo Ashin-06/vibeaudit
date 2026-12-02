@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- Every benchmark number in the README and docs/BENCHMARK.md is generated from benchmark/results.json, compare.json and benchmark/agents (headline rule counts and precision, the Semgrep and Bandit table, the training-app table, the agent-chain section), and a test fails when the docs drift from them. This fixes stale copies: 4,291 vs 4,288 labelled findings, 69.4% vs 69.9% held-out precision, DVNA 6/9 (now 9/9; 26/26 against Semgrep 10/26 and Bandit 0/26), and an out-of-date KQL miss note. The two advisory recall figures are labelled by what they count (a matching rule, or any finding, within 3 lines). The first held-out run of the agent-chain fixtures is kept in benchmark/agents/firstrun.json so later tuning cannot replace it.
+
 ### Security
 - MCP `verify_package` blocks a package npm removed as malware (it could fall through to `ok`) and never returns `ok` for an unknown registry status.
 - The MCP server bounds each message while reading it: a client that sends a huge line without a newline no longer makes it hold the whole input before the size check.

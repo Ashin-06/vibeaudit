@@ -62,7 +62,7 @@ def test_rule_counts_and_catalogue_are_current():
     static = [r for r in RULES.values() if r.category != "llm-review"]
     stable_static = [r for r in static if not r.preview]
     categories = {r.category for r in static}
-    assert f"{len(static)} rules in {len(categories)} categories" in README
+    assert f"{len(static)} static rules in {len(categories)} categories" in README
     assert f"{len(stable_static)} stable static rules" in README
     assert f"{sum(not r['preview'] and r['category'] != 'llm-review' for r in cli_rules)} stable static rules" in README
     out = subprocess.run([sys.executable, str(ROOT / "tools" / "gen_rules_doc.py"), "--check"], capture_output=True, text=True)
@@ -141,7 +141,7 @@ def test_benchmark_doc_counts_every_corpus_repository():
 
 def test_readme_counts_the_preview_rules():
     preview = sum(1 for r in RULES.values() if r.preview)
-    assert f"{preview} of {len(RULES)} rules are preview" in " ".join(README.split())
+    assert f"and {preview} preview rules:" in " ".join(README.split())
 
 
 def test_npm_wrapper_matches_the_python_version():

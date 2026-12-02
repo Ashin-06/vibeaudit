@@ -100,7 +100,7 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         "## Overall", "",
         "| Measure | Value |", "| --- | --- |",
         f"| Precision, all labelled findings | {_pct(tp / max(1, tp + fp))} ({tp}/{tp + fp}) |",
-        f"| Recall on the advisory locations | {_pct(adv_hit / max(1, len(gt)))} ({adv_hit}/{len(gt)}) |",
+        f"| Recall on the advisory locations (a matching rule within 3 lines) | {_pct(adv_hit / max(1, len(gt)))} ({adv_hit}/{len(gt)}) |",
         f"| Recall on the seeded cases | {_pct(seeded_total[0] / max(1, seeded_total[1]))} ({seeded_total[0]}/{seeded_total[1]}) |",
         f"| F1, precision with advisory recall | {_pct(_f1(tp / max(1, tp + fp), adv_hit / max(1, len(gt))))} |", "",
         "## Per category", "",
@@ -131,6 +131,11 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
               + (", ".join(f"{rid} {r['seeded_found']}/{r['seeded_expected']}" for rid, r in sorted(results["rules"].items())
                            if r.get("seeded_expected") and r["seeded_found"] < r["seeded_expected"]) or "none") + ".", ""]
     lines += _comparison((tp, tp + fp))
+    lines += ["## Training apps (DVWA, DVNA, NodeGoat)", "",
+              "Known vulnerable locations in three deliberately insecure apps (benchmark/training_apps.json); a tool finds "
+              "one when it reports any finding within 3 lines of it or of an alternative location listed there.", ""]
+    lines += training_table(compare_data()) + [""]
+    lines += agent_section(checkout, corpus)
     lines += ["## Limits", "",
               "- The advisory set has 17 locations in 7 repositories: enough to show the kinds of bug that are missed, not a "
               "precise recall figure. More pre-fix repositories are added as advisories are published.",
@@ -140,6 +145,75 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
               "- \"Detected\" means a finding of a matching rule within 3 lines of the known location; a finding elsewhere "
               "in the same flow does not count.", ""]
     return "\n".join(lines)
+
+
+APP_LABEL = {"DVWA": "DVWA (PHP)", "dvna": "DVNA (Node)", "nodegoat": "NodeGoat (Node)"}
+
+
+def compare_data() -> dict:
+    path = BENCH / "compare.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def training_table(c: dict) -> List[str]:
+    """Recall per deliberately vulnerable app, from benchmark/compare.json (README and docs/BENCHMARK.md share it)."""
+    apps = c.get("training_apps") or {}
+    if not apps:
+        return []
+    tools = list(next(iter(apps.values())))
+    out = ["| App | " + " | ".join("Semgrep (community)" if t == "semgrep" else t.capitalize() if t == "bandit" else t
+                                   for t in tools) + " |", "| --- |" + " --- |" * len(tools)]
+    total = {t: [0, 0] for t in tools}
+    for app, row in apps.items():
+        out.append(f"| {APP_LABEL.get(app, app)} | " + " | ".join(f"{row[t]['found']}/{row[t]['total']}" for t in tools) + " |")
+        for t in tools:
+            total[t][0] += row[t]["found"]
+            total[t][1] += row[t]["total"]
+    out.append("| Total | " + " | ".join(f"{total[t][0]}/{total[t][1]}" for t in tools) + " |")
+    missed = [f"{APP_LABEL.get(app, app).split(' ')[0]} {m}" for app, row in apps.items() for m in row.get("vibeaudit", {}).get("missed", [])]
+    out += ["", "Bandit scans Python only, so it has nothing to report on these PHP and JavaScript apps. "
+            + (f"vibeaudit misses: {'; '.join(missed)}." if missed else "vibeaudit finds every listed location.")]
+    return out
+
+
+def agent_section(checkout: Callable[[dict], Path], corpus: List[dict]) -> List[str]:
+    """LLM029/LLM030 on benchmark/agents (both splits now, and the first held-out run as recorded) and on the corpus."""
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    sys.path.insert(0, str(ROOT / "src"))
+    import agent_bench
+    from vibeaudit import agentmap
+    from vibeaudit.files import Project
+
+    cases = json.loads((BENCH / "agents" / "cases.json").read_text(encoding="utf-8"))["cases"]
+    first = json.loads((BENCH / "agents" / "firstrun.json").read_text(encoding="utf-8"))
+    now = {split: agent_bench.score(split) for split in ("tuned", "heldout")}
+
+    def cell(c: dict) -> str:
+        return f"{c['tp']}/{c['tp'] + c['fp']} | {c['tp']}/{c['tp'] + c['fn']}"
+    n = {s: sum(1 for c in cases if c["split"] == s) for s in ("tuned", "heldout")}
+    tools = chains = 0
+    real = []
+    for repo in corpus:
+        path = checkout(repo)
+        if path.is_dir():
+            inv = agentmap.inventory(Project(path))
+            tools += len(inv["tools"])  # type: ignore[arg-type]
+            for ch in inv["chains"]:  # type: ignore[union-attr]
+                chains += 1
+                real.append(f"{repo['name']} `{ch['file']}:{ch['line']}` ({ch['rule_id']})")
+    return ["## Agent chains (LLM029, LLM030)", "",
+            f"benchmark/agents holds {len(cases)} small agent projects labelled with the chains they really have; "
+            f"{n['tuned']} were used to build the analysis and {n['heldout']} were held out. "
+            "`python tools/agent_bench.py --split heldout -v` reproduces the numbers.", "",
+            "| Split | LLM029 precision | LLM029 recall | LLM030 precision | LLM030 recall |", "| --- | --- | --- | --- | --- |",
+            f"| tuned ({n['tuned']}) | {cell(now['tuned']['LLM029'])} | {cell(now['tuned']['LLM030'])} |",
+            f"| held out, first run ({n['heldout']}) | {cell(first['LLM029'])} | {cell(first['LLM030'])} |",
+            f"| held out, now ({n['heldout']}) | {cell(now['heldout']['LLM029'])} | {cell(now['heldout']['LLM030'])} |", "",
+            first["note"], "",
+            f"On the main corpus the analysis inventories {tools:,} agent tools and reports {chains} chain"
+            f"{'' if chains == 1 else 's'}: {', '.join(real) or 'none'}. Each is labelled in benchmark/labels. One real "
+            "chain is too few to estimate recall on real code.", ""]
 
 
 def _comparison(own: Tuple[int, int] = (0, 0)) -> List[str]:
@@ -158,6 +232,8 @@ def _comparison(own: Tuple[int, int] = (0, 0)) -> List[str]:
         else:
             cell = f"about {_pct(prec[0] / max(1, prec[1]))} ({prec[0]}/{prec[1]} in a random sample)" if prec else "not yet labelled"
         out.append(f"| {tool} | {t['recall'][0]}/{t['recall'][1]} | {t['findings']:,} | {cell} |")
+    out[out.index("| Tool | Advisory recall | Findings on the corpus | Precision |")] = \
+        "| Tool | Advisory recall (any finding within 3 lines) | Findings on the corpus | Precision |"
     recalls = {tool: tuple(t["recall"]) for tool, t in c["tools"].items()}
     hits = c.get("advisory_hits", {})
     if len(set(recalls.values())) == 1:

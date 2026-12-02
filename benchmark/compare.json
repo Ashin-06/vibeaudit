@@ -3,7 +3,7 @@
  "limits": "Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. Seventeen advisory locations are too few for a precise recall figure, and they are Python and JavaScript web and agent code, where vibeaudit is strongest; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.",
  "tools": {
   "vibeaudit": {
-   "findings": 4289,
+   "findings": 4295,
    "recall": [
     8,
     17
@@ -11,7 +11,7 @@
    "precision_sample": null
   },
   "semgrep": {
-   "findings": 4067,
+   "findings": 4078,
    "recall": [
     6,
     17
@@ -120,20 +120,15 @@
   },
   "dvna": {
    "vibeaudit": {
-    "found": 6,
+    "found": 9,
     "total": 9,
-    "missed": [
-     "reflected XSS",
-     "IDOR (edit another user)",
-     "missing admin check"
-    ]
+    "missed": []
    },
    "semgrep": {
-    "found": 4,
+    "found": 5,
     "total": 9,
     "missed": [
      "command injection",
-     "reflected XSS",
      "IDOR (edit another user)",
      "code injection (mathjs.eval)",
      "missing admin check"

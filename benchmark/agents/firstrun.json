@@ -1,0 +1,14 @@
+{
+ "about": "LLM029/LLM030 on the held-out split the first time the analysis ran on it, before anything was changed because of it. Later runs are tuned against these cases and no longer count as held out.",
+ "LLM029": {
+  "tp": 3,
+  "fp": 0,
+  "fn": 1
+ },
+ "LLM030": {
+  "tp": 2,
+  "fp": 1,
+  "fn": 0
+ },
+ "note": "The first held-out run missed a Chroma `collection.query(query_texts=...)` retrieval and counted a POST upload as reading untrusted content. Both were fixed in general form, so the later held-out numbers are no longer held out: the first run is the honest estimate."
+}
