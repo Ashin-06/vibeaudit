@@ -130,6 +130,44 @@ class Finding:
         return d
 
 
+# Evidence on data-flow findings (Finding.evidence), one shape for every scanner (docs/USAGE.md "Evidence"):
+# {"source": {"kind", "expr", "file", "line"}, "sink": {"kind", "call", "file", "line"},
+#  "flow": [{"file", "line", "note"}], "sanitizers": [...], "reachability": "external|model|internal|unknown"}
+TAINT_SOURCE = {"user": "request", "llm": "model_output", "tool": "tool_argument", "doc": "retrieved_document",
+                "env": "env", "file": "file"}
+SOURCE_REACH = {"request": "external", "model_output": "model", "tool_argument": "model", "retrieved_document": "model",
+                "env": "internal", "file": "internal"}
+RULE_SINK = {"BE001": "sql", "BE002": "shell", "BE003": "code", "BE005": "network", "BE008": "redirect",
+             "FE001": "html", "LLM019": "shell"}
+
+
+def make_evidence(taint_kind: str, rule: str, file: str, line: int, call: str = "", *, source_file: str = "",
+                  source_line: int = 0, source_expr: str = "", flow: Tuple[Tuple[str, int, str], ...] = (),
+                  sanitizers: Tuple[str, ...] = ()) -> dict:
+    """Build the common evidence dict. `taint_kind` is a scanner taint kind (user, llm, tool, ...) or a source kind;
+    `rule` is the rule whose sink was reached (BE001...) or a sink kind (fs_write, deserialize, ...)."""
+    kind = TAINT_SOURCE.get(taint_kind, taint_kind)
+    return {
+        "source": {"kind": kind, "expr": source_expr, "file": source_file or file, "line": source_line},
+        "sink": {"kind": RULE_SINK.get(rule) or (rule if rule.islower() else "other"), "call": call, "file": file, "line": line},
+        "flow": [{"file": f, "line": n, "note": note} for f, n, note in flow],
+        "sanitizers": list(sanitizers),
+        "reachability": SOURCE_REACH.get(kind, "unknown"),
+    }
+
+
+def evidence_summary(ev: Optional[dict]) -> str:
+    """One line: `request (app.py:3) -> sql cursor.execute (app.py:9) via 1 call`; empty for other evidence shapes."""
+    if not isinstance(ev, dict) or not isinstance(ev.get("source"), dict) or not isinstance(ev.get("sink"), dict):
+        return ""
+    src, snk = ev["source"], ev["sink"]
+    where = f" ({src.get('file')}:{src['line']})" if src.get("line") else ""
+    call = f" {snk['call']}" if snk.get("call") else ""
+    hops = len(ev.get("flow") or [])
+    via = f" via {hops} call{'s' if hops > 1 else ''}" if hops else ""
+    return f"{src.get('kind')}{where} -> {snk.get('kind')}{call} ({snk.get('file')}:{snk.get('line')}){via}"
+
+
 def join_path(prefix: str, path: str) -> str:
     """`/api` + `/users` -> `/api/users`; an empty route path is the prefix itself."""
     if not prefix:

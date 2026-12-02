@@ -21,7 +21,7 @@ from . import heuristics as H
 from .files import Project, SourceFile, production_overrides
 from .guard import GUARD
 from .lexer import py_views
-from .model import Finding, Route, join_path
+from .model import Finding, Route, join_path, make_evidence
 
 Emit = Callable[[Finding], None]
 # a database read returns stored rows, not the request data that was passed as a query parameter
@@ -1331,22 +1331,29 @@ class PyScanner:
         self.emit(Finding(rule, self.sf.rel, line, msg, sev, self.sf.line(line).strip(),
                           reachable=reachable, evidence=evidence))
 
+    def _evidence(self, kind: str, t: Taint, rule: str, node: ast.AST) -> dict:
+        """The common evidence shape (model.make_evidence) for a taint of `kind` reaching `node`."""
+        hops = list(self.flow_hops) if self.flow_hops else ([self.via] if self.via else [])
+        flow = tuple((h.rsplit(":", 1)[0], int(h.rsplit(":", 1)[1]), "call") for h in hops if h.rsplit(":", 1)[-1].isdigit())
+        src_file = flow[0][0] if flow else self.sf.rel
+        src_sf = self.p.get(src_file)
+        expr = src_sf.line(t[kind]).strip()[:120] if src_sf is not None and t[kind] else ""
+        call = ast.unparse(node.func)[:80] if isinstance(node, ast.Call) else ""
+        return make_evidence(kind, rule, self.sf.rel, getattr(node, "lineno", 1), call, source_file=src_file,
+                             source_line=t[kind], source_expr=expr, flow=flow)
+
     def sink(self, node: ast.AST, t: Taint, rule: str, what: str, user_sev: str, crit: bool) -> bool:
         via = f" (passed in through the call at {self.via})" if self.via else ""
-        hops = list(self.flow_hops) if self.flow_hops else ([self.via] if self.via else [])
         if "tool" in t:
-            ev = {"source": f"agent tool argument (line {t['tool']})", "flow": hops, "sink": what, "sanitization": "none detected"}
             self._emit_finding("LLM005", node, f"An agent tool passes a model-chosen argument to {what}{via}.",
-                               "critical" if crit else "high", reachable="model", evidence=ev)
+                               "critical" if crit else "high", reachable="model", evidence=self._evidence("tool", t, rule, node))
         elif "llm" in t:
             src = f"from the call on line {t['llm']}" if not via else "from a model call"
-            ev = {"source": f"model output (line {t['llm']})", "flow": hops, "sink": what, "sanitization": "none detected"}
             self._emit_finding("LLM002", node, f"Model output ({src}) flows into {what}{via}.",
-                               "critical" if crit else "high", reachable="model", evidence=ev)
+                               "critical" if crit else "high", reachable="model", evidence=self._evidence("llm", t, rule, node))
         elif "user" in t:
-            ev = {"source": f"request data (line {t['user']})", "flow": hops, "sink": what, "sanitization": "none detected"}
             self._emit_finding(rule, node, f"Request data flows into {what}{via}.",
-                               user_sev, reachable="external", evidence=ev)
+                               user_sev, reachable="external", evidence=self._evidence("user", t, rule, node))
         else:
             return False
         return True
@@ -1859,8 +1866,9 @@ class PyScanner:
                 return  # everything after `--` is an operand, never an option
             te = self.taint(e, ctx, sink="shell")
             if te and "llm" in te and "tool" not in te:
-                self.add("LLM019", call, f"Model output (from the call on line {te['llm']}) is passed as an argument to "
-                                         f"`{prog}`; a value such as `--upload-pack=...` becomes an option.", "high")
+                self._emit_finding("LLM019", call, f"Model output (from the call on line {te['llm']}) is passed as an argument to "
+                                   f"`{prog}`; a value such as `--upload-pack=...` becomes an option.", "high",
+                                   reachable="model", evidence=self._evidence("llm", te, "LLM019", call))
                 return
 
     def check_loop(self, node: ast.While) -> None:
