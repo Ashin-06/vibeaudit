@@ -1039,6 +1039,24 @@ _R = [
          "Map declared tool names in an explicit allow-list dictionary (TOOLS = {'search': search_fn}) and look up "
          "handlers with TOOLS.get(name), rejecting unknown names.", "CWE-470", "LLM06:2025", preview=True,
          preview_reason="New in 0.13.0: static check for unconstrained agent tool dispatch, not yet measured on held-out repos."),
+    Rule("LLM029", "Untrusted content can drive an unguarded dangerous agent tool", "llm", "high",
+         "One tool returns content the model must not trust (a web page, an email, an issue, search results, retrieved "
+         "or uploaded documents), and another tool passes a model-chosen argument to a shell, code, file-write, "
+         "database, message or payment call. Instructions hidden in that content become actions: the model cannot "
+         "tell the user's request from text an attacker planted, so the model is not a security boundary.",
+         "Put a deterministic guard on the dangerous tool: human approval (needs_approval=True, interrupt()), an "
+         "allowlist of commands, hosts or tables, a path check that keeps writes under one directory, or a sandbox. "
+         "Or split the work so the agent that reads untrusted content has no dangerous tools.",
+         "CWE-74", "LLM01:2025", preview=True,
+         preview_reason="New in 0.29.0: whole-project tool inventory, measured on the benchmark/agents fixtures only."),
+    Rule("LLM030", "Agent can exfiltrate private data (untrusted input, private data, egress)", "llm", "high",
+         "The agent can read untrusted content, read private data (user records, files, environment secrets) and send "
+         "data to a destination the model chooses. A prompt injection in the untrusted content can ask the model to "
+         "read the private data and send it out: the three together are enough for exfiltration.",
+         "Remove one leg: fix the egress destination (an allowlisted host or recipient), require approval before "
+         "sending, or keep untrusted content away from an agent that holds private data.",
+         "CWE-200", "LLM02:2025", preview=True,
+         preview_reason="New in 0.29.0: whole-project tool inventory, measured on the benchmark/agents fixtures only."),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1057,7 +1075,7 @@ SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "
 # ASI10 rogue agents.
 AGENTIC = {
     "LLM001": "ASI01", "LLM015": "ASI01", "LLM021": "ASI01", "LLM025": "ASI01", "LLM026": "ASI01", "LLM027": "ASI01",
-    "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02",
+    "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02", "LLM029": "ASI01", "LLM030": "ASI01",
     "LLM006": "ASI03", "LLM013": "ASI03", "LLM014": "ASI03", "LLM016": "ASI03",
     "LLM008": "ASI04", "LLM012": "ASI04",
     "LLM002": "ASI05",

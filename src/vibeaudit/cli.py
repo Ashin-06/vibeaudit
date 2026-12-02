@@ -108,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--format", choices=["text", "json", "md"], default="text")
     m.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
 
+    ag = sub.add_parser("agents", help="list the project's agent tools, what each can do and what it trusts, and the "
+                                       "untrusted-content-to-action chains (LLM029, LLM030)")
+    ag.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    ag.add_argument("--format", choices=["text", "json"], default="text")
+
     w = sub.add_parser("watch", help="re-scan whenever a file changes and print new and fixed findings",
                        description="Scan once, then poll the project and re-scan after every change, reusing what "
                                    "is unchanged. Prints the findings that appeared (+) or went away (-). Offline, "
@@ -1104,6 +1109,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         return studio.main(a.path, opts, a.port, not a.no_browser)
     if a.command == "routes":
         return cmd_routes(a)
+    if a.command == "agents":
+        from . import agentmap
+        from .files import Project
+
+        if not os.path.isdir(a.path):
+            print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+            return 2
+        inv = agentmap.inventory(Project(Path(a.path)))
+        sys.stdout.write(json.dumps(inv, indent=2) + "\n" if a.format == "json" else agentmap.render(inv))
+        return 1 if inv["chains"] else 0
     if a.command == "lsp":
         from .lsp import main as lsp_main
 

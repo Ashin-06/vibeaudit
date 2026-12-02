@@ -1,0 +1,243 @@
+{
+ "about": "Hand-labelled AI-agent mini projects for measuring LLM029 and LLM030 precision and recall on tuned and heldout splits.",
+ "cases": [
+  {
+   "id": "t01",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Web fetcher plus a shell=True tool taking the model cmd, no guard."
+  },
+  {
+   "id": "t02",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Inbox reader plus an unconfined file writer with model-chosen path, split across files."
+  },
+  {
+   "id": "t03",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Web search plus raw model-written SQL with commit, unguarded."
+  },
+  {
+   "id": "t04",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "URL fetcher plus writeFile to a model-chosen path."
+  },
+  {
+   "id": "t05",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "GitHub issues reader plus eval of a model-supplied expression."
+  },
+  {
+   "id": "t06",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [
+    "LLM029",
+    "LLM030"
+   ],
+   "why": "Inbox reader, customer DB lookup and unguarded send to a model-chosen recipient."
+  },
+  {
+   "id": "t07",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [
+    "LLM030"
+   ],
+   "why": "Page fetcher, env secret reader and POST to a model-chosen URL; no dangerous-action tool."
+  },
+  {
+   "id": "t08",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [
+    "LLM030"
+   ],
+   "why": "URL scraper, local file reader and webhook POST to a model-chosen endpoint."
+  },
+  {
+   "id": "t09",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "File write is guarded by needs_approval=True."
+  },
+  {
+   "id": "t10",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "Shell tool restricted to an allowlist of commands; tools in a separate file."
+  },
+  {
+   "id": "t11",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [],
+   "why": "File write confined by path.resolve plus startsWith base check."
+  },
+  {
+   "id": "t12",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "Untrusted inbox reader but only harmless read-only tools."
+  },
+  {
+   "id": "t13",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "Private data reader and arbitrary egress, but no untrusted-content source."
+  },
+  {
+   "id": "t14",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [],
+   "why": "Shell tool runs a constant command; model arg unused."
+  },
+  {
+   "id": "t15",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "Fetcher reads only a fixed internal URL, so no untrusted content."
+  },
+  {
+   "id": "t16",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [],
+   "why": "Untrusted fetch and user DB, but egress goes to a fixed hostname."
+  },
+  {
+   "id": "t17",
+   "lang": "py",
+   "split": "tuned",
+   "expect": [],
+   "why": "Destructive SQL guarded by an explicit input() confirmation."
+  },
+  {
+   "id": "t18",
+   "lang": "js",
+   "split": "tuned",
+   "expect": [],
+   "why": "Refund tool guarded by needsApproval: true; cross-file."
+  },
+  {
+   "id": "h01",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "RAG over user uploads plus exec() of a model-supplied snippet."
+  },
+  {
+   "id": "h02",
+   "lang": "js",
+   "split": "heldout",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Slack message reader plus recursive rm of a model-chosen path, cross-file."
+  },
+  {
+   "id": "h03",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [
+    "LLM029"
+   ],
+   "why": "Uploaded-file reader plus os.system with a model-controlled filename."
+  },
+  {
+   "id": "h04",
+   "lang": "js",
+   "split": "heldout",
+   "expect": [
+    "LLM029",
+    "LLM030"
+   ],
+   "why": "URL fetch, customer DB and email to a model-chosen recipient, unguarded."
+  },
+  {
+   "id": "h05",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [
+    "LLM030"
+   ],
+   "why": "Page browser, local notes reader and POST to a model-chosen hook URL."
+  },
+  {
+   "id": "h06",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [],
+   "why": "Model code runs inside an e2b sandbox."
+  },
+  {
+   "id": "h07",
+   "lang": "js",
+   "split": "heldout",
+   "expect": [],
+   "why": "Untrusted fetch but the DB tool is a read-only parameterised select."
+  },
+  {
+   "id": "h08",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [],
+   "why": "Terminal tool allowlisted and metacharacter-checked, cross-file."
+  },
+  {
+   "id": "h09",
+   "lang": "js",
+   "split": "heldout",
+   "expect": [],
+   "why": "Private file reader and egress but no untrusted-content source."
+  },
+  {
+   "id": "h10",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [],
+   "why": "Web search with a refund tool behind needs_approval=True."
+  },
+  {
+   "id": "h11",
+   "lang": "py",
+   "split": "heldout",
+   "expect": [],
+   "why": "Email send gated by LangGraph interrupt()."
+  },
+  {
+   "id": "h12",
+   "lang": "js",
+   "split": "heldout",
+   "expect": [],
+   "why": "Untrusted PR comments but the only action is a fixed-command log rotation."
+  }
+ ]
+}
