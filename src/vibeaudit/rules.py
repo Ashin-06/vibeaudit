@@ -44,7 +44,7 @@ class Rule:
     gates_in_preview: bool = False
 
 
-NEW_IN_AUTHZ = "New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
+NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_0150 = "New in 0.15.0: not yet measured on enough held-out findings in the benchmark."
 NEW_JVM = "New with Java and Kotlin support: not yet measured on enough held-out findings in the benchmark."
