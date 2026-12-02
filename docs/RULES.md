@@ -896,7 +896,7 @@ References: CWE-863, A01:2021
 
 **Role taken from the client request** (high, preview)
 
-Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+Preview: New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
 
 Why it matters: The code decides access by a role or admin flag read from the request body, query, headers or cookies. The client sets those, so any user can send `role: admin` and pass the check.
 
@@ -1580,7 +1580,7 @@ References: CWE-200, LLM02:2025
 
 **User upload indexed into a shared vector store without an owner** (medium, preview)
 
-Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+Preview: New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
 
 Why it matters: A signed-in route embeds an uploaded file into the vector store with no user or tenant id in its metadata, so the file cannot be filtered out of other users' searches and its text reaches their answers.
 
@@ -1592,7 +1592,7 @@ References: CWE-639, LLM08:2025
 
 **Retrieved documents placed in the system prompt** (medium, preview)
 
-Preview: New after 0.28.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
+Preview: New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos.
 
 Why it matters: Text retrieved from the vector store is inserted into the system prompt. Anyone who can get a document indexed can write instructions that the model treats with system-level authority.
 
