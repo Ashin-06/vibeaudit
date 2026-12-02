@@ -46,6 +46,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
 | `vibeaudit studio [PATH]` | A local web UI: routes with auth and write badges, data flows, and the score by domain, category and rule (see [Studio](#studio)). |
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
+| `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server through the read-only probe (initialize and `tools/list`; no tool is called) and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field). A server is a quoted command, a command after `--`, or the stdio servers of a client config; `env` values from the config are passed to the server but never written to the lockfile. Warns when two servers of one config serve the same tool name. |
+| `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull. |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
 | `vibeaudit regress [PATH] [--rule R] [--finding F] [--out DIR]` | Write security regression tests for findings: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Each sends the attack request and fails while it succeeds. |
@@ -664,6 +666,16 @@ How it reads code:
   metadata; LLM032 flags retrieved text placed in the system prompt instead of a delimited user message; LLM033 flags a
   search filter whose owner or tenant id comes from the request, or that never uses the signed-in user although
   documents are stored with an owner.
+- Persistent agent memory (LLM034-LLM036, preview; OWASP Agentic ASI06): LangGraph stores (`InMemoryStore`,
+  `PostgresStore`, `RedisStore` and a node's `store: BaseStore` argument), mem0 (`Memory`, `MemoryClient`), Zep,
+  Letta and LangChain chat message histories. LLM034 flags memory read or written under a fixed namespace or key, a
+  mem0 call with no `user_id`, or a write keyed by a value from the request, in a web app or LangGraph deployment (a
+  script with no routes and no `langgraph.json` is treated as single-user). LLM035 flags tool output, a fetched page,
+  retrieved documents, or model output in a function that read them, saved to long-term memory with no provenance
+  field (`source`, `provenance`, `trust`, ...) and no review or approval step. LLM036 flags a signed-in route that
+  reads memory under a key from the request, or from a project helper whose body never uses the signed-in user (a
+  helper's name is not trusted). A key whose origin cannot be seen (for example LangGraph's `config["configurable"]`)
+  is not reported.
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL

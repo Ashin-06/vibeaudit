@@ -45,6 +45,7 @@ class Rule:
     gates_in_preview: bool = False
 
 
+NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
@@ -1126,6 +1127,27 @@ _R = [
          "getServerSession) and filter every search on it; never accept it from the request body or query.",
          "CWE-639", "LLM08:2025", preview=True,
          preview_reason="New: measured on unit fixtures only, not yet on held-out repos."),
+    Rule("LLM034", "Agent memory shared across users", "llm", "high",
+         "Long-term agent memory (a LangGraph store, mem0, Zep, Letta or a chat message history) is read or written under "
+         "a fixed key or namespace, with no user id, or with a key the caller supplies. Every user then shares one memory: "
+         "what one user's session saves, including injected instructions, another user's session reads back as context.",
+         "Key every memory namespace, user_id or session_id on the signed-in user or tenant taken from the session or "
+         "verified token, for example `(\"memories\", user.id)` or `memory.add(..., user_id=current_user.id)`.",
+         "CWE-639", "LLM08:2025", preview=True, preview_reason=NEW_MEMORY),
+    Rule("LLM035", "Untrusted content written to persistent agent memory", "llm", "medium",
+         "Tool output, a fetched web page, retrieved documents or model output steered by them is saved to long-term "
+         "memory with no provenance marker and no review step. Later sessions load it as trusted context, so one "
+         "injected page keeps steering the agent long after the conversation that read it.",
+         "Store memories with a provenance field (source, trust level) and treat untrusted entries as data when they "
+         "are recalled, or put a review, moderation or human approval step before the write.",
+         "CWE-1427", "LLM04:2025", preview=True, preview_reason=NEW_MEMORY),
+    Rule("LLM036", "Agent memory retrieved without user isolation", "llm", "high",
+         "A signed-in route reads long-term memory under a key that comes from the request, or from a project helper "
+         "whose body never uses the signed-in user. Any user can name another user's id or thread and read their "
+         "memories. A helper's name is not trusted; its body must use the session user.",
+         "Derive the memory namespace, user_id or session_id from the session or verified token inside the route "
+         "(current_user.id, the auth dependency), never from the body, query or path.",
+         "CWE-639", "LLM08:2025", preview=True, preview_reason=NEW_MEMORY),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1150,6 +1172,7 @@ AGENTIC = {
     "LLM008": "ASI04", "LLM012": "ASI04",
     "LLM002": "ASI05",
     "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06", "LLM033": "ASI06",
+    "LLM034": "ASI06", "LLM035": "ASI06", "LLM036": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
     "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03",
 }
