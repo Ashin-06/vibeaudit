@@ -18,7 +18,7 @@ from . import heuristics as H, parse
 from .guard import GUARD, finditer
 from .files import Project, SourceFile
 from .lexer import Views, blank_html_code_blocks, first_arg, js_views, match_close, split_args, stmt_end
-from .model import Finding, Route, join_path
+from .model import Finding, Route, join_path, make_evidence
 
 Emit = Callable[[Finding], None]
 CALL_ROUNDS = 3  # calls followed from a source to a sink
@@ -357,9 +357,15 @@ class JsScanner:
         self.mongo_sanitized = bool(deps & {"express-mongo-sanitize", "mongo-sanitize"})
 
     # ------------------------------------------------------------------ helpers
-    def add(self, fs: FileState, rule: str, offset: int, msg: str, sev: str = "") -> None:
+    def add(self, fs: FileState, rule: str, offset: int, msg: str, sev: str = "", taint: str = "", sink: str = "") -> None:
+        """`taint` (user, llm, tool) attaches the common evidence shape; `sink` is a rule id or sink kind."""
         line = fs.sf.line_at(offset)
-        self.emit(Finding(rule, fs.sf.rel, line, msg, sev, fs.sf.line(line).strip()))
+        ev = None
+        if taint:
+            call = re.match(r"[\w$.\s]*", fs.v.bare[offset:offset + 80])
+            ev = make_evidence(taint, sink or rule, fs.sf.rel, line, re.sub(r"\s+", "", call.group(0) if call else "").lstrip("."))
+        self.emit(Finding(rule, fs.sf.rel, line, msg, sev, fs.sf.line(line).strip(),
+                          reachable=ev["reachability"] if ev else "unknown", evidence=ev))
 
     def is_client(self, sf: SourceFile, v: Views) -> bool:
         if sf.kind == "html":
@@ -883,7 +889,8 @@ class JsScanner:
                     if what == "a shell command" and "child_process" not in fs.v.code:
                         continue
                     fs.handled.add(off)
-                    self.add(fs, "LLM005", off, f"An agent tool runs {what} with model-chosen arguments.", sev)
+                    sink = {"a shell command": "shell", "dynamic code execution": "code", "raw SQL": "sql"}.get(what, "fs_write")
+                    self.add(fs, "LLM005", off, f"An agent tool runs {what} with model-chosen arguments.", sev, "tool", sink)
 
     # ---------------------------------------------------------------- sinks
     def check_sinks(self, fs: FileState) -> None:
@@ -898,9 +905,9 @@ class JsScanner:
             fs.handled.add(off)
             if "llm" in kinds:
                 sev = "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high"
-                self.add(fs, "LLM002", off, f"Model output flows into {what}.", sev)
+                self.add(fs, "LLM002", off, f"Model output flows into {what}.", sev, "llm", kind_rule)
             elif "user" in kinds:
-                self.add(fs, kind_rule, off, f"Request data flows into {what}.", user_sev)
+                self.add(fs, kind_rule, off, f"Request data flows into {what}.", user_sev, "user")
             elif plain_msg:
                 self.add(fs, kind_rule, off, plain_msg, plain_sev)
 
@@ -927,7 +934,7 @@ class JsScanner:
                         report("BE002", m.start(), k, "the program a process runs", "high")
                     elif len(args) > 1 and args[1][1].lstrip().startswith("[") and "'--'" not in args[1][0]                             and '"--"' not in args[1][0] and "llm" in fs.kinds(args[1][0], args[1][1], m.start(), sink="shell"):
                         self.add(fs, "LLM019", m.start(), "Model output is passed as an argument of a spawned process; "
-                                                          "a value such as `--upload-pack=...` becomes an option.", "high")
+                                                          "a value such as `--upload-pack=...` becomes an option.", "high", "llm")
         # dynamic code
         has_mathjs = bool(re.search(r"""['"]mathjs['"]""", code))
         math_alias = ""
@@ -1145,9 +1152,10 @@ class JsScanner:
                     return
             fs.handled.add(off)
             if "llm" in k:
-                self.add(fs, "LLM002", off, f"Model output is rendered as raw HTML ({where}); prompt injection becomes XSS.", "high")
+                self.add(fs, "LLM002", off, f"Model output is rendered as raw HTML ({where}); prompt injection becomes XSS.", "high",
+                         "llm", "FE001")
             elif "user" in k:
-                self.add(fs, "FE001", off, f"User-controlled data is rendered as raw HTML ({where}).", "high")
+                self.add(fs, "FE001", off, f"User-controlled data is rendered as raw HTML ({where}).", "high", "user")
             elif expr_code.strip().startswith("`") and not re.search(r"<[A-Za-z][\w-]*[\s>/]", expr_code):
                 return  # an inline script / snippet built from config values, not markup from data
             else:

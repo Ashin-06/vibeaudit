@@ -714,7 +714,35 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     # taint followed through a call (pyscan) replaces the plain finding of the same rule on the same line
     followed = {(f.rule_id, f.file, f.line) for f in out if FOLLOWED in f.message}
     out = [f for f in out if FOLLOWED in f.message or (f.rule_id, f.file, f.line) not in followed]
+    out = merge_same_sink(out)
     out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
+    return out
+
+
+def merge_same_sink(findings: List[Finding]) -> List[Finding]:
+    """One finding per rule and sink location: data-flow findings (with evidence) that reach the same sink through
+    several callers are merged into the first, which keeps the other flows under evidence["merged"] and the widest
+    reachability (external over model over the rest)."""
+    first: Dict[tuple, Finding] = {}
+    out: List[Finding] = []
+    for f in findings:
+        snk = f.evidence.get("sink") if isinstance(f.evidence, dict) else None
+        if not isinstance(snk, dict):
+            out.append(f)
+            continue
+        key = (f.rule_id, snk.get("file"), snk.get("line"), snk.get("kind"))
+        kept = first.get(key)
+        if kept is None or kept.evidence is None:
+            first[key] = f
+            out.append(f)
+            continue
+        # copied, not changed in place: the scan cache and vibeaudit watch hold the same evidence dicts
+        new = f.evidence or {}
+        ev = {**kept.evidence, "merged": [*kept.evidence.get("merged", []),
+                                          {"source": new.get("source"), "flow": new.get("flow", [])}]}
+        if f.reachable == "external" or (f.reachable == "model" and kept.reachable != "external"):
+            kept.reachable = ev["reachability"] = f.reachable
+        kept.evidence = ev
     return out
 
 
