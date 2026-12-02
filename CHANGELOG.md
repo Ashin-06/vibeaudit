@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `vibeaudit regress` writes security regression tests from findings, so a fixed vulnerability cannot silently return: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Covers IDOR (AUTH003), missing auth (AUTH001, AUTH002), SQL and command injection (BE001, BE002), SSRF (BE005), path traversal (BE006) and reflected XSS (FE001); each test names the finding's fingerprint, and app-specific setup is a marked TODO. MCP gains `regression_test`, and `validate_fix` points to it.
+
 ## [0.28.0] - 2026-12-02
 
 ### Changed
