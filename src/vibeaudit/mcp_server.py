@@ -693,6 +693,12 @@ def tool_verify_package(args: Dict[str, Any]) -> Dict[str, Any]:
     if out.get("registry") == "missing":
         blocked = True
         reasons.append("It does not exist on the registry: an attacker could register the name.")
+    if out.get("registry") == "malware":
+        blocked = True
+        reasons.append("The registry removed this package for security reasons (malware).")
+    if eco in deps.REGISTRY_ECOSYSTEMS and out.get("registry") not in ("ok", "missing", "malware", "error"):
+        cautioned = True
+        reasons.append(f"Unexpected registry status {out.get('registry')!r}; the package was not verified.")
     if out.get("vulnerabilities"):
         blocked = True
         reasons.append(f"This version has known vulnerabilities: {', '.join(out['vulnerabilities'])}.")
@@ -897,6 +903,27 @@ def _dispatch_line(line: str, stdout: IO[str]) -> Optional[str]:
     return notif_method
 
 
+TOO_LARGE = "\x00too-large"
+
+
+def _read_message(stdin: IO[str]) -> str:
+    """One line of at most MAX_LINE_BYTES characters; a longer line is drained in bounded chunks and reported as
+    TOO_LARGE, so a client that never sends a newline cannot make the server hold the whole input."""
+    line = stdin.readline(MAX_LINE_BYTES + 1)
+    if len(line) <= MAX_LINE_BYTES or line.endswith("\n"):
+        return line
+    while True:  # discard the rest of the oversized line
+        chunk = stdin.readline(1 << 20)
+        if not chunk or chunk.endswith("\n"):
+            return TOO_LARGE
+
+
+def _too_large(stdout: IO[str]) -> None:
+    response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request too large"}}
+    stdout.write(json.dumps(response) + "\n")
+    stdout.flush()
+
+
 def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
     """Query workspace roots via standard MCP server-to-client `roots/list` when client supports it."""
     global _SESSION_ROOTS, _NEXT_SERVER_REQ_ID
@@ -907,9 +934,12 @@ def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
     stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": "roots/list", "params": {}}) + "\n")
     stdout.flush()
     for _ in range(MAX_ROOTS_WAIT_MESSAGES):
-        raw_line = stdin.readline()
+        raw_line = _read_message(stdin)
         if not raw_line:
             break
+        if raw_line == TOO_LARGE:
+            _too_large(stdout)
+            continue
         text = raw_line.strip()
         if not text:
             continue
@@ -940,9 +970,12 @@ def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None
         if roots is not None:
             set_roots(roots)
         while True:
-            raw_line = stdin.readline()
+            raw_line = _read_message(stdin)
             if not raw_line:
                 break
+            if raw_line == TOO_LARGE:
+                _too_large(stdout)
+                continue
             line = raw_line.strip()
             if not line:
                 continue

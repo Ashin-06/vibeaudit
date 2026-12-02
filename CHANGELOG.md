@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- MCP `verify_package` blocks a package npm removed as malware (it could fall through to `ok`) and never returns `ok` for an unknown registry status.
+- The MCP server bounds each message while reading it: a client that sends a huge line without a newline no longer makes it hold the whole input before the size check.
+
+### Fixed
+- Agent chain analysis (LLM029, LLM030): a guard now protects only the action it guards (an approval step before the call, a path check on the written path, an allowlist on the value used, a sandbox around shell or code), not every action of the tool; `needs_approval=False` is not approval; guards in docstrings and descriptions do not count; a project helper counts as path confinement only when its own code confines the path. Calls resolve to the definition in the same file or the one imported (aliases included), never to an unrelated function of the same name. Chains link tools given to the same agent (`Agent(tools=[...])`, `create_react_agent`, `@agent.tool`, one MCP server); tools whose registration is not found are grouped by package and the finding says so. LLM030 is described as the capability combination it is.
+- `vibeaudit regress`: authorization tests (AUTH002, AUTH003) are skipped as INCOMPLETE until `login_as()` and the other user's record are filled in, and fail on 401, so an anonymous request can no longer pass them. SQL injection tests check that `OR 1=1` and `AND 1=2` get the same answer (not only that no SQL error shows); SSRF tests start a local canary server and fail if the app requests it; path traversal tests climb to a canary file the test creates (any OS) instead of `/etc/passwd`. The app under test is the one nearest the finding; two equally near make the test INCOMPLETE instead of testing another service.
+
 ## [0.29.1] - 2026-12-02
 
 ### Fixed

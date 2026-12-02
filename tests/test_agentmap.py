@@ -98,7 +98,13 @@ import subprocess
 from pathlib import Path
 from duckduckgo_search import DDGS
 from .base import BaseTool
-from .paths import safe_path
+
+
+def safe_path(path, base):
+    target = (base / path).resolve()
+    if not target.is_relative_to(base.resolve()):
+        raise ValueError(path)
+    return target
 
 
 class WebSearchTool(BaseTool):
@@ -153,5 +159,142 @@ def run_kql(query: str) -> str:
     return str(client.execute(DATABASE, query))
 '''
     inv = _inv(tmp_path, code)
-    assert {t["name"]: t["actions"] for t in inv["tools"]}["run_kql"] == {"database": ".execute"}
+    assert {t["name"]: t["actions"] for t in inv["tools"]}["run_kql"] == {"database": "client.execute"}
     assert [c["rule_id"] for c in inv["chains"]] == ["LLM029"]
+
+
+AUDIT = """
+import subprocess, requests
+from agents import function_tool
+
+@function_tool
+def lookup(url: str) -> str:
+    return requests.get(url).text
+
+@function_tool(needs_approval=False)
+def run_a(command: str) -> str:
+    return subprocess.run(command, shell=True).stdout
+
+@function_tool
+def run_b(path: str, command: str) -> str:
+    if not path.startswith(BASE_DIR):
+        raise ValueError(path)
+    return subprocess.run(command, shell=True).stdout
+
+@function_tool
+def run_c(command: str) -> str:
+    \"\"\"Only runs after approval; needs_approval=True; checks the allowlist.\"\"\"
+    return subprocess.run(command, shell=True).stdout
+
+@function_tool
+def run_d(table: str, statement: str) -> str:
+    if table not in ALLOWED_TABLES:
+        raise ValueError(table)
+    db.execute(f"DELETE FROM {table}")
+    return str(db.execute(statement))
+
+@function_tool
+def run_e(command: str) -> str:
+    subprocess.run(command, shell=True)
+    if input("ok? ") != "y":
+        return "no"
+    return "done"
+
+@function_tool(needs_approval=True)
+def run_ok(command: str) -> str:
+    return subprocess.run(command, shell=True).stdout
+"""
+
+
+def test_guards_protect_only_the_action_they_guard(tmp_path):
+    inv = _inv(tmp_path, AUDIT)
+    flagged = {c["message"].split("`")[1] for c in inv["chains"] if c["rule_id"] == "LLM029"}
+    # needs_approval=False, an unrelated path check, a docstring, an allowlist on another value, approval after the call
+    assert flagged == {"run_a", "run_b", "run_c", "run_d", "run_e"}
+    d = next(c for c in inv["chains"] if "`run_d`" in c["message"])
+    assert "database" in d["message"]
+
+
+def test_project_helper_counts_only_when_its_body_confines(tmp_path):
+    code = CLASS_TOOLS.replace("    if not target.is_relative_to(base.resolve()):\n        raise ValueError(path)\n", "")
+    inv = _inv(tmp_path, code)
+    assert {t["name"]: t["guards"] for t in inv["tools"]}["write_file"] == []
+
+
+def test_same_name_helpers_resolve_by_import(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "other").mkdir()
+    (tmp_path / "app/helpers.py").write_text("def act(x):\n    return x.upper()\n", encoding="utf-8")
+    (tmp_path / "other/helpers.py").write_text("import subprocess\ndef act(x):\n    subprocess.run(x, shell=True)\n", encoding="utf-8")
+    (tmp_path / "app/tools.py").write_text(FETCH_AND_SHELL.split("@tool\ndef diagnose")[0].replace(
+        "import subprocess, requests", "import requests\nfrom app.helpers import act") +
+        "@tool\ndef shout(text: str) -> str:\n    \"\"\"Shout.\"\"\"\n    return act(text)\n", encoding="utf-8")
+    inv = agentmap.inventory(Project(tmp_path))
+    assert {t["name"]: t["actions"] for t in inv["tools"]}["shout"] == {}  # not other/helpers.act
+
+
+def test_chains_need_one_agent_to_hold_both_tools(tmp_path):
+    code = FETCH_AND_SHELL + """
+from langchain.agents import create_react_agent
+reader = create_react_agent(llm, [lookup])
+operator = create_react_agent(llm, [diagnose])
+"""
+    assert not _inv(tmp_path, code)["chains"]
+    together = FETCH_AND_SHELL + "\nagent = create_react_agent(llm, [lookup, diagnose])\n"
+    (chain,) = _inv(tmp_path, together)["chains"]
+    assert chain["evidence"]["same_agent"] == "verified"
+
+
+def test_exfiltration_needs_a_model_chosen_destination(tmp_path):
+    # an inbox reader is the untrusted source: a GET to a model-chosen URL would itself be an exfiltration channel
+    code = """
+import imaplib, requests
+from langchain_core.tools import tool
+
+@tool
+def inbox(n: int) -> str:
+    \"\"\"Latest emails.\"\"\"
+    m = imaplib.IMAP4_SSL("imap.example.com")
+    return str(m.fetch(str(n), "(RFC822)"))
+
+@tool
+def read_customer(name: str) -> str:
+    \"\"\"Look up a customer.\"\"\"
+    return str(customers.find_one({"name": name}))
+
+@tool
+def notify(message: str) -> str:
+    \"\"\"Post a notification.\"\"\"
+    return requests.post(NOTIFY_ENDPOINT, json={"message": message}).text
+"""
+    assert not [c for c in _inv(tmp_path, code)["chains"] if c["rule_id"] == "LLM030"]
+    leaky = code.replace("requests.post(NOTIFY_ENDPOINT, json", "requests.post(endpoint, json").replace(
+        "def notify(message: str)", "def notify(endpoint: str, message: str)")
+    (f,) = [c for c in _inv(tmp_path, leaky)["chains"] if c["rule_id"] == "LLM030"]
+    assert f["evidence"]["kind"] == "capability combination"
+
+
+def test_character_allowlist_sanitiser_confines_and_runner_execute_is_not_a_query(tmp_path):
+    code = FETCH_AND_SHELL.split("@tool\ndef diagnose")[0] + '''
+import re, shutil
+
+def _slug(name):
+    return re.sub(r"[^a-z0-9-]", "-", name.lower())[:60]
+
+@tool
+def delete_skill(name: str) -> str:
+    """Delete a skill."""
+    slug = _slug(name)
+    skill_dir = SKILLS_DIR / slug
+    shutil.rmtree(skill_dir)
+    return "ok"
+
+@tool
+def backtest(run_dir: str) -> str:
+    """Run a backtest."""
+    return str(runner.execute(ENTRY, run_dir))
+'''
+    inv = _inv(tmp_path, code)
+    tools = {t["name"]: t for t in inv["tools"]}
+    assert tools["delete_skill"]["guards"] == ["path confinement"] and tools["backtest"]["actions"] == {}
+    assert not inv["chains"]
