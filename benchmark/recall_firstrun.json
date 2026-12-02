@@ -1,0 +1,117 @@
+{
+ "about": "vibeaudit recall on the newer advisory set, measured once on 2026-12-02 right after the set was split by repository into tuned2 and heldout2 (seed vibeaudit-advisories-2026-12-02), before any miss was studied. Scanner: vibeaudit 0.29.2 at commit 2f71a07eb8cf94a34de40d0bb419f9e3dd93ac45. This file is a record, not an output: no tool writes it. by_class values are [matching rule, any finding, locations].",
+ "measured": "2026-12-02",
+ "scanner_version": "0.29.2",
+ "scanner_commit": "2f71a07eb8cf94a34de40d0bb419f9e3dd93ac45",
+ "tuned2": {
+  "locations": 47,
+  "repositories": 46,
+  "matching_rule": 3,
+  "any_finding": 3,
+  "by_class": {
+   "auth": [
+    0,
+    0,
+    2
+   ],
+   "command": [
+    0,
+    0,
+    8
+   ],
+   "idor": [
+    1,
+    1,
+    11
+   ],
+   "injection": [
+    2,
+    2,
+    4
+   ],
+   "path": [
+    0,
+    0,
+    10
+   ],
+   "ssrf": [
+    0,
+    0,
+    5
+   ],
+   "tenant": [
+    0,
+    0,
+    5
+   ],
+   "xss": [
+    0,
+    0,
+    2
+   ]
+  }
+ },
+ "heldout2": {
+  "locations": 42,
+  "repositories": 41,
+  "matching_rule": 1,
+  "any_finding": 1,
+  "by_class": {
+   "auth": [
+    0,
+    0,
+    5
+   ],
+   "code": [
+    0,
+    0,
+    2
+   ],
+   "command": [
+    1,
+    1,
+    7
+   ],
+   "idor": [
+    0,
+    0,
+    9
+   ],
+   "injection": [
+    0,
+    0,
+    4
+   ],
+   "mcp-tool": [
+    0,
+    0,
+    1
+   ],
+   "path": [
+    0,
+    0,
+    5
+   ],
+   "rag": [
+    0,
+    0,
+    1
+   ],
+   "ssrf": [
+    0,
+    0,
+    4
+   ],
+   "tenant": [
+    0,
+    0,
+    2
+   ],
+   "xss": [
+    0,
+    0,
+    2
+   ]
+  }
+ }
+}

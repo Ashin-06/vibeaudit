@@ -421,15 +421,14 @@ def readme_comparison(results: dict) -> str:
             s = t.get("precision_sample")
             prec = f"~{s[0] / max(1, s[1]):.0%} ({s[0]}/{s[1]} random sample)" if s else "not yet labelled"
             name = "Semgrep (community)" if tool == "semgrep" else "Bandit (Python)"
-        held = t.get("recall_heldout")
-        rows.append(f"| {name} | {t['recall'][0]}/{t['recall'][1]} | {f'{held[0]}/{held[1]}' if held else 'not run'} | "
+        rows.append(f"| {name} | {t['recall'][0]}/{t['recall'][1]} | {bench_report.new_recall_cell(tool, t)} | "
                     f"{t['findings']:,} | {prec} |")
     return "\n".join([
         "### Compared with Semgrep and Bandit", "",
         "Each tool scanned the same pinned benchmark corpus (community `p/default` rules for Semgrep; Python-only for "
         "Bandit), evaluated with vibeaudit's rubric ([benchmark/compare.json](benchmark/compare.json), "
         "[labels](benchmark/compare_labels.json)):", "",
-        "| Tool | Original advisory recall (any finding within 3 lines) | Held-out advisory recall (same rule) | "
+        "| Tool | Original advisory recall (any finding within 3 lines) | Newer advisory recall, tuned2 / heldout2 (same rule) | "
         "Corpus findings | Measured precision |",
         "| --- | --- | --- | --- | --- |", *rows, "",
         "Methodology, confidence intervals (+-14 pts on 50-finding samples), and shared misses:",
