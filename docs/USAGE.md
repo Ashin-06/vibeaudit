@@ -50,7 +50,7 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
 | `vibeaudit regress [PATH] [--rule R] [--finding F] [--out DIR]` | Write security regression tests for findings: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Each sends the attack request and fails while it succeeds. |
 | `vibeaudit explain TARGET` | Explain a rule (`BE001`) with unsafe/safe examples, or one finding (`FILE:LINE`, `FILE:LINE:RULE` or a fingerprint prefix) with its data flow (`--format json`, `--path DIR` for another project). |
-| `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox). Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`), each with its steps. Exits 1 when a chain is found (`--format text\|json`). |
+| `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox); the agents, their tools and handoffs (OpenAI Agents SDK handoffs, LangGraph supervisors, CrewAI delegation and task context, PydanticAI toolsets, tool factories). Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`), each with its steps. Exits 1 when a chain is found (`--format text\|json`). |
 | `vibeaudit routes [PATH]` | List every HTTP entry point with method, path, location and whether it has a visible auth check, writes data or calls a paid AI API (`--format text\|json\|md`). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
 | `vibeaudit doctor` | Show vibeaudit version, rule counts, ecosystem coverage, signed threat-feed status, offline OSV indexes and installed external scanners (`--format text\|json`). |
@@ -661,7 +661,9 @@ How it reads code:
   request body, query, headers or cookies and used in a check is AUTH019.
 - RAG isolation: LLM010 covers LangChain retrievers, LlamaIndex query and chat engines, pgvector, Pinecone, Chroma,
   Qdrant and Weaviate searches in signed-in routes; LLM031 flags an upload indexed with no owner or tenant in its
-  metadata; LLM032 flags retrieved text placed in the system prompt instead of a delimited user message.
+  metadata; LLM032 flags retrieved text placed in the system prompt instead of a delimited user message; LLM033 flags a
+  search filter whose owner or tenant id comes from the request, or that never uses the signed-in user although
+  documents are stored with an owner.
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL
