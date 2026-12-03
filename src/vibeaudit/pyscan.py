@@ -884,7 +884,7 @@ class PyScanner:
             return
         args: Dict[object, Taint] = {}
         san_args: Dict[object, Set[str]] = {}
-        positional: List[ast.AST] = []
+        positional: List[ast.expr] = []
         for a in call.args:
             if isinstance(a, ast.Starred):
                 packed = self.resolve(a.value, ctx)  # `args = a, b; f(*args)`: a tuple built in this function
@@ -893,11 +893,11 @@ class PyScanner:
                 positional += packed.elts
             else:
                 positional.append(a)
-        for i, a in enumerate(positional):
-            t = self.taint(a, ctx)
+        for i, pa in enumerate(positional):
+            t = self.taint(pa, ctx)
             if t:
                 args[i] = t
-                sc = self._safe_contexts(a, t, ctx)
+                sc = self._safe_contexts(pa, t, ctx)
                 if sc:
                     san_args[i] = sc
         for k in call.keywords:
