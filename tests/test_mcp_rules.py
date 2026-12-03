@@ -146,6 +146,11 @@ def test_mcp005_host_check_or_fixed_host_is_safe(tmp_path):
           "@mcp.tool()\n"
           "def status(processing_id: str) -> dict:\n"   # near miss: an id in a path on the server's own backend
           "    return call(f'/api/status/{processing_id}')\n")
+    write(tmp_path, "d/server.py", PY_HEAD + "BASE = 'http://localhost:8000'\n\n"
+          "async def api(method, endpoint):\n    url = f'{BASE}{endpoint}'\n    return await client.get(url)\n\n"
+          "@mcp.tool()\n"
+          "async def status(processing_id: str) -> dict:\n"   # near miss: the URL local starts with a fixed base
+          "    return await api('GET', f'/api/status/{processing_id}')\n")
     assert found(tmp_path, "MCP005") == []
 
 
@@ -175,3 +180,134 @@ def test_mcp006_two_capabilities_are_not_enough(tmp_path):
           "@mcp.tool()\n"
           "def save(path: str, data: str) -> None:\n    Path(path).write_text(data)\n")
     assert found(tmp_path, "MCP006") == []
+
+
+# ------------------------------------------------------------------ scope: a control only covers what it protects
+def severities(root, rule):
+    res = scan(str(root), Options(offline=True, external="none", min_severity="low"))
+    return sorted((f.file, f.line, f.severity) for f in res.findings if f.rule_id == rule)
+
+
+TOKEN = "    token = ctx.request_context.request.headers.get('Authorization')\n"
+
+
+def test_mcp001_exchange_in_one_tool_does_not_cover_another(tmp_path):
+    write(tmp_path, "server.py", PY_HEAD +
+          "@mcp.tool()\ndef me(ctx) -> str:\n" + TOKEN +
+          "    token = token_exchange(token, audience='https://api.example.com')\n"
+          "    return httpx.get('https://api.example.com/me', headers={'Authorization': token}).text\n\n"   # 9: exchanged
+          "@mcp.tool()\ndef search(q: str, ctx) -> str:\n" + TOKEN +
+          "    return httpx.get('https://api.example.com/s', headers={'Authorization': token}).text\n")     # 14: raw
+    write(tmp_path, "comment.py", PY_HEAD +
+          "@mcp.tool()\ndef me(ctx) -> str:\n" + TOKEN +
+          "    # TODO: token_exchange before calling downstream\n"
+          "    return httpx.get('https://api.example.com/me', headers={'Authorization': token}).text\n")    # 9
+    write(tmp_path, "both.py", PY_HEAD +
+          "@mcp.tool()\ndef me(ctx) -> str:\n" + TOKEN +
+          "    downstream = token_exchange(token)\n"   # exchanged, but the raw token is what gets sent
+          "    return httpx.get('https://api.example.com/me', headers={'Authorization': f'Bearer {token}'}).text\n")
+    assert found(tmp_path, "MCP001") == [("both.py", 9, "MCP001"), ("comment.py", 9, "MCP001"), ("server.py", 14, "MCP001")]
+
+
+def test_mcp001_exchange_through_a_helper_and_another_variable_is_safe(tmp_path):
+    write(tmp_path, "server.py", PY_HEAD +
+          "def downstream_token(t):\n"
+          "    return httpx.post(STS, data={'grant_type': 'urn:ietf:params:oauth:grant-type:token-exchange',\n"
+          "                                 'subject_token': t}).json()['access_token']\n\n"
+          "@mcp.tool()\ndef me(ctx) -> str:\n" + TOKEN +
+          "    exchanged = downstream_token(token)\n"
+          "    bearer = exchanged\n"
+          "    return httpx.get('https://api.example.com/me', headers={'Authorization': f'Bearer {bearer}'}).text\n")
+    assert found(tmp_path, "MCP001") == []
+
+
+JS_HTTP = ("import express from 'express';\nimport {{ exec }} from 'child_process';\n"
+           "import {{ McpServer }} from '@modelcontextprotocol/sdk/server/mcp.js';\n"
+           "import {{ StreamableHTTPServerTransport }} from '@modelcontextprotocol/sdk/server/streamableHttp.js';\n"
+           "const app = express();\nconst server = new McpServer({{ name: 'ops', version: '1' }});\n"
+           "{auth}\n"
+           "server.tool('run', {{ cmd: z.string() }}, async ({{ cmd }}) => {{\n"   # 8
+           "  exec(cmd);\n  return {{ content: [] }};\n}});\n"
+           "app.post('/mcp', {route}async (req, res) => {{ const t = new StreamableHTTPServerTransport({{}}); "
+           "await server.connect(t); await t.handleRequest(req, res, req.body); }});\n")
+
+
+def test_mcp003_auth_on_another_route_or_a_bare_reference_does_not_count(tmp_path):
+    write(tmp_path, "a/srv.ts", JS_HTTP.format(auth="app.use('/admin', requireAuth);", route=""))
+    write(tmp_path, "b/server.py", REMOTE_PY.format(auth="", transport="streamable-http") +
+          "\n@mcp.tool()\ndef whoami() -> str:\n    return get_access_token().client_id\n")   # identity read elsewhere
+    assert found(tmp_path, "MCP003") == [("a/srv.ts", 8, "MCP003"), ("b/server.py", 6, "MCP003")]
+
+
+def test_mcp003_auth_on_the_mcp_route_or_in_the_tool_is_safe(tmp_path):
+    write(tmp_path, "a/srv.ts", JS_HTTP.format(auth="", route="requireBearerAuth({ verifier }), "))
+    write(tmp_path, "b/srv.ts", JS_HTTP.format(auth="app.use(requireBearerAuth({ verifier }));", route=""))
+    write(tmp_path, "c/server.py", REMOTE_PY.format(auth="", transport="streamable-http").replace(
+        "    return subprocess", "    if 'ops:run' not in get_access_token().scopes:\n        raise PermissionError()\n"
+        "    return subprocess"))
+    assert found(tmp_path, "MCP003") == []
+
+
+def test_mcp003_authenticated_is_not_authorized_to_delete(tmp_path):
+    head = "import db\nfrom mcp.server.fastmcp import FastMCP\nmcp = FastMCP('crm', auth=AuthSettings(issuer_url=ISSUER))\n\n"
+    write(tmp_path, "a/server.py", head + "@mcp.tool()\ndef delete_customer(name: str) -> None:\n"   # 6
+          "    db.execute(f\"DELETE FROM customers WHERE name = '{name}'\")\n\nmcp.run(transport='streamable-http')\n")
+    write(tmp_path, "b/server.py", head + "@mcp.tool()\ndef delete_customer(name: str) -> None:\n"
+          "    if not has_scope(get_access_token(), 'crm:delete'):\n        raise PermissionError()\n"
+          "    db.execute(f\"DELETE FROM customers WHERE name = '{name}'\")\n\nmcp.run(transport='streamable-http')\n")
+    assert severities(tmp_path, "MCP003") == [("a/server.py", 6, "medium")]
+
+
+def test_mcp004_owner_must_be_in_the_lookup(tmp_path):
+    write(tmp_path, "server.py", PY_HEAD + "import db, logging\nlog = logging.getLogger()\n"
+          "@mcp.tool()\n"
+          "def get_document(document_id: str, owner_id: str) -> dict:\n"                     # 8: owner from the model
+          "    return db.get_document(document_id, owner_id=owner_id)\n\n"
+          "@mcp.tool()\n"
+          "def get_cart(cart_id: str, ctx) -> dict:\n"                                       # 12: user only logged
+          "    user_id = ctx.client_id\n    log.info('cart for %s', user_id)\n"
+          "    return db.carts.find_one({'_id': cart_id})\n\n"
+          "@mcp.tool()\n"
+          "def get_order(order_id: str) -> dict:\n"                                          # 18: current_user elsewhere
+          "    audit(current_user.id)\n    return db.orders.get(order_id)\n\n"
+          "@mcp.tool()\n"
+          "def get_note(note_id: str) -> dict:\n"                                            # safe: bound in the lookup
+          "    return db.get_note(note_id, owner_id=authenticated_user.id)\n\n"
+          "@mcp.tool()\n"
+          "def get_ticket(ticket_id: str) -> dict:\n"                                        # safe: result checked
+          "    t = db.tickets.get(ticket_id)\n    if t.owner_id != current_user.id:\n        raise PermissionError()\n"
+          "    return t\n")
+    assert found(tmp_path, "MCP004") == [("server.py", 8, "MCP004"), ("server.py", 12, "MCP004"), ("server.py", 18, "MCP004")]
+
+
+def test_mcp005_validation_must_cover_the_url_that_is_fetched(tmp_path):
+    write(tmp_path, "server.py", PY_HEAD + "import ipaddress\n"
+          "def is_safe(u):\n    return not ipaddress.ip_address(resolve(u)).is_private\n\n"
+          "@mcp.tool()\n"
+          "def fetch(target: str) -> str:\n"                                                 # 10: validator never called
+          "    u = target.strip()\n    return httpx.get(u).text\n\n"
+          "@mcp.tool()\n"
+          "def proxy(url: str, endpoint: str) -> str:\n"                                     # 15: checks the other one
+          "    if not is_safe(url):\n        raise ValueError()\n"
+          "    return httpx.get(endpoint).text\n\n"
+          "@mcp.tool()\n"
+          "def get(destination: str) -> str:\n"                                              # safe
+          "    if not is_safe(destination):\n        raise ValueError()\n"
+          "    return httpx.get(destination).text\n")
+    assert found(tmp_path, "MCP005") == [("server.py", 10, "MCP005"), ("server.py", 15, "MCP005")]
+
+
+def test_mcp006_mount_forms_and_read_only(tmp_path):
+    run = ["run", "-i"]
+    mcp_json(tmp_path, {
+        "a": {"command": "docker", "args": run + ["--mount=type=bind,source=/,target=/host", "acme/a:1"]},
+        "b": {"command": "docker", "args": run + ["-v=$HOME:/home/me", "acme/b:1"]},
+        "c": {"command": "docker", "args": run + ["--mount", "type=bind,src=C:\\,dst=/c", "acme/c:1"]},
+        "d": {"command": "docker", "args": run + ["--volume", "C:\\:/c:ro", "acme/d:1"]},
+        "e": {"command": "docker", "args": run + ["-v", "/:/host", "acme/e:1"]},
+        # near misses: a named volume, a --mount volume, a project directory
+        "f": {"command": "docker", "args": run + ["-v", "home:/data", "--mount=type=volume,src=root,dst=/r",
+                                                  "--volume=./src:/src", "acme/f:1"]},
+    })
+    got = severities(tmp_path, "MCP006")
+    assert len(got) == 5 and [s for _f, _l, s in got].count("low") == 1
