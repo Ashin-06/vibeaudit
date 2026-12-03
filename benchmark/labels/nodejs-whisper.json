@@ -9,6 +9,30 @@
    "fingerprint": "7fdd7a974e3cd6d1c7f25f3f675454f5",
    "verdict": "tp",
    "reason": "A third-party action used by tag or branch, not a commit SHA."
+  },
+  {
+   "rule": "BE002",
+   "file": "src/utils.ts",
+   "line": 59,
+   "fingerprint": "a17bcb8d4210e68611c9876c7cd718b5",
+   "verdict": "tp",
+   "reason": "The ffmpeg command interpolates the caller's inputFilePath inside double quotes; a file name with $(...) or a quote runs commands (same input as the advisory)."
+  },
+  {
+   "rule": "BE002",
+   "file": "src/utils.ts",
+   "line": 77,
+   "fingerprint": "d5ab11fcee5f8915f3631a94248fb793",
+   "verdict": "tp",
+   "reason": "Same ffmpeg command built from the caller's inputFilePath, run through the shell by shelljs exec."
+  },
+  {
+   "rule": "BE002",
+   "file": "src/whisper.ts",
+   "line": 81,
+   "fingerprint": "2694569616c94a382dc800ddba3fc4cf",
+   "verdict": "tp",
+   "reason": "The advisory location: whisperShell runs a command string built from the caller's file path through shelljs exec."
   }
  ]
 }
