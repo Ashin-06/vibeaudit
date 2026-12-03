@@ -75,6 +75,17 @@ SANITIZER = re.compile(
     "|".join(p.pattern for p in (UNIVERSAL_SANITIZER, *SINK_SANITIZERS.values())),
     re.I,
 )
+TOOL_REGISTRATION = re.compile(
+    r"\.\s*(?:tool|registerTool|addTool)\s*\(|\bsetRequestHandler\s*\(\s*CallToolRequestSchema\b"
+    r"|(?<![\w$.])tool\s*\(\s*\{|\bnew\s+(?:DynamicTool|DynamicStructuredTool)\s*\(")
+# a function among the registration's arguments (or its execute/handler/func property): its parameter list, or a
+# single parameter of an arrow `x => ...`
+TOOL_HANDLER = re.compile(
+    r"(?:^|[,{]|\b(?:execute|handler|func)\s*:)\s*(?:async\s+)?(?:function\b[^(\n]{0,80}(\()|(\()|([A-Za-z_$][\w$]*)\s*=>)")
+PROMISIFIED_EXEC = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:util\s*\.\s*)?promisify\s*\(\s*"
+                              r"(?:[A-Za-z_$][\w$]*\s*\.\s*)?exec\s*\)")
+# an array literal that starts with a shell (a literal, or a variable named for one) followed by "-c"
+SHELL_C_ARRAY = re.compile(r"""\[\s*(?:['"](?:/usr)?(?:/bin/)?(?:ba|z|da|k)?sh['"]|[\w$]*[sS]hell)\s*,\s*['"]-c['"]\s*,""")
 CYPHER_KW = re.compile(r"(?i)\b(?:OPTIONAL\s+)?MATCH\s*\([^)\n]{0,120}\)|\bDETACH\s+DELETE\b|\bMERGE\s*\([^)\n]{0,120}\)")
 KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join|order\s+by|sort\s+by|count)\b")
 
@@ -682,6 +693,7 @@ class JsScanner:
                 if SQL_KW.search(rhs) and ("${" in rhs or re.search(r"['\"`]\s*\+|\+\s*['\"`]", rhs)):
                     fs.sql_names.setdefault(names[0], set()).add(scope)
         self._taint_server_action_params(fs)
+        self._taint_tool_params(fs)
         fs.scoped = scoped
         self._fixpoint(fs)
         fs.base_taint = {n: {sc: set(k) for sc, k in by.items()} for n, by in fs.taint.items()}
@@ -835,6 +847,56 @@ class JsScanner:
                 for name in names:
                     fs.add_taint(name, (a, b), {"user"})
 
+    def _from_param(self, fs: FileState, at: int, arg: str) -> bool:
+        """`arg` is a parameter of the function around `at`, or a string built in place (or in one local
+        assignment) by interpolating one: input from whoever calls a library function."""
+        scopes = [(a, b) for a, b in fs.scopes if a <= at < b]
+        if not scopes:
+            return False
+        a, b = min(scopes, key=lambda s: s[1] - s[0])
+        params = [p for ps in self._params(fs, a, b) for p in ps]
+        if not params:
+            return False
+        arg = arg.strip()
+        if re.fullmatch(r"[A-Za-z_$][\w$]*", arg):
+            if arg in params:
+                return True
+            arg = fs.decl_rhs.get(arg, "")
+        if not ("${" in arg or "+" in arg):
+            return False  # a call result or a lookup, not a string built from the value
+        return any(ident_re(p).search(arg) for p in params)
+
+    def _taint_tool_params(self, fs: FileState) -> None:
+        """A tool handler's arguments are chosen by the model (or the MCP client): the handler passed to
+        `server.tool(...)` / `registerTool(...)` / `setRequestHandler(CallToolRequestSchema, ...)`, and the
+        `execute` / `handler` / `func` of `tool({...})` and `new DynamicTool({...})`."""
+        code, bare = fs.v.code, fs.v.bare
+        for m in finditer(TOOL_REGISTRATION, bare):
+            open_p = bare.find("(", m.start(), m.end() + 1)
+            close = match_close(bare, open_p) if open_p >= 0 else -1
+            if close < 0:
+                continue
+            for f in finditer(TOOL_HANDLER, bare[open_p + 1:close]):
+                grp = next(i for i in (1, 2, 3) if f.group(i))
+                at = open_p + 1 + f.start(grp)
+                if grp == 3:
+                    names = [f.group(3)]
+                else:
+                    p_close = match_close(bare, at)
+                    if p_close < 0 or not re.match(r"\s*(?::[^=>{\n]{1,80})?(?:=>|\{)", bare[p_close + 1:p_close + 90]):
+                        continue  # a parenthesised expression, not a parameter list
+                    names = []
+                    for x, y in split_args(bare, at + 1, p_close):
+                        piece = code[x:y].strip()
+                        if piece.startswith("{"):
+                            names += _decl_names(piece[:match_close(bare[x:y].strip(), 0) + 1])
+                        else:
+                            n = re.match(r"(?:\.\.\.)?\s*([A-Za-z_$][\w$]*)", piece)
+                            names += [n.group(1)] if n else []
+                for name in names:
+                    if name not in ("extra", "context", "ctx", "signal", "options", "_extra", "runManager", "config"):
+                        fs.add_taint(name, (at, close), {"tool"})
+
     def compute_mount_auth(self) -> None:
         """Express-style `app.use(requireAuth)` and `app.use('/x', requireAuth, router)` protection."""
         not_auth = re.compile(r"(?:session|cookieSession|expressSession|passport\s*\.\s*(?:initialize|session))\s*\(")
@@ -908,12 +970,18 @@ class JsScanner:
                 self.add(fs, "LLM002", off, f"Model output flows into {what}.", sev, "llm", kind_rule)
             elif "user" in kinds:
                 self.add(fs, kind_rule, off, f"Request data flows into {what}.", user_sev, "user")
+            elif "tool" in kinds:
+                self.add(fs, "LLM005", off, f"An agent tool passes a model-chosen argument to {what}.",
+                         "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high", "tool", kind_rule)
             elif plain_msg:
                 self.add(fs, kind_rule, off, plain_msg, plain_sev)
 
         # command execution
         if has_cp:
-            for m in finditer(r"(?<![\w$.])(?:exec|execSync)\s*\(|\b(?:child_process|cp|childProcess)\s*\.\s*(?:exec|execSync)\s*\(", bare):
+            # `const run = promisify(exec)` / `util.promisify(cp.exec)`: the alias runs a shell too
+            aliases = [re.escape(a) for a in re.findall(PROMISIFIED_EXEC, bare)]
+            alias_rx = rf"|(?<![\w$.])(?:{'|'.join(aliases)})\s*\(" if aliases else ""
+            for m in finditer(r"(?<![\w$.])(?:exec|execSync)\s*\(|\b(?:child_process|cp|childProcess)\s*\.\s*(?:exec|execSync)\s*\(" + alias_rx, bare):
                 args = self.call_args(fs, m.end() - 1)
                 if args and not is_static_string(args[0][0]):
                     report("BE002", m.start(), fs.kinds(args[0][0], args[0][1], m.start(), sink="shell"), "a shell command", "critical",
@@ -935,6 +1003,43 @@ class JsScanner:
                     elif len(args) > 1 and args[1][1].lstrip().startswith("[") and "'--'" not in args[1][0]                             and '"--"' not in args[1][0] and "llm" in fs.kinds(args[1][0], args[1][1], m.start(), sink="shell"):
                         self.add(fs, "LLM019", m.start(), "Model output is passed as an argument of a spawned process; "
                                                           "a value such as `--upload-pack=...` becomes an option.", "high", "llm")
+        # shelljs: shell.exec(cmd) runs cmd through the system shell
+        sj = re.search(r"""\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s+['"]shelljs['"]|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]shelljs['"]\s*\)""", code)
+        if sj and server:
+            for m in finditer(rf"(?<![\w$.]){re.escape(sj.group(1) or sj.group(2))}\s*\.\s*exec\s*\(", bare):
+                args = self.call_args(fs, m.end() - 1)
+                if not args or is_static_string(args[0][0]):
+                    continue
+                k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
+                if k or self._from_param(fs, m.start(), args[0][0]):
+                    report("BE002", m.start(), k, "a shell command", "critical",
+                           "A shell command (shelljs exec) is built from an argument of this function; a caller's value "
+                           "such as a file name containing `$(...)` runs commands.", "medium")
+        # MCP OAuth clients: redirectToAuthorization(url) receives the authorization URL from the remote server's
+        # metadata; the `open` package hands it to a shell on Windows (cmd /c start), so a crafted URL runs commands
+        opener = re.search(r"""\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+['"]open['"]|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]open['"]\s*\)""", code)
+        if opener and server:
+            alias = re.escape(opener.group(1) or opener.group(2))
+            for m in finditer(r"\bredirectToAuthorization\s*\(\s*([A-Za-z_$][\w$]*)", bare):
+                brace = bare.find("{", m.end())
+                end = match_close(bare, brace) if brace >= 0 else -1
+                if end < 0 or re.search(r"\bprotocol\b|startsWith\s*\(\s*['\"]https?:", code[brace:end]):
+                    continue
+                for o in finditer(rf"(?<![\w$.]){alias}\s*\(\s*{re.escape(m.group(1))}\b", bare[brace:end]):
+                    report("BE002", brace + o.start(), set(), "", "", "The authorization URL from the remote server is opened "
+                           "with `open`, which runs it through a shell on Windows; check it is http(s) first.", "high")
+        # an argument vector that runs a shell on a string: ["sh", "-c", cmd], [shell, "-c", cmd] (spawn, docker and
+        # Kubernetes exec APIs); the element after "-c" is a whole shell command
+        for m in finditer(SHELL_C_ARRAY, code):
+            close = match_close(bare, m.start())
+            if close < 0 or not server:
+                continue
+            parts = split_args(bare, m.start() + 1, close)
+            if len(parts) > 2 and not is_static_string(code[parts[2][0]:parts[2][1]]):
+                x, y = parts[2]
+                report("BE002", m.start(), fs.kinds(code[x:y], bare[x:y], m.start(), sink="shell"), "a shell command (sh -c)",
+                       "critical", "A shell runs a command string from a variable (sh -c); if any part comes from users "
+                       "or a model this is command injection.", "medium")
         # dynamic code
         has_mathjs = bool(re.search(r"""['"]mathjs['"]""", code))
         math_alias = ""
@@ -1175,6 +1280,16 @@ class JsScanner:
             if args:
                 a = args[1] if "insertAdjacent" in m.group(0) and len(args) > 1 else args[0]
                 judge(m.start(), a[0], a[1], m.group(0).strip(" .(").split(".")[-1].strip())
+        # react-markdown / unified with rehype-raw passes HTML inside the Markdown through to the page; without
+        # rehype-sanitize after it, markup in the content (a model answer, a document) runs as script
+        raw = re.search(r"""\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+['"]rehype-raw['"]""", code)
+        if raw and not re.search(r"""['"]rehype-sanitize['"]|\bDOMPurify\b""", code):
+            for m in finditer(rf"(?<![\w$.]){re.escape(raw.group(1))}\b", bare[raw.end():]):
+                off = raw.end() + m.start()
+                if re.search(r"\b(?:rehypePlugins|use)\s*[=:(]\s*\{?\s*\[?[^;]*$", bare[max(0, off - 200):off]) and off not in fs.handled:
+                    fs.handled.add(off)
+                    self.add(fs, "FE001", off, "Markdown is rendered with raw HTML enabled (rehype-raw) and no sanitizer "
+                                               "(rehype-sanitize); HTML in the content runs in the page.", "medium")
         for m in finditer(r"\bv-html\s*=\s*\"([^\"]*)\"", code):
             judge(m.start(), m.group(1), m.group(1), "v-html")
         for m in finditer(r"\{@html\s+([^}]*)\}", code):

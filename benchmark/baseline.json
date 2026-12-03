@@ -633,7 +633,7 @@
    }
   },
   "BE002": {
-   "precision": 0.5238,
+   "precision": 0.5833,
    "seeded_recall": 1.0,
    "by_repo": {
     "DVWA": [
@@ -663,6 +663,10 @@
     "nodegoat": [
      0,
      1
+    ],
+    "nodejs-whisper": [
+     3,
+     0
     ],
     "pygoat": [
      1,

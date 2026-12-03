@@ -34,6 +34,7 @@ FIXED_HOST = re.compile(r"https?://[^/{%]+/")
 CALL_DEPTH = 3  # calls followed from a route, tool or model output to a sink
 Taint = Dict[str, int]  # kind -> line where it entered
 
+HTTP_HANDLER_BASES = {"BaseHTTPRequestHandler", "SimpleHTTPRequestHandler", "CGIHTTPRequestHandler"}
 USER_ATTRS = {
     "args", "form", "json", "get_json", "data", "get_data", "values", "files", "cookies", "headers",
     "query_params", "path_params", "body", "stream", "POST", "GET", "FILES", "COOKIES", "META", "query_string",
@@ -555,6 +556,7 @@ class PyScanner:
         self.sf: SourceFile = None  # type: ignore[assignment]
         self.reported: Set[tuple] = set()
         self.tool_methods: Set[int] = set()
+        self.http_methods: Set[int] = set()  # do_GET / do_POST of http.server request handlers
         self._idents: Dict[str, Tuple[Set[str], List[Tuple[int, int, str]]]] = {}
         self.auth_aliases: Set[str] = set()
         self.tool_lambda_nodes: Set[int] = set()
@@ -970,6 +972,10 @@ class PyScanner:
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in ("_run", "_arun", "run", "execute", "__call__", "forward"):
                         self.tool_methods.add(id(item))
+            if isinstance(node, ast.ClassDef) and any(dotted(b).split(".")[-1] in HTTP_HANDLER_BASES for b in node.bases):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("do_"):
+                        self.http_methods.add(id(item))
         self.walk_block(tree.body, ctx)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1015,6 +1021,9 @@ class PyScanner:
                 ctx.env[a.arg] = {"tool": fn.lineno}
             elif job and a.arg not in ("bind",):
                 ctx.env[a.arg] = {"user": fn.lineno}  # queue payloads are enqueued from request data
+        if id(fn) in self.http_methods:  # http.server: the request line, headers and body are the client's
+            for attr in ("path", "headers", "rfile", "requestline"):
+                ctx.env["self." + attr] = {"user": fn.lineno}
         self.check_stub(fn)
         self.walk_block(fn.body, ctx)
         if route:
@@ -1072,7 +1081,7 @@ class PyScanner:
             return True
         for d in fn.decorator_list:  # type: ignore[attr-defined]
             target = d.func if isinstance(d, ast.Call) else d
-            if last_name(target) in ("tool", "function_tool", "kernel_function", "ai_function", "register_tool") or (
+            if last_name(target) in ("tool", "function_tool", "kernel_function", "ai_function", "register_tool", "call_tool") or (
                     isinstance(target, ast.Attribute) and target.attr == "tool"):
                 return True
         return False
@@ -1104,6 +1113,8 @@ class PyScanner:
                 return {}
             if isinstance(node.value, ast.Name) and node.value.id in ("request", "req") and node.attr in USER_ATTRS:
                 return {"user": node.lineno}
+            if isinstance(node.value, ast.Name) and node.value.id == "self" and "self." + node.attr in ctx.env:
+                return dict(ctx.env["self." + node.attr])
             return self.taint(node.value, ctx, sink=sink)
         if isinstance(node, ast.Subscript):
             key = _subscript_key(node)
