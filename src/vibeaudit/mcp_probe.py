@@ -40,6 +40,24 @@ SUSPICIOUS_PARAM_NAMES = frozenset({
 })
 
 
+# what a server process needs to start (find executables, temp and home dirs, locale) and nothing secret; every other
+# variable of the caller (API keys, cloud credentials, tokens) is withheld unless named with --env or --inherit-env
+BASE_ENV = frozenset({
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+    "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
+    "USER", "LOGNAME", "SHELL", "TZ",
+})
+
+
+def server_env(extra: Optional[Dict[str, str]] = None, inherit: bool = False, names: Tuple[str, ...] = ()) -> Dict[str, str]:
+    """The environment a probed server starts with: a minimal base, the named variables, and `extra` (a client config's
+    own `env`); the caller's whole environment only with `inherit`."""
+    wanted = {n.upper() for n in names}
+    env = {k: v for k, v in os.environ.items() if inherit or k.upper() in BASE_ENV or k.upper() in wanted}
+    env.update(extra or {})
+    return env
+
+
 class McpProbeError(Exception):
     pass
 
@@ -319,9 +337,9 @@ def _wait_response(out_q: "queue.Queue[Tuple[str, Optional[str]]]", target_id: i
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
     """Terminate the entire child process group cleanly across POSIX and Windows."""
-    if proc.poll() is not None:
-        return
     if os.name == "nt":
+        if proc.poll() is not None:
+            return  # limitation: an exited leader's orphaned children survive on Windows; a job object would reap them
         try:
             proc.terminate()
             proc.wait(timeout=0.5)
@@ -342,18 +360,32 @@ def _terminate_process_group(proc: subprocess.Popen) -> None:
             except OSError:
                 pass
         return
+    # the server runs in its own session, so its pid is the group id: signal the whole group even when the leader has
+    # already exited, or the children it spawned keep running
     killpg = getattr(os, "killpg")  # noqa: B009 - POSIX only; resolved at runtime so mypy passes on Windows too
     try:
         killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
         proc.wait(timeout=1.5)
-    except (OSError, subprocess.SubprocessError):
+    except subprocess.SubprocessError:
+        pass
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
         try:
-            killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            killpg(proc.pid, 0)  # raises once no process of the group is left
         except OSError:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            return
+        time.sleep(0.05)
+    try:
+        killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except OSError:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 def probe_stdio(
@@ -361,8 +393,12 @@ def probe_stdio(
     timeout: float = 15.0,
     pin_hash: Optional[str] = None,
     env: Optional[Dict[str, str]] = None,
+    inherit_env: bool = False,
+    pass_env: Tuple[str, ...] = (),
 ) -> Dict[str, Any]:
-    """Start a local stdio MCP server, read `tools/list` safely without invoking tools, and audit its definitions."""
+    """Start a local stdio MCP server, read `tools/list` without invoking tools, and audit its definitions. Starting the
+    server runs its code: the probe only limits what it asks for, not what the server does at startup. The server gets
+    a minimal environment (`server_env`) unless `inherit_env` or `pass_env` widen it."""
     if not argv or not argv[0].strip():
         raise McpProbeError("--mcp-cmd requires an executable command")
     popen_kw: Dict[str, Any] = {
@@ -375,8 +411,7 @@ def probe_stdio(
         popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         popen_kw["start_new_session"] = True
-    if env:
-        popen_kw["env"] = {**os.environ, **env}
+    popen_kw["env"] = server_env(env, inherit_env, pass_env)
     try:
         proc = subprocess.Popen(argv, **popen_kw)  # noqa: S603 - explicit user-provided MCP server command, shell=False
     except OSError as exc:

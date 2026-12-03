@@ -165,13 +165,20 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_p = sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
     mcp_p.add_argument("--root", action="append", default=[], metavar="DIR",
                        help="confine filesystem tools to DIR (repeatable; defaults to current working directory)")
-    mpin = sub.add_parser("mcp-pin", help="start stdio MCP servers (read-only tools/list) and pin a SHA-256 of every tool "
-                                          "definition in mcp-manifest.lock.json")
+    mpin = sub.add_parser("mcp-pin", help="start stdio MCP servers (this runs their code; only tools/list is asked) and pin "
+                                          "a SHA-256 of every tool definition in mcp-manifest.lock.json")
     mpin.add_argument("target", nargs="*", help="a server command (quoted, or after --), or with --config the server names "
                                                 "to pin (default: every stdio server in the config)")
     mpin.add_argument("--config", metavar="FILE", help="an MCP client config (.mcp.json, claude_desktop_config.json, ...)")
     mpin.add_argument("-o", "--output", default="mcp-manifest.lock.json", metavar="FILE", help="lockfile to write")
     mpin.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for each server (default: 15)")
+    mpin.add_argument("--inherit-env", action="store_true",
+                      help="pass this shell's whole environment to the servers (default: PATH, HOME, temp and locale only)")
+    mpin.add_argument("--env", action="append", default=[], metavar="NAME",
+                      help="also pass this environment variable to the servers (repeatable)")
+    mpin.add_argument("--container", default="", metavar="CMD",
+                      help='run each server through this container command, e.g. "docker run -i --rm --network none node:22"; '
+                           "kept in the lockfile so mcp-diff runs servers the same way")
     mdiff = sub.add_parser("mcp-diff", help="re-fetch pinned MCP servers and report changed, added, removed or newly "
                                             "dangerous tools and tool-name shadowing; exits 1 on any change")
     mdiff.add_argument("lockfile", nargs="?", default="mcp-manifest.lock.json")
@@ -234,6 +241,10 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--mcp-cmd", metavar="CMD",
                     help="inspect a local stdio MCP server's tools/list (read-only) for tool poisoning, "
                          "dangerous capabilities, and rug-pull drift")
+    pr.add_argument("--inherit-env", action="store_true",
+                    help="with --mcp-cmd: pass this shell's whole environment to the server (default: PATH, HOME, temp, locale)")
+    pr.add_argument("--env", action="append", default=[], metavar="NAME",
+                    help="with --mcp-cmd: also pass this environment variable to the server (repeatable)")
     pr.add_argument("--pin-hash", metavar="SHA256",
                     help="with --mcp-cmd: expected MCP tools/list manifest SHA-256 hash; fails on mismatch")
     pr.add_argument("--path", default=".", help="project directory whose routes to probe (default: current directory)")
@@ -620,7 +631,7 @@ def _probe_supabase(a: argparse.Namespace) -> int:
 
 
 def cmd_probe(a: argparse.Namespace) -> int:
-    from . import mcp_probe, probe, report
+    from . import mcp_probe, mcppin, probe, report
     from .config import project_options
     from .exploit import ExploitError
     from .report import Result
@@ -637,7 +648,8 @@ def cmd_probe(a: argparse.Namespace) -> int:
         if os.name == "nt":
             tokens = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t for t in tokens]
         try:
-            info = mcp_probe.probe_stdio(tokens, pin_hash=a.pin_hash)
+            print(mcppin.RUN_WARNING, file=sys.stderr)
+            info = mcp_probe.probe_stdio(tokens, pin_hash=a.pin_hash, inherit_env=a.inherit_env, pass_env=tuple(a.env))
         except mcp_probe.McpProbeError as e:
             print(f"vibeaudit: {e}", file=sys.stderr)
             return 2
@@ -1137,7 +1149,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.command == "mcp-pin":
         from . import mcppin
 
-        return mcppin.cli_pin(a.target, a.config, a.output, a.timeout)
+        return mcppin.cli_pin(a.target, a.config, a.output, a.timeout, a.inherit_env, a.env, a.container)
     if a.command == "mcp-diff":
         from . import mcppin
 

@@ -128,12 +128,23 @@ def research(state, *, store: BaseStore):
 '''
 
 
+PUT = 'store.put(("notes", state["uid"]), "last", {"text": %s})'
+
+
 @pytest.mark.parametrize("line,hit", [
-    ('store.put(("notes", state["uid"]), "last", {"text": summary})', True),                   # model output steered by the page
-    ('store.put(("notes", state["uid"]), "last", {"text": page})', True),                      # raw fetched page
-    ('store.put(("notes", state["uid"]), "last", {"text": summary, "source": state["url"]})', False),  # provenance marker
-    ('if approve(summary):\n        store.put(("notes", state["uid"]), "last", {"text": summary})', False),  # review step
-    ('store.put(("notes", state["uid"]), "last", {"text": state["topic"]})', False),           # not the fetched content
+    (PUT % "summary", True),                                                     # model output steered by the page
+    (PUT % "page", True),                                                        # raw fetched page
+    (PUT % 'summary, "source": state["url"]', True),                             # a bare source field is metadata
+    (PUT % 'summary, "provenance": "web"', True),                                # dummy provenance
+    (PUT % 'summary, "trusted": True', True),                                    # a trust claim, not a marker
+    (PUT % 'summary, "trust": "untrusted"', False),                              # marked untrusted for recall
+    (PUT % 'summary, "verified": verify_signature(summary)', False),             # trust from a verification call
+    ("approve(order)\n    " + PUT % "summary", True),                                # unrelated approval call
+    ("if approve(page):\n        " + PUT % "summary", True),                      # approval of a different value
+    ("if approve(summary):\n        " + PUT % "summary", False),                  # review of the stored value
+    ("approve(summary)\n    summary = summary + page\n    " + PUT % "summary", True),  # reassigned after the review
+    ("clean = sanitize(summary)\n    " + PUT % "clean", False),                   # a sanitiser's result
+    (PUT % 'state["topic"]', False),                                             # not the fetched content
 ])
 def test_llm035_untrusted_write(tmp_path, line, hit):
     got = found(tmp_path, {"agent.py": AGENT % line}, ("LLM035",))
@@ -145,3 +156,52 @@ def test_llm035_model_output_alone_is_not_flagged(tmp_path):
            "def turn(msg, uid):\n    answer = llm.invoke(msg).content\n"
            "    memory.add([{'role': 'assistant', 'content': answer}], user_id=uid)\n")
     assert found(tmp_path, {"bot.py": src}, ("LLM035",)) == []
+
+
+CHAIN = """import requests
+from langgraph.store.base import BaseStore
+
+
+def wrap(x):
+    return {"body": x}
+
+
+def constant(x):
+    return "fixed"
+
+
+class Agent:
+    def run(self, state, *, store: BaseStore):
+        raw = requests.get(state["url"]).text
+        parts = []
+        parts.append(raw)
+        doc = {}
+        doc["parts"] = parts
+        self.note = wrap(doc)
+        record = %s
+        store.put(("notes", state["uid"]), "k", record)
+"""
+
+
+def test_llm035_five_step_chain_through_list_dict_attribute_and_helper(tmp_path):
+    # raw -> parts.append -> doc["parts"] -> wrap() (returns its argument) -> self.note -> record
+    assert found(tmp_path / "a", {"agent.py": CHAIN % "{'v': self.note}"}, ("LLM035",)) != []
+    # a helper whose return value ignores its argument breaks the chain
+    assert found(tmp_path / "b", {"agent.py": CHAIN % "constant(self.note)"}, ("LLM035",)) == []
+
+
+def test_llm035_helper_that_fetches_is_a_source(tmp_path):
+    src = """import requests
+from mem0 import Memory
+memory = Memory()
+
+
+def load(u):
+    return requests.get(u).text
+
+
+def turn(u, uid):
+    text = load(u)
+    memory.add(text, user_id=uid)
+"""
+    assert found(tmp_path, {"bot.py": src}, ("LLM035",)) != []
