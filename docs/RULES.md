@@ -1634,9 +1634,9 @@ References: CWE-639, LLM08:2025
 
 Preview: New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos.
 
-Why it matters: Tool output, a fetched web page, retrieved documents or model output steered by them is saved to long-term memory with no provenance marker and no review step. Later sessions load it as trusted context, so one injected page keeps steering the agent long after the conversation that read it.
+Why it matters: Tool output, a fetched web page, retrieved documents or model output steered by them is saved to long-term memory without being marked untrusted and with no review of the stored value. Later sessions load it as trusted context, so one injected page keeps steering the agent long after the conversation that read it.
 
-How to fix: Store memories with a provenance field (source, trust level) and treat untrusted entries as data when they are recalled, or put a review, moderation or human approval step before the write.
+How to fix: Mark such entries untrusted (a trust field, not just a source URL) and treat them as data when they are recalled, or review, moderate or approve the exact value before it is written.
 
 References: CWE-1427, LLM04:2025
 
