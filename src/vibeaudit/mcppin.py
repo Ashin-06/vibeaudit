@@ -1,7 +1,8 @@
 """MCP manifest pinning (`vibeaudit mcp-pin`) and drift detection (`vibeaudit mcp-diff`).
 
-Pinning starts each stdio server through the read-only probe (initialize + tools/list, no tool is ever called) and
-records a SHA-256 of every complete tool definition, plus the server's name and version. A diff re-fetches and reports
+Pinning starts each stdio server, which runs its code: only `initialize` and `tools/list` are sent and no tool is
+called, but whatever the server does at startup happens (use --container to isolate it). It gets a minimal
+environment unless --env or --inherit-env widen it. A lockfile records a SHA-256 of every complete tool definition, plus the server's name and version. A diff re-fetches and reports
 added and removed tools, changed descriptions, schemas or other fields, capabilities a tool did not have when it was
 approved (shell, file write, network, payment), and one tool name served by two servers of the same client config
 (shadowing: the client cannot tell which one the model will call).
@@ -26,8 +27,22 @@ CAPABILITIES = {
 }
 
 
+RUN_WARNING = ("warning: this starts each MCP server and runs its code on this machine (only initialize and tools/list "
+               "are sent, no tool is called); use --container to isolate a server you do not already trust")
+
+
 class PinError(Exception):
     pass
+
+
+def declared(tool: Dict[str, Any]) -> List[str]:
+    """Capabilities the definition declares by keyword; `unknown` when none matched (not proof the tool is safe)."""
+    return capabilities(tool) or ["unknown"]
+
+
+def duplicates(tools: List[Dict[str, Any]]) -> List[str]:
+    names = [str(t.get("name")) for t in tools]
+    return sorted({n for n in names if names.count(n) > 1})
 
 
 def tool_hash(tool: Dict[str, Any]) -> str:
@@ -63,9 +78,17 @@ def config_servers(path: str) -> Dict[str, Tuple[List[str], Dict[str, str]]]:
     return out
 
 
-def _fetch(argv: List[str], env: Dict[str, str], timeout: float) -> Dict[str, Any]:
+def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
+    argv, env = _resolve(source, base)
+    pass_env = tuple(str(n) for n in source.get("pass_env") or ())
+    container = [str(a) for a in source.get("container") or []]
+    if container:  # `docker run -i --rm IMAGE` + the server command; env goes in by name (`-e NAME`), never in argv
+        at = container.index("run") + 1 if "run" in container else len(container)
+        names = [*env, *pass_env]
+        argv = container[:at] + [x for n in names for x in ("-e", n)] + container[at:] + argv
     try:
-        return mcp_probe.probe_stdio(argv, timeout=timeout, env=env or None)
+        return mcp_probe.probe_stdio(argv, timeout=timeout, env=env or None,
+                                     inherit_env=bool(source.get("inherit_env")), pass_env=pass_env)
     except mcp_probe.McpProbeError as e:
         raise PinError(f"{' '.join(argv)}: {e}") from None
 
@@ -85,15 +108,20 @@ def pin(sources: Dict[str, Dict[str, Any]], base: str, timeout: float = 15.0) ->
     are relative to `base`, the lockfile's directory; env values are never written to the lockfile."""
     servers = {}
     for label, source in sources.items():
-        info = _fetch(*_resolve(source, base), timeout)
+        info = _fetch(source, base, timeout)
+        dup = duplicates(info["raw_tools"])
+        if dup:
+            raise PinError(f"{label}: the manifest lists these tool names more than once: {', '.join(dup)}; "
+                           "not pinning an ambiguous manifest")
         si = info.get("server_info") or {}
         servers[label] = {
             "source": source,
             "server": {"name": str(si.get("name") or ""), "version": str(si.get("version") or "")},
-            "tools": {str(t.get("name")): {"sha256": tool_hash(t), "capabilities": capabilities(t), "definition": t}
+            "tools": {str(t.get("name")): {"sha256": tool_hash(t), "declared_capabilities": declared(t),
+                                            "review_status": "unreviewed", "definition": t}
                       for t in info["raw_tools"]},
         }
-    return {"lockfile_version": 1, "generator": "vibeaudit mcp-pin", "servers": servers}
+    return {"lockfile_version": 2, "generator": "vibeaudit mcp-pin", "servers": servers}
 
 
 def shadowing(tools_by_server: Dict[str, List[str]]) -> List[Dict[str, Any]]:
@@ -106,7 +134,7 @@ def shadowing(tools_by_server: Dict[str, List[str]]) -> List[Dict[str, Any]]:
 
 def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The changes between one pinned server and its current tools/list."""
-    changes: List[Dict[str, Any]] = []
+    changes: List[Dict[str, Any]] = [{"kind": "duplicate", "tool": n} for n in duplicates(tools)]
     now = {str(t.get("name")): t for t in tools}
     old = pinned.get("tools") or {}
     ver = {"name": str(server_info.get("name") or ""), "version": str(server_info.get("version") or "")}
@@ -115,9 +143,9 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
     for name in sorted(set(old) - set(now)):
         changes.append({"kind": "removed", "tool": name})
     for name in sorted(set(now) - set(old)):
-        caps = capabilities(now[name])
-        changes.append({"kind": "added", "tool": name, "capabilities": caps,
-                        "dangerous": bool(caps)})
+        caps = declared(now[name])
+        changes.append({"kind": "added", "tool": name, "declared_capabilities": caps, "review_status": "unreviewed",
+                        "dangerous": caps != ["unknown"]})
     for name in sorted(set(now) & set(old)):
         t, rec = now[name], old[name]
         if tool_hash(t) == rec.get("sha256"):
@@ -125,8 +153,9 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
         before = rec.get("definition") or {}
         fields = sorted(k for k in set(t) | set(before) if t.get(k) != before.get(k))
         kind = "description" if fields == ["description"] else "schema" if fields == ["inputSchema"] else "definition"
-        change: Dict[str, Any] = {"kind": kind, "tool": name, "fields": fields}
-        new_caps = sorted(set(capabilities(t)) - set(rec.get("capabilities") or []))
+        change: Dict[str, Any] = {"kind": kind, "tool": name, "fields": fields,
+                                  "review_status": rec.get("review_status", "unreviewed")}
+        new_caps = sorted(set(declared(t)) - set(rec.get("declared_capabilities") or []) - {"unknown"})
         if new_caps:
             change["new_capabilities"], change["dangerous"] = new_caps, True
         changes.append(change)
@@ -141,7 +170,7 @@ def diff(lock: Dict[str, Any], base: str, timeout: float = 15.0) -> Dict[str, An
     by_config: Dict[str, Dict[str, List[str]]] = {}
     for label, pinned in servers.items():
         source = pinned.get("source") or {}
-        info = _fetch(*_resolve(source, base), timeout)
+        info = _fetch(source, base, timeout)
         report["servers"][label] = compare(pinned, info["raw_tools"], info.get("server_info") or {})
         if "config" in source:
             by_config.setdefault(source["config"], {})[label] = [str(t.get("name")) for t in info["raw_tools"]]
@@ -157,19 +186,27 @@ def render(report: Dict[str, Any]) -> str:
         lines.append(f"{label}: {'no changes' if not changes else f'{len(changes)} change(s)'}")
         for c in changes:
             what = {"server": c.get("detail"), "removed": "tool removed", "added": "tool added",
+                    "duplicate": "listed more than once (ambiguous)",
                     "description": "description changed", "schema": "input schema changed",
                     "definition": f"definition changed ({', '.join(c.get('fields', []))})"}[c["kind"]]
-            caps = c.get("new_capabilities") or (c.get("capabilities") if c["kind"] == "added" else None)
-            danger = f" [DANGEROUS: {', '.join(caps)}]" if caps else ""
-            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}")
+            caps = c.get("new_capabilities") or (c.get("declared_capabilities") if c["kind"] == "added" else None)
+            danger = (" [capabilities unknown]" if caps == ["unknown"] else
+                      f" [DANGEROUS: {', '.join(caps)}]" if caps else "")
+            was = " (was approved)" if c.get("review_status") == "approved" else ""
+            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{was}")
     for s in report["shadowing"]:
         lines.append(f"shadowing in {s['config']}: tool `{s['tool']}` is served by {', '.join(s['servers'])}")
     return "\n".join(lines) + "\n"
 
 
-def cli_pin(target: List[str], config: Optional[str], output: str, timeout: float) -> int:
+def cli_pin(target: List[str], config: Optional[str], output: str, timeout: float, inherit_env: bool = False,
+            pass_env: Optional[List[str]] = None, container: str = "") -> int:
     import shlex
     import sys
+
+    print(RUN_WARNING, file=sys.stderr)
+    run: Dict[str, Any] = {k: v for k, v in (("inherit_env", inherit_env), ("pass_env", sorted(set(pass_env or []))),
+                                             ("container", shlex.split(container) if container else [])) if v}
 
     base = os.path.dirname(os.path.abspath(output))
     sources: Dict[str, Dict[str, Any]]
@@ -181,12 +218,12 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
             if missing:
                 raise PinError(f"no stdio server named {', '.join(missing)} in {config}")
             rel = os.path.relpath(os.path.abspath(config), base)
-            sources = {n: {"config": rel, "server": n} for n in names}
+            sources = {n: {"config": rel, "server": n, **run} for n in names}
         elif target:
             argv = target if len(target) > 1 else shlex.split(target[0], posix=(os.name != "nt"))
             if os.name == "nt":  # non-POSIX shlex keeps the quotes
                 argv = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'" else t for t in argv]
-            sources = {" ".join(argv): {"command": argv}}
+            sources = {" ".join(argv): {"command": argv, **run}}
         else:
             raise PinError("pass a server command, or --config FILE (optionally with server names)")
         lock = pin(sources, base, timeout)
@@ -207,6 +244,8 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
 
 def cli_diff(lockfile: str, fmt: str, timeout: float) -> int:
     import sys
+
+    print(RUN_WARNING, file=sys.stderr)
 
     try:
         with open(lockfile, encoding="utf-8") as fh:

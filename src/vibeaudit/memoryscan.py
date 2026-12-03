@@ -12,7 +12,7 @@ Memory backends: LangGraph stores (InMemoryStore, PostgresStore, RedisStore, a `
 from __future__ import annotations
 
 import re
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .aiscan import REQUEST_INPUT, SESSION_USER, AiScanner
 from .files import Project, SourceFile
@@ -50,10 +50,18 @@ UNTRUSTED = re.compile(
     r"|\.\s*page_content\b|\.\s*(?:a?similarity_search\w*|a?get_relevant_documents|a?invoke)\s*\(\s*(?:query|question)\b"
     r"|\bretriever\s*\.\s*a?invoke\s*\(|\bToolMessage\s*\(|\btool_(?:output|result)s?\b|\bobservation\b"
     r"|\b\w*tool\w*\s*\.\s*a?(?:invoke|run|call)\s*\(")
-MODEL_OUT = re.compile(r"\.\s*choices\s*\[\s*0\s*\]|\bchat\s*\.\s*completions\s*\.\s*create\s*\(|\bmessages\s*\.\s*create\s*\("
-                       r"|\b(?:llm|model|chat|agent)\w*\s*\.\s*a?(?:invoke|run|predict|generate)\s*\(|\bgenerateText\s*\(")
-PROVENANCE = re.compile(r"(?i)['\"]?\b(?:source|provenance|origin|trust\w*|untrusted|verified|reviewed|tainted)\b['\"]?\s*[:=]")
+# provenance that changes how the entry is recalled: it is marked untrusted or unverified, or its trust comes from a
+# verification call. A bare `source`/`origin` field is metadata, and `"trusted": True` on fetched content is a claim.
+TRUST_MARK = re.compile(r"""(?i)['"]?\b(?:trust\w*|provenance|verified|untrusted)\b['"]?\s*[:=]\s*"""
+                        r"""(?:['"](?:untrusted|unverified|external|low|tainted)['"]|False\b|false\b|\w*verif\w*\s*\()"""
+                        r"""|['"]?\buntrusted['"]?\s*[:=]\s*(?:True|true)\b""")
+# a review of a value: approval, moderation, sanitising, injection classification, a human interrupt
 REVIEW = re.compile(r"(?i)\b\w*(?:approv|review|moderat|sanitiz|guardrail|classify_injection|detect_injection)\w*\s*\(|\binterrupt\s*\(")
+# assignment targets: names, attributes (`self.notes`), subscripts (`d["k"]`, base `d`) and tuples; and in-place mutation
+ASSIGN_ANY = re.compile(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?((?:[A-Za-z_][\w.]*(?:\[[^\]\n]*\])*)(?:[ \t]*,[ \t]*[A-Za-z_][\w.]*)*)"
+                        r"[ \t]*(?::[^=\n]{0,40})?[ \t]*[+|]?=(?!=)[ \t]*([^\n]*)")
+MUTATE = re.compile(r"(?m)^[ \t]*([A-Za-z_][\w.]*?)\s*\.\s*(?:append|extend|update|add|insert|setdefault|push)\s*\(([^\n]*)\)")
+MAX_ASSIGNS = 400
 FUNC_START = re.compile(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+\w+|^[ \t]*(?:export[ \t]+)?(?:async[ \t]+)?function\b"
                         r"|^[ \t]*(?:export[ \t]+)?(?:const|let)[ \t]+\w+[ \t]*=[ \t]*(?:async[ \t]*)?\([^)]*\)\s*=>")
 ASSIGN = re.compile(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*(?::[^=\n]{0,40})?=(?!=)[ \t]*([^\n]*)")
@@ -211,24 +219,101 @@ class MemoryScan:
             self._report(sf, pos, "LLM036", f"{route.path} reads long-term memory under a key that {src}, so a "
                                             "signed-in user can read another user's memories.")
 
+    @staticmethod
+    def _refs(name: str, text: str) -> bool:
+        return re.search(r"(?<![\w.])" + re.escape(name) + r"\b(?!\s*\()", text) is not None
+
+    @staticmethod
+    def _assigns(code: str) -> List[Tuple[List[str], str, int]]:
+        """(targets, right-hand side, position) for every assignment and in-place mutation, in source order."""
+        out = []
+        for m in ASSIGN_ANY.finditer(code):
+            targets = []
+            for t in m.group(1).split(","):
+                t = re.sub(r"\[.*$", "", t.strip())  # `d["k"]` taints `d`; `self.notes` stays a node of its own
+                if t:
+                    targets.append(t)
+            out.append((targets, m.group(2), m.start()))
+        out += [([m.group(1)], m.group(2), m.start()) for m in MUTATE.finditer(code)]
+        return sorted(out, key=lambda a: a[2])[:MAX_ASSIGNS]
+
+    def _flow(self, code: str, seeds: set, depth: int = 0) -> Dict[str, int]:
+        """Names holding untrusted content in `code` (name -> position of its first tainting assignment): a bounded
+        worklist to a fixed point over the assignment graph. A value passes through a project helper only when the
+        helper's return value depends on its arguments; a helper whose body fetches content is itself a source;
+        a sanitiser or review call's result is clean."""
+        assigns = []
+        for targets, rhs, pos in self._assigns(code):
+            if REVIEW.search(rhs) and re.match(r"\s*(?:await\s+)?[\w.]+\s*\(", rhs):
+                continue  # `clean = sanitize(page)`
+            source = bool(UNTRUSTED.search(rhs))
+            for call in re.finditer(r"(?<![\w.])([a-z_]\w*)\s*\(", rhs):
+                summary = self._helper_flow(call.group(1), depth)
+                if summary is None:
+                    continue
+                fetches, passes = summary
+                source = source or fetches
+                if not passes:  # its arguments do not reach the return value
+                    inner = self._args(rhs, call.end() - 1)
+                    rhs = rhs.replace(inner, "", 1)
+            assigns.append((targets, rhs, pos, source))
+        tainted: Dict[str, int] = {n: -1 for n in seeds}
+        work = list(seeds)
+        for targets, _, pos, source in assigns:
+            if source:
+                for t in targets:
+                    if t not in tainted:
+                        tainted[t] = pos
+                        work.append(t)
+        steps = 0
+        while work and steps < 4 * MAX_ASSIGNS:
+            steps += 1
+            name = work.pop()
+            for targets, rhs, pos, _ in assigns:
+                if self._refs(name, rhs):
+                    for t in targets:
+                        if t not in tainted:
+                            tainted[t] = pos
+                            work.append(t)
+        return tainted
+
+    def _helper_flow(self, name: str, depth: int) -> Optional[Tuple[bool, bool]]:
+        """For a project function: (its body fetches untrusted content, its return value depends on its arguments)."""
+        if depth > 2 or name in ("str", "dict", "list", "tuple", "len", "print", "isinstance", "f"):
+            return None
+        cache = self.__dict__.setdefault("_flow_cache", {})
+        if name not in cache:
+            cache[name] = None
+            body = self._helpers._helper(name)
+            if body is not None:
+                sig = re.search(r"\(([^)]*)\)", body)
+                params = {re.split(r"[:=\s]", p.strip().lstrip("*"))[0] for p in (sig.group(1).split(",") if sig else [])}
+                params -= {"", "self", "cls"}
+                rest = body[sig.end():] if sig else body
+                flows = self._flow(rest, params, depth + 1)
+                returns = re.findall(r"\breturn\b([^\n]*)", rest)
+                cache[name] = (bool(UNTRUSTED.search(rest)), any(self._refs(n, r) for r in returns for n in flows))
+        return cache[name]
+
     def _untrusted(self, sf: SourceFile, pos: int, what: str, args: str, window: str) -> None:
-        if PROVENANCE.search(args) or REVIEW.search(window):
+        if TRUST_MARK.search(args):
             return
-        tainted, kind = set(), ""
-        for n, rhs in ASSIGN.findall(window):
-            if UNTRUSTED.search(rhs):
-                tainted.add(n)
-                kind = kind or "tool output, fetched or retrieved content"
-        if not tainted and not UNTRUSTED.search(args):
+        tainted = self._flow(window, set())
+        stored = [n for n in tainted if self._refs(n, args)]
+        if not stored and not UNTRUSTED.search(args):
             return
-        for _ in range(2):  # model output steered by that content, and values built from either
-            for n, rhs in ASSIGN.findall(window):
-                if MODEL_OUT.search(rhs) or any(re.search(r"(?<![\w.])" + re.escape(t) + r"\b", rhs) for t in tainted):
-                    tainted.add(n)
-        hit = UNTRUSTED.search(args) or next((t for t in tainted if re.search(r"(?<![\w.])" + re.escape(t) + r"\b", args)), None)
-        if hit:
-            self._report(sf, pos, "LLM035", f"{what} saves {kind or 'fetched or tool content'} to long-term memory with no "
-                                            "provenance marker and no review step, so later sessions treat it as trusted context.")
+        # a review counts only for the value it reviewed, after that value's last assignment and before the write
+        if stored and not UNTRUSTED.search(args):
+            last = {n: max((p for t, _, p in self._assigns(window) if n in t), default=-1) for n in stored}
+            reviewed = set()
+            for m in REVIEW.finditer(window):
+                inner = self._args(window, m.end() - 1)
+                reviewed |= {n for n in stored if self._refs(n, inner) and m.start() > last[n]}
+            if reviewed == set(stored):
+                return
+        self._report(sf, pos, "LLM035", f"{what} saves tool output, fetched or retrieved content to long-term memory "
+                                        "without marking it untrusted and without a review of the stored value, so later "
+                                        "sessions treat it as trusted context.")
 
     # ------------------------------------------------------------------ backends
     def _calls(self, sf: SourceFile, text: str, name: str, kind: str) -> None:
