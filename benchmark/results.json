@@ -382,8 +382,8 @@
    "fixed_fp": 8
   },
   "nodejs-whisper": {
-   "findings": 1,
-   "labelled": 1,
+   "findings": 4,
+   "labelled": 4,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -2421,12 +2421,12 @@
   "BE002": {
    "title": "Command injection",
    "preview": true,
-   "tp": 11,
+   "tp": 14,
    "fp": 10,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.5238,
-   "precision_pessimistic": 0.5238,
+   "precision": 0.5833,
+   "precision_pessimistic": 0.5833,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -2464,6 +2464,11 @@
     "nodegoat": [
      0,
      1,
+     0
+    ],
+    "nodejs-whisper": [
+     3,
+     0,
      0
     ],
     "pygoat": [
@@ -2521,6 +2526,11 @@
     "nodegoat": [
      0,
      1,
+     0
+    ],
+    "nodejs-whisper": [
+     3,
+     0,
      0
     ],
     "pygoat": [
