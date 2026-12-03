@@ -513,6 +513,46 @@
    "fingerprint": "008aaa1e290b28b4a6d819b7aab13d41",
    "verdict": "tp",
    "reason": "web_search returns DuckDuckGo results to the model and the bash tool runs subprocess.run(command, shell=True) with no approval, allowlist or sandbox."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/core/runner.py",
+   "line": 252,
+   "fingerprint": "8189744a368e3dbdbee24598f2999d59",
+   "verdict": "tp",
+   "reason": "BacktestTool builds Runner and passes the model-chosen run_dir to execute(); runner logs are written under that directory."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/core/runner.py",
+   "line": 253,
+   "fingerprint": "08f246090ecc15fe82357f3593bb5ec3",
+   "verdict": "tp",
+   "reason": "Same flow: stderr log written under the model-chosen run_dir."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/edit_file_tool.py",
+   "line": 65,
+   "fingerprint": "eaa6396ebae0c109f15434802f63f324",
+   "verdict": "tp",
+   "reason": "safe_path's root run_dir is a model-chosen tool argument, so the read is not confined (the advisory's own pattern)."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/edit_file_tool.py",
+   "line": 72,
+   "fingerprint": "62846056c6613a2149bb6e0e5cf980fb",
+   "verdict": "tp",
+   "reason": "Same tool: the edit writes under a model-chosen run_dir root, so it is not confined."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/write_file_tool.py",
+   "line": 58,
+   "fingerprint": "6571df34030da747ea51c7e9ccce0f64",
+   "verdict": "tp",
+   "reason": "safe_path confines the write under run_dir, but run_dir is itself a model-chosen tool argument, so the model can write anywhere (the advisory's own pattern)."
   }
  ]
 }

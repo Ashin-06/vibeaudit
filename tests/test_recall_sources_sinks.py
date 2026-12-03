@@ -170,3 +170,67 @@ def test_shelljs_exec(tmp_path):
     )})
     assert ("BE002", 4) not in near
 
+
+
+# ---- Python: calls on class instances, starred tuples, and a confinement helper whose root is tainted
+RUNNER = (
+    "import subprocess\n"
+    "class Runner:\n"
+    "    def run(self, name, quiet=True):\n"
+    "        args = name, quiet\n"
+    "        return self._exec(*args)\n"
+    "    def _exec(self, name, quiet):\n"
+    "        return subprocess.run(f'stat {name}', shell=True)\n"      # 7: the sink
+)
+
+
+def _flask(body):
+    return "from flask import Flask, request\nfrom pkg.runner import Runner\napp = Flask(__name__)\n" \
+           "@app.get('/a')\ndef a():\n" + body + "    return 'ok'\n"
+
+
+def test_method_on_a_bound_instance_and_starred_tuple(tmp_path):
+    got = found(tmp_path, {"pkg/__init__.py": "", "pkg/runner.py": RUNNER,
+                           "app.py": _flask("    r = Runner()\n    r.run(request.args['n'])\n")})
+    assert got[("BE002", 7)].message.startswith("Request data flows into")
+
+
+def test_method_on_a_fresh_instance(tmp_path):
+    got = found(tmp_path, {"pkg/__init__.py": "", "pkg/runner.py": RUNNER,
+                           "app.py": _flask("    Runner().run(request.args['n'])\n")})
+    assert got[("BE002", 7)].message.startswith("Request data flows into")
+
+
+def test_instance_methods_safe_and_near_miss(tmp_path):
+    safe = found(tmp_path / "s", {"pkg/__init__.py": "", "pkg/runner.py": RUNNER,
+                                  "app.py": _flask("    Runner().run('fixed')\n")})
+    assert not safe.get(("BE002", 7)) or not safe[("BE002", 7)].message.startswith("Request data")
+    near = found(tmp_path / "n", {"pkg/__init__.py": "", "pkg/runner.py": RUNNER,  # a factory function, not a class
+                                  "app.py": _flask("    r = make_runner()\n    r.run(request.args['n'])\n")})
+    assert not near.get(("BE002", 7)) or not near[("BE002", 7)].message.startswith("Request data")
+
+
+def test_confinement_helper_with_a_caller_chosen_root(tmp_path):
+    got = found(tmp_path, {"paths.py": (
+        "from pathlib import Path\n"
+        "def safe_path(p, workdir):\n"
+        "    base = Path(workdir).resolve()\n"
+        "    resolved = (base / p).resolve()\n"
+        "    resolved.relative_to(base)\n"
+        "    return resolved\n"
+    ), "app.py": (
+        "from flask import Flask, request\n"
+        "from paths import safe_path\n"
+        "app = Flask(__name__)\n"
+        "ROOT = '/srv/data'\n"
+        "@app.get('/b')\n"
+        "def b():\n"
+        "    good = safe_path(request.args['p'], ROOT)\n"
+        "    bad = safe_path(request.args['p'], request.args['root'])\n"
+        "    x = open(good).read()\n"                     # 9: safe, a fixed root
+        "    y = open(bad).read()\n"                      # 10: vulnerable, the caller picks the root
+        "    z = open(safe_path('a.txt', request.args['root'])).read()\n"  # 11: near miss shape, root still tainted
+        "    return x + y + z\n"
+    )})
+    assert ("BE006", 10) in got and ("BE006", 11) in got
+    assert ("BE006", 9) not in got
