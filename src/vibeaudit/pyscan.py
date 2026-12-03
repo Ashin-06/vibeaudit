@@ -875,13 +875,25 @@ class PyScanner:
             spec: tuple = ("name", f.id)
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
             spec = ("self", f.attr) if f.value.id in ("self", "cls") else ("attr", f.value.id, f.attr)
+            bound = ctx.assigned.get(f.value.id)  # `runner = Runner(...)` then `runner.run(x)`
+            if spec[0] == "attr" and isinstance(bound, ast.Call) and isinstance(bound.func, ast.Name)                     and self._is_class(bound.func.id):
+                spec = ("attr", bound.func.id, f.attr)
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Call) and isinstance(f.value.func, ast.Name)                 and self._is_class(f.value.func.id):
+            spec = ("attr", f.value.func.id, f.attr)  # `Runner(...).run(x)`
         else:
             return
         args: Dict[object, Taint] = {}
         san_args: Dict[object, Set[str]] = {}
-        for i, a in enumerate(call.args):
+        positional: List[ast.AST] = []
+        for a in call.args:
             if isinstance(a, ast.Starred):
-                break
+                packed = self.resolve(a.value, ctx)  # `args = a, b; f(*args)`: a tuple built in this function
+                if not isinstance(packed, (ast.Tuple, ast.List)) or any(isinstance(e, ast.Starred) for e in packed.elts):
+                    break
+                positional += packed.elts
+            else:
+                positional.append(a)
+        for i, a in enumerate(positional):
             t = self.taint(a, ctx)
             if t:
                 args[i] = t
@@ -901,6 +913,17 @@ class PyScanner:
             via = self.via or hop
             hops = list(self.flow_hops) + [hop]
             GUARD.publish("py calls", self.calls, (self.sf.rel, spec, args, ctx.depth + 1, via, san_args, hops))
+
+    def _is_class(self, name: str) -> bool:
+        """`name` is a class defined in this file or imported by name from a project file."""
+        caller = self.sf.rel
+        if name in self.class_methods.get(caller, {}):
+            return True
+        imp = self.imports.get(caller, {}).get(name)
+        if imp is None or imp[1] is None:
+            return False
+        target = self._module_file(caller, imp[0], imp[2])
+        return bool(target) and imp[1] in self.class_methods.get(target or "", {})
 
     def follow_calls(self) -> None:
         seen: Set[tuple] = set()
@@ -1141,7 +1164,9 @@ class PyScanner:
                     got = self._callee(self.sf.rel, spec)
                     if got is not None:
                         got_key = (got[0], getattr(got[1], "name", ""))
-                        if got_key in self.path_sanitizers:
+                        # safe_path(p, root) confines p under root; a root chosen by the caller confines nothing
+                        if got_key in self.path_sanitizers and not any(
+                                self.taint(x, ctx) for x in [*node.args[1:], *[k.value for k in node.keywords]]):
                             ctxs = ctxs | {"path", "path_rw"}
                         if got_key in self.slug_sanitizers:
                             ctxs = ctxs | {"path_rw"}
