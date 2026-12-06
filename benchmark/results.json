@@ -396,8 +396,8 @@
    "fixed_fp": 16
   },
   "vibe-trading": {
-   "findings": 63,
-   "labelled": 63,
+   "findings": 68,
+   "labelled": 68,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 1
@@ -7830,7 +7830,7 @@
   "LLM005": {
    "title": "Agent tool with dangerous capability",
    "preview": false,
-   "tp": 10,
+   "tp": 15,
    "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
@@ -7846,7 +7846,7 @@
      0
     ],
     "vibe-trading": [
-     6,
+     11,
      0,
      0
     ]
