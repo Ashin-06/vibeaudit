@@ -639,6 +639,9 @@ class PhpScanner:
                     if re.search(r"\$" + re.escape(p) + r"\b", params) and not re.search(r"\b(?:int|float|bool)\s+\$" + re.escape(p) + r"\b", params) \
                             and not re.search(r"\b[A-Z]\w*\s+\$" + re.escape(p) + r"\b", params.replace("string ", "")):
                         tainted.add("$" + p)
+                # a Symfony form DataTransformer gets the submitted field value in reverseTransform($value)
+                if "DataTransformerInterface" in code and re.search(r"\bfunction\s+reverseTransform\s*$", code[a:po]):
+                    tainted.update(re.findall(r"(?<![\w$])(\$\w+)", params)[:1])
                 self._function(sf, code, bare, pc, b, tainted)
                 spans.append((a, b))
         # top-level code of a plain PHP page (DVWA's vulnerabilities/*/source/low.php) is one more "function"

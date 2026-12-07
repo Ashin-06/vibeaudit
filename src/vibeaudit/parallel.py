@@ -33,6 +33,7 @@ from .rustscan import RustScanner
 from .secretscan import SecretScanner
 from .swiftscan import SwiftScanner
 from .uiscan import UiScanner
+from .guardscan import GuardScanner
 from .xxescan import XxeScanner
 from .goscan import go_views
 from .lexer import js_views, py_views
@@ -135,6 +136,7 @@ def _run_wave_task(
             found_routes.extend(ElixirScanner(project, emit).run())
             DartScanner(project, emit).run()
             XxeScanner(project, emit).run()
+            GuardScanner(project, emit).run()
             found_routes.extend(PolyScanner(project, emit).run())
             found_routes.extend(rpcscan.routes(project))
         elif task_name == "secrets":

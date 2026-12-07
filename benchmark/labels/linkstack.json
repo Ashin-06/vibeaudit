@@ -28,6 +28,14 @@
   },
   {
    "rule": "BE006",
+   "file": "app/Http/Controllers/LinkTypeViewController.php",
+   "line": 77,
+   "fingerprint": "663008f5cc9e48e0a6454f4140b94267",
+   "verdict": "fp",
+   "reason": "The prefix check lacks a separator, but a sibling it lets through is another block's asset folder under blocks/, limited to asset extensions."
+  },
+  {
+   "rule": "BE006",
    "file": "app/Http/Controllers/UserController.php",
    "line": 232,
    "fingerprint": "2f27af97c05ee24a1bae8b862a70465a",

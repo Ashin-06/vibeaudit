@@ -797,7 +797,7 @@
    }
   },
   "BE006": {
-   "precision": 0.35,
+   "precision": 0.3443,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -838,7 +838,7 @@
     ],
     "linkstack": [
      0,
-     6
+     7
     ],
     "podinfo": [
      0,

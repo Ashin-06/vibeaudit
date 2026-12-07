@@ -914,8 +914,8 @@
    "fixed_fp": 84
   },
   "linkstack": {
-   "findings": 48,
-   "labelled": 48,
+   "findings": 49,
+   "labelled": 49,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 0
@@ -2820,11 +2820,11 @@
    "title": "Path traversal",
    "preview": false,
    "tp": 21,
-   "fp": 39,
+   "fp": 40,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.35,
-   "precision_pessimistic": 0.35,
+   "precision": 0.3443,
+   "precision_pessimistic": 0.3443,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -2876,7 +2876,7 @@
     ],
     "linkstack": [
      0,
-     6,
+     7,
      0
     ],
     "podinfo": [
@@ -2968,7 +2968,7 @@
     ],
     "linkstack": [
      0,
-     6,
+     7,
      0
     ],
     "podinfo": [

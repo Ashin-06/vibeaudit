@@ -28,6 +28,7 @@ from .phpscan import PhpScanner
 from .rubyscan import RubyScanner
 from .rustscan import RustScanner
 from .swiftscan import SwiftScanner
+from .guardscan import GuardScanner
 from .xxescan import XxeScanner
 from .polyscan import POLY_SEVERE, POLY_STABLE, PolyScanner, _lang_of as poly_lang
 from .pyscan import PyScanner
@@ -354,6 +355,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                 lambda: go_routes.extend(ElixirScanner(project, emit).run()),
                 lambda: DartScanner(project, emit).run(),
                 lambda: XxeScanner(project, emit).run(),
+                lambda: GuardScanner(project, emit).run(),
                 lambda: poly_routes.extend(PolyScanner(project, emit).run()),
                 lambda: all_routes.extend(js_routes + py_routes + go_routes + poly_routes + rpcscan.routes(project)),
                 lambda: SecretScanner(project, emit).run(),
