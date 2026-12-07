@@ -138,7 +138,7 @@ HOST_END = re.compile(r"""/[gimsuy]*\s*(?:[.,;)\]}]|$)|['"`]\s*(?:[,)]|$)""", re
 
 
 _TID = r"(?:gym|org|organi[sz]ation|tenant|workspace|team|company)_?[iI]d"
-TENANT_EQ = re.compile(r"(?i)([\w.$>\-\[\]'\"()]*?\b" + _TID + r")\b\s*!==?\s*([\w.$>\-\[\]'\"()]*?\b" + _TID + r")\b")
+TENANT_EQ = re.compile(r"(?i)([\w.$>\-\[\]'\"()]{0,80}?\b" + _TID + r")\b\s*!==?\s*([\w.$>\-\[\]'\"()]{0,80}?\b" + _TID + r")\b")
 USERISH = re.compile(r"(?i)\brequest\.user\b|current_?user|\$user\b|auth\(\)->user|\bsession\b|\breq\.user\b")
 NULLISH = re.compile(r"\bNone\b|\bnull\b|\bundefined\b|\bis_null\b|\bempty\s*\(")
 
