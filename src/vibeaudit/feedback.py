@@ -55,7 +55,7 @@ def reviewer() -> str:
     import subprocess
 
     try:
-        name = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()
+        name = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()  # noqa: S603,S607 - fixed git invocation
     except (OSError, subprocess.SubprocessError):
         name = ""
     try:

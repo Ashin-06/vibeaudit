@@ -975,7 +975,7 @@ def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Op
         import subprocess
 
         try:
-            run = subprocess.run(test_cmd if os.name == "nt" else shlex.split(test_cmd), cwd=root, capture_output=True,
+            run = subprocess.run(test_cmd if os.name == "nt" else shlex.split(test_cmd), cwd=root, capture_output=True,  # noqa: S603 - the user passes --test
                                  text=True, timeout=1800)
             tests_ok = run.returncode == 0
             checks["tests"] = "passed" if tests_ok else f"failed (exit {run.returncode})"
