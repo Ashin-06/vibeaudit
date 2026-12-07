@@ -9,24 +9,33 @@ MCP006 excessive capability     one server has shell + file write + network egre
 """
 from __future__ import annotations
 
+import json
 import re
-from typing import Callable, Dict, List, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from .agentmap import NETWORK, AgentMap, Tool, _blank
+from .agentmap import ALLOWLISTED, NETWORK, STRING, AgentMap, Tool, _blank, _call_args, _close, _tainted_locals
 from .files import Project, SourceFile
 from .guard import finditer
 
-Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, severity="")
+Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, sev="")
 
 PY_SERVER = re.compile(r"\bFastMCP\s*\(|\bmcp\.server\b|\bfrom[ \t]+fastmcp\b|\bimport[ \t]+fastmcp\b")
 JS_SERVER = re.compile(r"@modelcontextprotocol/sdk/server|\bnew\s+McpServer\s*\(")
 REMOTE = re.compile(r"""\btransport\s*=\s*['"](?:sse|streamable-http|http)['"]|\bmcp\s*\.\s*run\s*\(\s*['"](?:sse|streamable-http|http)['"]"""
                     r"|\b(?:streamable_http_app|sse_app|http_app)\s*\(|\bStreamableHTTPServerTransport\b|\bSSEServerTransport\b")
-SERVER_AUTH = re.compile(r"\bauth\s*=\s*(?!None\b)\w|\btoken_verifier\s*=|\bauth_server_provider\s*=|\bget_access_token\s*\("
-                         r"|\bauthInfo\b|\brequireBearerAuth\s*\(|\bBearerAuthBackend\b|\bAuthenticationMiddleware\b"
-                         r"|\bverify_?[Tt]oken\s*\(|\b(?:require|has|check)_?[Ss]copes?\s*\(|\bapp\s*\.\s*(?:use|post|all)\s*\("
-                         r"[^)\n]{0,80}\b\w*[Aa]uth\w*")
 PRIVILEGED = {"shell", "code", "file write", "database", "message", "payment"}
+
+# MCP003: authentication on the transport serving the tools, and checks a tool makes itself before acting
+FASTMCP_CALL = re.compile(r"\bFastMCP\s*\(")
+SERVER_AUTH_ARG = re.compile(r"\b(?:auth|token_verifier|auth_server_provider)\s*=\s*(?!None\b)\w")
+AUTH_MIDDLEWARE = re.compile(r"\brequireBearerAuth\s*\(|\bBearerAuthBackend\b|\bAuthenticationMiddleware\b|\bRequireAuthMiddleware\b"
+                             r"|\b(?:app|router)\s*\.\s*(?:use|post|get|all)\s*\([^)\n]{0,80}\b\w*[Aa]uth\w*")
+ROUTE_PATH = re.compile(r"""['"`](/[\w/.:-]{0,100})['"`]""")
+MCP_PATH = re.compile(r"(?i)^/$|mcp|sse|messages?\b")
+CHECK_LINE = re.compile(r"\b(?:if|assert|raise|throw|unless|require|ensure|verify|check)")
+IDENTITY_CHECK = re.compile(r"\bget_access_token\s*\(|\bauthInfo\b|\bcurrent_user\b|\bverify_?[Tt]oken\s*\(|\brequire_?[Aa]uth\w*\s*\(")
+SCOPE_CHECK = re.compile(r"\bscopes?\b|\bpermissions?\b|\broles?\b|\bis_?[Aa]dmin\b|\b(?:has|check|require|ensure)_?(?:[Pp]ermission|[Rr]ole|[Ss]cope)")
+NEEDS_AUTHZ = re.compile(r"(?i)delete|remove|drop|destroy|purge|refund|transfer|pay|charge")
 
 # MCP001: the incoming request's credential, and an outbound Authorization header
 INCOMING_TOKEN = re.compile(
@@ -36,20 +45,22 @@ INCOMING_TOKEN = re.compile(
 OUT_AUTH = re.compile(r"""(?i)\bauthorization['"]?\]?\s*[:=](?!=)\s*([^\n,}]{1,200})""")
 FORWARD_ALL = re.compile(r"\bheaders\s*[:=]\s*(?:dict\s*\(\s*)?(?:request|req)\s*\.\s*headers\b(?!\s*\.)|\bheaders\s*=\s*get_http_headers\s*\(")
 TOKEN_EXCHANGE = re.compile(r"(?i)token[_-]?exchange|on_behalf_of|exchange_token|grant-type:token-exchange")
-ASSIGNED = re.compile(r"(?<![\w \t])[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*(?::[^=\n]{0,40})?=(?!=)")  # used with .match at a line start
+FUNC_START = re.compile(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]|\bfunction\b|=>")
+NAME = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
+CALLED = re.compile(r"(?<![\w.])(\w+)\s*\(")
+ASSIGN = r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?{}[ \t]*(?::[^=\n]{{0,40}})?=(?!=)([^\n]*)"  # .format(name regex)
 
-# MCP004: a state handle the model passes in, and a sign the lookup is tied to the caller
+# MCP004: a state handle the model passes in, and the caller's identity taken from the verified request
 STATE_ID = re.compile(r"(?i)(?:document|doc|session|workflow|cart|order|thread|conversation|chat|file|project|invoice|account"
                       r"|report|ticket|note|record|user)_?id")
-OWNER_BOUND = re.compile(r"(?i)\b(?:owner\w*|user_?id|tenant\w*|principal|client_?id|current_user|get_access_token|authInfo"
-                         r"|created_by|org_?id|subject|request_context|ctx\s*\.\s*(?:client_id|session))\b")
+IDENTITY = re.compile(r"(?i)\b(?:current_user|authenticated_user|auth_user|get_access_token\s*\(|authInfo|principal|request_context"
+                      r"|ctx\s*\.\s*(?:client_id|session)|(?:request|req|g)\s*\.\s*user|claims)(?!\w)")
 LOG_LINE = re.compile(r"\b(?:print|console\s*\.\s*\w+|log\w*\s*\.\s*\w+|logging\s*\.\s*\w+)\s*\(")
 
 # MCP005: a check of where the URL points
 HOST_CHECK = re.compile(r"(?i)\bis_private\b|\bis_loopback\b|\bis_link_local\b|\bipaddress\b|private_?ip|\bssrf\b|allowed_?hosts"
                         r"|allowed_?domains|allow_?list|\.hostname\b[^\n]{0,40}\b(?:in|includes|has)\b")
-
-URL_PARAM = re.compile(r"(?i)ur[li]|link|href|host|domain|site|webhook")
+URL_LEAD = re.compile(r"""\(?\s*(?:\w+\s*=\s*)?(?:f?['"`])?(?:\$?\{)?\s*(\w+)""")
 
 # MCP002 / MCP006: client configs
 GIT_OR_URL = re.compile(r"(?i)^(?:git\+|github:|gitlab:|bitbucket:|https?://|git://|ssh://)")
@@ -57,7 +68,13 @@ COMMIT_PIN = re.compile(r"[@#][0-9a-f]{7,40}$")
 GH_SHORTHAND = re.compile(r"^[\w.-]{1,100}/[\w.-]{1,100}(?:#[\w./-]{1,100})?$")
 VALUE_FLAGS = {"-v", "--volume", "-e", "--env", "--name", "--network", "--mount", "-p", "--publish", "-w", "--workdir",
                "--user", "-u", "--entrypoint", "--env-file", "--platform", "-l", "--label"}
+MOUNT_FLAG = re.compile(r"^(-v|--volume|--mount)(?:=(.*))?$")
+HOST_PATH = re.compile(r"^(?:[/~$%.]|[A-Za-z]:)")
 WIDE_HOST_PATH = re.compile(r"(?i)^(?:/|~/?|\$\{?HOME\}?/?|%USERPROFILE%\\?|[a-z]:[\\/]?|/(?:Users|home|root)/?)$")
+
+
+def _word(name: str) -> str:
+    return r"(?<![\w.])" + re.escape(name) + r"\b"
 
 
 def run(project: Project, add: Add) -> None:
@@ -65,27 +82,18 @@ def run(project: Project, add: Add) -> None:
                and (PY_SERVER if sf.kind == "py" else JS_SERVER).search(sf.text)]
     if not servers:
         return
+    am = AgentMap(project).build()
     for sf in servers:
-        _passthrough(sf, add)
+        _passthrough(am, sf, add)
     rels = {sf.rel: sf for sf in servers}
-    tools = [t for t in AgentMap(project).build().tools if t.file in rels]
     by_server: Dict[str, List[Tool]] = {}
-    for t in tools:
+    transport_auth = {sf.rel: _transport_auth(sf) for sf in servers}
+    for t in (t for t in am.tools if t.file in rels):
         sf = rels[t.file]
-        text = sf.text or ""
-        if REMOTE.search(text) and not SERVER_AUTH.search(text) and not SERVER_AUTH.search(t.body):
-            caps = sorted(PRIVILEGED & set(t.actions))
-            if caps:
-                add(sf, t.line, "MCP003",
-                    f"MCP tool `{t.name}` can {', '.join(f'{c} ({t.actions[c]})' for c in caps)}, and this server is "
-                    "reachable over HTTP with no check of who the caller is or what scopes the caller has.")
+        if REMOTE.search(sf.text or ""):
+            _authorization(sf, t, transport_auth[sf.rel], add)
         _state_handle(sf, t, add)
-        # an id put into a path on the server's own backend is not a URL the model chooses
-        if t.egress and not t.egress_guarded and not t.egress.startswith("a message") and not HOST_CHECK.search(text) \
-                and any(URL_PARAM.search(p) for p in t.params):
-            add(sf, t.line, "MCP005",
-                f"MCP tool `{t.name}` fetches a URL the model supplies ({t.egress}) with no host allowlist or "
-                "private-address check: it can reach cloud metadata and internal services.")
+        _ssrf(am, sf, t, add)
         by_server.setdefault(t.bound or t.file, []).append(t)
     for members in by_server.values():
         shell = next((t for t in members if {"shell", "code"} & set(t.actions)), None)
@@ -97,20 +105,82 @@ def run(project: Project, add: Add) -> None:
                 f"(`{egress.name}`): a single injected instruction can fetch, install and run anything.")
 
 
-def _passthrough(sf: SourceFile, add: Add) -> None:
-    text = _blank(sf.text or "")
-    if TOKEN_EXCHANGE.search(text):
+def _line(text: str, i: int) -> str:
+    end = text.find("\n", i)
+    return text[text.rfind("\n", 0, i) + 1:len(text) if end < 0 else end]
+
+
+def _transport_auth(sf: SourceFile) -> bool:
+    """Authentication that covers the transport serving the tools: FastMCP(auth=...), or middleware on the whole
+    app or on the MCP route. Middleware on another route (`app.use("/admin", requireAuth)`) protects nothing here."""
+    code = _blank(sf.text or "")
+    if any(SERVER_AUTH_ARG.search(_call_args(code, m)) for m in finditer(FASTMCP_CALL, code)):
+        return True
+    for m in finditer(AUTH_MIDDLEWARE, code):
+        path = ROUTE_PATH.search(_line(code, m.start()))
+        # Limitation: the MCP route is recognised by its path (/, /mcp, /sse, /messages), not by tracing the handler
+        if path is None or MCP_PATH.search(path.group(1)):
+            return True
+    return False
+
+
+def _checks_before(t: Tool, check: "re.Pattern[str]") -> bool:
+    """A conditional in the tool itself, before its first privileged call, that tests `check`."""
+    code = _blank(t.body)
+    ends = [code.find(call) for call in t.actions.values() if code.find(call) >= 0]
+    before = code[:min(ends) if ends else len(code)]
+    return any(check.search(ln) and CHECK_LINE.search(ln) for ln in before.splitlines())
+
+
+def _authorization(sf: SourceFile, t: Tool, transport_auth: bool, add: Add) -> None:
+    caps = sorted(PRIVILEGED & set(t.actions))
+    if not caps:
         return
-    names: Set[str] = set()
-    for m in finditer(INCOMING_TOKEN, text):
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        a = ASSIGNED.match(text, line_start, m.start())
-        if a:
-            names.add(a.group(1))
+    did = ", ".join(f"{c} ({t.actions[c]})" for c in caps)
+    scoped = _checks_before(t, SCOPE_CHECK)
+    if not (transport_auth or scoped or _checks_before(t, IDENTITY_CHECK)):
+        add(sf, t.line, "MCP003",
+            f"MCP tool `{t.name}` can {did}, and this server is reachable over HTTP with no check of who the caller "
+            "is or what scopes the caller has.")
+    elif not scoped and ("payment" in caps or NEEDS_AUTHZ.search(t.name)):
+        # a valid token says who the caller is, not that the caller may delete or pay
+        add(sf, t.line, "MCP003",
+            f"MCP tool `{t.name}` can {did}: the caller is authenticated, but the tool never checks the caller's "
+            "scopes or role before acting.", sev="medium")
+
+
+def _passthrough(am: AgentMap, sf: SourceFile, add: Add) -> None:
+    text = _blank(sf.text or "")
+
+    def exchanged(rhs: str) -> bool:
+        """The value comes from a token exchange, directly or through a project helper that performs one."""
+        if TOKEN_EXCHANGE.search(rhs):
+            return True
+        for c in CALLED.finditer(rhs):
+            d = am._resolve(c.group(1), sf.rel)
+            if d is not None and TOKEN_EXCHANGE.search(_blank(d[1])):
+                return True
+        return False
+
+    def incoming(value: str, pos: int, depth: int = 0) -> bool:
+        """`value`, at `pos`, carries the client's token: read straight from the request, or through a local whose
+        last assignment in the same function before `pos` carries it."""
+        if INCOMING_TOKEN.search(value):
+            return True
+        if depth > 4:
+            return False
+        scope = max((m.start() for m in FUNC_START.finditer(text, 0, pos)), default=0)
+        code = STRING.sub(lambda m: " " + " ".join(re.findall(r"\{([^{}]*)\}", m.group(0))) + " ", value)
+        for w in set(NAME.findall(code)):
+            assigns = list(re.finditer(ASSIGN.format(re.escape(w)), text[scope:pos]))
+            last: Optional["re.Match[str]"] = assigns[-1] if assigns else None
+            if last is not None and not exchanged(last.group(1)) and incoming(last.group(1), scope + last.start(), depth + 1):
+                return True
+        return False
+
     seen: Set[int] = set()
     for m in finditer(OUT_AUTH, text):
-        value = m.group(1)
-        if INCOMING_TOKEN.search(value) or any(re.search(r"(?<![\w.])" + re.escape(n) + r"\b", value) for n in names):
+        if incoming(m.group(1), m.start()):
             seen.add(sf.line_at(m.start()))
     for m in finditer(FORWARD_ALL, text):
         seen.add(sf.line_at(m.start()))
@@ -120,19 +190,119 @@ def _passthrough(sf: SourceFile, add: Add) -> None:
                                 "for this server is replayed elsewhere.")
 
 
+def _enclosing_call(body: str, i: int) -> str:
+    """The argument list of the call that position `i` sits in, or its line when it is in none."""
+    depth, j = 0, i
+    while j >= 0 and not (body[j] == "(" and depth == 0):
+        if j < i:
+            depth += {")": 1, "(": -1}.get(body[j], 0)
+        j -= 1
+    if j < 0:
+        return _line(body, i)
+    end = _close(body, j)
+    return body[j:end + 1 if end > 0 else len(body)]
+
+
 def _state_handle(sf: SourceFile, t: Tool, add: Add) -> None:
     sig_end = t.body.find(":\n") if sf.kind == "py" else t.body.find("=>")
     body = _blank(t.body[sig_end + 1 if sig_end > 0 else 0:])
+    # locals that hold the verified caller (`owner = ctx.client_id`), never a tool argument
+    me: List[str] = []
+    for _ in range(2):
+        for a in re.finditer(ASSIGN.format(r"(\w+)"), body):
+            if a.group(1) not in t.params and a.group(1) not in me and \
+                    (IDENTITY.search(a.group(2)) or any(re.search(_word(n), a.group(2)) for n in me)):
+                me.append(a.group(1))
+
+    def caller_bound(text: str) -> bool:
+        for p in t.params:
+            text = re.sub(_word(p), "_", text)
+        return bool(IDENTITY.search(text)) or any(re.search(_word(n), text) for n in me)
+
     for p in t.params:
         if not STATE_ID.fullmatch(p):
             continue
         uses = [m for m in re.finditer(r"""[(\[{,]\s*(?:['"]?\w+['"]?\s*[=:]\s*)?""" + re.escape(p) + r"\b", body)
                 if not LOG_LINE.search(body[body.rfind("\n", 0, m.start()) + 1:m.start() + 1])]
-        if uses and not OWNER_BOUND.search(re.sub(r"\b" + re.escape(p) + r"\b", "_", body)):
-            add(sf, t.line, "MCP004",
-                f"MCP tool `{t.name}` loads `{p}` straight from the model's arguments with no check that it belongs to "
-                "the authenticated caller: anyone who learns or guesses an id can read or change another user's state.")
+        # the owner must be part of the lookup itself, not mentioned anywhere else in the tool
+        if not uses or any(caller_bound(_enclosing_call(body, m.start())) for m in uses):
+            continue
+        # or what was loaded is checked against the caller: `doc = db.get(doc_id)` then `if doc.owner != me: raise`
+        first = uses[0].start()
+        loaded = re.match(r"[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*=(?!=)", _line(body, first))
+        if loaded and any(re.search(r"\b(?:if|assert)\b", ln) and re.search(_word(loaded.group(1)), ln) and caller_bound(ln)
+                          for ln in body[first:].splitlines()):
+            continue
+        add(sf, t.line, "MCP004",
+            f"MCP tool `{t.name}` loads `{p}` straight from the model's arguments with no check that it belongs to "
+            "the authenticated caller: anyone who learns or guesses an id can read or change another user's state.")
+        return
+
+
+def _ssrf(am: AgentMap, sf: SourceFile, t: Tool, add: Add) -> None:
+    """A request whose URL starts with a value the model chose, with no host check of that value before it."""
+    tool_code = _blank(t.body)
+    for body, file, params in am._expand(t, t.body, t.file, t.params):
+        if not params:
+            continue
+        code = _blank(body)
+        tainted = _tainted_locals(body, params)
+        for m in NETWORK.finditer(code):
+            lead = URL_LEAD.match(_call_args(code, m))
+            before = code[:m.start()]
+            # follow a local back to what it was built from: `url = f"{BACKEND}{endpoint}"` starts with a fixed host
+            for _ in range(3):
+                if not lead or lead.group(1) in params:
+                    break
+                assigns = list(re.finditer(ASSIGN.format(re.escape(lead.group(1))), before))
+                if not assigns:
+                    break
+                lead = URL_LEAD.match(assigns[-1].group(1).strip())
+            if not lead or lead.group(1) not in tainted:
+                continue  # a fixed host, or a model value only in the path or query
+            # the URL's own value, what it was built from, and what it was parsed into (`u = urlparse(url)`)
+            vals = [lead.group(1)]
+            for _ in range(3):
+                for a in re.finditer(ASSIGN.format(r"(\w+)"), before):
+                    if a.group(1) in vals:
+                        vals += [w for w in NAME.findall(a.group(2)) if w in tainted and w not in vals]
+            vals = _tainted_locals(before, vals)
+            # a helper's request also counts the checks its calling tool made first
+            scope = before if body is t.body else before + "\n" + tool_code
+            if any(_validates(am, file, ln) for ln in scope.splitlines() if any(re.search(_word(v), ln) for v in vals)):
+                continue
+            add(sf, t.line, "MCP005",
+                f"MCP tool `{t.name}` fetches a URL the model supplies ({m.group(0).strip(' (')}) with no host "
+                "allowlist or private-address check of that URL before the request: it can reach cloud metadata and "
+                "internal services. A check made once is also bypassed if the client follows redirects.")
             return
+
+
+def _validates(am: AgentMap, file: str, line: str) -> bool:
+    """The line checks the host itself, or calls a project helper whose own code does."""
+    if HOST_CHECK.search(line) or ALLOWLISTED.search(line):
+        return True
+    for c in CALLED.finditer(line):
+        d = am._resolve(c.group(1), file)
+        if d is not None and HOST_CHECK.search(_blank(d[1])):
+            return True
+    return False
+
+
+def _mount(flag: str, spec: str) -> Tuple[str, bool]:
+    """The host path a docker mount exposes ('' for a named or anonymous volume) and whether it is read-only."""
+    if flag == "--mount":
+        kv = {k.strip().lower(): v.strip() for k, _, v in (p.partition("=") for p in spec.split(","))}
+        src = kv.get("source") or kv.get("src") or ""
+        ro = any(k in kv and kv[k].lower() in ("", "true", "1") for k in ("readonly", "ro"))
+        return (src if kv.get("type") == "bind" or HOST_PATH.match(src) else ""), ro
+    head = 2 if re.match(r"^[A-Za-z]:", spec) else 0  # C:\Users\me:/data
+    parts = spec[head:].split(":")
+    if len(parts) < 2:
+        return "", False  # only a container path: an anonymous volume
+    src = spec[:head] + parts[0]
+    ro = any(o in ("ro", "readonly") for o in (parts[2] if len(parts) > 2 else "").split(","))
+    return (src if HOST_PATH.match(src) else ""), ro
 
 
 def config_server(sf: SourceFile, name: str, cmd: str, args: List[str], add: Add) -> bool:
@@ -156,15 +326,18 @@ def config_server(sf: SourceFile, name: str, cmd: str, args: List[str], add: Add
         i, image = args.index("run") + 1, ""
         while i < len(args):
             a = args[i]
-            if a in ("-v", "--volume", "--mount") and i + 1 < len(args):
-                v = args[i + 1]
-                host = re.sub(r"^.*?\bsource=([^,]*).*$", r"\1", v) if a == "--mount" else v.rsplit(":", 1)[0] if v.count(":") else v
-                if v.count(":") > 1 and re.match(r"(?i)^[a-z]:", v):  # C:\:/host
-                    host = v[:v.find(":", 2)]
+            mf = MOUNT_FLAG.match(a)
+            if mf:
+                spec = mf.group(2) if mf.group(2) is not None else args[i + 1] if i + 1 < len(args) else ""
+                host, ro = _mount(mf.group(1), spec)
                 if WIDE_HOST_PATH.match(host.strip()):
-                    add(sf, line_of(v), "MCP006",
-                        f"MCP server `{name}` runs in a container with `{host}` mounted: the agent can read and change "
-                        "every file there.")
+                    where = line_of(json.dumps(spec if mf.group(2) is None else a)[1:-1])
+                    if ro:
+                        add(sf, where, "MCP006", f"MCP server `{name}` runs in a container with `{host}` mounted "
+                            "read-only: the agent can read every file there, keys and tokens included.", sev="low")
+                    else:
+                        add(sf, where, "MCP006", f"MCP server `{name}` runs in a container with `{host}` mounted: the "
+                            "agent can read and change every file there.")
             if a in VALUE_FLAGS:
                 i += 2
                 continue
