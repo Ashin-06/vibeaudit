@@ -72,3 +72,15 @@ def test_tenant_ids_compared_without_a_null_check(tmp_path):
                         "        if request.user.userprofile.gym_id is None:\n            return HttpResponseForbidden()\n"
                         "        if user.userprofile.gym_id !=")
     assert found(tmp_path, {"views.py": src, "fixed/views.py": fixed}, "AUTH016") == [("views.py", 7)]
+
+
+def test_prefix_patterns_are_linear_on_hostile_input():
+    # the per-language patterns live in a dict, which tests/test_redos.py does not collect
+    import time
+
+    from vibeaudit.guardscan import PREFIX
+    for pattern in PREFIX.values():
+        for text in ("$" * 20000, "a." * 10000, "(" * 20000, "x.startsWith(" * 2000, "a" * 20000):
+            start = time.perf_counter()
+            list(pattern.finditer(text))
+            assert time.perf_counter() - start < 1.5, (pattern.pattern[:40], text[:20])

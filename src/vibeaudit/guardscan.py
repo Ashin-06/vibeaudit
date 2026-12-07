@@ -33,8 +33,8 @@ RESOLVER = {
 }
 _ARG = r"([^,()]*(?:\([^()]*\)[^,()]*)*)"
 PREFIX = {
-    "py": re.compile(r"(?<![\w.])((?:str\s*\(\s*)?[A-Za-z_][\w.]*(?:\s*\))?)\s*\.startswith\s*\(" + _ARG + r"\)"),
-    "js": re.compile(r"(?<![\w.])([A-Za-z_$][\w.$]*)\s*\.startsWith\s*\(" + _ARG + r"\)"),
+    "py": re.compile(r"(?<![\w.])((?:str\s*\(\s*)?[A-Za-z_][\w.]{0,80}(?:\s*\))?)\s*\.startswith\s*\(" + _ARG + r"\)"),
+    "js": re.compile(r"(?<![\w.])([A-Za-z_$][\w.$]{0,80})\s*\.startsWith\s*\(" + _ARG + r"\)"),
     "php": re.compile(r"\bstr_starts_with\s*\(\s*" + _ARG + r",\s*" + _ARG + r"\)"
                       r"|\bstrpos\s*\(\s*" + _ARG + r",\s*" + _ARG + r"\)\s*[!=]==?\s*0\b"
                       r"|\bsubstr\s*\(\s*" + _ARG + r",\s*0\s*,\s*(?:strlen|mb_strlen)\s*\(\s*" + _ARG + r"\)\s*\)"),
