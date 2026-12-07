@@ -267,6 +267,9 @@ def ident_re(name: str) -> "re.Pattern[str]":
     return re.compile(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])")
 
 
+# build tool configs and task runners run the developer's own commands
+BUILD_SCRIPT = re.compile(r"(?:^|/)(?:[Gg]runtfile|[Gg]ulpfile|[Jj]akefile|webpack\.config|rollup\.config|vite\.config)\.[cm]?[jt]s$")
+
 class FileState:
     def __init__(self, sf: SourceFile, views: Views):
         self.sf = sf
@@ -973,8 +976,8 @@ class JsScanner:
             elif "tool" in kinds:
                 self.add(fs, "LLM005", off, f"An agent tool passes a model-chosen argument to {what}.",
                          "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high", "tool", kind_rule)
-            elif plain_msg:
-                self.add(fs, kind_rule, off, plain_msg, plain_sev)
+            elif plain_msg and not (kind_rule == "BE002" and (fs.sf.is_one_off or BUILD_SCRIPT.search(fs.sf.rel))):
+                self.add(fs, kind_rule, off, plain_msg, plain_sev)  # a build or bin script runs the developer's own commands
 
         # command execution
         if has_cp:
@@ -1081,7 +1084,11 @@ class JsScanner:
             is_dyn = "${" in q_code or bool(re.search(r"['\"`]\s*\+|\+\s*['\"`]", q_code))
             if is_dyn and (CYPHER_KW.search(q_code) or KQL_KW.search(q_code)):
                 kind_label = "KQL" if KQL_KW.search(q_code) else "Cypher"
-                report("BE022", m.start(), fs.kinds(q_code, q_bare, m.start(), sink="sql"),
+                k = fs.kinds(q_code, q_bare, m.start(), sink="sql")
+                if not k & {"user", "llm", "tool"} and len(args) > 1 and q_arg is args[0] \
+                        and re.search(r"\$(?!\{)\w", q_code):
+                    continue  # values travel as $params; the formatted parts are labels and names from the code
+                report("BE022", m.start(), k,
                        f"a {kind_label} query built with string interpolation", "high",
                        f"{kind_label} query built with string formatting; use query parameters.", "medium")
         # SQL
@@ -1208,6 +1215,7 @@ class JsScanner:
                 if k & {"user", "llm"}:
                     report("BE006", m.start(), k, "a file system path", "high")
         # open redirect
+        action_file = bool(re.search(r"^\s*['\"]use server['\"]", code[:600], re.M))
         for m in finditer(r"\b(?:res|reply)\s*\.\s*redirect\s*\(|(?<![\w$.])redirect\s*\(|\b(?:NextResponse|Response)\s*\.\s*redirect\s*\(", bare):
             args = self.call_args(fs, m.end() - 1)
             if not args:
@@ -1218,6 +1226,8 @@ class JsScanner:
                 continue
             if re.match(r"(?:[\w$.]+\s*\(\s*)?`\$\{\s*[\w$.]*\borigin\s*\}/", t_code):
                 continue  # `${url.origin}/signin`: the app's own origin and a fixed path
+            if action_file and re.fullmatch(r"[A-Za-z_$][\w$]*", t_code) and self._from_param(fs, m.start(), t_code):
+                continue  # a server action's own argument: a script POSTs it, a link cannot make a victim send it
             k = fs.kinds(t_code, target[1], m.start(), sink="redirect")
             if k & {"user", "llm"} and not self._api_result(fs, t_code, m.start()):
                 report("BE008", m.start(), k, "a redirect target", "medium")
