@@ -118,7 +118,7 @@ def _transport_auth(sf: SourceFile) -> bool:
         return True
     for m in finditer(AUTH_MIDDLEWARE, code):
         path = ROUTE_PATH.search(_line(code, m.start()))
-        # ponytail: the MCP route is recognised by its path (/, /mcp, /sse, /messages), not by tracing the handler
+        # Limitation: the MCP route is recognised by its path (/, /mcp, /sse, /messages), not by tracing the handler
         if path is None or MCP_PATH.search(path.group(1)):
             return True
     return False
