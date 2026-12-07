@@ -148,6 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--apply", action="store_true", help="write the fixes to the files instead of printing the diff")
     x.add_argument("--verify", action="store_true",
                    help="with --apply, re-scan modified files to confirm fixed findings cleared and no new findings appeared; rolls back on failure")
+    x.add_argument("--test", metavar="CMD", help="with --verify, also run this test command in the project (for example "
+                   "\"pytest -q\"); a failing run rolls the fix back")
     x.add_argument("--rule", action="append", default=[], metavar="RULE",
                    help="fix only these rules (repeatable, comma lists allowed)")
     x.add_argument("--max-tokens", type=int, default=None, metavar="N",
@@ -857,11 +859,12 @@ def cmd_fix(a: argparse.Namespace) -> int:
         print("vibeaudit: note: LLM011 fixes fall back to None/null on invalid JSON; review callers to handle the fallback.",
               file=sys.stderr)
     if a.apply and getattr(a, "verify", False) and plan.written:
-        ver = fix.verify_plan(Path(a.path), plan, opts)
+        ver = fix.verify_plan(Path(a.path), plan, opts, test_cmd=getattr(a, "test", None))
+        print("vibeaudit: checks: " + "; ".join(f"{k}: {v}" for k, v in ver["checks"].items()), file=sys.stderr)
         if ver["ok"]:
             print(f"vibeaudit: verify passed ({ver['resolved']} resolved, 0 introduced).", file=sys.stderr)
         else:
-            print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced); rolled back {len(ver['rolled_back_files'])} files.",
+            print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
                   file=sys.stderr)
             return 1
     if a.llm:

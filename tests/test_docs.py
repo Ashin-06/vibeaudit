@@ -161,3 +161,17 @@ def test_newer_advisory_first_run_is_kept():
     assert got == {"tuned2": (3, 3, 47), "heldout2": (1, 1, 42)}
     locs = json.loads((ROOT / "benchmark" / "recall.json").read_text(encoding="utf-8"))["locations"]
     assert {s: sum(1 for g in locs if g.get("split") == s) for s in ("tuned2", "heldout2")} == {"tuned2": 47, "heldout2": 42}
+
+
+def test_rule_and_category_counts_in_the_docs_match_the_catalogue():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent
+    cats = len({r.category for r in RULES.values()})
+    for doc in [root / "README.md", *sorted((root / "docs").glob("*.md"))]:
+        text = doc.read_text(encoding="utf-8")
+        for n in re.findall(r"(\d{2,4}) Rules Across", text):
+            assert int(n) == len(RULES), f"{doc.name} says {n} rules, the catalogue has {len(RULES)}"
+        for n in re.findall(r"Across (\d+) (?:Domains|Categories)", text):
+            assert int(n) == cats, f"{doc.name} says {n} categories, the catalogue has {cats}"

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Feedback can no longer hide critical findings: a fingerprint in `.vibeaudit/feedback.json` hides lower-severity findings only, and does not demote a rule's critical findings to preview, so a pull request that edits the shared file cannot make a critical finding disappear (use an inline suppression or the baseline, which review sees). An accepted risk with no `expires` now lapses 90 days after it was recorded, and every new verdict records who made it (`by`). Protect `.vibeaudit/` with CODEOWNERS so suppressions need a reviewer.
+- The MCP server's `validate_fix` tool rejects files outside the project; `vibeaudit explain` strips a literal leading `./` instead of every leading dot and slash.
+
+### Changed
+- `vibeaudit fix --apply --verify --test "CMD"` runs the project's tests after the re-scan and rolls the fix back when they fail; verify prints which checks ran (parse, re-scan, tests) and that type checks, builds and authorization behaviour are not checked by vibeaudit.
+- docs/USAGE.md architecture lists the agent and MCP analysis and the current rule and category counts; a test fails when a documented count drifts from the catalogue.
+
 ### Added
 - MCP security rules MCP001-MCP006 (preview, new `mcp` category) after the MCP security best practices: token passthrough to a downstream API (MCP001), servers installed from an unpinned git ref, URL or untagged image (MCP002; DEP007 no longer reports git and URL sources), privileged tools on an HTTP-reachable server with no authorization (MCP003), state loaded by a model-supplied id with no owner check (MCP004), SSRF through a tool's URL argument (MCP005), and one server combining shell, file write and network access or a container mounting `/` or home (MCP006). Python (FastMCP, `mcp`) and TypeScript (`@modelcontextprotocol/sdk`) servers.
 - Agent registration graph (`vibeaudit agents`, LLM029, LLM030): agents are found where they are built and linked by where their context flows: OpenAI Agents SDK handoffs and agents used as tools, LangGraph `ToolNode`, `bind_tools`, `create_react_agent` and supervisors or swarms, CrewAI delegation (`allow_delegation=True`, hierarchical crews) and task context, PydanticAI toolsets, and a tool that runs another agent. Tool lists are followed through list variables, toolsets and factory functions (`def get_tools(): return [a, b]`), and a plain function in a tool list counts as a tool. A chain starts only where untrusted content enters, so an agent that hands work to a reader is not reported for what the reader reads. `vibeaudit agents --format json` lists the agents, their tools and handoffs. New held-out fixtures (benchmark/agents, split heldout2) were written before the graph; their first run is kept in benchmark/agents/firstrun.json.

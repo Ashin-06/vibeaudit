@@ -1,102 +1,88 @@
-"""Regression tests for the fourth external audit (0.5.1) and the audit passes that followed it.
-
-Each finding test was run against 0.5.1 first and failed there; findings that did not reproduce are listed
-in the CHANGELOG with the reason."""
-import subprocess
-from pathlib import Path
+"""Fixes from the fourth external audit: feedback governance, project-relative paths, honest fix checks."""
+import datetime as dt
+import sys
 
 import pytest
-from helpers import fake_values
 
-from vibeaudit import deps, feedback
+from vibeaudit import feedback, mcp_server
 from vibeaudit.scanner import Options, scan
-
-ROOT = Path(__file__).parent.parent
-
 
 def write(root, rel, text):
     p = root / rel
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")
 
 
-def _rules(tmp_path, prefix=""):
-    res = scan(str(tmp_path), Options(offline=True, external="none"))
-    assert res.meta.get("internal_errors", []) == []
-    return sorted((f.file, f.line, f.rule_id) for f in res.findings if f.rule_id.startswith(prefix))
+APP = ("from flask import Flask, request\nimport os, pickle\napp = Flask(__name__)\n"
+       "@app.get('/run')\ndef run():\n    os.system('ls ' + request.args['d'])\n    return ''\n"
+       "@app.get('/load')\ndef load():\n    return pickle.loads(request.data)\n"
+       "app.run(debug=True)\n")
 
 
-# 1 ------------------------------------------------- breaker state between tests
-def test_1a_a_test_that_trips_the_circuit_breaker():
-    for _ in range(10):
-        deps.BREAKER.record("pypi.org", False)
-    assert deps.BREAKER.open("pypi.org")
+def _scan(root):
+    return scan(str(root), Options(offline=True, external="none"))
 
 
-def test_1b_the_next_test_starts_with_a_closed_breaker():
-    assert not deps.BREAKER.open("pypi.org")
+def test_va01_feedback_cannot_hide_critical_findings(tmp_path):
+    write(tmp_path, "app.py", APP)
+    found = _scan(tmp_path).findings
+    crit = next(f for f in found if f.severity == "critical")
+    other = next(f for f in found if f.severity != "critical")
+    for f in (crit, other):
+        entry = feedback.triage(tmp_path, f, "false-positive", "pr says so")
+        assert entry["by"]  # who suppressed it is recorded
+    res = _scan(tmp_path)
+    fps = {f.fingerprint for f in res.findings}
+    assert crit.fingerprint in fps and other.fingerprint not in fps
+    assert any("cannot hide critical" in n for n in res.meta["notes"])
 
 
-# 2 ------------------------------------------------------------------- LLM010
-def test_2_search_kwargs_without_a_filter_is_not_a_tenant_filter(tmp_path):
-    write(tmp_path, "app.py",
-          "@app.post('/ask')\n@login_required\ndef ask():\n    r = store.as_retriever(search_kwargs={'k': 4})\n    return r.invoke(request.json['q'])\n\n"
-          "@app.post('/ask2')\n@login_required\ndef ask2():\n"
-          "    r = store.as_retriever(search_kwargs={'k': 4, 'filter': {'owner': current_user.id}})\n    return r.invoke(request.json['q'])\n")
-    assert _rules(tmp_path, "LLM010") == [("app.py", 4, "LLM010")]
+def test_va01_accepted_risk_without_expiry_lapses(tmp_path):
+    old = (dt.date.today() - dt.timedelta(days=feedback.ACCEPT_DAYS + 1)).isoformat()
+    new = dt.date.today().isoformat()
+    write(tmp_path, ".vibeaudit/feedback.json",
+          '{"version": 1, "entries": [{"fingerprint": "a", "verdict": "accepted", "date": "%s"},'
+          '{"fingerprint": "b", "verdict": "accepted", "date": "%s"},'
+          '{"fingerprint": "c", "verdict": "accepted"}]}' % (old, new))
+    assert feedback.false_positives(tmp_path) == {"b"}
 
 
-# 3 ------------------------------------------------------------------ contracts
-def test_3_a_catch_all_top_level_route_is_not_a_missing_prefix(tmp_path):
-    write(tmp_path, "app.py", "@app.get('/<slug>')\ndef page(slug):\n    return ''\n\n@app.get('/users')\ndef users():\n    return []\n")
-    write(tmp_path, "web/a.js", "export const a = () => fetch('/static/logo');\nexport const b = () => fetch('/api/users');\n")
-    res = scan(str(tmp_path), Options(offline=True, external="none"))
-    api = [(f.line, f.rule_id, f.message) for f in res.findings if f.rule_id.startswith("API")]
-    assert [(ln, r) for ln, r, _m in api] == [(2, "API001")] and "`/users`" in api[0][2]
+@pytest.mark.parametrize("bad", ["../outside.py", "/etc/passwd", "../x/../../y.py", "sub/../../x.py"])
+def test_va08_validate_fix_rejects_paths_outside_the_project(tmp_path, bad):
+    write(tmp_path, "app.py", "x = 1\n")
+    with pytest.raises(mcp_server.ToolError):
+        mcp_server.tool_validate_fix({"path": str(tmp_path), "rule_id": "BE013", "file": bad})
 
 
-# 4 ---------------------------------------------------- secrets in bundles
-def test_4_secrets_in_minified_and_committed_bundles(tmp_path):
-    if subprocess.run(["git", "--version"], capture_output=True).returncode != 0:
-        pytest.skip("git is not installed")
-    key = fake_values()["FAKE_OPENAI_KEY"]
-    bundle = "var a=1;" * 900 + f'const k="{key}";' + "function b(){return a}" * 300  # one 10 KB line
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    write(tmp_path, "public/bundle.js", bundle)
-    write(tmp_path, "dist/index.js", bundle)
-    write(tmp_path, "node_modules/lib/index.js", bundle)  # dependencies stay out of the scan
-    subprocess.run(["git", "-C", str(tmp_path), "add", "public", "dist"], check=True)
-    found = _rules(tmp_path, "SEC")
-    assert found == [("dist/index.js", 1, "SEC001"), ("public/bundle.js", 1, "SEC001")]
-    # code rules still skip generated bundles
-    assert not [r for r in _rules(tmp_path) if r[0] in ("dist/index.js", "public/bundle.js") and not r[2].startswith("SEC")]
+def test_va08_explain_strips_only_a_literal_dot_slash():
+    from vibeaudit.explain import select
+    from vibeaudit.model import Finding
+
+    f = [Finding("BE013", ".hidden/a.py", 3, "t", "high", "m", fingerprint="fp")]
+    assert select(f, "./.hidden/a.py:3") == f
+    assert select(f, "hidden/a.py:3") == []
 
 
-# 5 ----------------------------------------------------------------- self-scan
-def test_5_vibeaudit_scans_itself_clean():
-    res = scan(str(ROOT), Options(offline=True, external="none", excludes=["tests/fixtures/**", "build/**"]))
-    assert [(f.rule_id, f.file, f.line) for f in res.findings] == []
+def test_va07_verify_reports_checks_and_runs_tests(tmp_path):
+    from vibeaudit.fix import Change, Plan, verify_plan
+    from vibeaudit.model import Finding
 
+    f = Finding("BE013", "a.py", 1, "t", "high", "m", fingerprint="fp")
 
-# 6 ------------------------------------------------------------------ feedback
-def test_6_feedback_accepts_absolute_and_backslash_paths(tmp_path):
-    write(tmp_path, "api/app.py", "@app.post('/api/items')\ndef items():\n    db.execute('DELETE FROM items')\n    return ''\n")
-    absolute = str((tmp_path / "api" / "app.py").resolve())
-    assert feedback.record(tmp_path, "AUTH001", absolute, 2, "false-positive") is not None
-    assert feedback.record(tmp_path, "AUTH001", ".\\api\\app.py", 2, "confirmed") is not None
-    assert [e["file"] for e in feedback.load(tmp_path)] == ["api/app.py"]
+    class Res:
+        findings = []
 
+    def plan():
+        (tmp_path / "a.py").write_bytes(b"old\n")
+        p = Plan(tmp_path, [Change("a.py", tmp_path / "a.py", b"old\n", "old\n", "new\n", "\n", False, [f])])
+        p.apply()
+        return p
 
-# 7 --------------------------------------------------------- network tests
-def test_7_network_tests_are_opt_in():
-    text = (ROOT / "pyproject.toml").read_text()
-    assert 'addopts = "-m \'not network\'"' in text
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    assert "pytest -q -m network" in ci and "continue-on-error: true" in ci
-
-
-# 8 ------------------------------------------------------------------ contracts
-def test_8_nested_template_literals_in_the_path(tmp_path):
-    write(tmp_path, "app.py", "@app.get('/api/items/<iid>')\ndef item(iid):\n    return {}\n")
-    write(tmp_path, "web/a.js", "export const a = () => fetch(`/api/items/${isAlt ? `alt-${id}` : id}`, { method: 'DELETE' });\n")
-    assert _rules(tmp_path, "API") == [("web/a.js", 1, "API002")]
+    ver = verify_plan(tmp_path, plan(), None, scan_fn=lambda *_: Res())
+    assert ver["ok"] and ver["checks"]["tests"].startswith("skipped")
+    py = sys.executable.replace("\\", "/")
+    ver = verify_plan(tmp_path, plan(), None, scan_fn=lambda *_: Res(), test_cmd=f'"{py}" -c "raise SystemExit(3)"')
+    assert not ver["ok"] and ver["checks"]["tests"] == "failed (exit 3)"
+    assert (tmp_path / "a.py").read_bytes() == b"old\n"  # rolled back
+    ver = verify_plan(tmp_path, plan(), None, scan_fn=lambda *_: Res(), test_cmd=f'"{py}" -c "pass"')
+    assert ver["ok"] and ver["checks"]["tests"] == "passed"

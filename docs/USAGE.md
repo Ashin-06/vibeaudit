@@ -10,8 +10,9 @@ flowchart LR
     Discovery --> PyAST["Python AST & Taint Engine"]
     Discovery --> JSLex["JS/TS Lexer + Optional Tree-sitter AST"]
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
+    Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & ExtTools --> Rules["179 Rules Across 12 Domains (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["196 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -554,6 +555,8 @@ non-gating unless `--include-preview` is used); `--no-gate-severe-preview` leave
 preview while its measured precision is below 90% or it is new; see [STABILITY.md](../STABILITY.md).
 
 ## False positives and suppressing findings
+
+Feedback in `.vibeaudit/feedback.json` never hides a critical finding, accepted risks lapse after 90 days unless they set `expires`, and each verdict records who made it. Add `.vibeaudit/ @your-security-team` to CODEOWNERS so changes to it need review.
 
 Static analysis guesses, and some findings will be wrong for your project. In order of preference:
 
