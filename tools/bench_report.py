@@ -385,8 +385,9 @@ def _comparison(own: Tuple[int, int] = (0, 0)) -> List[str]:
                        "and its results are committed to benchmark/compare.json.", ""]
     out = head + [c.get("method", ""), "",
                   f"Last comparison run: {c.get('run', {}).get('date', 'not recorded')}"
-                  + (f" (Semgrep {c['run']['semgrep']}, Bandit {c['run']['bandit']}, vibeaudit at "
-                     f"{c['run']['vibeaudit_commit'][:12]})" if c.get("run") else "") + ".", "",
+                  + (f" (Semgrep {c['run']['semgrep']}, Bandit {c['run']['bandit'].split()[-1]}, vibeaudit at "
+                     f"{c['run']['vibeaudit_commit'][:12]})" if c.get("run") else "") + ". Precision for Semgrep "
+                  "and Bandit comes from the labelled sample in benchmark/compare_sample.json.", "",
                   "| Tool | Original advisory recall | Newer advisory recall, " + " / ".join(NEW_SPLITS) +
                   " | Findings on the corpus | False positives | Precision | Run time |",
                   "| --- | --- | --- | --- | --- | --- | --- |"]

@@ -87,9 +87,9 @@ Seeded misses (expected but not found): none.
 
 | Set | Locations | Repositories | First run, matching rule | First run, any finding | Now, matching rule | Now, any finding | Semgrep (community), any finding | Bandit, any finding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tuned2 | 47 | 46 | 3/47 | 3/47 | 13/47 (28%) | 13/47 | pending | pending |
-| heldout2 | 42 | 41 | 1/42 | 1/42 | 6/42 (14%) | 6/42 | pending | pending |
-| heldout3 | 23 | 23 | 1/23 | 1/23 | 1/23 (4%) | 1/23 | pending | pending |
+| tuned2 | 47 | 46 | 3/47 | 3/47 | 13/47 (28%) | 13/47 | 3/47 | 2/47 |
+| heldout2 | 42 | 41 | 1/42 | 1/42 | 6/42 (14%) | 6/42 | 2/42 | 0/42 |
+| heldout3 | 23 | 23 | 1/23 | 1/23 | 1/23 (4%) | 1/23 | 2/23 | 0/23 |
 
 Per class, now (vibeaudit, matching rule within 3 lines):
 
@@ -186,23 +186,39 @@ Missed tuned2 and heldout2 locations (no matching vibeaudit rule within 3 lines)
 
 ## Compared with Semgrep and Bandit
 
-Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations (benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every tool (looser than vibeaudit's own recall, which needs a matching rule). Semgrep runs `--config p/default` with no login (the community rules); Bandit runs on Python only, tests excluded. Precision is estimated from 50 findings per tool drawn with a fixed seed (2026) and labelled by the rubric in benchmark/README.md; vibeaudit's precision is the full labelled count in RESULTS.md.
+Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations (benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every tool (looser than vibeaudit's own recall, which needs a matching rule), separately for the original advisory locations and for each newer set (tuned2, heldout2, and the hidden heldout3). Run time is the wall time each tool spent on the whole corpus, one repository after another, on the same machine. Semgrep runs `--config p/default` with no login (the community rules); Bandit runs on Python only, tests excluded. Precision is estimated from 50 findings per tool drawn with a fixed seed (2026) and labelled by the rubric in benchmark/README.md; vibeaudit's precision is the full labelled count in RESULTS.md.
 
-Last comparison run: not recorded.
+Last comparison run: 2026-12-07 (Semgrep 1.100.0, Bandit 1.8.0, vibeaudit at 60b4f51352d6). Precision for Semgrep and Bandit comes from the labelled sample in benchmark/compare_sample.json.
 
 | Tool | Original advisory recall | Newer advisory recall, tuned2 / heldout2 / heldout3 | Findings on the corpus | False positives | Precision | Run time |
 | --- | --- | --- | --- | --- | --- | --- |
-| vibeaudit | 9/17 | 13/47 / 6/42 / 1/23 | 4,299 | 998 (every finding labelled) | 77% (3301/4299) | not recorded |
-| semgrep | 6/17 | pending / pending / pending | 4,078 | 39 of 50 sampled | about 22% (11/50 in a random sample) | not recorded |
-| bandit | 6/17 | pending / pending / pending | 912 | 33 of 50 sampled | about 34% (17/50 in a random sample) | not recorded |
+| vibeaudit | 9/17 | 13/47 / 6/42 / 1/23 | 4,299 | 998 (every finding labelled) | 77% (3301/4299) | 64 min |
+| semgrep | 6/17 | 3/47 / 2/42 / 2/23 | 4,061 | 39 of 50 sampled | about 22% (11/50 in a random sample) | 108 min |
+| bandit | 6/17 | 2/47 / 0/42 / 0/23 | 912 | 33 of 50 sampled | about 34% (17/50 in a random sample) | 5 min |
 
 Recall cells count a location when the tool reports any finding within 3 lines of it: one definition for every tool, looser than vibeaudit's own recall above, which needs a matching rule.
 
-Advisory locations found by more than one tool: 6.
+Advisory location recall by language (all advisory sets together, any finding within 3 lines):
+
+| Tool | Go | JavaScript | PHP | Python | TypeScript | Vue | Languages with findings on the corpus |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vibeaudit | 1/25 | 2/6 | 2/25 | 12/43 | 12/29 | 0/1 | C#, Dockerfile, Go, HTML, JSON, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, SQL, TOML, Terraform, TypeScript, Vue, YAML, dotenv |
+| semgrep | 0/25 | 0/6 | 0/25 | 9/43 | 4/29 | 0/1 | C#, Dockerfile, Go, HTML, JSON, Java, JavaScript, PHP, Python, Ruby, Rust, SQL, TOML, Terraform, TypeScript, Vue, YAML, dotenv |
+| bandit | 0/25 | 0/6 | 0/25 | 8/43 | 0/29 | 0/1 | Python |
+
+Advisory location recall by vulnerability class (all advisory sets together):
+
+| Tool | auth | code | command | idor | injection | mcp-tool | path | rag | ssrf | tenant | xss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vibeaudit | 0/11 | 0/2 | 13/18 | 1/25 | 9/21 | 0/2 | 1/22 | 0/1 | 2/11 | 2/12 | 1/4 |
+| semgrep | 0/11 | 0/2 | 3/18 | 0/25 | 7/21 | 0/2 | 2/22 | 0/1 | 1/11 | 0/12 | 0/4 |
+| bandit | 0/11 | 0/2 | 1/18 | 0/25 | 6/21 | 0/2 | 0/22 | 0/1 | 1/11 | 0/12 | 0/4 |
+
+Advisory locations found by more than one tool: 10.
 
 CodeQL is left out. It cannot run fairly offline on this corpus: Go and Java extraction builds each project and downloads its dependencies, many pinned commits no longer build, and creating a database per language for every repository does not fit the runner's time budget. A CodeQL run on only the repositories that happen to build would be compared on a different set of locations from the other tools.
 
-Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. Seventeen advisory locations are too few for a precise recall figure, and they are Python and JavaScript web and agent code, where vibeaudit is strongest; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.
+Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. The original advisory locations are few and are Python and JavaScript web and agent code, where vibeaudit is strongest; the newer set is larger and also covers PHP and Go, but is weighted toward the classes vibeaudit targets; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.
 
 ## Training apps (DVWA, DVNA, NodeGoat)
 
