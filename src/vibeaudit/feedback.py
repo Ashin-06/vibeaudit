@@ -15,6 +15,7 @@ FILE = Path(".vibeaudit") / "feedback.json"
 VERDICTS = ("false-positive", "confirmed", "accepted")  # accepted: a known risk, hidden until "expires"
 DEMOTE_MIN_VERDICTS = 3
 DEMOTE_FP_RATE = 0.30
+ACCEPT_DAYS = 90  # an accepted risk with no "expires" is hidden for this long after it was recorded
 
 _HELPER_SKIP = {
     "app", "async", "await", "bool", "catch", "class", "const", "ctx", "def", "delete", "dict", "elif", "else",
@@ -38,7 +39,29 @@ def false_positives(root: Path) -> Set[str]:
     """Fingerprints to hide: findings marked false positive, and accepted risks whose expiry date has not passed."""
     today = dt.date.today().isoformat()
     return {e["fingerprint"] for e in load(root) if e["verdict"] == "false-positive"
-            or (e["verdict"] == "accepted" and str(e.get("expires") or "9999-12-31") >= today)}
+            or (e["verdict"] == "accepted" and str(e.get("expires") or _default_expiry(e)) >= today)}
+
+
+def _default_expiry(entry: Dict) -> str:
+    try:
+        return (dt.date.fromisoformat(str(entry.get("date"))) + dt.timedelta(days=ACCEPT_DAYS)).isoformat()
+    except ValueError:
+        return ""  # no valid date either: the acceptance has no time limit to honour, so it is not applied
+
+
+def reviewer() -> str:
+    """Who recorded a verdict (git user.name, else the OS user), so suppressions can be traced in review."""
+    import getpass
+    import subprocess
+
+    try:
+        name = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()  # noqa: S603,S607 - fixed git invocation
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    try:
+        return name or getpass.getuser()
+    except Exception:  # getuser raises when no user name is configured at all
+        return "unknown"
 
 
 def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Optional[str] = None) -> Dict:
@@ -53,7 +76,7 @@ def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Opti
     entry: Dict[str, Any] = {"fingerprint": fp, "verdict": verdict}
     if verdict != "reopen":
         entry.update({"rule": finding.rule_id, "file": finding.file, "line": finding.line, "note": note[:500],
-                      "date": dt.date.today().isoformat(), "message": finding.message})
+                      "date": dt.date.today().isoformat(), "message": finding.message, "by": reviewer()})
         if verdict == "accepted" and expires:
             entry["expires"] = expires
         entries.append(entry)
@@ -96,7 +119,8 @@ def record(root: Path, rule: str, file: str, line: int, verdict: str, note: str 
     if match is None:
         return None
     entry = {"fingerprint": match.fingerprint, "rule": match.rule_id, "file": match.file, "line": match.line,
-             "verdict": verdict, "note": note, "date": dt.date.today().isoformat(), "message": match.message}
+             "verdict": verdict, "note": note, "date": dt.date.today().isoformat(), "message": match.message,
+             "by": reviewer()}
     entries = [e for e in load(root) if e["fingerprint"] != match.fingerprint] + [entry]
     write_json(Path(root) / FILE, {"version": 1, "entries": entries})
     if verdict == "false-positive":

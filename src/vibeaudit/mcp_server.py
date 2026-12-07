@@ -542,7 +542,11 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
     before = args.get("before") or []
     if not isinstance(before, list):
         raise ToolError("before must be a list of fingerprints")
-    rel = Path(file).as_posix().lstrip("./")
+    from .feedback import relative_path
+
+    rel = relative_path(Path(root), file)
+    if Path(rel).is_absolute() or ".." in Path(rel).parts or not (Path(root) / rel).resolve().is_relative_to(Path(root).resolve()):
+        raise ToolError("file must be inside the project")
     res = scan(root, _options(root, offline=True, external="none", feedback=False))
     in_file = [f for f in res.findings if f.file == rel]
     fp = args.get("fingerprint")

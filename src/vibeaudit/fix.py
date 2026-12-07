@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -939,7 +940,7 @@ def plan(root: str, rules: Sequence[str] = (), opts=None, max_tokens: int = MAX_
     return out
 
 
-def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None) -> dict:
+def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Optional[str] = None) -> dict:
     """Re-scan after `applied_plan.apply()` to verify fixed findings cleared and no new findings appeared;
     rolls back the files it wrote when verification fails, unless they were edited again since."""
     from .store import write_atomic
@@ -965,7 +966,23 @@ def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None) -> dict:
             {"rule_id": f.rule_id, "file": f.file, "line": f.line}
             for f in after.findings if f.file in touched and f.fingerprint not in before_all
         ]
-    ok = not remaining and not introduced
+    checks = {"parse": "passed", "rescan": "passed" if not remaining and not introduced else "failed",
+              "tests": "skipped (pass --test CMD to run the project's tests)",
+              "type check, build, authorization behaviour": "not run by vibeaudit"}
+    tests_ok = True
+    if test_cmd and checks["rescan"] == "passed":
+        import shlex
+        import subprocess
+
+        try:
+            run = subprocess.run(test_cmd if os.name == "nt" else shlex.split(test_cmd), cwd=root, capture_output=True,  # noqa: S603 - the user passes --test
+                                 text=True, timeout=1800)
+            tests_ok = run.returncode == 0
+            checks["tests"] = "passed" if tests_ok else f"failed (exit {run.returncode})"
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            tests_ok = False
+            checks["tests"] = f"failed to run: {e}"
+    ok = not remaining and not introduced and tests_ok
     rolled_back = []
     if not ok:
         for c in written:
@@ -983,6 +1000,7 @@ def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None) -> dict:
         "resolved": len(fixed) - len(remaining),
         "remaining": remaining,
         "introduced": introduced,
+        "checks": checks,
     }
 
 

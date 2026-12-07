@@ -183,7 +183,7 @@ def test_triage_hides_reopens_and_validates(tmp_path):
     srv = studio.make_server(st, 0, token="t0ken-for-tests")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        f = next(x for x in st.data["findings"] if x["rule_id"] == "BE002")
+        f = next(x for x in st.data["findings"] if x["severity"] != "critical")  # feedback never hides critical ones
         fp = f["fingerprint"]
         assert _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "accepted"}, token="wrong")[0] == 403
         assert _post(srv, "/api/triage", {"fingerprint": fp, "verdict": "ignore"})[0] == 400

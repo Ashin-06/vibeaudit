@@ -471,11 +471,17 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
 
         reviewed = false_positives(project.root)
         if reviewed:
+            # A critical finding is never hidden by feedback: anyone who can edit the shared file in a pull
+            # request could otherwise make one disappear. Use an inline suppression or the baseline, which review sees.
+            kept_critical = sum(1 for f in findings if f.fingerprint in reviewed and f.severity == "critical")
             before = len(findings)
-            findings = [f for f in findings if f.fingerprint not in reviewed]
+            findings = [f for f in findings if f.fingerprint not in reviewed or f.severity == "critical"]
             hidden = before - len(findings)
             if hidden:
                 notes.append(f"{hidden} findings marked as false positives or accepted in .vibeaudit/feedback.json are hidden.")
+            if kept_critical:
+                notes.append(f"{kept_critical} critical findings are marked in .vibeaudit/feedback.json but still reported: "
+                             "feedback cannot hide critical findings.")
         from .feedback import apply_memory
 
         remembered = apply_memory(findings, project.root.resolve().name)
@@ -486,7 +492,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         if noisy:
             demoted_hits: Set[str] = set()
             for f in findings:
-                if f.rule_id in noisy and not f.preview:
+                if f.rule_id in noisy and not f.preview and f.severity != "critical":
                     f.preview = True
                     f.gates_in_preview = False
                     demoted_hits.add(f.rule_id)

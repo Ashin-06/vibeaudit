@@ -43,7 +43,7 @@ def select(findings: List[Finding], ref: str) -> List[Finding]:
     m = re.fullmatch(r"(.+?):(\d+)(?::([A-Za-z]+\d+))?", ref.replace("\\", "/"))
     if not m:
         return []
-    file, line, rule = m.group(1).lstrip("./"), int(m.group(2)), (m.group(3) or "").upper()
+    file, line, rule = re.sub(r"^(?:\./)+", "", m.group(1)), int(m.group(2)), (m.group(3) or "").upper()
     return [f for f in findings if f.file == file and f.line == line and (not rule or f.rule_id == rule)]
 
 
