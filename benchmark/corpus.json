@@ -2005,6 +2005,236 @@
    "advisory": "GHSA-76pc-mqxp-3rq5",
    "split": "tuned2",
    "recall_only": true
+  },
+  {
+   "name": "code-review-mcp-server",
+   "url": "https://github.com/Orcus2021/code-review-mcp-server",
+   "commit": "8141a8f11dbfc5e7bc5bebe7f8290c70c341ad81",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-jq3q-62jc-fqq9",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "sqlite-mcp",
+   "url": "https://github.com/StacklokLabs/sqlite-mcp",
+   "commit": "51aad11820a50ba0a68a15eba73dd922e89bf394",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-q433-mp6c-8v4f",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "kicad-mcp-pro",
+   "url": "https://github.com/oaslananka/kicad-mcp-pro",
+   "commit": "227cdb736d3c1272b61599379d4378bcfc0eea62",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-wfmg-598x-58c5",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "k8s-mcp-server",
+   "url": "https://github.com/reza-gholizade/k8s-mcp-server",
+   "commit": "fd8948996085b0cc4e40468ab550bea1b461fa9a",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-m932-63jc-4jqq",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "kubeshark",
+   "url": "https://github.com/kubeshark/kubeshark",
+   "commit": "ed9ce1b561c11b0debf986bd40b76ece6d15c893",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-gj7r-p794-hhq5",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "anymd",
+   "url": "https://github.com/SylphxAI/anymd",
+   "commit": "f776c97978a0316c1d8c7d609abe739ffa1b722e",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-q344-5v34-gm84",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "code-graph-rag",
+   "url": "https://github.com/vitali87/code-graph-rag",
+   "commit": "daea785ded2d3924c8d88907dde9c32be0613c18",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vvr2-h2jp-838m",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "langflow",
+   "url": "https://github.com/langflow-ai/langflow",
+   "commit": "dc2411cb188a0e06ad71972a68e4567f59b2e657",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4hmc-cfm3-w43c",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "lobe-chat",
+   "url": "https://github.com/lobehub/lobe-chat",
+   "commit": "a2947c91c712d7f61f6ecade18d6b52baa33709a",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-j7xp-4mg9-x28r",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "agenta",
+   "url": "https://github.com/Agenta-AI/agenta",
+   "commit": "9924b1bede0495bed5bc41842a2d08c9d6e29642",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-96p7-33vc-xgf2",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "budibase",
+   "url": "https://github.com/Budibase/budibase",
+   "commit": "ca86e0f35860eeac821dfe02720d46f9ab906bb0",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-25qc-m4pw-2w8r",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "fider",
+   "url": "https://github.com/getfider/fider",
+   "commit": "279e9a901041c90b4df9fdee88cc4f38dc60fa7b",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vxjw-gv4f-vq58",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "openchoreo",
+   "url": "https://github.com/openchoreo/openchoreo",
+   "commit": "c841b75c82156532c921e1ff55520d40504c1049",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-46r4-q7wv-32fc",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "filament-curator",
+   "url": "https://github.com/awcodes/filament-curator",
+   "commit": "0a455ecc4bedfdd26edf8c26211c51093c98d297",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-828w-6qgx-3rcf",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "vikunja",
+   "url": "https://github.com/go-vikunja/vikunja",
+   "commit": "60e543777b4d3ec8376f5485911cdec697e8c8ee",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-fprf-r6rv-xg99",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "AVideo",
+   "url": "https://github.com/WWBN/AVideo",
+   "commit": "764db592f99e545aa86bb9a4ad664ffd14c38ba5",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-958h-qp3x-q4gj",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "bagisto",
+   "url": "https://github.com/bagisto/bagisto",
+   "commit": "349062ce772d8ac79bc2cd817c43d626efa71907",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-x5rw-qvvp-5cgm",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "vendure",
+   "url": "https://github.com/vendurehq/vendure",
+   "commit": "537b51486fe3fc9bdd0491e6192126b300e39453",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6j36-r6pr-59x4",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "novu",
+   "url": "https://github.com/novuhq/novu",
+   "commit": "7e467d9104d4921a5ac2461a252f12987f4f91f6",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4x48-cgf9-q33f",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "filegator",
+   "url": "https://github.com/filegator/filegator",
+   "commit": "c6715ff7897c7ffeb6f46f91d06adb5feebc76ed",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-f74m-x83r-c4v4",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "DOMShell",
+   "url": "https://github.com/apireno/DOMShell",
+   "commit": "2d63dab07c12aafb2d8790e07e859c0105279f40",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vg83-hcp4-5qcc",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "arc",
+   "url": "https://github.com/Basekick-Labs/arc",
+   "commit": "c08b892b2d930a49658ca6b40c00863284f7c963",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-93cm-2v4m-c56c",
+   "split": "heldout3",
+   "recall_only": true
+  },
+  {
+   "name": "dagu",
+   "url": "https://github.com/dagucloud/dagu",
+   "commit": "9b414971fbdb6f4b1e582a18530e5eb285395834",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-5m6c-38r8-5w76",
+   "split": "heldout3",
+   "recall_only": true
   }
  ]
 }

@@ -29,9 +29,46 @@ Do not look at the maintainers' labels (benchmark/labels/) until you have finish
 
 ## Send your answers
 
-Save a JSON object mapping each id to your verdict, for example `{"S001": "tp", "S002": "fp"}`, and open a pull
-request adding it as `benchmark/second-label/answers-<your-name>.json`, or attach it to an issue.
+Either save a JSON object mapping each id to your verdict, for example `{"S001": "tp", "S002": "fp"}`, or run
+`python tools/labelling_kit.py export sheet.csv` for a spreadsheet with an empty `verdict` column and fill that in.
+Open a pull request adding the file as `benchmark/second-label/answers-<your-name>.json` (or `.csv`), or attach it
+to an issue.
 
-`python tools/labelling_kit.py kappa answers.json` prints raw agreement and Cohen's kappa against the maintainers'
-labels. Every set of answers we receive is published with its kappa, including the disagreements, and labels that
-turn out to be wrong are corrected.
+## Agreement and disagreements
+
+- `python tools/labelling_kit.py kappa answers.json` compares one reviewer with the maintainers' labels.
+- `python tools/labelling_kit.py kappa answers-a.json answers-b.csv` compares two reviewers with each other, with
+  no part played by the maintainers' labels. This is the number that says whether the rubric can be applied
+  consistently by people who did not write the tool.
+
+Each run prints the number of findings compared, raw agreement and Cohen's kappa (agreement corrected for
+chance), and writes `<first answers file>.disagreements.json`: every finding where the two sides differ, with its
+repository, commit, file, line and rule. Kappa above 0.6 is usually read as substantial agreement, above 0.8 as
+almost perfect.
+
+Every set of answers we receive is published with its kappa and its disagreements file. Each disagreement is
+then discussed in the pull request: where the reviewers are right, the label in benchmark/labels is corrected and
+the precision numbers move; where the rubric was ambiguous, the rubric is clarified. Nothing is dropped because it
+lowers a number.
+
+## Recruiting reviewers (for the maintainer)
+
+The labels so far are the maintainers' own; independent labels need people outside the project. A process that
+keeps them independent:
+
+1. **Who**: two to three people who read web application code for a living (application security engineers,
+   penetration testers, experienced backend developers) and who have not worked on vibeaudit. Ask for a short
+   statement of any conflict of interest (for example, working on a competing tool) and publish it with the answers.
+2. **Where to ask**: OWASP chapter mailing lists and Slack, university security groups, bug-bounty communities, and
+   the issue tracker with a `help wanted: labelling` label. Paying a fixed fee per sample (not per verdict, and not
+   tied to the result) is fine and should be disclosed.
+3. **What they get**: a link to this page, the commit of this repository to check out, and nothing else. They must
+   not see benchmark/labels, the maintainers' reasons or anyone else's answers until they submit.
+4. **Size and time**: the 150-item sample takes about four to six hours with the code open. Two reviewers on the
+   same sample give reviewer-to-reviewer kappa; each against the maintainers gives a check of the published labels.
+5. **Publish**: answers, kappa (both kinds), the disagreements files and the resulting label corrections, in one
+   pull request, whatever the numbers are. Until then the documentation says that precision rests on the
+   maintainers' labels alone.
+
+The advisory recall sets (benchmark/recall.json) can be checked the same way: a reviewer reads each advisory's fix
+commit and confirms or corrects the location. Those checks go in an issue per set.

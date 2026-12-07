@@ -421,14 +421,16 @@ def readme_comparison(results: dict) -> str:
             s = t.get("precision_sample")
             prec = f"~{s[0] / max(1, s[1]):.0%} ({s[0]}/{s[1]} random sample)" if s else "not yet labelled"
             name = "Semgrep (community)" if tool == "semgrep" else "Bandit (Python)"
-        rows.append(f"| {name} | {t['recall'][0]}/{t['recall'][1]} | {bench_report.new_recall_cell(tool, t)} | "
+        orig = bench_report.own_original(t) if tool == "vibeaudit" else t["recall"]
+        rows.append(f"| {name} | {orig[0]}/{orig[1]} | {bench_report.new_recall_cell(tool, t)} | "
                     f"{t['findings']:,} | {prec} |")
     return "\n".join([
         "### Compared with Semgrep and Bandit", "",
         "Each tool scanned the same pinned benchmark corpus (community `p/default` rules for Semgrep; Python-only for "
         "Bandit), evaluated with vibeaudit's rubric ([benchmark/compare.json](benchmark/compare.json), "
         "[labels](benchmark/compare_labels.json)):", "",
-        "| Tool | Original advisory recall (any finding within 3 lines) | Newer advisory recall, tuned2 / heldout2 (same rule) | "
+        "| Tool | Original advisory recall (any finding within 3 lines) | Newer advisory recall, tuned2 / heldout2 / heldout3 "
+        "(any finding within 3 lines) | "
         "Corpus findings | Measured precision |",
         "| --- | --- | --- | --- | --- |", *rows, "",
         "Methodology, confidence intervals (+-14 pts on 50-finding samples), and shared misses:",
@@ -504,7 +506,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         fetch_all(quiet=True, repos=all_repos())
         text = bench_report.build(results, corpus(), checkout_path, scan_repo, RULES, all_repos())
         (ROOT / "docs" / "BENCHMARK.md").write_text(text, encoding="utf-8", newline="\n")
-        print("wrote docs/BENCHMARK.md")
+        update_readme(results, ROOT / "README.md")  # its comparison reads the recall this report just stored
+        print("wrote docs/BENCHMARK.md, benchmark/recall_now.json and the README numbers")
         return 0
     if a.cmd == "fetch":
         repos = all_repos() if a.all else corpus()
