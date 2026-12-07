@@ -2,7 +2,10 @@
 
 Pinning starts each stdio server, which runs its code: only `initialize` and `tools/list` are sent and no tool is
 called, but whatever the server does at startup happens (use --container to isolate it). It gets a minimal
-environment unless --env or --inherit-env widen it. A lockfile records a SHA-256 of every complete tool definition, plus the server's name and version. A diff re-fetches and reports
+environment unless --env or --inherit-env widen it. A lockfile records a SHA-256 of every complete tool definition, plus the server's name and version,
+and the server's provenance where it can be found: the resolved command and a SHA-256 of that executable, of a local
+entry-point script and of the nearest package lockfile, the container image digest, and the environment policy (whether the
+whole environment is inherited, and the names of the variables passed). A diff re-fetches and reports any provenance drift,
 added and removed tools, changed descriptions, schemas or other fields, capabilities a tool did not have when it was
 approved (shell, file write, network, payment), and one tool name served by two servers of the same client config
 (shadowing: the client cannot tell which one the model will call).
@@ -13,9 +16,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import mcp_probe
+from .agentmap import ACTIONS, NETWORK, AgentMap
+from .files import Project
+from .mcpscan import NEEDS_AUTHZ, VALUE_FLAGS
 
 LOCK_NAME = "mcp-manifest.lock.json"
 CAPABILITIES = {
@@ -33,6 +42,133 @@ RUN_WARNING = ("warning: this starts each MCP server and runs its code on this m
 
 class PinError(Exception):
     pass
+
+
+LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "uv.lock",
+             "poetry.lock", "Pipfile.lock", "pdm.lock", "requirements.txt", "Cargo.lock", "go.sum")
+SOURCE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".mts")
+HIGH_IMPACT = {"shell", "file write", "payment", "database"}
+
+
+def _sha(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _local(argv: List[str]) -> Optional[str]:
+    """The first argument that is an existing local file or directory: the server's entry point or source folder."""
+    for a in argv[1:]:
+        if a and not a.startswith("-") and os.path.exists(a):
+            return os.path.abspath(a)
+    return None
+
+
+def _image(argv: List[str]) -> str:
+    """The image of a `docker|podman run ... IMAGE ...` command, "" when there is none."""
+    if not argv or os.path.basename(argv[0]).lower().split(".")[0] not in ("docker", "podman") or "run" not in argv:
+        return ""
+    rest = argv[argv.index("run") + 1:]
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if not a.startswith("-"):
+            return a
+        i += 2 if a in VALUE_FLAGS else 1
+    return ""
+
+
+def _image_digest(runtime: str, image: str) -> str:
+    if "@sha256:" in image:
+        return image.split("@", 1)[1]
+    try:  # the local image ID (a SHA-256 of the image config): it changes whenever the tag points at another image
+        out = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,  # noqa: S603
+                             text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def provenance(source: Dict[str, Any], base: str) -> Dict[str, Any]:
+    """What a pinned server is besides its manifest: the command, executable, entry point, package lockfile, image and
+    environment policy. Env values are never recorded, only names. Fields that cannot be found are left out."""
+    argv, env = _resolve(source, base)
+    container = [str(a) for a in source.get("container") or []]
+    out: Dict[str, Any] = {"command": argv, "environment": {
+        "inherit": bool(source.get("inherit_env")),
+        "names": sorted({*env, *(str(n) for n in source.get("pass_env") or ())})}}
+    run = container or argv
+    exe = shutil.which(run[0]) if run else None
+    if exe:
+        out["resolved_command"] = os.path.realpath(exe)
+        out["executable_sha256"] = _sha(exe)
+    entry = _local(argv)
+    if entry and os.path.isfile(entry):
+        out["entrypoint_sha256"] = _sha(entry)
+    if entry:
+        d = Path(entry if os.path.isdir(entry) else os.path.dirname(entry))
+        for folder in [d, *d.parents][:6]:
+            lock = next((folder / n for n in LOCKFILES if (folder / n).is_file()), None)
+            if lock or (folder / ".git").exists():
+                if lock:
+                    out["package_lock"] = {"file": lock.name, "sha256": _sha(str(lock))}
+                break
+    image = _image(container or argv)
+    if image:
+        out["image"] = image
+        digest = _image_digest(exe or run[0], image)
+        if digest:
+            out["image_digest"] = digest
+    return out
+
+
+def implementation(source: Dict[str, Any], base: str) -> Optional[Dict[str, List[str]]]:
+    """Capabilities each tool's code has, by tool name, when the server's source is local (an entry-point file or a
+    source folder in its command); None when it is not. A folder is scanned whole, a file on its own (its imports are
+    followed only within that file)."""
+    entry = _local(_resolve(source, base)[0])
+    if not entry or (os.path.isfile(entry) and not entry.endswith(SOURCE_EXT)):
+        return None
+    p = Path(entry)
+    project = Project(p.parent, single_file=p) if p.is_file() else Project(p)
+    out: Dict[str, List[str]] = {}
+    for t in AgentMap(project).build().tools:
+        caps = set(t.actions) | {c for c, rx in ACTIONS if rx.search(t.body)}
+        if t.egress or NETWORK.search(t.body):
+            caps.add("network")
+        if "code" in caps:
+            caps = (caps - {"code"}) | {"shell"}
+        out[t.name] = sorted(caps | set(out.get(t.name, [])))
+    return out
+
+
+def assess(tool: Dict[str, Any], impl: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
+    """Combine what a tool declares (name, description, parameters) with what its code does when the source is local.
+    `status` is `capable`, `none found` (code inspected, nothing found) or `unknown` (nothing declared and no code
+    to inspect: not the same as safe). `needs_review` flags high-impact tools whose two sources disagree or cannot
+    be checked."""
+    text = capabilities(tool)
+    code = impl.get(str(tool.get("name"))) if impl is not None else None
+    caps = sorted(set(text) | set(code or []))
+    status = "capable" if caps else "none found" if code is not None else "unknown"
+    reasons = []
+    if code is not None:
+        hidden = sorted(HIGH_IMPACT & (set(code) - set(text)))
+        if hidden:
+            reasons.append(f"its code does {', '.join(hidden)} that its definition does not declare")
+    elif HIGH_IMPACT & set(text):
+        reasons.append(f"it declares {', '.join(sorted(HIGH_IMPACT & set(text)))} and its code could not be inspected")
+    if status == "unknown" and NEEDS_AUTHZ.search(f"{tool.get('name') or ''} {tool.get('description') or ''}"):
+        reasons.append("its name or description suggests a destructive or money-moving action, and no capability "
+                       "could be determined")
+    out: Dict[str, Any] = {"capabilities": caps, "capability_status": status,
+                           "declared_capabilities": text or ["unknown"],
+                           "implementation_capabilities": code}
+    if reasons:
+        out["needs_review"] = "; ".join(reasons)
+    return out
 
 
 def declared(tool: Dict[str, Any]) -> List[str]:
@@ -109,6 +245,7 @@ def pin(sources: Dict[str, Dict[str, Any]], base: str, timeout: float = 15.0) ->
     servers = {}
     for label, source in sources.items():
         info = _fetch(source, base, timeout)
+        impl = implementation(source, base)
         dup = duplicates(info["raw_tools"])
         if dup:
             raise PinError(f"{label}: the manifest lists these tool names more than once: {', '.join(dup)}; "
@@ -117,11 +254,13 @@ def pin(sources: Dict[str, Dict[str, Any]], base: str, timeout: float = 15.0) ->
         servers[label] = {
             "source": source,
             "server": {"name": str(si.get("name") or ""), "version": str(si.get("version") or "")},
-            "tools": {str(t.get("name")): {"sha256": tool_hash(t), "declared_capabilities": declared(t),
+            "provenance": provenance(source, base),
+            "implementation_inspected": impl is not None,
+            "tools": {str(t.get("name")): {"sha256": tool_hash(t), **assess(t, impl),
                                             "review_status": "unreviewed", "definition": t}
                       for t in info["raw_tools"]},
         }
-    return {"lockfile_version": 2, "generator": "vibeaudit mcp-pin", "servers": servers}
+    return {"lockfile_version": 3, "generator": "vibeaudit mcp-pin", "servers": servers}
 
 
 def shadowing(tools_by_server: Dict[str, List[str]]) -> List[Dict[str, Any]]:
@@ -132,9 +271,16 @@ def shadowing(tools_by_server: Dict[str, List[str]]) -> List[Dict[str, Any]]:
     return [{"tool": n, "servers": sorted(s)} for n, s in sorted(owners.items()) if len(s) > 1]
 
 
-def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The changes between one pinned server and its current tools/list."""
+def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Dict[str, Any],
+            now_prov: Optional[Dict[str, Any]] = None, impl: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
+    """The changes between one pinned server and its current tools/list (and provenance, when both sides have one)."""
     changes: List[Dict[str, Any]] = [{"kind": "duplicate", "tool": n} for n in duplicates(tools)]
+    old_prov = pinned.get("provenance")
+    if isinstance(old_prov, dict) and now_prov is not None:
+        for k in sorted(set(old_prov) | set(now_prov)):
+            if old_prov.get(k) != now_prov.get(k):
+                changes.append({"kind": "provenance", "field": k,
+                                "detail": f"{k} changed: {old_prov.get(k, 'absent')} -> {now_prov.get(k, 'absent')}"})
     now = {str(t.get("name")): t for t in tools}
     old = pinned.get("tools") or {}
     ver = {"name": str(server_info.get("name") or ""), "version": str(server_info.get("version") or "")}
@@ -143,9 +289,11 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
     for name in sorted(set(old) - set(now)):
         changes.append({"kind": "removed", "tool": name})
     for name in sorted(set(now) - set(old)):
-        caps = declared(now[name])
+        a = assess(now[name], impl)
+        caps = a["capabilities"] or ["unknown"]
         changes.append({"kind": "added", "tool": name, "declared_capabilities": caps, "review_status": "unreviewed",
-                        "dangerous": caps != ["unknown"]})
+                        "dangerous": bool(a["capabilities"]), "capability_status": a["capability_status"],
+                        **({"needs_review": a["needs_review"]} if "needs_review" in a else {})})
     for name in sorted(set(now) & set(old)):
         t, rec = now[name], old[name]
         if tool_hash(t) == rec.get("sha256"):
@@ -155,7 +303,8 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
         kind = "description" if fields == ["description"] else "schema" if fields == ["inputSchema"] else "definition"
         change: Dict[str, Any] = {"kind": kind, "tool": name, "fields": fields,
                                   "review_status": rec.get("review_status", "unreviewed")}
-        new_caps = sorted(set(declared(t)) - set(rec.get("declared_capabilities") or []) - {"unknown"})
+        was = set(rec.get("capabilities") or rec.get("declared_capabilities") or [])
+        new_caps = sorted(set(assess(t, impl)["capabilities"]) - was - {"unknown"})
         if new_caps:
             change["new_capabilities"], change["dangerous"] = new_caps, True
         changes.append(change)
@@ -171,7 +320,8 @@ def diff(lock: Dict[str, Any], base: str, timeout: float = 15.0) -> Dict[str, An
     for label, pinned in servers.items():
         source = pinned.get("source") or {}
         info = _fetch(source, base, timeout)
-        report["servers"][label] = compare(pinned, info["raw_tools"], info.get("server_info") or {})
+        report["servers"][label] = compare(pinned, info["raw_tools"], info.get("server_info") or {},
+                                           provenance(source, base), implementation(source, base))
         if "config" in source:
             by_config.setdefault(source["config"], {})[label] = [str(t.get("name")) for t in info["raw_tools"]]
     for config, tools in by_config.items():
@@ -185,7 +335,7 @@ def render(report: Dict[str, Any]) -> str:
     for label, changes in report["servers"].items():
         lines.append(f"{label}: {'no changes' if not changes else f'{len(changes)} change(s)'}")
         for c in changes:
-            what = {"server": c.get("detail"), "removed": "tool removed", "added": "tool added",
+            what = {"server": c.get("detail"), "provenance": c.get("detail"), "removed": "tool removed", "added": "tool added",
                     "duplicate": "listed more than once (ambiguous)",
                     "description": "description changed", "schema": "input schema changed",
                     "definition": f"definition changed ({', '.join(c.get('fields', []))})"}[c["kind"]]
@@ -193,7 +343,8 @@ def render(report: Dict[str, Any]) -> str:
             danger = (" [capabilities unknown]" if caps == ["unknown"] else
                       f" [DANGEROUS: {', '.join(caps)}]" if caps else "")
             was = " (was approved)" if c.get("review_status") == "approved" else ""
-            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{was}")
+            review = f" [needs human review: {c['needs_review']}]" if c.get("needs_review") else ""
+            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{was}{review}")
     for s in report["shadowing"]:
         lines.append(f"shadowing in {s['config']}: tool `{s['tool']}` is served by {', '.join(s['servers'])}")
     return "\n".join(lines) + "\n"
@@ -234,11 +385,16 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
         json.dump(lock, fh, indent=2, sort_keys=True)
         fh.write("\n")
     for label, s in lock["servers"].items():
-        print(f"pinned {label}: {len(s['tools'])} tools ({s['server']['name'] or 'unnamed'} {s['server']['version']})")
+        print(f"pinned {label}: {len(s['tools'])} tools ({s['server']['name'] or 'unnamed'} {s['server']['version']})"
+              + ("" if s["implementation_inspected"] else "; source not local, capabilities from the definitions only"))
+        for name, t in s["tools"].items():
+            if t.get("needs_review"):
+                print(f"  needs human review: {name}: {t['needs_review']}")
     if config:
         for s in shadowing({k: list(v["tools"]) for k, v in lock["servers"].items()}):
             print(f"warning: tool `{s['tool']}` is served by {', '.join(s['servers'])} (shadowing)")
     print(f"wrote {output}")
+    print("note: a pinned manifest proves the server has not changed since you pinned it, not that it is benign")
     return 0
 
 

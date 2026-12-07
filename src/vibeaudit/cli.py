@@ -181,6 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     mpin.add_argument("--container", default="", metavar="CMD",
                       help='run each server through this container command, e.g. "docker run -i --rm --network none node:22"; '
                            "kept in the lockfile so mcp-diff runs servers the same way")
+    mpin.add_argument("--check", action="store_true",
+                      help="do not write: re-fetch the servers in --output and exit 1 on any drift (same as mcp-diff)")
     mdiff = sub.add_parser("mcp-diff", help="re-fetch pinned MCP servers and report changed, added, removed or newly "
                                             "dangerous tools and tool-name shadowing; exits 1 on any change")
     mdiff.add_argument("lockfile", nargs="?", default="mcp-manifest.lock.json")
@@ -1219,6 +1221,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.command == "mcp-pin":
         from . import mcppin
 
+        if a.check:
+            return mcppin.cli_diff(a.output, "text", a.timeout)
         return mcppin.cli_pin(a.target, a.config, a.output, a.timeout, a.inherit_env, a.env, a.container)
     if a.command == "mcp-diff":
         from . import mcppin
