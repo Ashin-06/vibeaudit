@@ -291,8 +291,8 @@ def test_kql_cross_module_agent_path_ssrf_and_python_mongodb_json(tmp_path):
         "def unsafe_read(file_path: str):\n"
         "    return read_doc(file_path)\n"
         "@mcp.tool()\n"
-        "def safe_read(file_path: str, workdir: str):\n"
-        "    return safe_path(file_path, workdir).read_text()\n"
+        "def safe_read(file_path: str):\n"  # the root is fixed; a model-chosen root confines nothing (GHSA-jqmf-mx4f-hfr6)
+        "    return safe_path(file_path, '/srv/work').read_text()\n"
         "@mcp.tool()\n"
         "def fetch_url(url: str):\n"
         "    c = httpx.Client()\n"
