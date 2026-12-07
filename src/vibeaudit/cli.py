@@ -137,6 +137,17 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
     v.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
 
+    im = sub.add_parser("impact", help="PR security impact: controls weakened, new agent tools and capabilities, "
+                                       "dependency changes, new and resolved findings (preview)",
+                        description="Scan the base revision (via git archive; the work tree is not touched) and the "
+                                    "current tree, and report what the change did to the security boundaries.")
+    im.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    im.add_argument("--base", required=True, metavar="REV", help="base revision of the pull request, e.g. origin/main")
+    im.add_argument("--format", choices=["md", "json"], default="md", help="markdown for a PR comment (default) or JSON")
+    im.add_argument("-o", "--output", metavar="FILE", help="write the report here instead of stdout")
+    im.add_argument("--fail-on-weakened", action="store_true",
+                    help="exit with code 1 when a security control or a route's authentication was removed")
+
     x = sub.add_parser("fix", help="show (or --apply) deterministic fixes for findings that have one obvious repair",
                        description="Print a unified diff that fixes every finding a codemod covers: request timeouts "
                                    "(REL001), output token limits (LLM003), guarded JSON parsing of model output (LLM011), "
@@ -882,6 +893,24 @@ def write_raw(text: str) -> None:
     buf.flush()
 
 
+def cmd_impact(a: argparse.Namespace) -> int:
+    from . import impact
+    from .gitdiff import DiffError
+
+    try:
+        rep = impact.build(a.path, a.base)
+    except (DiffError, ConfigError) as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    text = impact.to_json(rep) if a.format == "json" else impact.to_markdown(rep)
+    if a.output:
+        Path(a.output).write_text(text + "
+", encoding="utf-8")
+    else:
+        print(text)
+    return 1 if a.fail_on_weakened and impact.weakened(rep) else 0
+
+
 def cmd_fix(a: argparse.Namespace) -> int:
     from . import fix
     from .config import project_options
@@ -1248,6 +1277,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return mcp_main(roots=a.root or None)
     if a.command == "scan":
         return cmd_scan(a)
+    if a.command == "impact":
+        return cmd_impact(a)
     if a.command == "fix":
         return cmd_fix(a)
     if a.command == "review":
