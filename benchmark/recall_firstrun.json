@@ -113,5 +113,58 @@
     2
    ]
   }
+ },
+ "heldout3": {
+  "about": "vibeaudit recall on the hidden heldout3 set, measured once on 2026-12-08 before anyone looked at a result; only the counts were printed, no miss. scanner_commit is the main-branch commit whose src/ was scanned. scan_seconds is wall time on a Windows laptop. by_class values are [matching rule, any finding, locations].",
+  "measured": "2026-12-08",
+  "scanner_version": "0.29.2",
+  "scanner_commit": "505daee4978ed8e329909c4de6a9314870e9d675",
+  "scan_seconds": 1981,
+  "locations": 23,
+  "repositories": 23,
+  "matching_rule": 1,
+  "any_finding": 1,
+  "by_class": {
+   "auth": [
+    0,
+    0,
+    4
+   ],
+   "command": [
+    1,
+    1,
+    1
+   ],
+   "idor": [
+    0,
+    0,
+    5
+   ],
+   "injection": [
+    0,
+    0,
+    2
+   ],
+   "mcp-tool": [
+    0,
+    0,
+    1
+   ],
+   "path": [
+    0,
+    0,
+    4
+   ],
+   "ssrf": [
+    0,
+    0,
+    1
+   ],
+   "tenant": [
+    0,
+    0,
+    5
+   ]
+  }
  }
 }
