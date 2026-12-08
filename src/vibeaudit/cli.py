@@ -83,6 +83,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--staged", action="store_true", help="report only findings on lines staged for commit (pre-commit hooks)")
     s.add_argument("--diff", metavar="REV", help="report only findings on lines changed since REV, e.g. origin/main (pull requests)")
     s.add_argument("--config", metavar="FILE", help="read settings from this TOML file instead of .vibeaudit.toml / pyproject.toml")
+    s.add_argument("--base", metavar="REV",
+                   help="read .vibeaudit.toml from git revision REV (the pull request's base branch) instead of the "
+                        "working tree, and report config drift: excludes, disabled rules and other weakening settings "
+                        "the working tree adds, and new inline `vibeaudit: ignore` comments on lines changed since REV")
+    s.add_argument("--fail-on-config-drift", action="store_true",
+                   help="with --base: exit with code 1 when there is any config drift (fail-closed CI)")
     s.add_argument("--no-config", action="store_true",
                    help="ignore configuration and feedback files in the scanned project")
     s.add_argument("--no-cache", action="store_true", help="do not read or write cached registry, vulnerability and LLM answers")
@@ -103,9 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-q", "--quiet", action="store_true", help="print only the summary")
     s.add_argument("--no-color", action="store_true", help="disable colored output")
 
-    m = sub.add_parser("routes", help="list every HTTP entry point with its auth, data-write and AI-call status")
+    m = sub.add_parser("routes", help="route authorization matrix: every HTTP entry point with its auth guard, rate limit, "
+                                      "input validation and owner check, and the anomalies (a guard its siblings have)")
     m.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
-    m.add_argument("--format", choices=["text", "json", "md"], default="text")
+    m.add_argument("--format", choices=["text", "json", "md", "sarif"], default="text")
+    m.add_argument("--fail-on-anomaly", action="store_true", help="exit with code 1 when any route has an anomaly")
     m.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
 
     ag = sub.add_parser("agents", help="list the project's agent tools, what each can do and what it trusts, and the "
@@ -199,6 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
     mdiff.add_argument("lockfile", nargs="?", default="mcp-manifest.lock.json")
     mdiff.add_argument("--format", choices=["text", "json"], default="text")
     mdiff.add_argument("--timeout", type=float, default=15.0, help="seconds to wait for each server (default: 15)")
+    for parser in (mpin, mdiff):
+        parser.add_argument("--allow-exec", action="store_true",
+                            help="start the server commands read from --config or the lockfile without asking (they are "
+                                 "printed first); without it vibeaudit asks at a terminal and refuses elsewhere, e.g. in CI")
     sub.add_parser("lsp", help="run a Language Server Protocol server on stdio (diagnostics and fix code actions for editors)")
 
     st = sub.add_parser("studio", help="open a local web UI: routes, data flows and the score of one project",
@@ -844,6 +856,8 @@ def cmd_verify(a: argparse.Namespace) -> int:
 
 
 def cmd_routes(a: argparse.Namespace) -> int:
+    from . import routematrix
+    from .files import Project
     from .scanner import scan
 
     if not os.path.isdir(a.path):
@@ -857,29 +871,37 @@ def cmd_routes(a: argparse.Namespace) -> int:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
     opts.excludes += a.exclude
-    res = scan(a.path, opts)
-    rows =[r.to_dict() for r in sorted(res.routes, key=lambda r: (r.file, r.line))]
-    if a.format == "json":
-        print(json.dumps(rows, indent=2))
-        return 0
+    project = Project(Path(a.path), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
+    res = scan(a.path, opts, project)
+    rows = routematrix.build(res.routes, project, opts.public_paths)
+    flagged = sum(1 for r in rows if r["anomalies"])
+    code = 1 if a.fail_on_anomaly and flagged else 0
+    if a.format in ("json", "sarif"):
+        print(json.dumps(rows if a.format == "json" else routematrix.sarif(rows), indent=2))
+        return code
 
-    def yn(v: bool, why: str = "") -> str:
-        return ("yes" if v else "no") + (f" ({why})" if why else "")
+    def auth(r: dict) -> str:
+        return "yes" if r["authenticated"] else "public" if r["public"] else "no"
 
     if a.format == "md":
-        print("| Method | Path | Auth | Writes | AI call | Location | Framework |\n| --- | --- | --- | --- | --- | --- | --- |")
+        print("| Method | Path | Auth | Rate limit | Validation | Owner check | Writes | AI call | Location | Anomalies |\n"
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for r in rows:
-            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {yn(r['authenticated'], r['auth_evidence'] or '')} | {yn(r['writes_data'])} | "
-                  f"{yn(r['calls_llm'])} | {r['file']}:{r['line']} | {r['framework']} |")
-        return 0
+            ev = f" ({r['auth_evidence']})" if r["auth_evidence"] else ""
+            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {auth(r)}{ev} | {r['rate_limit']} | {r['validation']} | "
+                  f"{r['owner_check']} | {'yes' if r['writes_data'] else 'no'} | {'yes' if r['calls_llm'] else 'no'} | "
+                  f"{r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
+        return code
     width = max([len(r["path"]) for r in rows] + [4])
-    print(f"{'METHOD':10} {'PATH':{width}}  AUTH  WRITES  AI   LOCATION")
+    print(f"{'METHOD':10} {'PATH':{width}}  AUTH    LIMIT   VALID  OWNER  WRITES  AI   LOCATION")
     for r in rows:
-        print(f"{'/'.join(r['methods']):10} {r['path']:{width}}  {yn(r['authenticated']):4}  {yn(r['writes_data']):6}  "
-              f"{yn(r['calls_llm']):3}  {r['file']}:{r['line']}" + (f"  (auth: {r['auth_evidence']})" if r["auth_evidence"] else ""))
-    exposed = [r for r in rows if not r["authenticated"] and (r["writes_data"] or r["calls_llm"])]
-    print(f"\n{len(rows)} routes; {len(exposed)} write data or call a paid AI API without a visible auth check.")
-    return 0
+        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):6}  {r['rate_limit']:6}  "
+              f"{r['validation']:5}  {r['owner_check']:5}  {'yes' if r['writes_data'] else 'no':6}  "
+              f"{'yes' if r['calls_llm'] else 'no':3}  {r['file']}:{r['line']}")
+        for an in r["anomalies"]:
+            print(f"    ! {an}")
+    print(f"\n{len(rows)} routes; {flagged} with anomalies (marked !).")
+    return code
 
 
 def write_raw(text: str) -> None:
@@ -1003,8 +1025,22 @@ def cmd_scan(a: argparse.Namespace) -> int:
         print("vibeaudit: --monorepo requires a directory", file=sys.stderr)
         return 2
     cfg_dir = target.resolve().parent if is_single_file else target
+    drift = None
     try:
         cfg, cfg_path = ({}, None) if a.no_config else load_config(cfg_dir, a.config)
+        if a.base:
+            from .config import drift as config_drift
+            from .config import load_at
+
+            if a.config:
+                raise ConfigError("use --config or --base, not both")
+            head_cfg = cfg if not a.no_config else load_config(cfg_dir)[0]
+            base_cfg, base_path = load_at(cfg_dir, a.base)
+            drift = config_drift(cfg_dir, head_cfg, base_cfg, a.base)
+            if not a.no_config:  # scan with the base branch's settings: a pull request cannot loosen its own scan
+                cfg, cfg_path = base_cfg, base_path
+        elif a.fail_on_config_drift:
+            raise ConfigError("--fail-on-config-drift needs --base REV")
     except ConfigError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
@@ -1080,7 +1116,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
 
     baseline = a.baseline
     if baseline is None and cfg.get("baseline"):
-        baseline = str(Path(cfg_path).parent / str(cfg["baseline"])) if cfg_path else str(cfg["baseline"])
+        baseline = str((cfg_dir if a.base else Path(cfg_path).parent) / str(cfg["baseline"])) if cfg_path else str(cfg["baseline"])
     scan_timeout_raw = pick(a.scan_timeout, "scan_timeout", None)
     scan_timeout: Optional[float] = None
     if scan_timeout_raw is not None:
@@ -1142,6 +1178,17 @@ def cmd_scan(a: argparse.Namespace) -> int:
             res = scan(a.path, opts)
     except KeyboardInterrupt:
         return 130
+    if drift is not None:
+        res.meta["config_drift"] = dict(drift, base=a.base)
+        n_set, n_sup = len(drift["settings"]), len(drift["suppressions"])
+        res.meta.setdefault("notes", []).append(
+            f"Config drift since {a.base}: {n_set} weakening setting change(s), {n_sup} new inline suppression(s)"
+            + (" (this scan used the settings from " + a.base + ")" if not a.no_config else "") + ".")
+        for d in drift["settings"]:
+            what = f"adds {d['added']!r}" if "added" in d else f"changes {d['from']!r} -> {d['to']!r}"
+            print(f"vibeaudit: config drift: {d['setting']} {what}", file=sys.stderr)
+        for d in drift["suppressions"]:
+            print(f"vibeaudit: config drift: new suppression at {d['file']}:{d['line']}: {d['text']}", file=sys.stderr)
     if getattr(a, "privacy_report", False):
         from . import llm
         from .files import Project
@@ -1196,6 +1243,10 @@ def cmd_scan(a: argparse.Namespace) -> int:
     if fail_on != "none" and any(at_least(f.severity, fail_on) for f in res.gating):  # preview rules excluded
         return 1
     if regression is not None and res.meta["baseline_score"] - res.meta["score_whole_project"] > a.fail_on_regression:
+        return 1
+    if a.fail_on_config_drift and drift and (drift["settings"] or drift["suppressions"]):
+        print(f"vibeaudit: failing because the config or inline suppressions changed since {a.base} "
+              "(--fail-on-config-drift); a reviewer should approve each one", file=sys.stderr)
         return 1
     if pick_prof(a.fail_on_partial, "fail_on_partial", False) and res.meta.get("coverage", {}).get("overall_status") == "partial":
         reasons = res.meta["coverage"].get("incomplete_reasons") or ["incomplete scan coverage"]
@@ -1256,12 +1307,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         from . import mcppin
 
         if a.check:
-            return mcppin.cli_diff(a.output, "text", a.timeout)
-        return mcppin.cli_pin(a.target, a.config, a.output, a.timeout, a.inherit_env, a.env, a.container)
+            return mcppin.cli_diff(a.output, "text", a.timeout, a.allow_exec)
+        return mcppin.cli_pin(a.target, a.config, a.output, a.timeout, a.inherit_env, a.env, a.container, a.allow_exec)
     if a.command == "mcp-diff":
         from . import mcppin
 
-        return mcppin.cli_diff(a.lockfile, a.format, a.timeout)
+        return mcppin.cli_diff(a.lockfile, a.format, a.timeout, a.allow_exec)
     if a.command == "lsp":
         from .lsp import main as lsp_main
 

@@ -17,6 +17,10 @@ inputs:
     description: Use the pull request's own .vibeaudit.toml instead of the base branch's (default false, so a pull request cannot hide its own findings).
     required: false
     default: "false"
+  fail-on-config-drift:
+    description: 'On pull requests, fail when the pull request adds excludes, disabled rules or other weakening settings, .vibeauditignore lines, feedback verdicts or inline "vibeaudit: ignore" comments ("true" or "false"; default false only warns).'
+    required: false
+    default: "false"
   args:
     description: Extra arguments for `vibeaudit scan`, for example "--offline --diff origin/main".
     default: ""
@@ -73,6 +77,7 @@ runs:
       # Inputs travel through environment variables, never through ${{ }} inside the script. `args` is split
       # on whitespace (set -f stops `--exclude legacy/*` from being expanded by the shell before vibeaudit sees it).
         VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
+        VIBEAUDIT_FAIL_ON_DRIFT: ${{ inputs.fail-on-config-drift }}
       run: |
         set -f
         cfg=""
@@ -82,18 +87,16 @@ runs:
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
           git fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
           base="origin/$GITHUB_BASE_REF"
-          if git show "$base:.vibeaudit.toml" > "$RUNNER_TEMP/base-vibeaudit.toml" 2>/dev/null; then
-            cfg="--config $RUNNER_TEMP/base-vibeaudit.toml"
-          else
-            cfg="--no-config"
+          # --base reads the settings from the base branch and reports config drift (new excludes, disabled
+          # rules, .vibeauditignore lines, feedback verdicts and ignore comments on changed lines)
+          cfg="--base $base"
+          if ! git show "$base:.vibeaudit.toml" > /dev/null 2>&1 && ! git show "$base:pyproject.toml" 2>/dev/null | grep -q '^\[tool\.vibeaudit'; then
+            cfg="$cfg --no-config"  # no settings on the base branch: the pull request's .vibeauditignore and feedback do not apply either
           fi
-          changed="$(git diff --name-only "$base...HEAD" -- .vibeaudit.toml .vibeauditignore .vibeaudit/feedback.json pyproject.toml || true)"
-          if [ -n "$changed" ]; then
-            echo "::warning::This pull request changes vibeaudit settings ($(echo $changed)); the scan used the base branch's config. Review the change."
-          fi
-          added="$(git diff "$base...HEAD" | grep -c '^+.*vibeaudit: *ignore' || true)"
-          if [ "${added:-0}" -gt 0 ]; then
-            echo "::warning::This pull request adds $added 'vibeaudit: ignore' comment(s); each one hides a finding. Review them."
+          if [ "$VIBEAUDIT_FAIL_ON_DRIFT" = "true" ]; then cfg="$cfg --fail-on-config-drift"; fi
+          drift="$(git diff --name-only "$base...HEAD" -- .vibeaudit.toml .vibeauditignore .vibeaudit/feedback.json pyproject.toml || true)"
+          if [ -n "$drift" ]; then
+            echo "::warning::This pull request changes vibeaudit settings ($(echo $drift)); the scan used the base branch's config. Review the change."
           fi
           cfg="$cfg --require-ignore-reason"
         fi

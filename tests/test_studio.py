@@ -118,6 +118,9 @@ def test_scan_data_routes_flows_and_score(server):
     assert status == 200 and data["files_scanned"] >= 1
     paths = {r["path"]: r for r in data["routes"]}
     assert paths["/api/run"]["calls_llm"] and not paths["/api/run"]["authenticated"] and paths["/api/run"]["findings"]
+    # the authorization matrix: every check and the anomalies ride along for the routes view
+    assert {"rate_limit", "validation", "owner_check", "public"} <= set(paths["/api/run"])
+    assert any("paid AI API" in a for a in paths["/api/run"]["anomalies"])
     flows = {f["rule_id"]: f for f in data["flows"]}
     assert flows["LLM002"]["source"] == "model output" and flows["LLM002"]["sink"] == "code, shell or SQL"
     assert [s["role"] for s in flows["LLM002"]["steps"]][-1] == "sink" and flows["BE002"]["source"] == "user input"
