@@ -16,7 +16,7 @@ from .config import ConfigError
 from .config import load as load_config
 from .model import SEVERITIES, at_least
 from .report import EXTENSIONS, RENDERERS, Result, render_text, write_report
-from .rules import CATEGORIES, RULES
+from .rules import CATEGORIES, RULES, confidence, known_limitations
 
 
 def _reconfigure_streams() -> None:
@@ -586,15 +586,16 @@ def cmd_init(a: argparse.Namespace) -> int:
 def cmd_rules(fmt: str) -> int:
     rules = sorted(RULES.values(), key=lambda r: (list(CATEGORIES).index(r.category), r.id))
     if fmt == "json":
-        print(json.dumps([r.__dict__ for r in rules], indent=2))
+        print(json.dumps([dict(r.__dict__, confidence=confidence(r.id), known_limitations=known_limitations(r.id))
+                          for r in rules], indent=2))
     elif fmt == "md":
         print("| ID | Severity | Category | Rule | References |\n| --- | --- | --- | --- | --- |")
         for r in rules:
             refs = ", ".join(x for x in (r.cwe, r.owasp) if x)
-            print(f"| {r.id} | {r.severity} | {CATEGORIES[r.category]} | {r.title}{' (preview)' if r.preview else ''} | {refs} |")
+            print(f"| {r.id} | {r.severity} | {CATEGORIES[r.category]} | {r.title}{'' if r.maturity == 'stable' else f' ({r.maturity})'} | {refs} |")
     else:
         for r in rules:
-            print(f"{r.id:8} {r.severity:9} {r.category:13} {r.title}{' (preview)' if r.preview else ''}")
+            print(f"{r.id:8} {r.severity:9} {r.category:13} {r.title}{'' if r.maturity == 'stable' else f' ({r.maturity})'}")
     return 0
 
 

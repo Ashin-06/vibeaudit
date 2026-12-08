@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Rule maturity levels (experimental, preview, stable, deprecated), with per-rule held-out confidence and known limitations, in `vibeaudit rules --format json` and docs/RULES.md. Promotion to stable needs a record in benchmark/promotions.json with at least 5 labelled, fresh held-out findings at 90% precision, checked by a test (STABILITY.md).
+- `mcp-pin` pins provenance: the resolved command, a SHA-256 of the executable, the entry-point script and the package lockfile, the container image digest and the environment policy. Drift in any of them fails `mcp-diff` and the new `mcp-pin --check`.
+- MCP tool capabilities combine the declared text with the implementation when the server's source is local; `unknown` is reported apart from `none found`, and ambiguous high-impact tools are flagged `needs_review`.
+
 ### Security
 - Feedback can no longer hide critical findings: a fingerprint in `.vibeaudit/feedback.json` hides lower-severity findings only, and does not demote a rule's critical findings to preview, so a pull request that edits the shared file cannot make a critical finding disappear (use an inline suppression or the baseline, which review sees). An accepted risk with no `expires` now lapses 90 days after it was recorded, and every new verdict records who made it (`by`). Protect `.vibeaudit/` with CODEOWNERS so suppressions need a reviewer.
 - The MCP server's `validate_fix` tool rejects files outside the project; `vibeaudit explain` strips a literal leading `./` instead of every leading dot and slash.

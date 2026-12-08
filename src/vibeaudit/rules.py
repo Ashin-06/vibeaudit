@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import dataclasses
-
+import json
 from dataclasses import dataclass
-from typing import Dict
+from typing import Any, Dict, List
 
 CATEGORIES = {
     "secrets": "Secrets",
@@ -43,7 +43,14 @@ class Rule:
     # A preview rule for a bug class where a miss costs more than a false alarm (injection, XSS): its findings
     # still count toward --fail-on and the score unless --no-gate-severe-preview. See STABILITY.md.
     gates_in_preview: bool = False
+    # experimental | preview | stable | deprecated; filled below from `preview`, `deprecated` and the evidence snapshot
+    maturity: str = ""
+    deprecated: bool = False  # keeps its ID reserved; see STABILITY.md
 
+
+LEVELS = ("experimental", "preview", "stable", "deprecated")
+MIN_LABELLED = 5  # a rule is measured once this many of its held-out findings are labelled
+PROMOTION_PRECISION = 0.9
 
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
@@ -1180,3 +1187,43 @@ AGENTIC = {
 for _rid, _asi in AGENTIC.items():
     if _rid in RULES:
         RULES[_rid] = dataclasses.replace(RULES[_rid], asi=_asi)  # Rule is frozen
+
+
+def _evidence() -> Dict[str, dict]:
+    from importlib import resources
+
+    try:
+        data: Dict[str, dict] = json.loads(resources.files("vibeaudit").joinpath("data", "rule_evidence.json")
+                                           .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    return data
+
+
+EVIDENCE = _evidence()
+
+
+def confidence(rid: str) -> Dict[str, Any]:
+    """Held-out precision of a rule's gating findings from the evidence snapshot, with a level: high (>= 90%),
+    medium (>= 75%), low, or unmeasured (fewer than MIN_LABELLED labelled held-out findings)."""
+    tp, fp = (EVIDENCE.get(rid) or {}).get("heldout") or (0, 0)
+    n = tp + fp
+    p = round(tp / n, 3) if n >= MIN_LABELLED else None
+    level = "unmeasured" if p is None else "high" if p >= PROMOTION_PRECISION else "medium" if p >= 0.75 else "low"
+    return {"level": level, "precision": p, "tp": tp, "labelled": n}
+
+
+def known_limitations(rid: str) -> List[str]:
+    return list((EVIDENCE.get(rid) or {}).get("false_positive_causes") or [])
+
+
+def _maturity(r: Rule) -> str:
+    if r.deprecated:
+        return "deprecated"
+    if not r.preview:
+        return "stable"
+    return "preview" if confidence(r.id)["precision"] is not None else "experimental"
+
+
+for _rid, _r in list(RULES.items()):
+    RULES[_rid] = dataclasses.replace(_r, maturity=_r.maturity or _maturity(_r))
