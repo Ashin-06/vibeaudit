@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["212 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["221 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -78,6 +78,7 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit regress [PATH] [--rule R] [--finding F] [--out DIR]` | Write security regression tests for findings: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Each sends the attack request and fails while it succeeds. |
 | `vibeaudit explain TARGET` | Explain a rule (`BE001`) with unsafe/safe examples, or one finding (`FILE:LINE`, `FILE:LINE:RULE` or a fingerprint prefix) with its data flow (`--format json`, `--path DIR` for another project). |
 | `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox); the agents, their tools and their edges by kind: `can_invoke` (an agent used as a tool) and `delegates_to` (OpenAI Agents SDK handoffs, LangGraph supervisors, CrewAI delegation) give an agent another agent's tools; `returns_context_to` (agent-as-tool results, delegated results, CrewAI task context and sequential task order) and `shares_memory_with` (CrewAI `memory=True`, one store or checkpointer) only carry context. Tools have qualified ids (module, scope, name, line) and tool-list names resolve through the file's definitions and imports; names that cannot be traced are listed as `unresolved`, not guessed. Per agent: the credentials (environment keys) its tools read, its privileges, and privilege escalations where a lower-privilege agent's input reaches a higher-privilege agent. Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`, a capability warning), each with its steps, `evidence.tier` (`capability_combination`, `plausible_path`, `data_flow_evidence`) and `evidence.discovery: heuristic` (agents are found by matching constructor calls). JavaScript/TypeScript: every tool is inventoried, and Vercel AI SDK `generateText`/`streamText`/`generateObject`/`streamObject`, `new ...Agent({ tools })` (`ToolLoopAgent`) and LangChain.js `createReactAgent` link tools to an agent (objects, arrays, variables, imported collections), but no handoff or delegation edges are built, so JS/TS inventory is broader than JS/TS relationship analysis. `--tree` prints supervisor -> agents -> tools with sensitive resources and risks. Exits 1 when a chain is found (`--format text\|json`). |
+| `vibeaudit impact [PATH] --base REV` | PR security impact (preview): scans the base revision (through `git archive`, the work tree is not touched) and the current tree, and reports security controls removed from a function (authentication, authorization, owner or tenant filters, rate limits, approval, signature and CSRF checks) with the function and the base line, routes that lost their authentication, new unauthenticated routes that write data or call a model, new external capabilities in changed functions (network, shell, file write, dynamic code, email), new agent or MCP tools and new actions on existing tools, dependency changes, and new and resolved findings. `--format md` (default, for a PR comment) or `json`, `-o FILE`, `--fail-on-weakened` exits 1 when a control or a route's authentication was removed. Matching is lexical: a check moved into a helper with an unfamiliar name reads as removed, while a check that only moved between changed functions is not reported. |
 | `vibeaudit routes [PATH]` | List every HTTP entry point with method, path, location and whether it has a visible auth check, writes data or calls a paid AI API (`--format text\|json\|md`). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
 | `vibeaudit doctor` | Show vibeaudit version, rule counts, ecosystem coverage, signed threat-feed status, offline OSV indexes and installed external scanners (`--format text\|json`). |
@@ -382,6 +383,21 @@ to `vibeaudit scan`, `vibeaudit routes`, `vibeaudit feedback`, the MCP server an
 which only `vibeaudit scan` reads: the LSP server, watch, studio, the MCP server and the API never send code to a
 model provider because a repository's config asks for it. The file is part of the scanned repository and can
 switch rules off (scans warn when rules are disabled): when you audit code you do not trust, use `--no-config`.
+
+### Hallucinated controls and security test quality (preview)
+
+Code written by an assistant often has controls that look real and do nothing. `CTL001` reports a check named
+like an auth or permission check that always returns true (or has an empty body where it should raise, or an
+Express middleware that only calls `next()`), `CTL002` a sanitizer that returns its input unchanged, `CTL003` an
+authorization flag (`is_admin`, `authorized`, `skip_auth`) hard-coded to true and never changed, `CTL004` a check
+after an unconditional `return`/`raise` or under `if False`, and `CTL005` a guard or auth middleware that is
+defined but never referenced. Abstract methods, `Protocol` stubs, user-model methods such as
+`is_authenticated(self)` and flags that a loop later sets to false are not reported.
+
+`TQ001`-`TQ004` read test files: authorization patched to always pass with no denied-caller test (`TQ001`), an
+auth or permission test file with no negative case (`TQ002`), a security test that asserts only the status code
+(`TQ003`), and a refused write (401/403/404) whose test never reads the data back (`TQ004`). These are the only
+rules reported in test files besides committed credentials; all nine are preview rules.
 
 ## CI and pre-commit
 

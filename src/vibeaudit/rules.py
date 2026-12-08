@@ -52,6 +52,8 @@ LEVELS = ("experimental", "preview", "stable", "deprecated")
 MIN_LABELLED = 5  # a rule is measured once this many of its held-out findings are labelled
 PROMOTION_PRECISION = 0.9
 
+
+NEW_CTL = "New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
@@ -471,6 +473,31 @@ _R = [
          "The client sets those, so any user can send `role: admin` and pass the check.",
          "Read the role from the server-side session, a verified token's claims or the database, never from the "
          "request.", "CWE-807", "A01:2021", preview=True, preview_reason=NEW_IN_AUTHZ),
+    Rule("CTL001", "Security check that always passes", "auth", "high",
+         "A function named as an auth or permission check returns True for every caller, or has an empty body where "
+         "it should raise. It reads like a control, so callers rely on it, but it lets everyone through.",
+         "Implement the check (compare the caller's identity, role or ownership and raise or return False on a "
+         "mismatch), or delete it so callers cannot rely on it.", "CWE-285", "A01:2021", preview=True, preview_reason=NEW_CTL),
+    Rule("CTL002", "Sanitizer that returns its input unchanged", "auth", "high",
+         "A function named sanitize, escape or clean returns its argument untouched. Code that calls it believes "
+         "the value is safe to render or query with.",
+         "Use a vetted escaper (html.escape, markupsafe, DOMPurify, parameterized queries) or remove the function.",
+         "CWE-116", "A03:2021", preview=True, preview_reason=NEW_CTL),
+    Rule("CTL003", "Authorization flag hard-coded to true", "auth", "high",
+         "A flag such as is_admin, authorized or skip_auth is set to true and never changes, so the check it feeds "
+         "always passes. This is a typical leftover from a demo or a debugging session.",
+         "Derive the flag from the authenticated user (role, ownership, session) or delete the bypass.",
+         "CWE-284", "A01:2021", preview=True, preview_reason=NEW_CTL),
+    Rule("CTL004", "Security check that can never run", "auth", "high",
+         "A validation or auth call sits after an unconditional return or raise, or under `if False`, so it never "
+         "executes even though the code appears to check.",
+         "Move the check before the return, or remove the dead branch and add the check where it runs.",
+         "CWE-561", "A01:2021", preview=True, preview_reason=NEW_CTL),
+    Rule("CTL005", "Auth middleware defined but never used", "auth", "medium",
+         "A guard or auth middleware is defined but no route, router or app refers to it. The project looks "
+         "protected while every endpoint is open.",
+         "Mount it (app.use, a router dependency or a decorator on each route) or delete it.",
+         "CWE-306", "A07:2021", preview=True, preview_reason=NEW_CTL),
     Rule("JAVA001", "Spring controllers with no security configuration", "auth", "high",
          "The project has no Spring Security filter chain, so every controller endpoint without @PreAuthorize, "
          "@Secured or @RolesAllowed answers anyone. (A single endpoint left open by an existing configuration is "
@@ -738,6 +765,26 @@ _R = [
          "A function with the same name and the same code is defined in more than one file of a package. A fix "
          "made in one copy does not reach the others, which then drift apart.",
          "Keep one copy in a shared module and import it everywhere.", "CWE-1041", ""),
+    Rule("TQ001", "Test mocks away the authorization it relies on", "quality", "medium",
+         "The test file patches an auth or permission check to always pass and no test in it checks that a "
+         "caller without access is refused, so a broken check would never fail the suite.",
+         "Keep the real check in at least one test and add a case where an unauthorized caller gets 401 or 403.",
+         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+    Rule("TQ002", "Security tests without a negative case", "quality", "medium",
+         "An auth, permission or tenant test file only tests callers that are allowed. Removing the check would "
+         "not fail any test.",
+         "Add tests for an anonymous caller, a caller with the wrong role and a caller who does not own the record.",
+         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+    Rule("TQ003", "Security test asserts only the status code", "quality", "low",
+         "A test about access control checks the status code and nothing else. A handler that returns 200 with "
+         "someone else's data, or with an error body, still passes.",
+         "Also assert the response body (whose data came back) or the state that changed.", "CWE-1164", "",
+         preview=True, preview_reason=NEW_CTL),
+    Rule("TQ004", "Denied-write test never checks the data is unchanged", "quality", "medium",
+         "The test sends a write as a caller who should be refused and checks only for the 401/403/404. A handler "
+         "that writes first and refuses afterwards passes the test.",
+         "After the refused request, read the record back and assert it was not created, changed or deleted.",
+         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
     Rule("DATA001", "Database query inside a loop (N+1)", "data", "medium",
          "One query per item turns a page with 100 rows into 101 round trips: slow pages, timeouts and database "
          "load that grows with your data.",
