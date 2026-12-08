@@ -37,7 +37,7 @@ REPO = {
     "apps/chat/requirements.txt": "flask\nopenai\n",
     "apps/chat/app.py": LLM_API,
     "apps/chat/fetch.py": "import requests\n\n\ndef get(u):\n    return requests.get(u, timeout=5)\n",
-    "scripts/deploy.py": "import subprocess\nsubprocess.run('deploy ' + input(), shell=True)\n",
+    "tools/deploy.py": "import subprocess\nsubprocess.run('deploy ' + input(), shell=True)\n",
     "tests/fixtures/demo/package.json": "{}",
     "tests/fixtures/demo/server.js": "app.post('/x', (req, res) => db.query('SELECT ' + req.body.q));\n",
 }
@@ -51,7 +51,7 @@ def test_each_package_is_judged_on_its_own_evidence(tmp_path):
     # requests is declared by apps/api only: apps/chat imports it without declaring it
     assert "apps/chat/fetch.py" not in rules(whole, "QA007") and rules(mono, "QA007") == ["apps/chat/fetch.py"]
     # files outside every package are a unit of their own; test fixtures stay test code
-    assert rules(mono, "BE002") == rules(whole, "BE002") == ["scripts/deploy.py"]
+    assert rules(mono, "BE002") == rules(whole, "BE002") == ["tools/deploy.py"]
     assert not [f for f in mono.findings if f.file.startswith("tests/")]
     packages = {p["path"]: p for p in mono.meta["packages"]}
     assert set(packages) == {".", "apps/api", "apps/chat"} and packages["apps/chat"]["findings"] >= 2
@@ -71,7 +71,7 @@ def test_fingerprints_match_a_normal_scan(tmp_path):
 
 def test_root_excludes_apply_inside_packages(tmp_path):
     write(tmp_path, dict(REPO, **{".vibeauditignore": "apps/chat/fetch.py\n"}))
-    mono = monorepo.scan(str(tmp_path), opts(excludes=["scripts/*"]))
+    mono = monorepo.scan(str(tmp_path), opts(excludes=["tools/*"]))
     assert "apps/chat/fetch.py" not in {f.file for f in mono.findings}
     assert rules(mono, "BE002") == []
     assert monorepo.unit_of("apps/chat/x.py", ["", "apps", "apps/chat"]) == "apps/chat"

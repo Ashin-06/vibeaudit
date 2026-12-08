@@ -137,11 +137,11 @@
    "fixed_fp": 0
   },
   "opengpts": {
-   "findings": 51,
-   "labelled": 51,
+   "findings": 50,
+   "labelled": 50,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 27
+   "fixed_fp": 28
   },
   "openui": {
    "findings": 26,
@@ -179,11 +179,11 @@
    "fixed_fp": 3
   },
   "djangoproject.com": {
-   "findings": 27,
-   "labelled": 27,
+   "findings": 26,
+   "labelled": 26,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 63
+   "fixed_fp": 64
   },
   "express": {
    "findings": 0,
@@ -193,11 +193,11 @@
    "fixed_fp": 10
   },
   "flask": {
-   "findings": 3,
-   "labelled": 3,
+   "findings": 1,
+   "labelled": 1,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 6
+   "fixed_fp": 8
   },
   "full-stack-fastapi-template": {
    "findings": 10,
@@ -207,11 +207,11 @@
    "fixed_fp": 4
   },
   "microblog": {
-   "findings": 15,
-   "labelled": 15,
+   "findings": 14,
+   "labelled": 14,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 8
+   "fixed_fp": 9
   },
   "next-learn": {
    "findings": 22,
@@ -221,18 +221,18 @@
    "fixed_fp": 10
   },
   "nextjs-subscription-payments": {
-   "findings": 13,
-   "labelled": 13,
+   "findings": 12,
+   "labelled": 12,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 2
+   "fixed_fp": 3
   },
   "node-express-boilerplate": {
-   "findings": 2,
-   "labelled": 2,
+   "findings": 1,
+   "labelled": 1,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 2
+   "fixed_fp": 3
   },
   "node-express-realworld-example-app": {
    "findings": 14,
@@ -256,11 +256,11 @@
    "fixed_fp": 0
   },
   "werkzeug": {
-   "findings": 8,
-   "labelled": 8,
+   "findings": 6,
+   "labelled": 6,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 26
+   "fixed_fp": 28
   },
   "Vulnerable-Flask-App": {
    "findings": 17,
@@ -368,18 +368,18 @@
    "fixed_fp": 4
   },
   "flexible-graphrag": {
-   "findings": 274,
-   "labelled": 274,
+   "findings": 260,
+   "labelled": 260,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 11
+   "fixed_fp": 25
   },
   "nodegoat": {
-   "findings": 14,
-   "labelled": 14,
+   "findings": 13,
+   "labelled": 13,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 8
+   "fixed_fp": 9
   },
   "nodejs-whisper": {
    "findings": 4,
@@ -410,11 +410,11 @@
    "fixed_fp": 2
   },
   "wsgidav": {
-   "findings": 32,
-   "labelled": 32,
+   "findings": 28,
+   "labelled": 28,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 9
+   "fixed_fp": 13
   },
   "next-saas-stripe-starter": {
    "findings": 12,
@@ -746,11 +746,11 @@
    "fixed_fp": 0
   },
   "koel": {
-   "findings": 46,
-   "labelled": 46,
+   "findings": 45,
+   "labelled": 45,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 0
+   "fixed_fp": 1
   },
   "laravel-realworld-example-app": {
    "findings": 7,
@@ -767,11 +767,11 @@
    "fixed_fp": 2
   },
   "snipe-it": {
-   "findings": 242,
-   "labelled": 242,
+   "findings": 237,
+   "labelled": 237,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 6
+   "fixed_fp": 11
   },
   "symfony-demo": {
    "findings": 14,
@@ -781,11 +781,11 @@
    "fixed_fp": 1
   },
   "wallabag": {
-   "findings": 9,
-   "labelled": 9,
+   "findings": 6,
+   "labelled": 6,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 2
+   "fixed_fp": 5
   },
   "roomGPT": {
    "findings": 5,
@@ -914,11 +914,11 @@
    "fixed_fp": 84
   },
   "linkstack": {
-   "findings": 49,
-   "labelled": 49,
+   "findings": 48,
+   "labelled": 48,
    "needs_review": 0,
    "lost_tp": [],
-   "fixed_fp": 0
+   "fixed_fp": 1
   },
   "laravel.io": {
    "findings": 7,
@@ -2422,11 +2422,11 @@
    "title": "Command injection",
    "preview": true,
    "tp": 14,
-   "fp": 10,
+   "fp": 3,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.5833,
-   "precision_pessimistic": 0.5833,
+   "precision": 0.8235,
+   "precision_pessimistic": 0.8235,
    "seeded_expected": 4,
    "seeded_found": 4,
    "seeded_recall": 1.0,
@@ -2434,11 +2434,6 @@
     "DVWA": [
      7,
      2,
-     0
-    ],
-    "djangoproject.com": [
-     0,
-     1,
      0
     ],
     "dvga": [
@@ -2451,21 +2446,6 @@
      0,
      0
     ],
-    "microblog": [
-     0,
-     1,
-     0
-    ],
-    "node-express-boilerplate": [
-     0,
-     1,
-     0
-    ],
-    "nodegoat": [
-     0,
-     1,
-     0
-    ],
     "nodejs-whisper": [
      3,
      0,
@@ -2474,11 +2454,6 @@
     "pygoat": [
      1,
      0,
-     0
-    ],
-    "snipe-it": [
-     0,
-     3,
      0
     ],
     "svix-webhooks": [
@@ -2498,11 +2473,6 @@
      2,
      0
     ],
-    "djangoproject.com": [
-     0,
-     1,
-     0
-    ],
     "dvga": [
      1,
      0,
@@ -2513,21 +2483,6 @@
      0,
      0
     ],
-    "microblog": [
-     0,
-     1,
-     0
-    ],
-    "node-express-boilerplate": [
-     0,
-     1,
-     0
-    ],
-    "nodegoat": [
-     0,
-     1,
-     0
-    ],
     "nodejs-whisper": [
      3,
      0,
@@ -2536,11 +2491,6 @@
     "pygoat": [
      1,
      0,
-     0
-    ],
-    "snipe-it": [
-     0,
-     3,
      0
     ],
     "svix-webhooks": [
@@ -2559,11 +2509,11 @@
    "title": "Dynamic code execution",
    "preview": true,
    "tp": 10,
-   "fp": 4,
+   "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.7143,
-   "precision_pessimistic": 0.7143,
+   "precision": 1.0,
+   "precision_pessimistic": 1.0,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -2578,11 +2528,6 @@
      0,
      0
     ],
-    "flask": [
-     0,
-     2,
-     0
-    ],
     "nodegoat": [
      3,
      0,
@@ -2596,11 +2541,6 @@
     "railsgoat": [
      3,
      0,
-     0
-    ],
-    "werkzeug": [
-     0,
-     2,
      0
     ]
    },
@@ -2615,11 +2555,6 @@
      0,
      0
     ],
-    "flask": [
-     0,
-     2,
-     0
-    ],
     "nodegoat": [
      3,
      0,
@@ -2634,11 +2569,6 @@
      3,
      0,
      0
-    ],
-    "werkzeug": [
-     0,
-     2,
-     0
     ]
    }
   },
@@ -2646,11 +2576,11 @@
    "title": "Unsafe deserialization",
    "preview": true,
    "tp": 6,
-   "fp": 6,
+   "fp": 1,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.5,
-   "precision_pessimistic": 0.5,
+   "precision": 0.8571,
+   "precision_pessimistic": 0.8571,
    "seeded_expected": 2,
    "seeded_found": 2,
    "seeded_recall": 1.0,
@@ -2670,11 +2600,6 @@
      0,
      0
     ],
-    "opengpts": [
-     0,
-     1,
-     0
-    ],
     "pygoat": [
      3,
      0,
@@ -2683,11 +2608,6 @@
     "railsgoat": [
      1,
      0,
-     0
-    ],
-    "wsgidav": [
-     0,
-     4,
      0
     ]
    },
@@ -2707,11 +2627,6 @@
      0,
      0
     ],
-    "opengpts": [
-     0,
-     1,
-     0
-    ],
     "pygoat": [
      3,
      0,
@@ -2720,11 +2635,6 @@
     "railsgoat": [
      1,
      0,
-     0
-    ],
-    "wsgidav": [
-     0,
-     4,
      0
     ]
    }
@@ -3033,11 +2943,11 @@
    "title": "Open redirect",
    "preview": true,
    "tp": 14,
-   "fp": 13,
+   "fp": 5,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.5185,
-   "precision_pessimistic": 0.5185,
+   "precision": 0.7368,
+   "precision_pessimistic": 0.7368,
    "seeded_expected": 1,
    "seeded_found": 1,
    "seeded_recall": 1.0,
@@ -3077,19 +2987,9 @@
      0,
      0
     ],
-    "koel": [
-     0,
-     1,
-     0
-    ],
     "linkstack": [
      1,
-     1,
-     0
-    ],
-    "nextjs-subscription-payments": [
      0,
-     1,
      0
     ],
     "nodegoat": [
@@ -3114,12 +3014,12 @@
     ],
     "snipe-it": [
      0,
-     4,
+     2,
      0
     ],
     "wallabag": [
      1,
-     3,
+     0,
      0
     ]
    },
@@ -3159,19 +3059,9 @@
      0,
      0
     ],
-    "koel": [
-     0,
-     1,
-     0
-    ],
     "linkstack": [
      1,
-     1,
-     0
-    ],
-    "nextjs-subscription-payments": [
      0,
-     1,
      0
     ],
     "nodegoat": [
@@ -3196,12 +3086,12 @@
     ],
     "snipe-it": [
      0,
-     4,
+     2,
      0
     ],
     "wallabag": [
      1,
-     3,
+     0,
      0
     ]
    }
@@ -3776,25 +3666,25 @@
    "title": "Graph or analytics query injection (Cypher / KQL)",
    "preview": true,
    "tp": 6,
-   "fp": 14,
+   "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
-   "precision": 0.3,
-   "precision_pessimistic": 0.3,
+   "precision": 1.0,
+   "precision_pessimistic": 1.0,
    "seeded_expected": 0,
    "seeded_found": 0,
    "seeded_recall": null,
    "by_repo": {
     "flexible-graphrag": [
      6,
-     14,
+     0,
      0
     ]
    },
    "preview_by_repo": {
     "flexible-graphrag": [
      6,
-     14,
+     0,
      0
     ]
    }

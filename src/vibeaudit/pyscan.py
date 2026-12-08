@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import AbstractSet, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import AbstractSet, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import heuristics as H
 from .files import Project, SourceFile, production_overrides
@@ -346,6 +346,53 @@ def _ident_check(node: ast.AST) -> Optional[str]:
     return None
 
 
+SAFE_REDIRECT_FN = re.compile(r"(?i)^(?:url_has_allowed_host_and_scheme|is_safe_(?:redirect_)?url|is_safe_redirect(?:_target)?|"
+                              r"is_(?:local|internal|relative|same_origin|same_site)_(?:url|redirect)|same_origin|is_same_origin)$")
+
+
+def _host_of(node: ast.AST) -> Optional[str]:
+    """`x` in `urlparse(x).netloc` / `urlsplit(x).hostname`: the host part of a parsed URL."""
+    if isinstance(node, ast.Attribute) and node.attr in ("netloc", "hostname", "host") and isinstance(node.value, ast.Call)             and last_name(node.value.func) in ("urlparse", "urlsplit", "URL", "urlsplit_") and node.value.args             and isinstance(node.value.args[0], ast.Name):
+        return node.value.args[0].id
+    return None
+
+
+def _safe_redirect_test(test: ast.AST) -> List[str]:
+    """Names a test proves to stay on an allowed host. Exact host comparisons and vetted helpers count; prefix,
+    suffix and substring checks do not (`//evil.com`, `evil.com/?a.example.com`, `example.com.evil.com`)."""
+    if isinstance(test, ast.Call) and SAFE_REDIRECT_FN.match(last_name(test.func) or "") and test.args             and isinstance(test.args[0], ast.Name):
+        return [test.args[0].id]
+    if isinstance(test, ast.Call) and test.keywords and SAFE_REDIRECT_FN.match(last_name(test.func) or ""):
+        return [k.value.id for k in test.keywords if k.arg in ("url", "target") and isinstance(k.value, ast.Name)]
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        host = _host_of(test.left)
+        other = test.comparators[0]
+        if host and isinstance(test.ops[0], ast.Eq) and not (isinstance(other, ast.Constant) and not other.value):
+            return [host]
+        if host and isinstance(test.ops[0], ast.In) and not isinstance(other, ast.Constant):
+            return [host]
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return [n for v in test.values for n in _safe_redirect_test(v)]
+    return []
+
+
+def _redirect_guard(test: ast.AST) -> Tuple[List[str], List[str]]:
+    """(names safe inside the `if` body, names safe after it when the body bails out or rebinds them)."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return [], _safe_redirect_test(test.operand)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.NotEq, ast.NotIn)):
+        flipped = ast.Compare(left=test.left, ops=[ast.Eq() if isinstance(test.ops[0], ast.NotEq) else ast.In()],
+                              comparators=test.comparators)
+        return [], _safe_redirect_test(flipped)
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):  # if not next or not is_safe_url(next): ...
+        return [], [n for v in test.values for n in _redirect_guard(v)[1]]
+    return _safe_redirect_test(test), []
+
+
+def _rebinds(body: List[ast.stmt], name: str) -> bool:
+    return any(isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in st.targets) for st in body)
+
+
 def _disjuncts(expr: ast.AST) -> List[ast.AST]:
     """Flatten top-level `or` expressions without descending into `and` or `not`."""
     if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or):
@@ -483,6 +530,61 @@ def _sequence_safe(node: ast.AST, assigned: Dict[str, ast.AST], bound: AbstractS
     return False
 
 
+def _backticked(node: ast.AST) -> bool:
+    """Every value an f-string formats in sits between backticks: a quoted Cypher label, type or property name."""
+    if not isinstance(node, ast.JoinedStr):
+        return False
+    vals = node.values
+    for i, v in enumerate(vals):
+        if isinstance(v, ast.FormattedValue):
+            before = vals[i - 1] if i else None
+            after = vals[i + 1] if i + 1 < len(vals) else None
+            if not (isinstance(before, ast.Constant) and str(before.value).endswith("`")
+                    and isinstance(after, ast.Constant) and str(after.value).startswith("`")):
+                return False
+    return True
+
+
+def _extracted_type(node: ast.AST, assigned: Dict[str, ast.AST], text: str) -> bool:
+    """An entity or relation type read from graph documents (`node.type`, `rel.source.type`, or a loop variable
+    unpacked from a list of them): an LLM extraction chose it, and a backtick in it breaks out of the quoting."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "type"
+    if not isinstance(node, ast.Name):
+        return False
+    if node.id in assigned:
+        return isinstance(assigned[node.id], ast.Attribute) and _extracted_type(assigned[node.id], {}, "")
+    loop = re.search(r"\bfor\s+[^\n:]*\b%s\b[^\n:]*\s+in\s+(\w+)\s*:" % re.escape(node.id), text)
+    return loop is not None and bool(re.search(r"\b%s\.append\(\(?[^\n]*\.type\b" % re.escape(loop.group(1)), text))
+
+
+def _cypher_structure_only(qsrc: ast.AST, call: ast.Call, qnode: ast.AST, assigned: Dict[str, ast.AST], text: str) -> bool:
+    """An untainted Cypher query whose values travel as `$param` parameters (or whose formatted parts are all
+    backtick-quoted names) only formats in labels and property names from the code: the structure, not data.
+    A type taken from extracted graph documents is data, wherever it lands."""
+    if any(_extracted_type(p, assigned, text) for p in interpolated(qsrc)):
+        return False
+    if _backticked(qsrc):
+        return True
+    params = [a for a in call.args if a is not qnode] + [k for k in call.keywords if k.arg != "query"]
+    return bool(params) and bool(re.search(r"\$\w", string_parts(qsrc)))
+
+
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "cmd", "cmd.exe", "powershell", "pwsh"}
+
+
+def _shell_c_script(argv: Sequence[ast.AST]) -> Optional[ast.AST]:
+    """The script argument of `["sh", "-c", script]` (or `bash -lc`, `cmd /c`, `powershell -Command`), else None."""
+    prog = const_str(argv[0]) if argv else None
+    if prog is None or prog.replace("\\", "/").rsplit("/", 1)[-1].lower() not in SHELLS:
+        return None
+    for i, e in enumerate(argv[1:-1], 1):
+        flag = const_str(e)
+        if flag is not None and (re.fullmatch(r"-[a-z]*c", flag) or flag.lower() in ("/c", "-command")):
+            return argv[i + 1]
+    return None
+
+
 def string_parts(node: ast.AST) -> str:
     return " ".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
@@ -540,6 +642,7 @@ class Ctx:
         self.except_names: Set[str] = set()
         self.try_depth = 0
         self.depth = 0  # calls followed to get here (cross-function taint)
+        self.cli = False  # a click / Typer command the developer runs, not a request handler
 
 
 class PyScanner:
@@ -1027,6 +1130,8 @@ class PyScanner:
             params.append(fn.args.kwarg)
         names = {a.arg for a in params}
         ctx = Ctx("route" if route else "tool" if tool else "plain", names)
+        ctx.cli = not route and not tool and any(
+            isinstance(t, ast.Attribute) and t.attr in ("command", "group", "argument", "option") for t in decos)
         defaults = dict(zip([a.arg for a in fn.args.args][::-1], fn.args.defaults[::-1], strict=False))
         defaults.update({a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True) if d is not None})
         for a in params:
@@ -1298,16 +1403,26 @@ class PyScanner:
                 self.walk_block(st.orelse, ctx)
             elif isinstance(st, ast.If):
                 checked = self._allowlisted(st.test)
+                safe_pos, safe_neg = _redirect_guard(st.test)
+                vetted = [g for g in safe_pos if "redirect" not in ctx.sanitized.get(g, set())]
+                for gname in vetted:  # if is_safe_url(next): return redirect(next)
+                    ctx.sanitized.setdefault(gname, set()).add("redirect")
                 if checked and not isinstance(st.test.ops[0], ast.NotIn):  # type: ignore[attr-defined]
                     saved = {n: ctx.env.pop(n) for n in checked if n in ctx.env}
                     self.walk_block(st.body, ctx)
                     ctx.env.update(saved)
                 else:
                     self.walk_block(st.body, ctx)
+                for gname in vetted:
+                    ctx.sanitized.get(gname, set()).discard("redirect")
                 self.walk_block(st.orelse, ctx)
                 if checked and isinstance(st.test.ops[0], ast.NotIn) and st.body and isinstance(st.body[-1], (ast.Raise, ast.Return)):  # type: ignore[attr-defined]
                     for cname in checked:
                         ctx.env.pop(cname, None)  # rejected unless it is in the allow-list
+                for gname in safe_neg:  # if not is_safe_url(next): next = "/"  (or return / abort)
+                    if st.body and (isinstance(st.body[-1], (ast.Raise, ast.Return)) or _rebinds(st.body, gname)
+                                    or (isinstance(st.body[-1], ast.Expr) and last_name(getattr(st.body[-1].value, "func", st.body[-1])) == "abort")):
+                        ctx.sanitized.setdefault(gname, set()).add("redirect")
                 if st.body and isinstance(st.body[-1], (ast.Raise, ast.Return)):
                     mod_a = self.mod_assigned.get(self.sf.rel, {}) if self.sf else {}
                     for pname in _path_guarded(st.test, ctx.assigned, mod_a):
@@ -1475,9 +1590,48 @@ class PyScanner:
             return ctx.assigned[node.id]
         return node
 
+    def _canonical(self, func: ast.AST, ctx: Ctx) -> str:
+        """The dotted name a call really reaches: `sp.run` after `import subprocess as sp`, `system` after
+        `from os import system`, `run` after `run = subprocess.run`."""
+        if isinstance(func, ast.Name):
+            bound = ctx.assigned.get(func.id) or self.mod_assigned.get(self.sf.rel, {}).get(func.id)
+            if isinstance(bound, (ast.Name, ast.Attribute)):
+                func = bound
+        d = dotted(func)
+        head, _, rest = d.partition(".")
+        imp = self.imports.get(self.sf.rel, {}).get(head)
+        if imp is None or imp[2]:
+            return d
+        full = f"{imp[0]}.{imp[1]}" if imp[1] else imp[0]
+        return f"{full}.{rest}" if rest else full
+
+    def _trusted_code(self, node: ast.AST, ctx: Ctx) -> bool:
+        """Code the program supplies itself: a source file it opened (a config or startup file), or a module it
+        built with the ast module and compiled (generated routing code)."""
+        n = self.resolve(node, ctx)
+        if isinstance(n, ast.Name):  # def runcode(self, code: CodeType): already compiled, the compile() site decides
+            return bool(re.search(rf"\b{n.id}\s*:\s*(?:types\.)?CodeType\b", self.sf.text or ""))
+        if not isinstance(n, ast.Call):
+            return False
+        fn = last_name(n.func)
+        if fn == "compile" and n.args:
+            return self._trusted_code(n.args[0], ctx)
+        return fn in ("read", "read_text", "read_bytes", "fix_missing_locations") or dotted(n.func).startswith("ast.")
+
+    def _own_store_read(self, node: ast.AST, ctx: Ctx) -> bool:
+        """A value read back from the app's own Redis or cache, which only the app writes."""
+        n = self.resolve(node, ctx)
+        return isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)             and n.func.attr in ("get", "hget", "hgetall", "mget", "lindex", "lpop", "rpop", "lrange", "getdel")             and bool(re.search(r"(?i)redis|cache", dotted(n.func.value)))
+
+    def _developer_command(self, ctx: Ctx) -> bool:
+        """Code the developer runs (a script, migration, management or CLI command): its own options and
+        settings build the command, so a shell string without request data is not reported."""
+        return self.sf.is_one_off or ctx.cli
+
     def check_call(self, call: ast.Call, ctx: Ctx) -> None:
         self._note_call(call, ctx)
         d = dotted(call.func)
+        cd = self._canonical(call.func, ctx)
         name = last_name(call.func)
         kws: Dict[str, ast.AST] = {k.arg: k.value for k in call.keywords if k.arg}
         arg0 = call.args[0] if call.args else None
@@ -1494,7 +1648,7 @@ class PyScanner:
                     tc = self.taint(qnode, ctx, sink="sql")
                     if tc:
                         self.sink(call, tc, "BE022", "a Cypher query", "high", True)
-                    elif not self.sf.is_one_off:
+                    elif not self.sf.is_one_off and not _cypher_structure_only(qsrc, call, qnode, ctx.assigned, self.sf.text or ""):
                         self.add("BE022", call, "Cypher query built with string formatting; use `$param` parameters.", "medium")
         if is_attr and name in ("execute", "execute_query", "execute_mgmt", "execute_streaming_query"):
             file_txt = self.sf.text or ""
@@ -1508,7 +1662,7 @@ class PyScanner:
                     if is_formatted(qsrc) and KQL_KW.search(string_parts(qsrc)):
                         if tkq:
                             self.sink(call, tkq, "BE022", "a KQL query", "high", True)
-                        elif not self.sf.is_one_off:
+                        elif not self.sf.is_one_off and not re.search(r"(?i)\bdeclare\s+query_parameters\b", string_parts(qsrc)):
                             self.add("BE022", call, "KQL query built with string formatting; use query parameters.", "medium")
                         break
                     if ctx.kind == "tool" and "tool" in tkq and const_str(qsrc) is None:
@@ -1556,27 +1710,33 @@ class PyScanner:
                 elif formatted and not self.sf.is_one_off:  # a migration formats in its own constant identifiers
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
         # shell
-        elif d in ("os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput") or d.endswith("create_subprocess_shell"):
+        elif cd in ("os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput") or cd.endswith("create_subprocess_shell"):
             if arg0 is not None and const_str(arg0) is None:
                 t_sh = self.taint(arg0, ctx, sink="shell")
                 if not self.sink(call, t_sh, "BE002", "a shell command", "critical", True):
-                    if not (self.taint(arg0, ctx, sink="") and not t_sh):
+                    if not (self.taint(arg0, ctx, sink="") and not t_sh) and not self._developer_command(ctx):
                         self.add("BE002", call, "Shell command built from a variable; if any part comes from users or a model this is command injection.", "medium")
-        elif d.startswith("subprocess.") and name in ("run", "call", "check_call", "check_output", "Popen"):
+        elif (cd.startswith("subprocess.") and cd.rsplit(".", 1)[-1] in ("run", "call", "check_call", "check_output", "Popen"))                 or cd.endswith("create_subprocess_exec"):
             shell = kws.get("shell")
             shell_on = isinstance(shell, ast.Constant) and shell.value is True
+            argv = self.resolve(arg0, ctx) if arg0 is not None else None
+            if cd.endswith("create_subprocess_exec"):
+                argv = ast.List(elts=list(call.args), ctx=ast.Load())  # exec(prog, *args): an argv, never a shell
             if arg0 is not None:
                 t_sh = self.taint(arg0, ctx, sink="shell")
                 if shell_on and const_str(arg0) is None:
                     if not self.sink(call, t_sh, "BE002", "a shell command", "critical", True):
-                        if not (self.taint(arg0, ctx, sink="") and not t_sh):
+                        if not (self.taint(arg0, ctx, sink="") and not t_sh) and not self._developer_command(ctx):
                             self.add("BE002", call, "subprocess with shell=True and a dynamic command.", "medium")
-                elif isinstance(arg0, (ast.List, ast.Tuple)) and arg0.elts:
-                    program = self.taint(arg0.elts[0], ctx, sink="shell")
-                    if program:
+                elif isinstance(argv, (ast.List, ast.Tuple)) and argv.elts:
+                    script = _shell_c_script(argv.elts)
+                    program = self.taint(argv.elts[0], ctx, sink="")  # shlex.quote escapes for a shell, not a program name
+                    if script is not None:  # ["sh", "-c", cmd]: the shell parses cmd
+                        self.sink(call, self.taint(script, ctx, sink="shell"), "BE002", "a shell command (sh -c)", "critical", True)
+                    elif program:
                         self.sink(call, program, "BE002", "the program a subprocess runs", "high", True)
                     else:
-                        self.check_model_argument(call, arg0.elts, ctx)
+                        self.check_model_argument(call, argv.elts, ctx)
                 elif t_sh:
                     self.sink(call, t_sh, "BE002", "a subprocess command", "high", True)
         # user-controlled dynamic function dispatch: getattr(obj, tainted)(...) or globals()[tainted](...)
@@ -1591,11 +1751,12 @@ class PyScanner:
             if t_disp:
                 self.sink(call, t_disp, "BE003", f"{dispatch.value.func.id}() dynamic call dispatch", "critical", True)
         # dynamic code
-        if isinstance(call.func, ast.Name) and name in ("eval", "exec", "compile") and arg0 is not None and const_str(arg0) is None \
-                and name not in self._own_functions():  # not the module's own eval()
+        code_fn = cd.removeprefix("builtins.")
+        if code_fn in ("eval", "exec", "compile") and arg0 is not None and const_str(arg0) is None \
+                and not (isinstance(call.func, ast.Name) and name in self._own_functions()):  # not the module's own eval()
             t_code = self.taint(arg0, ctx, sink="code")
-            if not self.sink(call, t_code, "BE003", f"{name}()", "critical", True):
-                self.add("BE003", call, f"{name}() on a dynamic string.", "medium")
+            if not self.sink(call, t_code, "BE003", f"{code_fn}()", "critical", True) and not self._trusted_code(arg0, ctx):
+                self.add("BE003", call, f"{code_fn}() on a dynamic string.", "medium")
         # SymPy parses with eval: sympify() / parse_expr() on request data runs code
         elif name in ("sympify", "parse_expr") and arg0 is not None:
             t_code = self.taint(arg0, ctx, sink="code")
@@ -1652,13 +1813,15 @@ class PyScanner:
                                       and str(arg0.values[0].value).startswith("/")):
                 self.sink(call, self.taint(arg0, ctx, sink="redirect"), "BE008", "a redirect target", "medium", False)
         # deserialization and model loading
-        elif d in ("pickle.loads", "pickle.load", "cPickle.loads", "cPickle.load", "dill.loads", "dill.load", "marshal.loads", "marshal.load", "jsonpickle.decode", "shelve.open", "yaml.unsafe_load"):
-            if not self.sink(call, t0, "BE004", d + "()", "high", True):
-                self.add("BE004", call, f"{d}() can execute code if the data is ever attacker-controlled.", "medium")
+        elif cd in ("pickle.loads", "pickle.load", "cPickle.loads", "cPickle.load", "_pickle.loads", "_pickle.load", "dill.loads", "dill.load",
+                    "cloudpickle.loads", "cloudpickle.load", "marshal.loads", "marshal.load", "jsonpickle.decode", "shelve.open", "yaml.unsafe_load"):
+            # shelve.open takes the path of the app's own database; only a request-chosen path is reported
+            if not self.sink(call, t0, "BE004", cd + "()", "high", True) and cd != "shelve.open"                     and not self.sf.is_one_off and not (arg0 is not None and self._own_store_read(arg0, ctx)):
+                self.add("BE004", call, f"{cd}() can execute code if the data is ever attacker-controlled.", "medium")
         elif (d in ("json.loads", "json.load") and arg0 is not None and "llm" in t0 and ctx.try_depth == 0
               and not H.JSON_MODE.search("\n".join(self.sf.lines[max(t0["llm"] - 1, 0):call.lineno]))):
             self.add("LLM011", call, f"Model output (line {t0['llm']}) is parsed with {d}() without handling invalid JSON.")
-        elif d == "yaml.load":
+        elif cd == "yaml.load":
             loader = ast.unparse(kws["Loader"]) if "Loader" in kws else (ast.unparse(call.args[1]) if len(call.args) > 1 else "")
             if "Safe" not in loader and "BaseLoader" not in loader:
                 self.add("BE004", call, "yaml.load without SafeLoader can construct arbitrary Python objects.", "high" if t0 else "medium")

@@ -633,16 +633,12 @@
    }
   },
   "BE002": {
-   "precision": 0.5833,
+   "precision": 0.8235,
    "seeded_recall": 1.0,
    "by_repo": {
     "DVWA": [
      7,
      2
-    ],
-    "djangoproject.com": [
-     0,
-     1
     ],
     "dvga": [
      1,
@@ -652,18 +648,6 @@
      1,
      0
     ],
-    "microblog": [
-     0,
-     1
-    ],
-    "node-express-boilerplate": [
-     0,
-     1
-    ],
-    "nodegoat": [
-     0,
-     1
-    ],
     "nodejs-whisper": [
      3,
      0
@@ -671,10 +655,6 @@
     "pygoat": [
      1,
      0
-    ],
-    "snipe-it": [
-     0,
-     3
     ],
     "svix-webhooks": [
      0,
@@ -687,7 +667,7 @@
    }
   },
   "BE003": {
-   "precision": 0.7143,
+   "precision": 1.0,
    "seeded_recall": 1.0,
    "by_repo": {
     "DVWA": [
@@ -697,10 +677,6 @@
     "dvna": [
      1,
      0
-    ],
-    "flask": [
-     0,
-     2
     ],
     "nodegoat": [
      3,
@@ -713,15 +689,11 @@
     "railsgoat": [
      3,
      0
-    ],
-    "werkzeug": [
-     0,
-     2
     ]
    }
   },
   "BE004": {
-   "precision": 0.5,
+   "precision": 0.8571,
    "seeded_recall": 1.0,
    "by_repo": {
     "Vulnerable-Flask-App": [
@@ -736,10 +708,6 @@
      1,
      0
     ],
-    "opengpts": [
-     0,
-     1
-    ],
     "pygoat": [
      3,
      0
@@ -747,10 +715,6 @@
     "railsgoat": [
      1,
      0
-    ],
-    "wsgidav": [
-     0,
-     4
     ]
    }
   },
@@ -889,7 +853,7 @@
    }
   },
   "BE008": {
-   "precision": 0.5185,
+   "precision": 0.7368,
    "seeded_recall": 1.0,
    "by_repo": {
     "BookStack": [
@@ -920,17 +884,9 @@
      1,
      0
     ],
-    "koel": [
-     0,
-     1
-    ],
     "linkstack": [
      1,
-     1
-    ],
-    "nextjs-subscription-payments": [
-     0,
-     1
+     0
     ],
     "nodegoat": [
      1,
@@ -950,11 +906,11 @@
     ],
     "snipe-it": [
      0,
-     4
+     2
     ],
     "wallabag": [
      1,
-     3
+     0
     ]
    }
   },
@@ -1227,12 +1183,12 @@
    }
   },
   "BE022": {
-   "precision": 0.3,
+   "precision": 1.0,
    "seeded_recall": null,
    "by_repo": {
     "flexible-graphrag": [
      6,
-     14
+     0
     ]
    }
   },

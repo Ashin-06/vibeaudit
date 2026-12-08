@@ -185,6 +185,44 @@ LOCAL_TARGET = re.compile(r"""\A\s{0,40}(?:['"](?:/(?!/)|https?://[\w.-]+(?:[:/?
                           # a helper that checks the target: Helper::sameOriginUrl(), wallabag's $this->redirectHelper->to()
                           r"""|[\w\\:$>-]{0,80}(?i:same_?origin|safe|internal|local|validated?)\w{0,40}(?i:url|redirect|target)\w{0,40}\s*\("""
                           r"""|(?:\$this\s*->\s*)?\w{0,40}redirect_?helper\w{0,40}\s*->\s*\w+\s*\()""", re.I)
+
+
+# redirecting to the host the request itself came to (an http -> https upgrade) stays on this site
+SAME_HOST = re.compile(r"""\A\s*['"]https?://(?:['"]\s*\.\s*)?\{?\$_SERVER\s*\[\s*['"]?(?:HTTP_HOST|SERVER_NAME)\b""")
+
+
+def _local_value(expr: str, assigned: Dict[str, List[str]], live: Set[str], depth: int = 0) -> bool:
+    """A redirect target this site builds: a route or a vetted helper (LOCAL_TARGET), the request's own host, a
+    service or model method's result, a ternary or `??` whose branches all are, or one of those plus a suffix."""
+    expr = expr.strip()
+    if depth > 3 or not expr:
+        return False
+    if LOCAL_TARGET.match(expr) or SAME_HOST.match(expr):
+        return True
+    recv = re.match(r"(\$(?!request\b|this\b|_)\w+)\s*->\s*\w+\s*\(", expr)  # $iTunesService->getTrackUrl(...)
+    if recv and not _mentions(recv.group(1), live):
+        return True
+    if re.match(r"(?!Request\b|Input\b)[A-Z]\w*\s*::\s*\w+\s*\([^;]*?\)\s*->\s*\w+\s*\(", expr):
+        return True  # Storage::disk($d)->temporaryUrl(...): a URL the framework service signs and returns
+    if "??" in expr:
+        return all(_local_value(x, assigned, live, depth + 1) for x in expr.split("??"))
+    tern = re.fullmatch(r"(?s)[^?]+\?\s*(.+?)\s*:\s*(.+)", expr)
+    if tern:
+        return _local_value(tern.group(1), assigned, live, depth + 1) and _local_value(tern.group(2), assigned, live, depth + 1)
+    var = re.match(r"(\$\w+)\s*(?:\.|$)", expr)  # $url . '/' . $page: our own URL plus a suffix
+    rhss = assigned.get(var.group(1)) if var else None
+    return bool(rhss) and all(_local_value(r, assigned, live, depth + 1) for r in rhss or [])
+
+
+def _local_redirect(arg: str, assigned: Dict[str, List[str]], live: Set[str]) -> bool:
+    loc = re.fullmatch(r"""\s*(['"])\s*Location\s*:\s*\{?(\$\w+)\}?\1\s*""", arg, re.I)  # header("Location: $url")
+    return _local_value(loc.group(2) if loc else arg, assigned, live)
+
+
+def _developer_command(sf: SourceFile) -> bool:
+    """An artisan / console command or a CLI script (it reads $argv): the developer's own options build the command."""
+    return sf.is_one_off or bool(re.search(r"(?:^|/)Console/Commands/", sf.rel)) \
+        or bool(re.search(r"\$argv\b|\bphp_sapi_name\s*\(|\bPHP_SAPI\b", sf.text or ""))
 SANITIZED = re.compile(r"\A\s{0,40}(?:" + SANITIZERS.pattern[4:] + ")", re.I)  # \A: only ever .match()ed  # a value that starts with a sanitizer
 
 
@@ -859,6 +897,8 @@ class PhpScanner:
                 live = tainted - cleaned
                 if rule == "BE006" and include_only:
                     live = live | include_only
+                if rule == "BE008" and _local_redirect(arg, assigned, live):
+                    continue
                 if rule in ("BE006", "BE008"):
                     # `redirect($book->getUrl())`: a model built from the request, but the URL or path the server derives
                     # from it is not request data
@@ -877,7 +917,7 @@ class PhpScanner:
                     self.add(sf, pc + m.start(), "BE001", "SQL query built by interpolating or concatenating a variable; use "
                                                          "bound parameters.", "medium")
                 elif rule == "BE002" and re.search(r"\$\w", arg) and not re.search(r"escapeshellarg\s*\(", arg) \
-                        and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)):
+                        and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)) and not _developer_command(sf):
                     self.add(sf, pc + m.start(), "BE002", "Shell command built from a variable; use escapeshellarg() or "
                                                          "avoid the shell.", "medium")
 
