@@ -209,6 +209,11 @@ ASSIGN_ENV = re.compile(r"(?m)^[ \t]*(\w+)[ \t]*=[ \t]*os\s*\.\s*(?:environ\s*\.
 DEV_GUARD = re.compile(r"(?i)\bif\b[^\n]*(?:debug|testing|test_mode|development)")
 
 
+def _not_code(line: str) -> bool:
+    """A comment, or a pattern that describes the code this module looks for (a scanner scanning itself)."""
+    return line.lstrip().startswith(("#", "//")) or "re.compile(" in line
+
+
 def ephemeral_secret(project: Project, add: Add) -> None:
     for f in _code(project):
         text = f.text or ""
@@ -216,6 +221,8 @@ def ephemeral_secret(project: Project, add: Add) -> None:
         seen: Set[int] = set()
         for m in ENV_READ.finditer(text):
             n = f.line_at(m.start())
+            if _not_code(lines[n - 1]):
+                continue
             eol = text.find("\n", m.end())
             tail = text[m.end(): eol if eol >= 0 else len(text)]
             env = m.group(1) or m.group(2)
@@ -266,7 +273,8 @@ EXPIRY_LIB = re.compile(r"TTLCache|ExpiringDict|expiringdict|lru-cache|node-cach
 def in_memory_state(project: Project, add: Add) -> None:
     for f in _code(project):
         text = f.text or ""
-        m = next((m for m in MEMORY_DB.finditer(text) if _security_context(text, m.start(), f.rel)), None)
+        m = next((m for m in MEMORY_DB.finditer(text)
+                  if _security_context(text, m.start(), f.rel) and not _not_code(f.line(f.line_at(m.start())))), None)
         if m:
             add(f, f.line_at(m.start()), "TRUST005",
                 "Security state (revocations, consents, audit entries or tokens) is kept in an in-memory database: it "
@@ -288,7 +296,7 @@ def _security_context(text: str, at: int, rel: str) -> bool:
     if STATE_CTX.search(rel.rsplit("/", 1)[-1]):
         return True
     line_start = text.rfind("\n", 0, at) + 1
-    if STATE_CTX.search(text[line_start:at]):  # AuditLedger(":memory:")
+    if STATE_CTX.search(text[line_start:at]):  # an audit ledger built on an in-memory database
         return True
     heads = re.findall(r"(?m)^class[ \t]+(\w+)", text[:at])
     return bool(heads and STATE_CTX.search(heads[-1]))

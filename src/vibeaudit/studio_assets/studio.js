@@ -75,17 +75,22 @@ function renderScore(root) {
 }
 
 function renderRoutes(root) {
-  root.append(el("h2", {}, `${data.routes.length} routes`));
-  root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Method", "Path", "Auth", "Writes", "AI", "Findings", "Location"].map((h) => el("th", {}, h)))),
-    el("tbody", {}, data.routes.map((r) => el("tr", { class: "clickable", tabindex: "0",
+  const flagged = data.routes.filter((r) => r.anomalies.length).length;
+  root.append(el("h2", {}, `${data.routes.length} routes`),
+    el("p", { class: "muted" }, `Authorization matrix: the guards visible in each route's code. ${flagged} routes have anomalies, such as a guard most routes of the same file have.`));
+  const check = (v) => v === "n/a" ? el("span", { class: "muted" }, "n/a") : yesno(v !== "no" && v !== "none", v, v);
+  root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Method", "Path", "Auth", "Rate limit", "Validation", "Owner check", "Writes", "AI", "Findings", "Location"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, data.routes.flatMap((r) => [el("tr", { class: "clickable" + (r.anomalies.length ? " anomaly" : ""), tabindex: "0",
       onclick: () => showCode(r.file, r.line), onkeydown: (e) => { if (e.key === "Enter") showCode(r.file, r.line); } },
       el("td", {}, r.methods.join("/")), el("td", {}, el("code", {}, r.path)),
-      el("td", {}, yesno(r.authenticated, "auth", "no auth"),
+      el("td", {}, r.public && !r.authenticated ? el("span", { class: "badge neutral" }, "public") : yesno(r.authenticated, "auth", "no auth"),
         (r.authenticated && r.auth_evidence) ? el("span", { class: "muted" }, ` (${r.auth_evidence})`) : ""),
+      el("td", {}, check(r.rate_limit)), el("td", {}, check(r.validation)), el("td", {}, check(r.owner_check)),
       el("td", {}, r.writes_data ? el("span", { class: "badge neutral" }, "writes") : ""),
       el("td", {}, r.calls_llm ? el("span", { class: "badge neutral" }, "calls AI") : ""),
       el("td", {}, r.findings.length ? r.findings.map((fp) => sev(byFp(fp).severity)) : ""),
-      el("td", {}, el("code", {}, `${r.file}:${r.line}`))))))));
+      el("td", {}, el("code", {}, `${r.file}:${r.line}`))),
+    ...(r.anomalies.length ? [el("tr", { class: "anomaly-note" }, el("td", { colspan: "10" }, el("ul", {}, r.anomalies.map((a) => el("li", {}, a)))))] : [])])))));
 }
 
 function renderFlows(root) {

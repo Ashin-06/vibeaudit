@@ -9,7 +9,7 @@ disable rules or exclude paths. Use `--no-config` when the repository itself is 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import tomllib  # noqa: F401 - exposed for tests and callers
 
@@ -91,21 +91,109 @@ def load(root: Path, explicit: Optional[str] = None) -> Tuple[Dict[str, Any], Op
         if not path.is_file():
             continue
         try:
-            data = loads_toml(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError, UnicodeDecodeError) as e:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
             if path.name == "pyproject.toml" and not explicit:
-                continue  # someone else's broken pyproject is not our problem
-            raise ConfigError(f"{path}: cannot read TOML: {e}") from None
-        if path.name == "pyproject.toml":
-            table = data.get("tool", {}).get("vibeaudit") if isinstance(data.get("tool"), dict) else None
-            if table is None:
-                if explicit:
-                    raise ConfigError(f"{path}: no [tool.vibeaudit] table")
                 continue
-        else:
-            table = data.get("tool", {}).get("vibeaudit", data) if isinstance(data.get("tool"), dict) else data
-        return parse(table, str(path)), str(path)
+            raise ConfigError(f"{path}: cannot read TOML: {e}") from None
+        table = _table(text, path.name, str(path), bool(explicit))
+        if table is not None:
+            return parse(table, str(path)), str(path)
     return {}, None
+
+
+def _table(text: str, name: str, where: str, explicit: bool = False) -> Optional[dict]:
+    """The vibeaudit table of a `.vibeaudit.toml` or `pyproject.toml` text, or None when a pyproject has none."""
+    try:
+        data = loads_toml(text)
+    except ValueError as e:
+        if name == "pyproject.toml" and not explicit:
+            return None  # someone else's broken pyproject is not our problem
+        raise ConfigError(f"{where}: cannot read TOML: {e}") from None
+    tool = data.get("tool")
+    if name == "pyproject.toml":
+        table = tool.get("vibeaudit") if isinstance(tool, dict) else None
+        if table is None and explicit:
+            raise ConfigError(f"{where}: no [tool.vibeaudit] table")
+        return table
+    return tool.get("vibeaudit", data) if isinstance(tool, dict) else data
+
+
+def _show(root: Path, rev: str, name: str) -> Optional[str]:
+    from .gitdiff import DiffError, _git
+
+    try:
+        return _git(root, "show", f"{rev}:./{name}")
+    except DiffError:
+        return None  # not in that revision
+
+
+def load_at(root: Path, rev: str) -> Tuple[Dict[str, Any], Optional[str]]:
+    """The settings as they are in git revision `rev` (the pull request's base branch), so a pull request cannot
+    weaken the scan of its own changes by editing `.vibeaudit.toml`. Returns ({}, None) when `rev` has none."""
+    from .gitdiff import DiffError, _git
+
+    if not rev or rev.startswith("-"):  # `--output=FILE` would make git write files
+        raise ConfigError(f"not a git revision: {rev!r}")
+    try:
+        _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except DiffError:
+        raise ConfigError(f"--base {rev}: not a commit in this repository") from None
+    for name in (".vibeaudit.toml", "pyproject.toml"):
+        text = _show(root, rev, name)
+        table = _table(text, name, f"{rev}:{name}") if text is not None else None
+        if table is not None:
+            return parse(table, f"{rev}:{name}"), f"{rev}:{name}"
+    return {}, None
+
+
+# settings that, when added to or changed, can hide findings
+WEAKENING_LISTS = ("exclude", "disable", "auth_helpers", "sanitizers", "public_paths")
+NOT_CODE = (".md", ".rst", ".txt", ".adoc")
+
+
+def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> Dict[str, List[Dict[str, Any]]]:
+    """What the working tree adds over `rev` that can hide findings: new excludes, disabled rules, trusted auth
+    helpers, sanitizers and public paths, changed scalar settings, new .vibeauditignore lines and new inline
+    `vibeaudit: ignore` comments on changed lines."""
+    from .gitdiff import DiffError, changed
+    from .model import parse_suppression_meta
+
+    def items(cfg: Dict[str, Any], key: str) -> set:
+        return {x.strip() for v in cfg.get(key, []) for x in str(v).split(",") if x.strip()}
+
+    settings = [{"setting": k, "added": v} for k in WEAKENING_LISTS for v in sorted(items(head, k) - items(base, k))]
+    settings += [{"setting": k, "from": base.get(k), "to": head.get(k)}
+                 for k in sorted(set(head) | set(base)) if k not in WEAKENING_LISTS and head.get(k) != base.get(k)]
+
+    def ignore_lines(text: Optional[str]) -> set:
+        return {ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
+
+    cur = root / ".vibeauditignore"
+    now = ignore_lines(cur.read_text(encoding="utf-8", errors="replace") if cur.is_file() else None)
+    settings += [{"setting": ".vibeauditignore", "added": p} for p in sorted(now - ignore_lines(_show(root, rev, ".vibeauditignore")))]
+    fb = root / ".vibeaudit" / "feedback.json"  # false-positive verdicts hide findings too
+    fb_now = fb.read_text(encoding="utf-8", errors="replace") if fb.is_file() else None
+    if fb_now is not None and fb_now.split() != (_show(root, rev, ".vibeaudit/feedback.json") or "").split():
+        settings.append({"setting": ".vibeaudit/feedback.json", "added": "changed verdicts"})
+
+    suppressions: List[Dict[str, Any]] = []
+    try:
+        changes = changed(root, base=rev)
+    except DiffError as e:
+        raise ConfigError(f"--base {rev}: cannot compute changes: {e}") from None
+    for rel, lines in sorted(changes.items()):
+        path = root / rel
+        if rel.lower().endswith(NOT_CODE) or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue  # binary
+        for n in sorted(lines) if lines is not None else range(1, len(text) + 1):
+            if 0 < n <= len(text) and parse_suppression_meta(text[n - 1]) is not None:
+                suppressions.append({"file": rel, "line": n, "text": text[n - 1].strip()[:200]})
+    return {"settings": settings, "suppressions": suppressions}
 
 
 def project_options(root: str, config: Optional[str] = None, **overrides):

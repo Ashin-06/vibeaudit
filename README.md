@@ -46,7 +46,9 @@ Contents: [Quickstart](#quickstart) - [Example output](#example-output) - [What 
 > baseline it names can disable rules and hide findings. Two things are never safe on untrusted input, with or
 > without `--no-config`: **`--plugin` executes Python code**, so load only plugins you wrote or reviewed, and
 > **MCP server commands execute that server's code**, so do not start MCP servers a cloned repository configures
-> (`vibeaudit mcp-pin`, `mcp-diff` and probing included) until you have read them. See [SECURITY.md](SECURITY.md).
+> (`vibeaudit mcp-pin`, `mcp-diff` and probing included) until you have read them; `mcp-pin --config` and `mcp-diff`
+> print each command and start it only with `--allow-exec` or your `y` at a terminal. See [SECURITY.md](SECURITY.md),
+> the [threat model](docs/THREAT_MODEL.md) and [what vibeaudit does not check](docs/LIMITATIONS.md).
 
 ## Quickstart
 
@@ -205,6 +207,7 @@ see the [usage guide](docs/USAGE.md#ci-and-pre-commit).
   [verifying a release](docs/USAGE.md#verifying-a-release)
 - **[MCP setup guide](docs/MCP.md)**: copy-paste setup and agent prompt for Claude Code, Cursor, and Copilot
 - **[Rule catalogue](docs/RULES.md)**: every rule with why it matters and how to fix it
+- **[What vibeaudit does not check](docs/LIMITATIONS.md)** and the [threat model for scanning untrusted repositories](docs/THREAT_MODEL.md)
 - **[Benchmark results](benchmark/RESULTS.md)** and [how the corpus is labelled](docs/LABELLING.md)
 - [Stability policy](STABILITY.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [privacy](docs/PRIVACY.md)
 
