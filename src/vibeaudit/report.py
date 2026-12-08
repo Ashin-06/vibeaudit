@@ -29,6 +29,12 @@ DOMAINS = {
 }
 
 
+LIMITS_NOTE = ("Static analysis cannot prove runtime behaviour: model jailbreaks and prompt injection that succeed at run "
+               "time, authorization against a live database, race conditions and deployed configuration need tests "
+               "against the running app (vibeaudit probe). Known CVEs in dependencies are checked against OSV during "
+               "the scan unless --offline; for a full audit also run pip-audit, npm audit or OSV-Scanner.")
+
+
 def _diminishing_score(penalty: int, files: int) -> int:
     """Diminishing exponential health score (0-100) scaled by repository size so large repos keep resolution."""
     if penalty <= 0:
@@ -293,6 +299,8 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
                    "redirect, XSS) and do count (use --no-gate-severe-preview to leave them out).")
     for note in res.meta.get("notes", []):
         out.append(f"  Note: {note}")
+    if verbose:
+        out.append(f"  Limits: {LIMITS_NOTE}")
     paths = res.meta.get("attack_paths") or []
     if paths:
         out.append(f"  Attack paths ({len(paths)} correlated):")
@@ -426,6 +434,7 @@ def render_markdown(res: Result) -> str:
     out += [f"| {_cat(k)} | {v} |" for k, v in Counter(f.category for f in res.findings).most_common()]
     for note in res.meta.get("notes", []):
         out += ["", f"> Note: {note}"]
+    out += ["", f"> Limits: {LIMITS_NOTE}"]
     out += ["", "## Findings", ""]
     if not res.findings:
         out.append("No findings.")

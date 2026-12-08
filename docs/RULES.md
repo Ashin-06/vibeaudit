@@ -3,9 +3,9 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-196 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+203 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-101 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+108 rules are in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -690,6 +690,7 @@ References: CWE-200, A02:2021
 | [AUTH017](#auth017) | high | preview | Admin or feature-flag endpoint without a role check |
 | [AUTH018](#auth018) | high | preview | Next.js middleware matcher skips API routes |
 | [AUTH019](#auth019) | high | preview | Role taken from the client request |
+| [AUTH020](#auth020) | high | preview | Payment confirmed without a signed provider webhook |
 | [CSHARP001](#csharp001) | high | preview | ASP.NET Core endpoints with no authorization |
 | [JAVA001](#java001) | high | preview | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | preview | Security chain permits every request |
@@ -904,6 +905,18 @@ How to fix: Read the role from the server-side session, a verified token's claim
 
 References: CWE-807, A01:2021
 
+### AUTH020
+
+**Payment confirmed without a signed provider webhook** (high, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: A confirmation route marks an order paid because the client said so. Anyone can call it with a made-up payment id and get the goods without paying.
+
+How to fix: Mark orders paid only from the provider's signed webhook (Stripe constructEvent, Razorpay verify_payment_signature) or after looking the payment up at the provider with your secret key.
+
+References: CWE-345, A08:2021
+
 ### CSHARP001
 
 **ASP.NET Core endpoints with no authorization** (high, preview)
@@ -964,6 +977,7 @@ References: CWE-862, A01:2021
 | [CFG018](#cfg018) | critical | preview | Pull request code run with secrets (pull_request_target) |
 | [CFG019](#cfg019) | low | preview | Security headers missing on responses |
 | [CFG020](#cfg020) | high | preview | Cloud infrastructure misconfiguration (GCP / Azure) |
+| [CFG021](#cfg021) | medium | preview | Session cookie without the Secure flag |
 | [CSHARP003](#csharp003) | medium | preview | Developer error page outside Development |
 | [JAVA002](#java002) | high | preview | Spring Boot Actuator endpoints exposed |
 
@@ -1186,6 +1200,18 @@ Why it matters: Public cloud storage, internet-exposed database or admin firewal
 How to fix: Restrict storage IAM and containers to private access, limit firewall rules to trusted CIDRs, enforce HTTPS/SSL on storage and databases, and disable legacy ABAC.
 
 References: CWE-732, A05:2021
+
+### CFG021
+
+**Session cookie without the Secure flag** (medium, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: COOKIE_SECURE=false in a deployed config, a settings default of False, or a cookie set with secure=False and no environment switch sends the session cookie over plain HTTP, where anyone on the network can read it.
+
+How to fix: Default to Secure and turn it off only for local development (`secure=settings.env != 'development'`).
+
+References: CWE-614, A05:2021
 
 ### CSHARP003
 
@@ -1750,6 +1776,7 @@ References: CWE-250, LLM06:2025
 | [QA009](#qa009) | medium | preview | Pages Router code in an App Router file |
 | [QA010](#qa010) | medium | preview | Made-up data used as a fallback |
 | [QA011](#qa011) | low | stable | Same function copied into several files |
+| [QA015](#qa015) | info | preview | Integration tests never run by CI |
 
 ### QA001
 
@@ -1871,6 +1898,16 @@ How to fix: Keep one copy in a shared module and import it everywhere.
 
 References: CWE-1041
 
+### QA015
+
+**Integration tests never run by CI** (info, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: The project has integration or end-to-end tests, but CI excludes them (--ignore, -m 'not integration', testpaths) or never names them, so a green build says nothing about the flows they cover.
+
+How to fix: Run them in a CI job (with the database or services they need), or delete them if they are dead.
+
 ## LLM review (model-generated, unverified)
 
 | ID | Severity | Status | Rule |
@@ -1905,6 +1942,7 @@ How to fix: Check the issue by hand before acting on it; suppress or disable AI0
 | [DATA014](#data014) | medium | preview | Personal data in vector store metadata |
 | [DATA015](#data015) | low | preview | Cache refilled without a lock (stampede) |
 | [DATA016](#data016) | medium | preview | Background job not safe to retry |
+| [DATA017](#data017) | medium | preview | Soft-deleted record still served |
 
 ### DATA001
 
@@ -2078,6 +2116,18 @@ How to fix: Make the job idempotent: pass an idempotency key to payment APIs, re
 
 References: CWE-837
 
+### DATA017
+
+**Soft-deleted record still served** (medium, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: The model has a deleted_at or is_deleted flag, and the route loads a record by id and checks its owner but not the flag. A record the user deleted (or that was deleted for them) is still read, updated or sent to a model.
+
+How to fix: Add the soft-delete condition to the query (`deleted_at IS NULL`) or filter deleted rows globally (SQLAlchemy with_loader_criteria, a Prisma extension, a default manager).
+
+References: CWE-672, A01:2021
+
 ## Reliability and performance
 
 | ID | Severity | Status | Rule |
@@ -2091,6 +2141,8 @@ References: CWE-837
 | [REL004](#rel004) | medium | stable | Upload accepted without a size limit |
 | [REL005](#rel005) | medium | stable | In-memory state on a serverless host |
 | [REL006](#rel006) | low | stable | No health-check endpoint |
+| [REL007](#rel007) | medium | preview | Route without the rate limit its sibling routes have |
+| [REL008](#rel008) | medium | preview | Process-local rate limiter in a multi-process deployment |
 
 ### GO001
 
@@ -2183,6 +2235,30 @@ How to fix: Keep shared state in Redis/Upstash, the database or the platform's K
 Why it matters: Load balancers, containers and uptime monitors need a cheap endpoint to tell a dead instance from a live one.
 
 How to fix: Add GET /health (or /healthz) that returns 200 when the app and its database are reachable.
+
+### REL007
+
+**Route without the rate limit its sibling routes have** (medium, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: The project rate-limits some model-calling, payment or create routes, so it knows they are costly or abusable, but a sibling route of the same kind was left out. That route is the one an attacker or a runaway client uses.
+
+How to fix: Apply the same limiter dependency or decorator to the sibling route, or put the limiter on the router so new routes get it by default.
+
+References: CWE-770, A04:2021
+
+### REL008
+
+**Process-local rate limiter in a multi-process deployment** (medium, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: A limiter that counts requests in a module-level dict, list, Counter or Map counts per process. With several uvicorn or gunicorn workers or Kubernetes replicas the real limit is the configured one times the process count, and it resets on every restart.
+
+How to fix: Keep limiter state in Redis (slowapi or flask-limiter with storage_uri=redis://, rate-limiter-flexible, @upstash/ratelimit), like the project's other limiter if it has one.
+
+References: CWE-770, A04:2021
 
 ## UI, UX and accessibility
 
@@ -2366,6 +2442,7 @@ How to fix: Add the file to the public folder, or fix the path.
 | --- | --- | --- | --- |
 | [API001](#api001) | medium | stable | Frontend calls an API path that no route handles |
 | [API002](#api002) | medium | stable | Frontend calls an API route with the wrong method |
+| [API003](#api003) | info | preview | Duplicate API surface for one resource |
 
 ### API001
 
@@ -2382,3 +2459,13 @@ How to fix: Create the route, or fix the path in the call.
 Why it matters: The route exists but does not accept this HTTP method, so the request fails with 405 (or reaches a different handler than intended).
 
 How to fix: Send the method the route handles, or add a handler for this method.
+
+### API003
+
+**Duplicate API surface for one resource** (info, preview)
+
+Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
+
+Why it matters: Two route groups under different prefixes implement the same resource (cart, checkout, orders). They drift apart: a fix or an authorization check lands in one and the other keeps the bug. This is an architecture note, not a vulnerability.
+
+How to fix: Keep one implementation and have the other prefix forward to it, or delete the unused one.
