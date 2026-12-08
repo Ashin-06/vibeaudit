@@ -47,7 +47,7 @@ function render() {
   const root = document.getElementById("view");
   root.replaceChildren();
   document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
-  ({ score: renderScore, routes: renderRoutes, flows: renderFlows, findings: renderFindings })[view](root);
+  ({ score: renderScore, routes: renderRoutes, flows: renderFlows, paths: renderPaths, findings: renderFindings })[view](root);
 }
 
 function renderScore(root) {
@@ -103,6 +103,21 @@ function renderFlows(root) {
           : el("p", { class: "muted" }, "No source traced: the rule matched the line itself."),
         el("button", { type: "button", onclick: () => showFinding(f.fingerprint) }, "Details")));
     }
+  }
+}
+
+function renderPaths(root) {
+  const paths = data.attack_paths || [];
+  root.append(el("h2", {}, `${paths.length} attack paths`),
+    el("p", { class: "muted" }, "Entry points, auth checks, model output, database and outbound calls and sinks joined into ranked paths. Run vibeaudit verify to mark steps confirmed or refuted."));
+  for (const p of paths) {
+    root.append(el("details", {},
+      el("summary", {}, `${p.rank}. `, sev(p.severity), ` ${p.title} (score ${p.score})`),
+      el("ol", { class: "flow" }, p.steps.map((s) => el("li", {},
+        el("b", {}, s.stage), ` ${s.rule_id || ""} ${s.title} `, el("code", {}, `${s.file}:${s.line}`),
+        s.verification && s.verification !== "static" ? el("span", { class: "badge" }, s.verification) : "",
+        s.evidence ? el("div", { class: "muted" }, s.evidence) : "",
+        s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : "")))));
   }
 }
 
@@ -210,8 +225,8 @@ document.addEventListener("keydown", (e) => {
     document.querySelector("main").classList.remove("with-detail");
     return;
   }
-  const views = ["score", "routes", "flows", "findings"];
-  if (/^[1-4]$/.test(e.key)) { view = views[Number(e.key) - 1]; render(); return; }
+  const views = ["score", "routes", "flows", "paths", "findings"];
+  if (/^[1-5]$/.test(e.key)) { view = views[Number(e.key) - 1]; render(); return; }
   const down = e.key === "j" || e.key === "ArrowDown", up = e.key === "k" || e.key === "ArrowUp";
   if (!down && !up) return;
   const rows = [...document.querySelectorAll("#view tr.clickable")];

@@ -270,6 +270,26 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("-o", "--output", default="-", help="write the report here (default: stdout)")
     pr.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
 
+    vr = sub.add_parser("verify", help="check static findings against your running app: confirmed, refuted or inconclusive",
+                        description="Scan the project, then send one targeted, read-only probe per finding to the running "
+                                    "app (auth bypass, IDOR and tenant isolation with two synthetic test users, path "
+                                    "traversal and SSRF toward local canaries, rate limits, open redirect, CORS) and rank "
+                                    "attack paths. Only test systems you own: localhost only unless --allow-host names "
+                                    "the target's host; POST/PUT/PATCH/DELETE only with --allow-writes.")
+    vr.add_argument("--target", required=True, metavar="URL", help="base URL of the running app, e.g. http://127.0.0.1:5000")
+    vr.add_argument("--path", default=".", help="project directory to scan (default: current directory)")
+    vr.add_argument("--allow-host", default="", metavar="HOST",
+                    help="allow this non-local host (it must be the target's host): a staging app you own")
+    vr.add_argument("--allow-writes", action="store_true", help="also send POST, PUT, PATCH and DELETE requests")
+    vr.add_argument("--users", metavar="FILE", help='JSON {"user1": {"Header": "value"}, "user2": {...}} for two '
+                                                    "synthetic test users (default: VIBEAUDIT_USER1 / VIBEAUDIT_USER2)")
+    vr.add_argument("--burst", type=int, default=12, help="requests in the rate-limit burst (default 12, at most 30)")
+    vr.add_argument("--rate", type=float, default=10.0, help="requests per second (default 10)")
+    vr.add_argument("--max-requests", type=int, default=400, help="stop after this many requests (default 400)")
+    vr.add_argument("--format", choices=["text", "json", "html"], default="text")
+    vr.add_argument("-o", "--output", default="-", help="write the report here (default: stdout)")
+    vr.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+
     r = sub.add_parser("rules", help="list every rule")
     r.add_argument("--format", choices=["text", "json", "md"], default="text")
     r.add_argument("--json", action="store_true", help="shorthand for --format json")
@@ -764,6 +784,51 @@ def cmd_probe(a: argparse.Namespace) -> int:
     return 1 if shown else 0
 
 
+def cmd_verify(a: argparse.Namespace) -> int:
+    from . import attackgraph, verify
+    from .exploit import ExploitError
+    from .config import project_options
+    from .scanner import scan
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    try:
+        target = verify.make_target(a.target, a.allow_host, a.allow_writes, a.rate, a.max_requests)
+        user1, user2 = verify.load_users(a.users)
+        opts = project_options(a.path, a.config, offline=True, external="none", min_severity="info", include_preview=True)
+    except (ConfigError, ExploitError) as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    res = scan(a.path, opts)
+    counts = verify.Verifier(target, res.routes, user1, user2, a.burst).run(res.findings)
+    graph = attackgraph.build(res.findings, res.routes)
+    info = {"target": a.target, "requests": target.sent, "allow_writes": a.allow_writes, "users": bool(user1) + bool(user2),
+            **counts}
+    meta = dict(res.meta, verify=info, attack_graph=graph)
+    out = Result(res.root, res.findings, meta, res.routes)
+    if a.format == "text":
+        lines = [f"vibeaudit verify: {target.sent} requests to {a.target}: {counts['dynamically_confirmed']} confirmed, "
+                 f"{counts['dynamically_refuted']} refuted, {counts['inconclusive']} inconclusive, "
+                 f"{counts['static']} static only"]
+        for f in res.findings:
+            v = f.verification or {}
+            if v.get("status") not in (None, "static"):
+                lines.append(f"  {v['status']:22} {f.rule_id} {f.file}:{f.line}  {v.get('reason', '')}")
+        if graph["paths"]:
+            lines.append(f"Attack paths ({len(graph['paths'])}, ranked):")
+            lines += [f"  {p['rank']}. [{p['severity'].upper()}] {p['title']}" for p in graph["paths"][:5]]
+        text = "\n".join(lines) + "\n"
+        if a.output == "-":
+            sys.stdout.write(text)
+        else:
+            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+    else:
+        write_report(out, a.format, a.output)
+    return 1 if counts["dynamically_confirmed"] else 0
+
+
 def cmd_routes(a: argparse.Namespace) -> int:
     from .scanner import scan
 
@@ -1116,6 +1181,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_explain(a)
     if a.command == "probe":
         return cmd_probe(a)
+    if a.command == "verify":
+        return cmd_verify(a)
     if a.command == "test-exploit":
         return cmd_test_exploit(a)
     if a.command == "regress":

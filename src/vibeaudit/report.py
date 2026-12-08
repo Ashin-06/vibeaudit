@@ -526,6 +526,21 @@ def render_html(res: Result) -> str:
                  "<button data-sev=\"all\" aria-pressed=\"true\">All</button>"
                  + "".join(f"<button data-sev=\"{s}\" aria-pressed=\"false\">{s.title()}</button>" for s in SEVERITIES[:4])
                  + "</div>")
+    paths = (res.meta.get("attack_graph") or {}).get("paths") or []
+    if paths:
+        parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2>")
+        for p in paths[:20]:
+            parts.append(f"<section class=\"f {e(p['severity'])}\"><div><b>{p['rank']}.</b> <span class=\"sev\">{e(p['severity'])}</span> "
+                         f"{e(p['title'])} <span class=\"muted\">(score {p['score']}, {p['confirmed']} confirmed, "
+                         f"{p['refuted']} refuted)</span></div><ol>")
+            for st in p["steps"]:
+                v = st.get("verification")
+                badge = f" <span class=\"muted\">[{e(v)}]</span>" if v and v != "static" else ""
+                parts.append(f"<li><b>{e(st['stage'])}</b> {e(st.get('rule_id', ''))} {e(st['title'])} "
+                             f"<span class=\"loc\">{e(st['file'])}:{st['line']}</span>{badge}"
+                             f"<div class=\"muted\">{e(st.get('evidence', ''))}</div></li>")
+            parts.append("</ol></section>")
+        parts.append("<h2>Findings</h2>")
     if not res.findings:
         parts.append("<p>No findings.</p>")
     for f in res.findings:
@@ -537,6 +552,12 @@ def render_html(res: Result) -> str:
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")
         if f.snippet:
             parts.append(f"<pre>{e(f.snippet)}</pre>")
+        v = f.verification or {}
+        if v.get("status"):
+            parts.append(f"<div><b>Verification:</b> {e(v['status'])} - {e(v.get('reason', ''))}</div>")
+            if v.get("evidence"):
+                parts.append(f"<details><summary>Request and response evidence (redacted)</summary>"
+                             f"<pre>{e(json.dumps(v['evidence'], indent=1))}</pre></details>")
         parts.append(f"<dl><dt>Why it matters</dt><dd>{e(f.why)}</dd><dt>Fix</dt><dd>{e(f.fix)}</dd>")
         parts.append(f"<dt>AI assistant fix prompt</dt><dd><details><summary>Copy prompt</summary><pre>{e(ai_fix_prompt(f))}</pre></details></dd>")
         refs = ", ".join(x for x in (f.cwe, f.owasp, f.asi) if x)

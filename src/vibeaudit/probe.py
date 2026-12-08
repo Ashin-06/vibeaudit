@@ -59,6 +59,7 @@ class Target:
             raise ExploitError("the target must be an http(s) URL with a host and no credentials")
         self.own = own
         self.insecure = insecure
+        self.methods: Tuple[str, ...] = ("GET", "POST")  # `vibeaudit verify` narrows this to read-only methods
         if own:
             self.scheme, self.host, self.port = parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
             self.ip, self.base = self.host, parts.path.rstrip("/")
@@ -85,9 +86,9 @@ class Target:
 
     def request(self, method: str, path: str, headers: Optional[Dict[str, str]] = None, body: str = "",
                 params: Optional[Dict[str, str]] = None):
-        """One request (GET or POST only), never following redirects. Returns (status, headers, text, seconds)."""
-        if method not in ("GET", "POST"):
-            raise ExploitError(f"{method} is not sent: probe uses GET and POST only")
+        """One request (GET or POST, or `self.methods`), never following redirects. Returns (status, headers, text, seconds)."""
+        if method not in self.methods:
+            raise ExploitError(f"{method} is not sent: allowed methods are {', '.join(self.methods)}")
         if self.left <= 0:
             raise ExploitError("request budget used up (--max-requests)")
         wait = self.last + self.interval - time.monotonic()

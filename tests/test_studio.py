@@ -233,4 +233,4 @@ def test_studio_text_colours_meet_wcag_aa():
 
 def test_studio_keyboard_navigation():
     js = (ASSETS / "studio.js").read_text(encoding="utf-8")
-    assert '"Escape"' in js and "ArrowDown" in js and "/^[1-4]$/" in js
+    assert '"Escape"' in js and "ArrowDown" in js and "/^[1-5]$/" in js
