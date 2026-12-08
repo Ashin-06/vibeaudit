@@ -12,7 +12,8 @@ SUPPRESS = re.compile(
     re.I,
 )
 EXPIRES_RE = re.compile(r"(?i)\bexpires?\s*[:=]\s*(\d{4}-\d{2}-\d{2})\b")
-TEST_FILE_RULES = {"SEC001", "SEC002", "SEC009"}  # real credentials matter even in tests and examples
+# real credentials matter even in tests and examples; the TQ rules are about the tests themselves
+TEST_FILE_RULES = {"SEC001", "SEC002", "SEC009", "TQ001", "TQ002", "TQ003", "TQ004"}
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}  # lower is worse
 
 
