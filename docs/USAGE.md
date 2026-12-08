@@ -732,14 +732,14 @@ How it reads code:
   route without the limiter (`Depends(limit_ai_calls)`, `@limiter.limit`, an Express limiter argument) that its sibling
   routes of the same kind use (create routes count as siblings only within one router file; a router-level, middleware
   or `default_limits` limiter covers every route); REL008 a limiter counting in a module-level dict, list, Counter or Map
-  while the app runs more than one worker or replica (`--workers 4`, `gunicorn -w 4`, `WEB_CONCURRENCY`, `replicas: 3`)
+  while the app runs more than one worker or replica (uvicorn or gunicorn with 4 workers, `WEB_CONCURRENCY`, `replicas: 3`)
   or another limiter already uses Redis; DATA017 a signed-in route that loads a model with `deleted_at` or `is_deleted`
   by id and checks the owner but not the flag (skipped when deleted rows are filtered globally); API003 (info) one
   resource served by mutating routes under two different prefixes in two files, an architecture note; CFG021
   `COOKIE_SECURE=false` outside dev, test and example env files, a settings default of `False`, or a cookie set with a
   literal `secure=False`; AUTH020 a payment confirmation route that marks an order paid with no signature check and no
   lookup of the payment at the provider; QA015 (info) an integration or e2e test folder that CI or the pytest config
-  excludes (`--ignore`, `-m "not integration"`, `testpaths`) or that no CI job runs.
+  excludes (a pytest ignore option, `-m "not integration"`, `testpaths`) or that no CI job runs.
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL

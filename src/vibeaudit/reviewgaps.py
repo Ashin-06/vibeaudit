@@ -53,27 +53,26 @@ def _kind(r: Route) -> Optional[str]:
 
 
 def rate_limit_siblings(project: Project, routes: List[Route], add: Add) -> None:
+    groups: Dict[Tuple[str, str], List[Tuple[Route, Set[str]]]] = defaultdict(list)
+    for r in routes:
+        k = _kind(r)
+        if k and not H.WEBHOOK_PATH.search(r.path):
+            # create routes are siblings only within one router file; chat and payment routes across the project
+            groups[(k, r.file if k == "create" else "")].append((r, _limiters(r.body)))
+    groups = {g: rs for g, rs in groups.items() if any(n for _, n in rs) and not all(n for _, n in rs)}
+    if not groups:
+        return
     code = [f for f in project.files if f.kind in ("py", "js") and not f.is_test and f.text]
     if any(GLOBAL_LIMIT.search(f.text or "") for f in code):
         return
     # a router built with `dependencies=[Depends(limit_x)]` limits every route in its file
     router_limited = {f.rel for f in code if re.search(r"(?:APIRouter|include_router)\s*\([^)]*dependencies\s*=\s*\[[^\]]*"
                                                        + LIMIT_NAME, f.text or "", re.I)}
-    groups: Dict[Tuple[str, str], List[Route]] = defaultdict(list)
-    for r in routes:
-        k = _kind(r)
-        if k and r.file not in router_limited and not H.WEBHOOK_PATH.search(r.path):
-            # create routes are siblings only within one router file; chat and payment routes across the project
-            groups[(k, r.file if k == "create" else "")].append(r)
     label = {"llm": "model-calling", "payment": "payment", "create": "create"}
     for (k, _), rs in groups.items():
-        limited = [(r, _limiters(r.body)) for r in rs]
-        guarded = [(r, names) for r, names in limited if names]
-        if not guarded:
-            continue
-        ref, names = guarded[0]
-        for r, n in limited:
-            if not n:
+        ref, names = next((r, n) for r, n in rs if n)
+        for r, n in rs:
+            if not n and r.file not in router_limited:
                 add(r.file, r.line, "REL007",
                     f"{'/'.join(r.methods)} {r.path} has no rate limit, but the {label[k]} route {ref.path} uses "
                     f"`{sorted(names)[0]}`.")
@@ -94,17 +93,21 @@ REDIS_LIMIT = re.compile(r"(?i)storage_uri\s*=\s*['\"]?redis|redis[^\n]{0,80}(?:
 
 
 def process_local_limiter(project: Project, add: Add) -> None:
+    candidates = [f for f in project.files if f.kind in ("py", "js") and not f.is_test and f.text and LIMITER_FN.search(f.text)]
+    if not candidates:
+        return
     deploy = [f for f in project.files if not f.is_test and f.text and f.kind in ("docker", "compose", "yaml", "other", "py", "json", "env")]
     workers = next((f.rel for f in deploy if MULTI_WORKER.search(f.text or "")), None)
     redis = next((f.rel for f in project.files if f.kind in ("py", "js") and not f.is_test and f.text and REDIS_LIMIT.search(f.text)), None)
     if not workers and not redis:
         return
     why = f"the app runs several workers or replicas ({workers})" if workers else f"another limiter already uses Redis ({redis})"
-    for f in project.files:
-        if f.kind not in ("py", "js") or f.is_test or not f.text or not LIMITER_FN.search(f.text) or f.rel == redis:
+    for f in candidates:
+        text = f.text or ""
+        if f.rel == redis:
             continue
-        for m in (PY_STATE if f.kind == "py" else JS_STATE).finditer(f.text):
-            if re.search(r"\b" + re.escape(m.group(1)) + r"\b", f.text[m.end():]):  # used after it is defined
+        for m in (PY_STATE if f.kind == "py" else JS_STATE).finditer(text):
+            if re.search(r"\b" + re.escape(m.group(1)) + r"\b", text[m.end():]):  # used after it is defined
                 add(f, f.line_at(m.start()), "REL008",
                     f"Rate limiter state `{m.group(1)}` lives in process memory, but {why}: each process counts "
                     "separately, so the real limit is the configured one times the number of processes.")
