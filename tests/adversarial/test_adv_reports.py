@@ -22,7 +22,7 @@ def test_html_escapes_everything():
     out = render_html(evil_result())
     assert "<img src=x" not in out and "onerror=alert(1)>" not in out
     # the only scripts are the report's own: none carries the injected payload
-    for body in re.findall(r"<script[^>]*>(.*?)</script>", out, re.S | re.I):
+    for body in re.findall(r"<script[^>]*>(.*?)</script\s*>", out, re.S | re.I):
         assert "alert(2)" not in body
     assert "\x1b" not in out or "&#" in out
 
