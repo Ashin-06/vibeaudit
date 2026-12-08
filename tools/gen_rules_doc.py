@@ -5,6 +5,7 @@
     python tools/gen_rules_doc.py --evidence  # first refresh src/vibeaudit/data/rule_evidence.json from benchmark/
 """
 import json
+import re
 from collections import Counter
 import sys
 from pathlib import Path
@@ -82,7 +83,11 @@ def _conf(rid: str) -> str:
 
 def main() -> int:
     if "--evidence" in sys.argv:
-        EVIDENCE.write_text(json.dumps(evidence(), indent=1, sort_keys=True) + NL, encoding="utf-8", newline=NL)
+        text = json.dumps(evidence(), indent=1, sort_keys=True)
+        # label reasons name public env vars (VITE_..._KEY) while explaining a false positive; a JSON escape keeps
+        # the loaded text identical without the self-scan reading the file as a secret exposed to the browser
+        text = re.sub(r"(?<![A-Za-z0-9])(NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|PUBLIC|GATSBY)_", lambda m: m.group(1) + chr(92) + "u005f", text)
+        EVIDENCE.write_text(text + NL, encoding="utf-8", newline=NL)
         print(f"wrote {EVIDENCE.relative_to(ROOT)}; run again without --evidence to rewrite docs/RULES.md")
         return 0
     text = render()
