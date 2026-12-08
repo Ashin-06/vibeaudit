@@ -2,6 +2,29 @@
 
 The full reference: install options, every command and flag, configuration, CI, editors, the MCP server, custom rules, scoring, suppressions, offline use, limits and release verification. Start with the [README](../README.md) for what vibeaudit is and a quickstart.
 
+> [!WARNING]
+> **Untrusted repositories.** Use `--no-config`: it ignores every setting the repository controls
+> (`.vibeaudit.toml`, `[tool.vibeaudit]` in `pyproject.toml`, `.vibeauditignore`, `.vibeaudit/feedback.json` and a
+> baseline named in them) and isolates external scanners from their repo-local configs. `--no-config` does not
+> make the following safe: `--plugin` **executes Python code** (only load plugins you wrote or reviewed), and an
+> MCP server command **executes that server's code** (never start one a cloned repository configures before you
+> have read it). Inline `vibeaudit: ignore` comments are code in the repository; the report counts them, so review
+> that count on untrusted code.
+
+### Severity, confidence and verification
+
+Every finding carries three separate fields, in the text output, JSON, SARIF (`properties`), Markdown, HTML and Studio:
+
+- `severity` (critical to info): how bad it is if the finding is real.
+- `confidence` (high, medium, low): how sure the static analysis is that it is real.
+- `verification_status`: `static` (found by reading code, not run), `dynamically_confirmed` (only when `vibeaudit verify`
+  or `vibeaudit probe` reproduced it against a running app; the observation is in `confirmed` and `verification`),
+  `dynamically_refuted` (`vibeaudit verify` showed the attack does not work) or `inconclusive` (a dynamic check ran but
+  could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
+
+Each finding also says what is wrong (`message`), why it matters (`why`), its evidence (`snippet`, and `evidence`
+for data flows), the remediation (`fix`) and a `checklist` of steps to verify the finding and the fix.
+
 ## Architecture
 
 ```mermaid
@@ -312,8 +335,14 @@ and rewrites the findings that have one obvious, deterministic repair:
 | BE011 | Rewrites Python `debug=True` to `False` and `DEBUG = True` to `os.environ.get("DEBUG", "").lower() == "true"` (adding `import os`). |
 | DATA013 | Gives a Redis key an expiry of one hour: `ex=3600` (redis-py), `{ EX: 3600 }` (node-redis), `"EX", 3600` (ioredis) or `{ ex: 3600 }` (Upstash) on `set`, added to an existing options object; for `hset`, `lpush`, `sadd` and the like, an `expire(key, 3600)` on the next line when the key is a plain name or string. Review the expiry in the diff. |
 
-A file's change is kept only when the file still parses (`ast.parse` for Python, balanced brackets for
-JavaScript and TypeScript). Files keep their line endings and byte order mark; files that are not UTF-8 or
+A file's change is kept only when the file still parses: `ast.parse` for Python; for JavaScript and TypeScript a
+tree-sitter parse of the whole fixed file with the JavaScript, TypeScript or TSX grammar when `vibeaudit[parse]` is
+installed. Without tree-sitter, or when the original file already has parse errors, only balanced brackets are
+checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). With `--verify`,
+`tsc --noEmit` also runs when the project root has a `tsconfig.json` and `tsc` is in `node_modules/.bin` or on
+PATH; it runs once before the fix as a baseline, and only type errors the fix added fail the check. The checks
+line lists every check that ran or was skipped (parse, rescan, type check, tests); any failure rolls the written
+files back. Files keep their line endings and byte order mark; files that are not UTF-8 or
 mix line endings are left alone, and so is a file that changed on disk after it was read. Running `fix`
 twice changes nothing the second time. Every finding a codemod could not rewrite is listed with the reason.
 

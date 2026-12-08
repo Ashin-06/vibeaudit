@@ -263,9 +263,10 @@ def _scan(root: str, opts: Options, project: Optional[Project] = None,
     H.CUSTOM.reset(opts.auth_helpers, opts.sanitizers, opts.public_paths)
     if project is None:
         if single_target is not None:
-            project = Project(single_target.parent, opts.excludes, opts.max_file_bytes, single_file=single_target)
+            project = Project(single_target.parent, opts.excludes, opts.max_file_bytes, single_file=single_target,
+                              ignore_file=not opts.no_config)
         else:
-            project = Project(Path(root), opts.excludes, opts.max_file_bytes)
+            project = Project(Path(root), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
     raw: List[Finding] = []
     memo = project.step_memo
     if memo is None:

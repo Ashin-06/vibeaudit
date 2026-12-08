@@ -61,14 +61,14 @@ def scan(root: str, opts) -> Result:
 
     start = time.time()
     base = Path(root).resolve()
-    top = Project(base, opts.excludes, opts.max_file_bytes)
+    top = Project(base, opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
     pkgs = package_dirs(top)
     if not pkgs:
         res = scanner.scan(root, opts)
         res.meta["notes"] = list(res.meta.get("notes", [])) + ["Monorepo mode: no package folders found; scanned as one project."]
         res.meta["packages"] = []
         return res
-    outer = list(opts.excludes) + read_ignore_file(base / ".vibeauditignore")
+    outer = list(opts.excludes) + ([] if opts.no_config else read_ignore_file(base / ".vibeauditignore"))
     # each unit alone: the filters that need the whole repository's paths run once, after merging
     sub = dataclasses.replace(opts, baseline=None, changes=None, feedback=False, llm=None, llm_review=False)
     findings: List[Finding] = [f for f in scanner.scan(root, sub).findings if f.rule_id in REPOSITORY_RULES]
@@ -77,9 +77,9 @@ def scan(root: str, opts) -> Result:
     for unit in [""] + pkgs:
         if unit:
             nested = [p[len(unit) + 1:] for p in pkgs if p.startswith(unit + "/")]
-            project = Project(base / unit, nested, opts.max_file_bytes, outer=(unit + "/", outer))
+            project = Project(base / unit, nested, opts.max_file_bytes, outer=(unit + "/", outer), ignore_file=not opts.no_config)
         else:
-            project = Project(base, list(opts.excludes) + pkgs, opts.max_file_bytes)
+            project = Project(base, list(opts.excludes) + pkgs, opts.max_file_bytes, ignore_file=not opts.no_config)
         if not project.files:
             continue
         res = scanner.scan(str(project.root), sub, project)

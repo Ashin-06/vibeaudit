@@ -40,6 +40,14 @@ nothing, inaccessible forms and frontend calls to API routes that do not exist.
 
 Contents: [Quickstart](#quickstart) - [Example output](#example-output) - [What it checks](#what-it-checks) - [Use it in CI](#use-it-in-ci) - [Accuracy](#accuracy) - [Documentation](#documentation) - **[Full usage guide](docs/USAGE.md)**
 
+> [!WARNING]
+> **Scanning a repository you do not trust?** Run `vibeaudit scan PATH --no-config`. Without it the repository's own
+> `.vibeaudit.toml`, `[tool.vibeaudit]` in `pyproject.toml`, `.vibeauditignore`, `.vibeaudit/feedback.json` and the
+> baseline it names can disable rules and hide findings. Two things are never safe on untrusted input, with or
+> without `--no-config`: **`--plugin` executes Python code**, so load only plugins you wrote or reviewed, and
+> **MCP server commands execute that server's code**, so do not start MCP servers a cloned repository configures
+> (`vibeaudit mcp-pin`, `mcp-diff` and probing included) until you have read them. See [SECURITY.md](SECURITY.md).
+
 ## Quickstart
 
 ```bash

@@ -7,6 +7,14 @@ import zipfile
 from typing import List
 from xml.sax.saxutils import escape
 
+# characters XML 1.0 forbids (a scanned file's name or code can contain them); left in, the document is unreadable
+# characters XML 1.0 forbids: C0 controls but tab, LF and CR; lone surrogates; U+FFFE and U+FFFF
+XML_INVALID = dict.fromkeys([*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0xD800, 0xE000), 0xFFFE, 0xFFFF], 0xFFFD)
+
+
+def xml_safe(s: str) -> str:
+    return s.translate(XML_INVALID)
+
 
 def _wrap(lines: List[str], width: int) -> List[str]:
     out: List[str] = []
@@ -19,7 +27,7 @@ def to_docx(text: str, title: str = "vibeaudit report") -> bytes:
     """One paragraph per report line in a monospace font; the first line is the title, styled as a heading."""
     def para(s: str, bold: bool = False, size: int = 18) -> str:
         rpr = f'<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>{"<w:b/>" if bold else ""}<w:sz w:val="{size}"/></w:rPr>'
-        return f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{escape(s)}</w:t></w:r></w:p>'
+        return f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{escape(xml_safe(s))}</w:t></w:r></w:p>'
 
     body = para(title, bold=True, size=32) + "".join(para(s) for s in text.splitlines())
     doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

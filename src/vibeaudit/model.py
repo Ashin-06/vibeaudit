@@ -77,6 +77,7 @@ class Finding:
     llm_verdict: Optional[str] = None
     llm_reason: Optional[str] = None
     confirmed: Optional[str] = None  # what `vibeaudit probe` observed when a running app proved the finding
+    inconclusive: Optional[str] = None  # what a dynamic check saw when it could neither prove nor rule out the finding
     confidence: str = "high"  # high | medium | low
     context: str = "production"  # production | example | test | documentation | generated
     reachable: str = "unknown"  # external | model | internal | unknown
@@ -93,6 +94,33 @@ class Finding:
         raw = "|".join([self.rule_id, self.file, text or str(self.line), self.message if not text else ""])
         self.fingerprint = hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:32]
         return self.fingerprint
+
+    @property
+    def verification_status(self) -> str:
+        """static, dynamically_confirmed, dynamically_refuted or inconclusive, apart from severity and confidence.
+        Taken from a `vibeaudit verify` result when there is one; otherwise a finding is dynamically confirmed only
+        when a probe result is recorded in `confirmed`."""
+        if self.verification and self.verification.get("status"):
+            return str(self.verification["status"])
+        if self.confirmed:
+            return "dynamically_confirmed"
+        return "inconclusive" if self.inconclusive else "static"
+
+    def checklist(self) -> List[str]:
+        """Steps a reviewer takes to verify the finding and its fix."""
+        loc = f"{self.file}:{self.line}" if self.line else self.file
+        out = [f"Open {loc} and check that this code runs in production (detected context: {self.context or 'production'})."]
+        flow = evidence_summary(self.evidence)
+        if flow:
+            out.append(f"Follow the flow {flow} and check that no validation or sanitizer on that path was missed.")
+        out.append("Apply the fix, then run `vibeaudit scan` again (or `vibeaudit fix --apply --verify`): this finding "
+                   "should be gone and no new one should appear.")
+        if self.confirmed:
+            out.append(f"Run the probe again after the fix; it reproduced this: {self.confirmed}")
+        else:
+            out.append("Not dynamically confirmed" + (f" ({self.inconclusive})" if self.inconclusive else "")
+                       + ": with the app running locally, `vibeaudit probe` or `vibeaudit exploit FILE:LINE --send` can test it.")
+        return out
 
     def to_dict(self) -> dict:
         d = {
@@ -111,6 +139,7 @@ class Finding:
             "asi": self.asi,
             "source": self.source,
             "confidence": self.confidence or "high",
+            "verification_status": self.verification_status,
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
             "priority": self.priority or "P2",
@@ -125,6 +154,9 @@ class Finding:
             d["verification"] = self.verification
         if self.confirmed:
             d["confirmed"] = self.confirmed
+        if self.inconclusive:
+            d["inconclusive"] = self.inconclusive
+        d["checklist"] = self.checklist()
         if self.preview:
             d["preview"] = True
             if self.gates_in_preview:

@@ -234,19 +234,26 @@ def reset_session() -> None:
     _NEXT_SERVER_REQ_ID = 1
 
 
+def _remote(text: str) -> bool:
+    """A UNC (\\\\host\\share), device (\\\\?\\) or //host path, or one with a NUL: resolving it could contact
+    another machine (and send the user's credentials on Windows), so it is refused before touching the filesystem."""
+    return "\x00" in text or text.replace("\\", "/").startswith("//")
+
+
 def _uri_to_path(raw: Any) -> Optional[Path]:
     if not isinstance(raw, str) or not raw.strip():
         return None
     text = raw.strip()
     if text.startswith("file://"):
         parts = urllib.parse.urlsplit(text)
+        if parts.netloc and parts.netloc.lower() != "localhost":
+            return None  # a root on another host: see _remote
         # Convert file:///C:/... or file:///home/... across platforms cleanly
-        path_str = urllib.request.url2pathname(urllib.parse.unquote(parts.path))
-        if parts.netloc and parts.netloc.lower() not in ("", "localhost"):
-            path_str = f"//{parts.netloc}{path_str}"
-        candidate = Path(path_str)
+        candidate = Path(urllib.request.url2pathname(urllib.parse.unquote(parts.path)))
     else:
         candidate = Path(text)
+    if _remote(str(candidate)):
+        return None
     try:
         resolved = candidate.expanduser().resolve()
         return resolved if resolved.is_dir() else None
@@ -310,6 +317,8 @@ def _allowed_roots() -> List[Path]:
 
 def _check_allowed(target: Path, *, must_exist: bool = False) -> Path:
     """Resolve `target` (following symlinks) and verify it sits inside an allowed workspace root."""
+    if _remote(str(target)):
+        raise ToolError("network, device and NUL paths are not allowed")
     try:
         resolved = target.expanduser().resolve(strict=must_exist)
     except FileNotFoundError:
@@ -603,6 +612,10 @@ def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
     if only is not None:
         if not isinstance(only, str) or not only:
             raise ToolError("file must be a non-empty string")
+        from .files import not_relative
+
+        if not Path(only).is_absolute() and not_relative(only):  # `C:\x` on POSIX is not a name inside the project
+            raise ToolError("the file is not inside the project")
         target = _check_allowed(Path(only) if Path(only).is_absolute() else Path(root) / only)
         try:
             only = target.relative_to(Path(root).resolve()).as_posix()

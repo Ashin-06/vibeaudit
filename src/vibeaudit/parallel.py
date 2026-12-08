@@ -116,6 +116,7 @@ def _run_wave_task(
             list(worker_opts["excludes"]),
             int(worker_opts["max_file_bytes"]),
             prediscovered=worker_opts.get("prediscovered"),
+            ignore_file=bool(worker_opts.get("ignore_file", True)),
         )
         raw: List[Finding] = []
         emit = raw.append
@@ -172,6 +173,7 @@ def run_parallel(
         return ParallelOutcome(ok=False, fallback_reason="non_file_main")
     worker_opts: Dict[str, Any] = {
         "excludes": list(opts.excludes),
+        "ignore_file": not opts.no_config,
         "max_file_bytes": int(opts.max_file_bytes),
         "file_timeout": float(opts.file_timeout),
         "auth_helpers": list(opts.auth_helpers),

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__, feed, store
-from .files import Project, SourceFile
-from .model import Finding, Route
+from .files import Project, SourceFile, not_relative
+from .model import SEVERITIES, Finding, Route
 from .projectscan import outer_repo_state
 
 CACHE_FORMAT = 1
@@ -17,6 +18,27 @@ MAX_SECRET_CACHE_ENTRIES = 10_000
 MAX_SNAPSHOT_FINDINGS = 50_000
 MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024
 MAX_SECRET_CACHE_BYTES = 10 * 1024 * 1024
+RULE_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
+
+
+def _rel(v: Any) -> str:
+    """A cached path must be relative to the scan root: no absolute, drive, UNC or `..` path from a tampered cache."""
+    s = str(v)
+    if not_relative(s):
+        raise ValueError("cached path is not relative to the root")
+    return s
+
+
+def _flag(v: Any) -> bool:
+    if not isinstance(v, bool):
+        raise ValueError("cached flag is not a boolean")
+    return v
+
+
+def _line(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise ValueError("cached line is not a non-negative integer")
+    return v
 
 
 def _finding_to_cache(f: Finding) -> Dict[str, Any]:
@@ -26,24 +48,30 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
         "title": f.title, "category": f.category, "why": f.why, "fix": f.fix,
         "cwe": f.cwe, "owasp": f.owasp, "fingerprint": f.fingerprint,
         "preview": f.preview, "gates_in_preview": f.gates_in_preview,
-        "llm_verdict": f.llm_verdict, "llm_reason": f.llm_reason, "confirmed": f.confirmed,
+        "llm_verdict": f.llm_verdict, "llm_reason": f.llm_reason,
         "reachable": f.reachable, "evidence": f.evidence,
     }
 
 
 def _finding_from_cache(d: Dict[str, Any]) -> Finding:
+    """Rebuild a cached finding, rejecting anything a scan could not have produced (the cache sits outside the
+    project, but a tampered file must not inject paths, severities or a dynamic confirmation)."""
+    sev = str(d.get("severity", ""))
+    if sev and sev not in SEVERITIES or not RULE_ID.match(str(d["rule_id"])):
+        raise ValueError("cached finding has an unknown severity or rule id")
     return Finding(
-        rule_id=str(d["rule_id"]), file=str(d["file"]), line=int(d["line"]),
-        message=str(d["message"]), severity=str(d.get("severity", "")),
+        rule_id=str(d["rule_id"]), file=_rel(d["file"]), line=_line(d["line"]),
+        message=str(d["message"]), severity=sev,
         snippet=str(d.get("snippet", "")), source=str(d.get("source", "vibeaudit")),
         title=str(d.get("title", "")), category=str(d.get("category", "")),
         why=str(d.get("why", "")), fix=str(d.get("fix", "")),
         cwe=str(d.get("cwe", "")), owasp=str(d.get("owasp", "")),
         fingerprint=str(d.get("fingerprint", "")),
-        preview=bool(d.get("preview", False)),
-        gates_in_preview=bool(d.get("gates_in_preview", False)),
-        llm_verdict=d.get("llm_verdict"), llm_reason=d.get("llm_reason"),
-        confirmed=d.get("confirmed"),
+        preview=_flag(d.get("preview", False)),
+        gates_in_preview=_flag(d.get("gates_in_preview", False)),
+        llm_verdict=None if d.get("llm_verdict") is None else str(d["llm_verdict"]),
+        llm_reason=None if d.get("llm_reason") is None else str(d["llm_reason"]),
+        # never `confirmed`: only a probe in this run confirms a finding dynamically
         reachable=str(d.get("reachable", "unknown")),
         evidence=d.get("evidence") if isinstance(d.get("evidence"), dict) else None,
     )
@@ -60,11 +88,11 @@ def _route_to_cache(r: Route) -> Dict[str, Any]:
 
 def _route_from_cache(d: Dict[str, Any]) -> Route:
     return Route(
-        file=str(d["file"]), line=int(d["line"]), path=str(d["path"]),
+        file=_rel(d["file"]), line=_line(d["line"]), path=str(d["path"]),
         methods=[str(m) for m in d.get("methods", ())],
         body=str(d.get("body", "")), framework=str(d.get("framework", "")),
-        lang=str(d.get("lang", "")), has_auth=bool(d.get("has_auth", False)),
-        calls_llm=bool(d.get("calls_llm", False)), reads_body=bool(d.get("reads_body", False)),
+        lang=str(d.get("lang", "")), has_auth=_flag(d.get("has_auth", False)),
+        calls_llm=_flag(d.get("calls_llm", False)), reads_body=_flag(d.get("reads_body", False)),
         params=[str(p) for p in d.get("params", ())],
     )
 

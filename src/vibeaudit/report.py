@@ -5,6 +5,7 @@ import html
 import json
 import math
 import os
+import re
 import sys
 from collections import Counter
 from typing import Any, Dict, List, Optional
@@ -229,6 +230,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
             out.append(f"{tag} {f.rule_id} {f.title}{conf_note}{ctx_note}" + (" (preview)" if f.preview else "") + gate_note)
             out.append(f"  {loc}  {f.message}")
         if verbose:
+            out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification_status}")
             if len(grp) == 1 and f.snippet:
                 out.append(f"    > {f.snippet[:160]}")
             if f.why:
@@ -361,7 +363,8 @@ def render_sarif(res: Result) -> str:
                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
-            "properties": {"severity": f.severity, "confidence": f.confidence or "high",
+            "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification_status": f.verification_status,
+                           "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
                            "reachable": getattr(f, "reachable", "unknown") or "unknown",
                            **({"gates": f.gates} if getattr(f, "gates", None) is not None else {}),
@@ -395,7 +398,14 @@ def render_sarif(res: Result) -> str:
 
 # --------------------------------------------------------------- markdown
 def _md(s: str) -> str:
-    return s.replace("|", "\\|").replace("\n", " ")
+    """Text from the scanned code as inert Markdown: no HTML tags, no links, no table breaks."""
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\`*_\[\]|])", r"\\\1", s).replace("\n", " ")
+
+
+def _code(s: str) -> str:
+    """A file location as an inline code span (where Markdown and HTML are inert) that cannot be closed early."""
+    return "`" + s.replace("`", "'").replace("\n", " ") + "`"
 
 
 def render_markdown(res: Result) -> str:
@@ -433,7 +443,7 @@ def render_markdown(res: Result) -> str:
         f = grp[0]
         if len(grp) > 1:
             n_files = len({item.file for item in grp})
-            locs = ", ".join(f"`{item.file}:{item.line}`" if item.line else f"`{item.file}`" for item in grp[:5])
+            locs = ", ".join(_code(f"{item.file}:{item.line}" if item.line else item.file) for item in grp[:5])
             more = f" (+{len(grp) - 5} more)" if len(grp) > 5 else ""
             out += [
                 f"### [{f.severity.upper()}] {f.rule_id} {_md(f.title)} (x{len(grp)} across {n_files} files)",
@@ -441,20 +451,24 @@ def render_markdown(res: Result) -> str:
                 f"Locations: {locs}{more} - {_md(f.message)}",
                 "",
                 f"- **Confidence:** {f.confidence or 'high'}",
+                f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
             ]
         else:
             loc = f"{f.file}:{f.line}" if f.line else f.file
-            out += [f"### [{f.severity.upper()}] {f.rule_id} {_md(f.title)}", "", f"`{loc}` - {_md(f.message)}", ""]
+            out += [f"### [{f.severity.upper()}] {f.rule_id} {_md(f.title)}", "", f"{_code(loc)} - {_md(f.message)}", ""]
             if evidence_summary(f.evidence):
-                out += [f"Flow: `{evidence_summary(f.evidence)}`", ""]
+                out += [f"Flow: {_code(evidence_summary(f.evidence))}", ""]
             if f.snippet:
                 out += ["```", f.snippet.replace("```", "'''"), "```", ""]
             out += [
                 f"- **Confidence:** {f.confidence or 'high'}",
+                f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
+                "- **Verification checklist:**",
+                *[f"  - {_md(c)}" for c in f.checklist()],
             ]
         refs = ", ".join(x for x in (f.cwe, f.owasp, f.asi) if x)
         if refs:
@@ -546,7 +560,7 @@ def render_html(res: Result) -> str:
     for f in res.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
-                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')})</span></div>")
+                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}, verification: {e(f.verification_status)})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
         if evidence_summary(f.evidence):
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")
@@ -559,6 +573,7 @@ def render_html(res: Result) -> str:
                 parts.append(f"<details><summary>Request and response evidence (redacted)</summary>"
                              f"<pre>{e(json.dumps(v['evidence'], indent=1))}</pre></details>")
         parts.append(f"<dl><dt>Why it matters</dt><dd>{e(f.why)}</dd><dt>Fix</dt><dd>{e(f.fix)}</dd>")
+        parts.append("<dt>Verification checklist</dt><dd><ul>" + "".join(f"<li>{e(c)}</li>" for c in f.checklist()) + "</ul></dd>")
         parts.append(f"<dt>AI assistant fix prompt</dt><dd><details><summary>Copy prompt</summary><pre>{e(ai_fix_prompt(f))}</pre></details></dd>")
         refs = ", ".join(x for x in (f.cwe, f.owasp, f.asi) if x)
         if refs:
@@ -669,7 +684,9 @@ def render_junit(res: Result) -> str:
     suite.set("skipped", str(skipped))
     root = ET.Element("testsuites", name="vibeaudit", tests=suite.get("tests", "1"), failures=str(failures))
     root.append(suite)
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+    from .docexport import xml_safe
+
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml_safe(ET.tostring(root, encoding="unicode")) + "\n"
 
 
 def render_aibom(res: Result) -> str:
