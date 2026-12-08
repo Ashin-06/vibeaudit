@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from html.parser import HTMLParser
 
 from vibeaudit.model import Finding
 from vibeaudit.report import Result, render_html, render_json, render_junit, render_markdown, render_sarif
@@ -22,8 +23,23 @@ def test_html_escapes_everything():
     out = render_html(evil_result())
     assert "<img src=x" not in out and "onerror=alert(1)>" not in out
     # the only scripts are the report's own: none carries the injected payload
-    for body in re.findall(r"<script[^>]*>(.*?)</script\s*>", out, re.S | re.I):
-        assert "alert(2)" not in body
+    scripts: list = []
+
+    class Scripts(HTMLParser):
+        inside = False
+
+        def handle_starttag(self, tag, attrs):
+            self.inside = self.inside or tag == "script"
+
+        def handle_endtag(self, tag):
+            self.inside = self.inside and tag != "script"
+
+        def handle_data(self, data):
+            if self.inside:
+                scripts.append(data)
+
+    Scripts().feed(out)
+    assert not any("alert(2)" in s for s in scripts)
     assert "\x1b" not in out or "&#" in out
 
 
