@@ -17,7 +17,8 @@ from .reviewgaps import GLOBAL_LIMIT, LIMIT_NAME, _limiters
 CHECKS = ("auth", "rate_limit", "validation", "owner_check")
 LABEL = {"auth": "an auth guard", "rate_limit": "a rate limit", "validation": "input validation",
          "owner_check": "an owner check"}
-PATH_PARAM = re.compile(r"\{[^}/]+\}|<[^>/]+>|:\w+|\[[^\]/]+\]")
+# the opening bracket is excluded inside too, so a run of `{{{{` fails at once instead of rescanning (linear)
+PATH_PARAM = re.compile(r"\{[^{}/]+\}|<[^<>/]+>|:\w+|\[[^\[\]/]+\]")
 # schema checks in the handler: zod/joi/yup parse, a pydantic or DRF model, express-validator, a typed FastAPI body
 VALIDATION = re.compile(
     r"(?i)\.(?:safe)?parse(?:Async)?\s*\(|\.validate\w*\s*\(|\bvalidat\w*\s*\(|validationResult\s*\(|\bis_valid\s*\("
@@ -95,7 +96,7 @@ def anomalies(rows: List[Dict[str, Any]]) -> None:
                 continue
             applicable = [s for s in siblings if _has(s, check) is not None]
             have = sum(1 for s in applicable if _has(s, check))
-            # ponytail: majority of same-file siblings; a router-level grouping would be sharper for mixed files
+            # siblings are the routes of one file, the usual router unit; mixed files can blur the majority
             if have >= 2 and have * 2 > len(applicable):
                 out.append(f"no {LABEL[check].split(' ', 1)[1]}, but {have} of {len(applicable)} sibling routes in "
                            f"{d['file']} have {LABEL[check]}")
