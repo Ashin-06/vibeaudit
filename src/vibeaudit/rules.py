@@ -57,6 +57,7 @@ NEW_CTL = "New with the hallucinated-control and security test-quality rules: me
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
+NEW_LOGIC = "New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos."
 NEW_REVIEW = "New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_0150 = "New in 0.15.0: not yet measured on enough held-out findings in the benchmark."
@@ -1244,6 +1245,55 @@ _R = [
          "testpaths) or never names them, so a green build says nothing about the flows they cover.",
          "Run them in a CI job (with the database or services they need), or delete them if they are dead.", "", "",
          preview=True, preview_reason=NEW_REVIEW),
+    Rule("DATA025", "Route returns a secret or expected value", "data", "high",
+         "A response includes a field named expected_*, secret, signature, hmac, embedding or voiceprint, directly or "
+         "through a returned model. A client then reads the answer to a challenge, the signature it should not be able "
+         "to make, or a biometric template it can replay.",
+         "Return a public view of the object (a separate response model or `response_model=`), and keep expected "
+         "answers, signatures and embeddings server-side.", "CWE-200", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("REL025", "Request field with no bound drives compute", "reliability", "medium",
+         "A request model or handler parameter such as generations, population_size, num_steps, duration, a rate or a "
+         "prompt has no ge/le or max_length. A client sends a huge value (or a zero rate) and one request ties up a "
+         "worker or crashes the computation.",
+         "Bound the field: `Field(ge=1, le=20)`, `Field(gt=0)` for rates, `Field(max_length=4000)` for prompts.",
+         "CWE-770", "A04:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("REL026", "Upload decoded with no duration, pixel or member cap", "reliability", "medium",
+         "An upload is checked for byte size and then decoded with librosa, soundfile, av, PIL or zipfile with no cap on "
+         "duration, frames, pixels or archive members. A small compressed file decodes to gigabytes (a decode bomb).",
+         "Cap what is decoded: `librosa.load(..., duration=60)`, `sf.read(..., frames=MAX)`, stop the av decode loop "
+         "after N samples, set `Image.MAX_IMAGE_PIXELS`, and sum `ZipInfo.file_size` before extracting.",
+         "CWE-409", "A04:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH025", "Record changed by id without an owner check", "auth", "high",
+         "A route revokes, deletes or updates the record whose id the request body names, and never compares the caller "
+         "with the record's owner. Anyone who learns or guesses the id changes another user's record.",
+         "Load the record, compare its owner with the signed-in user (or require an admin permission), then change it.",
+         "CWE-639", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH026", "Short random id used as a capability", "auth", "medium",
+         "A random value under 64 bits (uuid4().hex[:8], token_hex(4), randomBytes(4)) names a token, challenge, "
+         "consent or record that a request looks up. At 32 to 40 bits a client can enumerate live ids.",
+         "Use at least 64 random bits for ids that grant access: the full uuid4().hex or secrets.token_urlsafe(16).",
+         "CWE-334", "A07:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("DATA026", "Health endpoint lists users or ids", "data", "medium",
+         "An unauthenticated /health or /status route returns an inventory, such as the enrolled users, speakers or "
+         "session ids. Anyone can enumerate who uses the service.",
+         "Return status, version and counts only; serve inventories from an authenticated admin route.",
+         "CWE-200", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("REL027", "Request input parsed without error handling", "reliability", "low",
+         "json.loads, model_validate_json or JSON.parse runs on request input outside try/except, so malformed input "
+         "raises and the client gets a 500 with a stack trace in the logs instead of a 400.",
+         "Catch the parse error (JSONDecodeError, ValidationError) and return 400, or let the framework parse the body "
+         "into a typed model.", "CWE-755", "A04:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("DATA027", "Evidence hash computed over decoded data", "data", "medium",
+         "A custody, audit or evidence record hashes the decoded samples or pixels instead of the bytes that were "
+         "received. The digest cannot prove which file was submitted, and another file that decodes the same matches it.",
+         "Hash the original upload bytes and store that digest; hash decoded data only as an extra, labelled field.",
+         "CWE-345", "A08:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("REL028", "Model loaded on every request", "reliability", "medium",
+         "A request handler, or a function or class it calls, constructs a model (from_pretrained, load_model, "
+         "torch.load, WhisperModel) each time. Each request pays the load time and memory, and a few concurrent "
+         "requests exhaust the host.",
+         "Load the model once at startup (lifespan, a module-level instance, functools.lru_cache) and reuse it.",
+         "CWE-400", "A04:2021", preview=True, preview_reason=NEW_LOGIC),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
