@@ -478,7 +478,7 @@
   "false_positive_causes": [
    "The only env file is .envrc with `use flake` (direnv), which holds no values.",
    "scripts/docker/.env.production holds only non-secret defaults (APP_KEY is empty).",
-   "The copied .env.development holds only public REACT_APP\u005f URLs that are built into the bundle anyway."
+   "The copied .env.development holds only public REACT_APP_ URLs that are built into the bundle anyway."
   ],
   "heldout": [
    2,
@@ -1468,7 +1468,7 @@
   "false_positive_causes": [
    "Read only by the Playwright end-to-end tests; the app never references it, so it is not bundled.",
    "Algolia's search-only key, which browser search uses by design.",
-   "VITE\u005fOPENAI_API_KEY is read only in server code (api-server.js); no client code references it."
+   "VITE_OPENAI_API_KEY is read only in server code (api-server.js); no client code references it."
   ],
   "heldout": [
    0,
@@ -1503,6 +1503,41 @@
   ],
   "heldout": [
    1,
+   0
+  ]
+ },
+ "TRUST001": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST002": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST003": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST004": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST005": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
    0
   ]
  },

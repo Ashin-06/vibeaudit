@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Trust-boundary rules (experimental): TRUST001 a sensitive route (consent, tokens, revocation, audit, enrollment, keys, roles) without the auth check other routes have; TRUST002 a simulation or demo route on the production app that changes objects the real routes use; TRUST003 a client-sent role, channel, verified, trusted or sensitivity field that decides policy; TRUST004 a signing key that falls back to a per-process random value or a placeholder literal; TRUST005 revocation, consent, audit or token state kept only in memory. A voice ground-truth set (benchmark/voice_manifest.json, 21 flaws in three apps) with `tools/voice_recall.py`.
 - Rule maturity levels (experimental, preview, stable, deprecated), with per-rule held-out confidence and known limitations, in `vibeaudit rules --format json` and docs/RULES.md. Promotion to stable needs a record in benchmark/promotions.json with at least 5 labelled, fresh held-out findings at 90% precision, checked by a test (STABILITY.md).
 - `mcp-pin` pins provenance: the resolved command, a SHA-256 of the executable, the entry-point script and the package lockfile, the container image digest and the environment policy. Drift in any of them fails `mcp-diff` and the new `mcp-pin --check`.
 - MCP tool capabilities combine the declared text with the implementation when the server's source is local; `unknown` is reported apart from `none found`, and ambiguous high-impact tools are flagged `needs_review`.

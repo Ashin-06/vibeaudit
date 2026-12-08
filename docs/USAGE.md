@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["203 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["208 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -769,6 +769,16 @@ How it reads code:
   literal `secure=False`; AUTH020 a payment confirmation route that marks an order paid with no signature check and no
   lookup of the payment at the provider; QA015 (info) an integration or e2e test folder that CI or the pytest config
   excludes (a pytest ignore option, `-m "not integration"`, `testpaths`) or that no CI job runs.
+- Trust-boundary and security-state flaws (experimental): TRUST001 a route named for consent, tokens, revocation, audit,
+  enrollment, keys or roles with no auth check while other routes have one (or, when no route checks auth, such
+  a route that changes state); TRUST002 a `/sim`, `/demo`, `/debug` or `/test` route served by the production app that
+  calls a state-changing method on an object the real routes also use (skipped when it is registered under a condition);
+  TRUST003 a request field named role, channel, verified, trusted or sensitivity (a Pydantic body field, a `Form` or
+  `Query` parameter, `req.body.role`) used in a decision; TRUST004 a key read from a `*SECRET*`/`*KEY*` environment
+  variable that falls back to `secrets.token_*` (or a placeholder literal such as `"changeme"`); TRUST005 revocation,
+  consent, audit or token state in a `:memory:` database or an unpruned module or instance dict or set.
+  `python tools/voice_recall.py` measures class-correct recall on hand-verified flaws in three voice-security apps
+  (benchmark/voice_manifest.json).
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL
