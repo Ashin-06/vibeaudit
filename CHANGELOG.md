@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Rule maturity levels (experimental, preview, stable, deprecated), with per-rule held-out confidence and known limitations, in `vibeaudit rules --format json` and docs/RULES.md. Promotion to stable needs a record in benchmark/promotions.json with at least 5 labelled, fresh held-out findings at 90% precision, checked by a test (STABILITY.md).
+- `mcp-pin` pins provenance: the resolved command, a SHA-256 of the executable, the entry-point script and the package lockfile, the container image digest and the environment policy. Drift in any of them fails `mcp-diff` and the new `mcp-pin --check`.
+- MCP tool capabilities combine the declared text with the implementation when the server's source is local; `unknown` is reported apart from `none found`, and ambiguous high-impact tools are flagged `needs_review`.
+
 ### Security
 - The MCP SSRF check's URL-lead pattern backtracked cubically on long runs of whitespace, so hostile tool code could stall a scan (and hung the CI `stress` job for 6 hours). It is now possessive and linear; the `stress` job has a 30-minute timeout.
 - `--no-config` now also ignores the repository's `.vibeauditignore` (scan, monorepo and parallel modes), so an untrusted repository cannot hide files from the scan.

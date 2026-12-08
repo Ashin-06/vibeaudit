@@ -16,7 +16,7 @@ from .config import ConfigError
 from .config import load as load_config
 from .model import SEVERITIES, at_least
 from .report import EXTENSIONS, RENDERERS, Result, render_text, write_report
-from .rules import CATEGORIES, RULES
+from .rules import CATEGORIES, RULES, confidence, known_limitations
 
 
 def _reconfigure_streams() -> None:
@@ -181,6 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     mpin.add_argument("--container", default="", metavar="CMD",
                       help='run each server through this container command, e.g. "docker run -i --rm --network none node:22"; '
                            "kept in the lockfile so mcp-diff runs servers the same way")
+    mpin.add_argument("--check", action="store_true",
+                      help="do not write: re-fetch the servers in --output and exit 1 on any drift (same as mcp-diff)")
     mdiff = sub.add_parser("mcp-diff", help="re-fetch pinned MCP servers and report changed, added, removed or newly "
                                             "dangerous tools and tool-name shadowing; exits 1 on any change")
     mdiff.add_argument("lockfile", nargs="?", default="mcp-manifest.lock.json")
@@ -584,15 +586,16 @@ def cmd_init(a: argparse.Namespace) -> int:
 def cmd_rules(fmt: str) -> int:
     rules = sorted(RULES.values(), key=lambda r: (list(CATEGORIES).index(r.category), r.id))
     if fmt == "json":
-        print(json.dumps([r.__dict__ for r in rules], indent=2))
+        print(json.dumps([dict(r.__dict__, confidence=confidence(r.id), known_limitations=known_limitations(r.id))
+                          for r in rules], indent=2))
     elif fmt == "md":
         print("| ID | Severity | Category | Rule | References |\n| --- | --- | --- | --- | --- |")
         for r in rules:
             refs = ", ".join(x for x in (r.cwe, r.owasp) if x)
-            print(f"| {r.id} | {r.severity} | {CATEGORIES[r.category]} | {r.title}{' (preview)' if r.preview else ''} | {refs} |")
+            print(f"| {r.id} | {r.severity} | {CATEGORIES[r.category]} | {r.title}{'' if r.maturity == 'stable' else f' ({r.maturity})'} | {refs} |")
     else:
         for r in rules:
-            print(f"{r.id:8} {r.severity:9} {r.category:13} {r.title}{' (preview)' if r.preview else ''}")
+            print(f"{r.id:8} {r.severity:9} {r.category:13} {r.title}{'' if r.maturity == 'stable' else f' ({r.maturity})'}")
     return 0
 
 
@@ -1224,6 +1227,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.command == "mcp-pin":
         from . import mcppin
 
+        if a.check:
+            return mcppin.cli_diff(a.output, "text", a.timeout)
         return mcppin.cli_pin(a.target, a.config, a.output, a.timeout, a.inherit_env, a.env, a.container)
     if a.command == "mcp-diff":
         from . import mcppin
