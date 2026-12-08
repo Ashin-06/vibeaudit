@@ -19,7 +19,7 @@ def found(tmp_path, files, rules=NEW):
 def test_rules_are_preview():
     for r in NEW:
         assert RULES[r].preview and RULES[r].preview_reason
-    assert RULES["API003"].severity == RULES["QA015"].severity == "info"
+    assert RULES["API003"].severity == RULES["QA015"].severity == "low"  # findings are reported at info
 
 
 CHATS = '''from fastapi import APIRouter, Depends

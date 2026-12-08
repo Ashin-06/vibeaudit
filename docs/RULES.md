@@ -1776,7 +1776,7 @@ References: CWE-250, LLM06:2025
 | [QA009](#qa009) | medium | preview | Pages Router code in an App Router file |
 | [QA010](#qa010) | medium | preview | Made-up data used as a fallback |
 | [QA011](#qa011) | low | stable | Same function copied into several files |
-| [QA015](#qa015) | info | preview | Integration tests never run by CI |
+| [QA015](#qa015) | low | preview | Integration tests never run by CI |
 
 ### QA001
 
@@ -1900,7 +1900,7 @@ References: CWE-1041
 
 ### QA015
 
-**Integration tests never run by CI** (info, preview)
+**Integration tests never run by CI** (low, preview)
 
 Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
 
@@ -2442,7 +2442,7 @@ How to fix: Add the file to the public folder, or fix the path.
 | --- | --- | --- | --- |
 | [API001](#api001) | medium | stable | Frontend calls an API path that no route handles |
 | [API002](#api002) | medium | stable | Frontend calls an API route with the wrong method |
-| [API003](#api003) | info | preview | Duplicate API surface for one resource |
+| [API003](#api003) | low | preview | Duplicate API surface for one resource |
 
 ### API001
 
@@ -2462,7 +2462,7 @@ How to fix: Send the method the route handles, or add a handler for this method.
 
 ### API003
 
-**Duplicate API surface for one resource** (info, preview)
+**Duplicate API surface for one resource** (low, preview)
 
 Preview: New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos.
 

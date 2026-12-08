@@ -1168,7 +1168,7 @@ _R = [
          "Add the soft-delete condition to the query (`deleted_at IS NULL`) or filter deleted rows globally "
          "(SQLAlchemy with_loader_criteria, a Prisma extension, a default manager).", "CWE-672", "A01:2021",
          preview=True, preview_reason=NEW_REVIEW),
-    Rule("API003", "Duplicate API surface for one resource", "contracts", "info",
+    Rule("API003", "Duplicate API surface for one resource", "contracts", "low",
          "Two route groups under different prefixes implement the same resource (cart, checkout, orders). They drift "
          "apart: a fix or an authorization check lands in one and the other keeps the bug. This is an architecture note, "
          "not a vulnerability.",
@@ -1185,7 +1185,7 @@ _R = [
          "Mark orders paid only from the provider's signed webhook (Stripe constructEvent, Razorpay "
          "verify_payment_signature) or after looking the payment up at the provider with your secret key.",
          "CWE-345", "A08:2021", preview=True, preview_reason=NEW_REVIEW),
-    Rule("QA015", "Integration tests never run by CI", "quality", "info",
+    Rule("QA015", "Integration tests never run by CI", "quality", "low",
          "The project has integration or end-to-end tests, but CI excludes them (--ignore, -m 'not integration', "
          "testpaths) or never names them, so a green build says nothing about the flows they cover.",
          "Run them in a CI job (with the database or services they need), or delete them if they are dead.", "", "",
