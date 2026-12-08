@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, slopscan, storagescan
+from . import accessscan, agentscan, apiscan, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, slopscan, storagescan, trustscan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, Project, SourceFile, read_ignore_file, _matches
 from .lexer import py_views
@@ -639,6 +639,7 @@ class ProjectScanner:
         reviewgaps.run(self.p, self.routes, self.add)
         logicscan.run(self.p, self.routes, self.add)
         ctlscan.run(self.p, self.add)
+        trustscan.run(self.p, self.routes, self.add)
 
     def route_checks(self) -> None:
         rate_limited = self.any_code(H.RATE_LIMIT_EVIDENCE)

@@ -3,11 +3,11 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-221 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+226 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot.
 
-126 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+131 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -24,6 +24,7 @@ Maturity is one of experimental (preview, fewer than 5 labelled held-out finding
 | [SEC009](#sec009) | critical | stable | unmeasured | Supabase service_role key outside the server |
 | [SEC010](#sec010) | medium | stable | unmeasured | Secret written to logs |
 | [SEC011](#sec011) | high | experimental | unmeasured | Hardcoded password |
+| [TRUST004](#trust004) | medium | experimental | unmeasured | Signing key falls back to an ephemeral or placeholder value |
 
 ### SEC001
 
@@ -223,6 +224,20 @@ Why it matters: A password literal in code (often an admin or database password)
 How to fix: Read it from an environment variable or secret manager. For user accounts, store only bcrypt/argon2 hashes.
 
 References: CWE-259, A07:2021
+
+### TRUST004
+
+**Signing key falls back to an ephemeral or placeholder value** (medium, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: When the environment variable is unset the key becomes a random value made per process (or a literal such as 'changeme'). Tokens and signatures stop verifying across workers and restarts, and a misconfigured deployment runs instead of failing; with a literal, anyone who reads the source can sign.
+
+How to fix: Fail at startup when the key is missing outside development; load it from the environment or a secret manager and share it between workers.
+
+References: CWE-1188, A05:2021
 
 ## Dependencies and supply chain
 
@@ -1006,6 +1021,10 @@ References: CWE-200, A02:2021
 | [CTL005](#ctl005) | medium | experimental | unmeasured | Auth middleware defined but never used |
 | [JAVA001](#java001) | high | preview | low, 3/5 (60%) | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | experimental | unmeasured | Security chain permits every request |
+| [TRUST001](#trust001) | high | experimental | unmeasured | Sensitive route without the auth check other routes have |
+| [TRUST002](#trust002) | high | experimental | unmeasured | Simulation or demo route on the production app |
+| [TRUST003](#trust003) | high | experimental | unmeasured | Client-controlled trust label decides policy |
+| [TRUST005](#trust005) | medium | experimental | unmeasured | Security state kept only in memory |
 
 ### AUTH001
 
@@ -1469,6 +1488,62 @@ Why it matters: The Spring Security filter chain ends in `anyRequest().permitAll
 How to fix: End the chain with `anyRequest().authenticated()` and list the public paths explicitly before it.
 
 References: CWE-862, A01:2021
+
+### TRUST001
+
+**Sensitive route without the auth check other routes have** (high, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Some routes check who is calling, but a route named for consent, tokens, revocation, audit, enrollment, keys or roles does not (or no route in the app checks, and this one changes security state). Anyone can call it: issue or revoke consent, enroll a voice, read the audit chain.
+
+How to fix: Add the same auth dependency, decorator or middleware the other routes use, or put it on the router or app so new routes get it by default.
+
+References: CWE-306, A01:2021
+
+### TRUST002
+
+**Simulation or demo route on the production app** (high, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A /sim, /demo, /debug or /test route is served by the production app and uses the same objects as the real routes (the policy engine, the consent store, the challenge guard). It is not a sandbox: tokens, challenges and records it creates are real, and it often returns the secrets a real route keeps server-side.
+
+How to fix: Serve simulation routes from a separate app or process with its own state, or register them only when a development flag is set.
+
+References: CWE-489, A05:2021
+
+### TRUST003
+
+**Client-controlled trust label decides policy** (high, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A request field named role, channel, verified, trusted or sensitivity is read from the client and used in a decision. The caller picks their own role, says the audio came from a trusted channel, or marks a high-impact action as harmless.
+
+How to fix: Derive trust labels on the server: the role from the session, the channel from how the request arrived, the sensitivity from a server-side registry. Ignore or reject client values for them.
+
+References: CWE-807, A04:2021
+
+### TRUST005
+
+**Security state kept only in memory** (medium, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Revocations, consents, audit entries or issued tokens live in an in-memory database or a dict or set with no expiry. They are lost on restart and not shared between workers, so a revoked token works again, and the store grows without bound.
+
+How to fix: Keep security state in a durable shared store (a database file or server, Redis with a TTL) and prune expired entries.
+
+References: CWE-613, A07:2021
 
 ## Configuration and deployment
 

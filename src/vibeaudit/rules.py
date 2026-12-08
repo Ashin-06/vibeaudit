@@ -57,6 +57,7 @@ NEW_CTL = "New with the hallucinated-control and security test-quality rules: me
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
+NEW_TRUST = "New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos."
 NEW_LOGIC = "New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos."
 NEW_REVIEW = "New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
@@ -1245,6 +1246,37 @@ _R = [
          "testpaths) or never names them, so a green build says nothing about the flows they cover.",
          "Run them in a CI job (with the database or services they need), or delete them if they are dead.", "", "",
          preview=True, preview_reason=NEW_REVIEW),
+    Rule("TRUST001", "Sensitive route without the auth check other routes have", "auth", "high",
+         "Some routes check who is calling, but a route named for consent, tokens, revocation, audit, enrollment, keys "
+         "or roles does not (or no route in the app checks, and this one changes security state). Anyone can "
+         "call it: issue or revoke consent, enroll a voice, read the audit chain.",
+         "Add the same auth dependency, decorator or middleware the other routes use, or put it on the router or app "
+         "so new routes get it by default.", "CWE-306", "A01:2021", preview=True, preview_reason=NEW_TRUST),
+    Rule("TRUST002", "Simulation or demo route on the production app", "auth", "high",
+         "A /sim, /demo, /debug or /test route is served by the production app and uses the same objects as the real "
+         "routes (the policy engine, the consent store, the challenge guard). It is not a sandbox: tokens, challenges "
+         "and records it creates are real, and it often returns the secrets a real route keeps server-side.",
+         "Serve simulation routes from a separate app or process with its own state, or register them only when a "
+         "development flag is set.", "CWE-489", "A05:2021", preview=True, preview_reason=NEW_TRUST),
+    Rule("TRUST003", "Client-controlled trust label decides policy", "auth", "high",
+         "A request field named role, channel, verified, trusted or sensitivity is read from the client and used in a "
+         "decision. The caller picks their own role, says the audio came from a trusted channel, or marks a "
+         "high-impact action as harmless.",
+         "Derive trust labels on the server: the role from the session, the channel from how the request arrived, the "
+         "sensitivity from a server-side registry. Ignore or reject client values for them.", "CWE-807", "A04:2021",
+         preview=True, preview_reason=NEW_TRUST),
+    Rule("TRUST004", "Signing key falls back to an ephemeral or placeholder value", "secrets", "medium",
+         "When the environment variable is unset the key becomes a random value made per process (or a literal such "
+         "as 'changeme'). Tokens and signatures stop verifying across workers and restarts, and a misconfigured "
+         "deployment runs instead of failing; with a literal, anyone who reads the source can sign.",
+         "Fail at startup when the key is missing outside development; load it from the environment or a secret "
+         "manager and share it between workers.", "CWE-1188", "A05:2021", preview=True, preview_reason=NEW_TRUST),
+    Rule("TRUST005", "Security state kept only in memory", "auth", "medium",
+         "Revocations, consents, audit entries or issued tokens live in an in-memory database or a dict or set with "
+         "no expiry. They are lost on restart and not shared between workers, so a revoked token works again, and "
+         "the store grows without bound.",
+         "Keep security state in a durable shared store (a database file or server, Redis with a TTL) and prune "
+         "expired entries.", "CWE-613", "A07:2021", preview=True, preview_reason=NEW_TRUST),
     Rule("DATA025", "Route returns a secret or expected value", "data", "high",
          "A response includes a field named expected_*, secret, signature, hmac, embedding or voiceprint, directly or "
          "through a returned model. A client then reads the answer to a challenge, the signature it should not be able "
