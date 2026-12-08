@@ -55,6 +55,7 @@ PROMOTION_PRECISION = 0.9
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
+NEW_REVIEW = "New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
 NEW_IN_0150 = "New in 0.15.0: not yet measured on enough held-out findings in the benchmark."
 NEW_JVM = "New with Java and Kotlin support: not yet measured on enough held-out findings in the benchmark."
@@ -1156,6 +1157,46 @@ _R = [
          "Derive the memory namespace, user_id or session_id from the session or verified token inside the route "
          "(current_user.id, the auth dependency), never from the body, query or path.",
          "CWE-639", "LLM08:2025", preview=True, preview_reason=NEW_MEMORY),
+    Rule("REL007", "Route without the rate limit its sibling routes have", "reliability", "medium",
+         "The project rate-limits some model-calling, payment or create routes, so it knows they are costly or abusable, "
+         "but a sibling route of the same kind was left out. That route is the one an attacker or a runaway client uses.",
+         "Apply the same limiter dependency or decorator to the sibling route, or put the limiter on the router so "
+         "new routes get it by default.", "CWE-770", "A04:2021", preview=True, preview_reason=NEW_REVIEW),
+    Rule("REL008", "Process-local rate limiter in a multi-process deployment", "reliability", "medium",
+         "A limiter that counts requests in a module-level dict, list, Counter or Map counts per process. With several "
+         "uvicorn or gunicorn workers or Kubernetes replicas the real limit is the configured one times the process "
+         "count, and it resets on every restart.",
+         "Keep limiter state in Redis (slowapi or flask-limiter with storage_uri=redis://, rate-limiter-flexible, "
+         "@upstash/ratelimit), like the project's other limiter if it has one.", "CWE-770", "A04:2021",
+         preview=True, preview_reason=NEW_REVIEW),
+    Rule("DATA017", "Soft-deleted record still served", "data", "medium",
+         "The model has a deleted_at or is_deleted flag, and the route loads a record by id and checks its owner but "
+         "not the flag. A record the user deleted (or that was deleted for them) is still read, updated or sent to a model.",
+         "Add the soft-delete condition to the query (`deleted_at IS NULL`) or filter deleted rows globally "
+         "(SQLAlchemy with_loader_criteria, a Prisma extension, a default manager).", "CWE-672", "A01:2021",
+         preview=True, preview_reason=NEW_REVIEW),
+    Rule("API003", "Duplicate API surface for one resource", "contracts", "low",
+         "Two route groups under different prefixes implement the same resource (cart, checkout, orders). They drift "
+         "apart: a fix or an authorization check lands in one and the other keeps the bug. This is an architecture note, "
+         "not a vulnerability.",
+         "Keep one implementation and have the other prefix forward to it, or delete the unused one.", "", "",
+         preview=True, preview_reason=NEW_REVIEW),
+    Rule("CFG021", "Session cookie without the Secure flag", "config", "medium",
+         "COOKIE_SECURE=false in a deployed config, a settings default of False, or a cookie set with secure=False and no "
+         "environment switch sends the session cookie over plain HTTP, where anyone on the network can read it.",
+         "Default to Secure and turn it off only for local development (`secure=settings.env != 'development'`).",
+         "CWE-614", "A05:2021", preview=True, preview_reason=NEW_REVIEW),
+    Rule("AUTH020", "Payment confirmed without a signed provider webhook", "auth", "high",
+         "A confirmation route marks an order paid because the client said so. Anyone can call it with a made-up "
+         "payment id and get the goods without paying.",
+         "Mark orders paid only from the provider's signed webhook (Stripe constructEvent, Razorpay "
+         "verify_payment_signature) or after looking the payment up at the provider with your secret key.",
+         "CWE-345", "A08:2021", preview=True, preview_reason=NEW_REVIEW),
+    Rule("QA015", "Integration tests never run by CI", "quality", "low",
+         "The project has integration or end-to-end tests, but CI excludes them (--ignore, -m 'not integration', "
+         "testpaths) or never names them, so a green build says nothing about the flows they cover.",
+         "Run them in a CI job (with the database or services they need), or delete them if they are dead.", "", "",
+         preview=True, preview_reason=NEW_REVIEW),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
