@@ -553,6 +553,46 @@
    "fingerprint": "6571df34030da747ea51c7e9ccce0f64",
    "verdict": "tp",
    "reason": "safe_path confines the write under run_dir, but run_dir is itself a model-chosen tool argument, so the model can write anywhere (the advisory's own pattern)."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/core/runner.py",
+   "line": 236,
+   "fingerprint": "8739d6551c4cfa1c759be8b3705474de",
+   "verdict": "tp",
+   "reason": "The model-chosen run_dir from the backtest tool is appended to the subprocess argument list."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/edit_file_tool.py",
+   "line": 51,
+   "fingerprint": "71b4885f43873f2b37c88765d6a33b33",
+   "verdict": "tp",
+   "reason": "safe_path is given the model-chosen run_dir as its root, so the edit is not confined (GHSA-jqmf-mx4f-hfr6)."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/read_file_tool.py",
+   "line": 45,
+   "fingerprint": "9db1463211aba76199010ced7ab67efc",
+   "verdict": "tp",
+   "reason": "The model-chosen run_dir becomes an allowed root for safe_path, so the read is not confined (GHSA-jqmf-mx4f-hfr6)."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/read_file_tool.py",
+   "line": 76,
+   "fingerprint": "e9fe7b9475e4a4bf1151fc096d000549",
+   "verdict": "tp",
+   "reason": "Reads a path confined only under a model-chosen root (GHSA-jqmf-mx4f-hfr6)."
+  },
+  {
+   "rule": "LLM005",
+   "file": "agent/src/tools/write_file_tool.py",
+   "line": 49,
+   "fingerprint": "75e71267802b5ad6e4a437df90afa736",
+   "verdict": "tp",
+   "reason": "safe_path is given the model-chosen run_dir as its root, so the write is not confined (GHSA-jqmf-mx4f-hfr6)."
   }
  ]
 }
