@@ -12,6 +12,25 @@ comments, `disable` lists and SARIF dashboards all refer to them. This policy sa
 - **Severities can change** between minor releases when the benchmark shows the default was wrong; the
   change is listed in the [CHANGELOG](CHANGELOG.md).
 
+## Maturity levels
+
+Every rule has one maturity level, shown in docs/RULES.md and in `vibeaudit rules --format json` (`maturity`), next to its
+held-out `confidence` and its `known_limitations` (the most common causes of its labelled false positives):
+
+- **experimental**: in preview with fewer than 5 labelled held-out findings, so its precision is not known yet.
+- **preview**: measured on at least 5 labelled held-out findings, but not promoted (below the bar, or waiting for a fresh batch).
+- **stable**: promoted under the rule below; its findings count toward `--fail-on`, the score and the grade.
+- **deprecated**: kept for its ID, which is never reused.
+
+Experimental and preview rules both stay out of the default gate, as described below. Confidence comes from a snapshot
+of the benchmark (`src/vibeaudit/data/rule_evidence.json`, refreshed with `python tools/gen_rules_doc.py --evidence`):
+`high` is at least 90% held-out precision, `medium` at least 75%, `low` below that, and `unmeasured` fewer than 5
+labelled held-out findings. Rules that were stable before promotion records were kept are listed as `grandfathered` in
+[benchmark/promotions.json](benchmark/promotions.json). That list may only shrink, and many of those rules are still
+`unmeasured`. Any other stable rule needs a promotion record naming the held-out repositories that are its evidence:
+at least 5 labelled findings, at least 90% precision, all on held-out repositories, and none of them a repository that
+showed the cause of an earlier demotion. `tests/test_rule_maturity.py` enforces this against benchmark/results.json.
+
 ## Preview rules
 
 A rule is in **preview** when it is new or when its measured precision is not good enough to fail a build.

@@ -60,7 +60,8 @@ LOG_LINE = re.compile(r"\b(?:print|console\s*\.\s*\w+|log\w*\s*\.\s*\w+|logging\
 # MCP005: a check of where the URL points
 HOST_CHECK = re.compile(r"(?i)\bis_private\b|\bis_loopback\b|\bis_link_local\b|\bipaddress\b|private_?ip|\bssrf\b|allowed_?hosts"
                         r"|allowed_?domains|allow_?list|\.hostname\b[^\n]{0,40}\b(?:in|includes|has)\b")
-URL_LEAD = re.compile(r"""\(?\s*(?:\w+\s*=\s*)?(?:f?['"`])?(?:\$?\{)?\s*(\w+)""")
+# possessive and never starting inside a run: the old `\s*...\s*` backtracked cubically on long whitespace (CI hang)
+URL_LEAD = re.compile(r"""(?<![\s\w])\(?\s*+(?:\w++\s*+=\s*+)?(?:f?['"`])?(?:\$?\{)?\s*+(\w+)""")
 
 # MCP002 / MCP006: client configs
 GIT_OR_URL = re.compile(r"(?i)^(?:git\+|github:|gitlab:|bitbucket:|https?://|git://|ssh://)")

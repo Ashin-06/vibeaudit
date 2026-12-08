@@ -123,10 +123,11 @@ function renderPaths(root) {
 
 function renderFindings(root) {
   root.append(el("h2", {}, `${data.findings.length} findings`));
-  root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Severity", "Rule", "Location", "Message"].map((h) => el("th", {}, h)))),
+  root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Severity", "Confidence", "Verification", "Rule", "Location", "Message"].map((h) => el("th", {}, h)))),
     el("tbody", {}, data.findings.map((f) => el("tr", { class: "clickable", tabindex: "0",
       onclick: () => showFinding(f.fingerprint), onkeydown: (e) => { if (e.key === "Enter") showFinding(f.fingerprint); } },
       el("td", {}, sev(f.severity), f.gating ? "" : el("span", { class: "badge neutral" }, "preview")),
+      el("td", {}, f.confidence || "high"), el("td", {}, f.verification_status || "static"),
       el("td", {}, el("code", {}, f.rule_id)), el("td", {}, el("code", {}, `${f.file}:${f.line}`)), el("td", {}, f.message)))))));
   const triaged = data.triaged || [];
   if (triaged.length) {
@@ -180,7 +181,10 @@ async function showFinding(fp) {
   try {
     const e = await api("/api/explain?fingerprint=" + encodeURIComponent(fp));
     openDetail(el("h2", {}, sev(e.severity), `${e.rule_id} ${e.title}`), el("p", {}, el("code", {}, `${e.file}:${e.line}`)),
-      el("p", {}, e.message), el("h3", {}, "Why it matters"), el("p", {}, e.why), el("h3", {}, "How to fix it"), el("p", {}, e.fix),
+      el("p", {}, e.message),
+      el("p", { class: "muted" }, `Severity ${e.severity} \u00b7 Confidence ${e.confidence || "high"} \u00b7 Verification ${e.verification_status || "static"}`),
+      el("h3", {}, "Why it matters"), el("p", {}, e.why), el("h3", {}, "How to fix it"), el("p", {}, e.fix),
+      (e.checklist || []).length ? [el("h3", {}, "Verification checklist"), el("ul", {}, e.checklist.map((c) => el("li", {}, c)))] : "",
       e.code.length ? [el("h3", {}, "Code"), codeBlock(e.code)] : "",
       e.flow.length ? [el("h3", {}, "Data flow"), el("ol", { class: "flow" }, e.flow.map((s) => el("li", { class: s.role },
         el("code", {}, `${e.file}:${s.line}  ${s.code}`), s.note ? el("div", { class: "muted" }, s.note) : "")))] : "",

@@ -55,7 +55,7 @@ class Studio:
 
         self.path = path
         self.watcher = Watcher(path, opts)
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # triage holds it across its write and the rescan
         self.data: Dict[str, Any] = {}
         self.rescan()
 
@@ -77,11 +77,12 @@ class Studio:
         """Record a verdict in .vibeaudit/feedback.json and rescan, so the finding hides (or shows again)."""
         from .feedback import triage
 
-        f = self.watcher.findings.get(fingerprint)
-        if f is None and verdict != "reopen":
-            raise KeyError(fingerprint)
-        triage(self.watcher.project.root, f if f is not None else fingerprint, verdict, note, expires)
-        return self.rescan()
+        with self.lock:  # concurrent triage requests must not lose each other's feedback.json update
+            f = self.watcher.findings.get(fingerprint)
+            if f is None and verdict != "reopen":
+                raise KeyError(fingerprint)
+            triage(self.watcher.project.root, f if f is not None else fingerprint, verdict, note, expires)
+            return self.rescan()
 
     def code(self, rel: str, line: int) -> Optional[Dict[str, Any]]:
         """A window of a file the scan listed; None for anything else (no request path reaches the disk)."""

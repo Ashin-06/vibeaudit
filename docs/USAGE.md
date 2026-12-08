@@ -2,6 +2,29 @@
 
 The full reference: install options, every command and flag, configuration, CI, editors, the MCP server, custom rules, scoring, suppressions, offline use, limits and release verification. Start with the [README](../README.md) for what vibeaudit is and a quickstart.
 
+> [!WARNING]
+> **Untrusted repositories.** Use `--no-config`: it ignores every setting the repository controls
+> (`.vibeaudit.toml`, `[tool.vibeaudit]` in `pyproject.toml`, `.vibeauditignore`, `.vibeaudit/feedback.json` and a
+> baseline named in them) and isolates external scanners from their repo-local configs. `--no-config` does not
+> make the following safe: `--plugin` **executes Python code** (only load plugins you wrote or reviewed), and an
+> MCP server command **executes that server's code** (never start one a cloned repository configures before you
+> have read it). Inline `vibeaudit: ignore` comments are code in the repository; the report counts them, so review
+> that count on untrusted code.
+
+### Severity, confidence and verification
+
+Every finding carries three separate fields, in the text output, JSON, SARIF (`properties`), Markdown, HTML and Studio:
+
+- `severity` (critical to info): how bad it is if the finding is real.
+- `confidence` (high, medium, low): how sure the static analysis is that it is real.
+- `verification_status`: `static` (found by reading code, not run), `dynamically_confirmed` (only when `vibeaudit verify`
+  or `vibeaudit probe` reproduced it against a running app; the observation is in `confirmed` and `verification`),
+  `dynamically_refuted` (`vibeaudit verify` showed the attack does not work) or `inconclusive` (a dynamic check ran but
+  could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
+
+Each finding also says what is wrong (`message`), why it matters (`why`), its evidence (`snippet`, and `evidence`
+for data flows), the remediation (`fix`) and a `checklist` of steps to verify the finding and the fix.
+
 ## Architecture
 
 ```mermaid
@@ -47,8 +70,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
 | `vibeaudit studio [PATH]` | A local web UI: routes with auth and write badges, data flows, and the score by domain, category and rule (see [Studio](#studio)). |
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`; the server gets a minimal environment unless `--env NAME` or `--inherit-env` widen it) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
-| `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with the capabilities each declares by keyword (shell, file write, network, payment, or `unknown` when none matched, which does not mean safe) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. |
-| `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a tool name listed twice, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull. |
+| `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with each tool's capabilities: what its name, description and parameters declare (shell, file write, network, payment), combined with what its code does when the server's source is local (an entry-point file or source folder in its command). `capability_status` is `capable`, `none found` (code inspected, nothing found) or `unknown` (nothing declared and no code to inspect, which does not mean safe); `needs_review` flags high-impact tools whose code does more than they declare, that declare shell, file write, database or payment with no code to check, or whose name suggests a destructive action while their capabilities are unknown. The lockfile also pins the server's provenance where it can be found: the command, its resolved executable and that file's SHA-256, a SHA-256 of a local entry-point script and of the nearest package lockfile (package-lock.json, pnpm-lock.yaml, uv.lock, poetry.lock and the like), the container image digest, and the environment policy (whether the whole environment is inherited and the names of the variables passed) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. `mcp-pin --check -o LOCKFILE` re-fetches without writing and exits 1 on any drift, like `mcp-diff`. **A pinned manifest proves only that nothing changed since you pinned it, not that the server is benign**: a server can do anything its tool descriptions leave out, and the capability inference is a keyword and pattern check, not a sandbox. |
+| `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a tool name listed twice, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull. Provenance drift (a changed executable, entry point, package lockfile, image digest, command or environment policy) is a change too. |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
 | `vibeaudit verify --target URL` | Check each static finding against your running app: confirmed, refuted, inconclusive or static only, with redacted request and response evidence, and rank attack paths (see [Runtime verification](#runtime-verification-and-attack-paths-vibeaudit-verify)). Localhost only unless `--allow-host`; writes only with `--allow-writes`. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
@@ -312,8 +335,14 @@ and rewrites the findings that have one obvious, deterministic repair:
 | BE011 | Rewrites Python `debug=True` to `False` and `DEBUG = True` to `os.environ.get("DEBUG", "").lower() == "true"` (adding `import os`). |
 | DATA013 | Gives a Redis key an expiry of one hour: `ex=3600` (redis-py), `{ EX: 3600 }` (node-redis), `"EX", 3600` (ioredis) or `{ ex: 3600 }` (Upstash) on `set`, added to an existing options object; for `hset`, `lpush`, `sadd` and the like, an `expire(key, 3600)` on the next line when the key is a plain name or string. Review the expiry in the diff. |
 
-A file's change is kept only when the file still parses (`ast.parse` for Python, balanced brackets for
-JavaScript and TypeScript). Files keep their line endings and byte order mark; files that are not UTF-8 or
+A file's change is kept only when the file still parses: `ast.parse` for Python; for JavaScript and TypeScript a
+tree-sitter parse of the whole fixed file with the JavaScript, TypeScript or TSX grammar when `vibeaudit[parse]` is
+installed. Without tree-sitter, or when the original file already has parse errors, only balanced brackets are
+checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). With `--verify`,
+`tsc --noEmit` also runs when the project root has a `tsconfig.json` and `tsc` is in `node_modules/.bin` or on
+PATH; it runs once before the fix as a baseline, and only type errors the fix added fail the check. The checks
+line lists every check that ran or was skipped (parse, rescan, type check, tests); any failure rolls the written
+files back. Files keep their line endings and byte order mark; files that are not UTF-8 or
 mix line endings are left alone, and so is a file that changed on disk after it was read. Running `fix`
 twice changes nothing the second time. Every finding a codemod could not rewrite is listed with the reason.
 
