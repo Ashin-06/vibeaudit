@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["203 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["212 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -757,6 +757,18 @@ How it reads code:
   reads memory under a key from the request, or from a project helper whose body never uses the signed-in user (a
   helper's name is not trusted). A key whose origin cannot be seen (for example LangGraph's `config["configurable"]`)
   is not reported.
+- Logic flaws an audit found in three FastAPI audio services (experimental): DATA025 a route returns a field named
+  expected_*, secret, signature, hmac, embedding or voiceprint, as a dict key or through a returned model whose class
+  has it (skipped with `response_model=`, `Field(exclude=True)` or `model_dump(exclude=...)`); REL025 a request model
+  or handler parameter such as generations, population_size, num_steps, a duration, a rate or a prompt with no
+  ge/le/max_length and no comparison with a constant in the handler or the function it calls; REL026 an upload decoded
+  with librosa, soundfile, av, PIL or zipfile with no duration, frame, pixel or member cap; AUTH025 a revoke, delete or
+  update by an id from the request body with no owner comparison and no admin permission (ids in the path are AUTH003's);
+  AUTH026 a random value under 64 bits named or later stored as a token, code, challenge or consent id, or as an id a
+  route takes; DATA026 an unauthenticated /health or /status route returning user, speaker or id lists (counts are
+  fine); REL027 json.loads, model_validate_json or JSON.parse on request input outside try/except; DATA027 an evidence,
+  custody or audit hash over `.tobytes()` or `.astype()` of decoded data; REL028 a handler, or a function or class it
+  calls, building a model into a local or a fresh instance on every request (`lru_cache` and startup loading are fine).
 - Gaps a manual review found in a FastAPI and React agent app (preview): REL007 a model-calling, payment or create
   route without the limiter (`Depends(limit_ai_calls)`, `@limiter.limit`, an Express limiter argument) that its sibling
   routes of the same kind use (create routes count as siblings only within one router file; a router-level, middleware
