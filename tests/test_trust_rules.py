@@ -306,7 +306,7 @@ def test_voice_recall_live():
     if not res["scored"]:
         pytest.skip("voice repos unreachable: " + "; ".join(res["problems"]))
     assert not [p for p in res["problems"] if "no longer reads" in p]
-    assert res["found"] >= 11, res["flaws"]
+    assert res["found"] >= 20, res["flaws"]  # TRUST rules 11, logic-flaw rules 9; IVS-01 still missed
 
 
 def test_trust004_generated_key_saved_to_disk_is_stable(tmp_path):

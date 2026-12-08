@@ -3,11 +3,11 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-217 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+226 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot.
 
-122 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+131 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1011,6 +1011,8 @@ References: CWE-200, A02:2021
 | [AUTH018](#auth018) | high | experimental | unmeasured | Next.js middleware matcher skips API routes |
 | [AUTH019](#auth019) | high | experimental | unmeasured | Role taken from the client request |
 | [AUTH020](#auth020) | high | experimental | unmeasured | Payment confirmed without a signed provider webhook |
+| [AUTH025](#auth025) | high | experimental | unmeasured | Record changed by id without an owner check |
+| [AUTH026](#auth026) | medium | experimental | unmeasured | Short random id used as a capability |
 | [CSHARP001](#csharp001) | high | experimental | unmeasured | ASP.NET Core endpoints with no authorization |
 | [CTL001](#ctl001) | high | experimental | unmeasured | Security check that always passes |
 | [CTL002](#ctl002) | high | experimental | unmeasured | Sanitizer that returns its input unchanged |
@@ -1340,6 +1342,34 @@ Why it matters: A confirmation route marks an order paid because the client said
 How to fix: Mark orders paid only from the provider's signed webhook (Stripe constructEvent, Razorpay verify_payment_signature) or after looking the payment up at the provider with your secret key.
 
 References: CWE-345, A08:2021
+
+### AUTH025
+
+**Record changed by id without an owner check** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A route revokes, deletes or updates the record whose id the request body names, and never compares the caller with the record's owner. Anyone who learns or guesses the id changes another user's record.
+
+How to fix: Load the record, compare its owner with the signed-in user (or require an admin permission), then change it.
+
+References: CWE-639, A01:2021
+
+### AUTH026
+
+**Short random id used as a capability** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A random value under 64 bits (uuid4().hex[:8], token_hex(4), randomBytes(4)) names a token, challenge, consent or record that a request looks up. At 32 to 40 bits a client can enumerate live ids.
+
+How to fix: Use at least 64 random bits for ids that grant access: the full uuid4().hex or secrets.token_urlsafe(16).
+
+References: CWE-334, A07:2021
 
 ### CSHARP001
 
@@ -2810,6 +2840,9 @@ How to fix: Check the issue by hand before acting on it; suppress or disable AI0
 | [DATA015](#data015) | low | experimental | unmeasured | Cache refilled without a lock (stampede) |
 | [DATA016](#data016) | medium | experimental | unmeasured | Background job not safe to retry |
 | [DATA017](#data017) | medium | experimental | unmeasured | Soft-deleted record still served |
+| [DATA025](#data025) | high | experimental | unmeasured | Route returns a secret or expected value |
+| [DATA026](#data026) | medium | experimental | unmeasured | Health endpoint lists users or ids |
+| [DATA027](#data027) | medium | experimental | unmeasured | Evidence hash computed over decoded data |
 
 ### DATA001
 
@@ -3075,6 +3108,48 @@ How to fix: Add the soft-delete condition to the query (`deleted_at IS NULL`) or
 
 References: CWE-672, A01:2021
 
+### DATA025
+
+**Route returns a secret or expected value** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A response includes a field named expected_*, secret, signature, hmac, embedding or voiceprint, directly or through a returned model. A client then reads the answer to a challenge, the signature it should not be able to make, or a biometric template it can replay.
+
+How to fix: Return a public view of the object (a separate response model or `response_model=`), and keep expected answers, signatures and embeddings server-side.
+
+References: CWE-200, A01:2021
+
+### DATA026
+
+**Health endpoint lists users or ids** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An unauthenticated /health or /status route returns an inventory, such as the enrolled users, speakers or session ids. Anyone can enumerate who uses the service.
+
+How to fix: Return status, version and counts only; serve inventories from an authenticated admin route.
+
+References: CWE-200, A01:2021
+
+### DATA027
+
+**Evidence hash computed over decoded data** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A custody, audit or evidence record hashes the decoded samples or pixels instead of the bytes that were received. The digest cannot prove which file was submitted, and another file that decodes the same matches it.
+
+How to fix: Hash the original upload bytes and store that digest; hash decoded data only as an extra, labelled field.
+
+References: CWE-345, A08:2021
+
 ## Reliability and performance
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
@@ -3090,6 +3165,10 @@ References: CWE-672, A01:2021
 | [REL006](#rel006) | low | stable | unmeasured | No health-check endpoint |
 | [REL007](#rel007) | medium | experimental | unmeasured | Route without the rate limit its sibling routes have |
 | [REL008](#rel008) | medium | experimental | unmeasured | Process-local rate limiter in a multi-process deployment |
+| [REL025](#rel025) | medium | experimental | unmeasured | Request field with no bound drives compute |
+| [REL026](#rel026) | medium | experimental | unmeasured | Upload decoded with no duration, pixel or member cap |
+| [REL027](#rel027) | low | experimental | unmeasured | Request input parsed without error handling |
+| [REL028](#rel028) | medium | experimental | unmeasured | Model loaded on every request |
 
 ### GO001
 
@@ -3238,6 +3317,62 @@ Why it matters: A limiter that counts requests in a module-level dict, list, Cou
 How to fix: Keep limiter state in Redis (slowapi or flask-limiter with storage_uri=redis://, rate-limiter-flexible, @upstash/ratelimit), like the project's other limiter if it has one.
 
 References: CWE-770, A04:2021
+
+### REL025
+
+**Request field with no bound drives compute** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A request model or handler parameter such as generations, population_size, num_steps, duration, a rate or a prompt has no ge/le or max_length. A client sends a huge value (or a zero rate) and one request ties up a worker or crashes the computation.
+
+How to fix: Bound the field: `Field(ge=1, le=20)`, `Field(gt=0)` for rates, `Field(max_length=4000)` for prompts.
+
+References: CWE-770, A04:2021
+
+### REL026
+
+**Upload decoded with no duration, pixel or member cap** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An upload is checked for byte size and then decoded with librosa, soundfile, av, PIL or zipfile with no cap on duration, frames, pixels or archive members. A small compressed file decodes to gigabytes (a decode bomb).
+
+How to fix: Cap what is decoded: `librosa.load(..., duration=60)`, `sf.read(..., frames=MAX)`, stop the av decode loop after N samples, set `Image.MAX_IMAGE_PIXELS`, and sum `ZipInfo.file_size` before extracting.
+
+References: CWE-409, A04:2021
+
+### REL027
+
+**Request input parsed without error handling** (low, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: json.loads, model_validate_json or JSON.parse runs on request input outside try/except, so malformed input raises and the client gets a 500 with a stack trace in the logs instead of a 400.
+
+How to fix: Catch the parse error (JSONDecodeError, ValidationError) and return 400, or let the framework parse the body into a typed model.
+
+References: CWE-755, A04:2021
+
+### REL028
+
+**Model loaded on every request** (medium, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A request handler, or a function or class it calls, constructs a model (from_pretrained, load_model, torch.load, WhisperModel) each time. Each request pays the load time and memory, and a few concurrent requests exhaust the host.
+
+How to fix: Load the model once at startup (lifespan, a module-level instance, functools.lru_cache) and reuse it.
+
+References: CWE-400, A04:2021
 
 ## UI, UX and accessibility
 
