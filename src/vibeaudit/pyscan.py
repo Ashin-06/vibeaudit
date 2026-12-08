@@ -1334,7 +1334,7 @@ class PyScanner:
             if value is not None:
                 ctx.assigned[target.id] = value
                 if t:
-                    ctx.origin[target.id] = value.lineno
+                    ctx.origin[target.id] = value.lineno  # type: ignore[attr-defined]
         elif isinstance(target, (ast.Tuple, ast.List)):
             if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts) \
                     and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts)):
@@ -1532,7 +1532,7 @@ class PyScanner:
             return False
         return True
 
-    def _unconfined_root(self, call: ast.Call, roots: List[ast.AST], t: Taint, ctx: Ctx) -> None:
+    def _unconfined_root(self, call: ast.Call, roots: List[ast.expr], t: Taint, ctx: Ctx) -> None:
         """safe_path(p, root) with a model-chosen root: reported where that root comes in, which is what to fix."""
         t = {k: v for k, v in t.items() if k in ("tool", "llm")}
         names = [r.id for r in roots if isinstance(r, ast.Name)]
@@ -1726,9 +1726,9 @@ class PyScanner:
                     self.sink(call, {"user": t_mongo["user"]}, "BE010", "a MongoDB query filter without type checks", "high", False)
         # vector-store metadata filter chosen by the model: it decides whose documents are retrieved or deleted
         if is_attr and name in VECTOR_METHODS:
-            for k in call.keywords:
-                if k.arg in VECTOR_FILTER_KWS:
-                    t_vec = {key: v for key, v in self.taint(k.value, ctx).items() if key in ("tool", "llm")}
+            for vkw in call.keywords:
+                if vkw.arg in VECTOR_FILTER_KWS:
+                    t_vec = {key: v for key, v in self.taint(vkw.value, ctx).items() if key in ("tool", "llm")}
                     if t_vec and self.sink(call, t_vec, "LLM005", "a vector-store metadata filter", "high", False):
                         break
         # SQL
