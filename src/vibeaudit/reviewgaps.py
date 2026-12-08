@@ -85,9 +85,9 @@ PY_STATE = re.compile(r"(?mi)^(" + STATE + r")\s*(?::[^=\n]+)?=\s*(?:\{\s*\}|\[\
 JS_STATE = re.compile(r"(?mi)^(?:export\s+)?(?:const|let|var)\s+(" + STATE + r")\s*(?::[^=\n]+)?=\s*(?:new\s+Map\s*(?:<[^>\n]*>)?\s*\(|\{\s*\}|\[\s*\])")
 LIMITER_FN = re.compile(r"(?i)(?:def|function|const|let)\s+\w*(?:limit|throttl)\w*")
 _N = r"(?:[2-9]|[1-9]\d+)"
-MULTI_WORKER = re.compile(r"(?i)--workers['\"]?(?:\s*[,= ]\s*['\"]?)+" + _N + r"\b|\bworkers\s*=\s*" + _N + r"\b|\bgunicorn\b[^\n]*[\s\"']-w['\"]?[\s,=]*['\"]?" + _N + r"\b"
-                          r"|WEB_CONCURRENCY\s*[=:]\s*['\"]?" + _N + r"\b|^\s*replicas\s*:\s*" + _N + r"\b"
-                          r"|\bmultiprocessing\.cpu_count\s*\(|\bnum_workers\s*=\s*" + _N + r"\b", re.M)
+MULTI_WORKER = re.compile(r"(?i)--workers['\"]?[ \t,=]{1,8}['\"]?" + _N + r"\b|\bworkers[ \t]*=[ \t]*" + _N + r"\b|\bgunicorn\b[^\n]{0,300}?[\s\"']-w['\"]?[ \t,=]{0,8}['\"]?" + _N + r"\b"
+                          r"|WEB_CONCURRENCY[ \t]*[=:][ \t]*['\"]?" + _N + r"\b|^[ \t]*replicas[ \t]*:[ \t]*" + _N + r"\b"
+                          r"|\bmultiprocessing\.cpu_count[ \t]*\(|\bnum_workers[ \t]*=[ \t]*" + _N + r"\b", re.M)
 REDIS_LIMIT = re.compile(r"(?i)storage_uri\s*=\s*['\"]?redis|redis[^\n]{0,80}(?:limit|throttl)|(?:limit|throttl)[^\n]{0,80}redis"
                          r"|@upstash/ratelimit|rate-limit-redis|RedisStore")
 
