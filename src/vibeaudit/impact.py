@@ -233,6 +233,11 @@ def _deps(project) -> Dict[Tuple[str, str], Optional[str]]:
     return {(d.ecosystem, d.name.lower()): d.version for d in collect(project)}
 
 
+def _paths(res) -> List[dict]:
+    """Ranked attack paths from the scan's attack graph (see attackgraph.py)."""
+    return list((res.meta.get("attack_graph") or {}).get("paths") or [])
+
+
 def build(root: str, base: str) -> dict:
     head = Path(root).resolve()
     if _git(head, "rev-parse", "--is-inside-work-tree").strip() != "true":
@@ -298,6 +303,9 @@ def build(root: str, base: str) -> dict:
         "dependencies": deps,
         "new_findings": [brief(f) for f in head_res.findings if f.fingerprint not in old_fp],
         "resolved_findings": [brief(f) for f in base_res.findings if f.fingerprint not in new_fp],
+        "new_attack_paths": [{"title": p["title"], "severity": p["severity"], "score": p["score"],
+                              "steps": [f"{st['file']}:{st['line']}" for st in p["steps"] if st.get("line")]}
+                             for p in _paths(head_res) if p["title"] not in {q["title"] for q in _paths(base_res)}],
         "score": {"base": base_res.score, "head": head_res.score},
     }
 
@@ -334,6 +342,8 @@ def to_markdown(r: dict) -> str:
             [f"added {x['ecosystem']} `{x['name']}`" + (f" {x['version']}" if x["version"] else "") for x in d["added"]]
             + [f"removed {x['ecosystem']} `{x['name']}`" for x in d["removed"]]
             + [f"{x['ecosystem']} `{x['name']}` {x['from'] or '?'} -> {x['to'] or '?'}" for x in d["changed"]])
+    section("New attack paths", [f"**{p['severity']}** {p['title']} ({', '.join(p['steps'][:4])})"
+                                  for p in r["new_attack_paths"]])
     section("New findings", [f"**{f['severity']}** {f['rule_id']} {f['title']} - {f['file']}:{f['line']}"
                              + (" (preview)" if f["preview"] else "") for f in r["new_findings"]])
     section("Resolved findings", [f"{f['rule_id']} {f['title']} - {f['file']}:{f['line']}" for f in r["resolved_findings"]])

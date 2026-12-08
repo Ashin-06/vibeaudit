@@ -99,7 +99,7 @@ def test_moved_control_is_not_reported(tmp_path):
 
 def test_unchanged_tree_reports_nothing(tmp_path):
     rep = impact.build(str(_repo(tmp_path, BASE, BASE)), "main")
-    assert rep["controls_weakened"] == rep["new_capabilities"] == rep["new_findings"] == rep["resolved_findings"] == []
+    assert rep["controls_weakened"] == rep["new_capabilities"] == rep["new_findings"] == rep["resolved_findings"] == rep["new_attack_paths"] == []
 
 
 def test_js_route_scope_and_cli_json(tmp_path):
