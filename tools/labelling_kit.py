@@ -2,13 +2,18 @@
 
     python tools/labelling_kit.py sample              # writes benchmark/second-label/sample.json (no verdicts, no code)
     python tools/labelling_kit.py show                # prints each item with its code, from your checkout
-    python tools/labelling_kit.py kappa ANSWERS.json  # Cohen's kappa between ANSWERS and the maintainers' labels
+    python tools/labelling_kit.py export SHEET.csv    # a blank answer sheet (no verdicts, no code) for a spreadsheet
+    python tools/labelling_kit.py kappa ANSWERS       # agreement with the maintainers' labels
+    python tools/labelling_kit.py kappa A B           # agreement between two reviewers, without the maintainers
 
 `show` needs the corpus checked out (python tools/benchmark.py fetch). Answers are a JSON object
-{"<id>": "tp" | "fp", ...} keyed by the ids in sample.json. See docs/LABELLING.md.
+{"<id>": "tp" | "fp", ...} keyed by the ids in sample.json, or the CSV from `export` with its verdict column filled
+in. `kappa` prints raw agreement and Cohen's kappa and writes the disagreements next to the first answers file
+(<name>.disagreements.json). See docs/LABELLING.md.
 """
 from __future__ import annotations
 
+import csv
 import json
 import random
 import sys
@@ -85,28 +90,68 @@ def show() -> int:
     return 0
 
 
-def kappa(answers_path: str) -> int:
-    answers = json.loads(Path(answers_path).read_text(encoding="utf-8"))
+def export(path: str) -> int:
+    """The blind sample as a CSV answer sheet: what to look at and an empty verdict column, nothing else."""
+    items = json.loads((OUT / "sample.json").read_text(encoding="utf-8"))["items"]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "repo", "commit", "file", "line", "rule", "title", "verdict", "note"])
+        for it in items:
+            w.writerow([it["id"], it["repo"], it["commit"], it["file"], it["line"], it["rule"], it["title"], "", ""])
+    print(f"wrote {len(items)} rows to {path}; fill in verdict with tp or fp")
+    return 0
+
+
+def read_answers(path: str) -> Dict[str, str]:
+    """{id: "tp" | "fp"} from a JSON answers file or a filled-in CSV sheet; anything else is skipped."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    if path.endswith(".json"):
+        rows = json.loads(text)
+    else:
+        rows = {r["id"]: r.get("verdict", "") for r in csv.DictReader(text.splitlines())}
+    return {k: v.strip().lower() for k, v in rows.items() if v and v.strip().lower() in ("tp", "fp")}
+
+
+def agreement(pairs: List[tuple]) -> tuple:
+    """(raw agreement, Cohen's kappa) of (id, a, b) verdict pairs."""
+    n = len(pairs)
+    agree = sum(a == b for _, a, b in pairs) / n
+    expected = sum((sum(a == v for _, a, _b in pairs) / n) * (sum(b == v for _, _a, b in pairs) / n)
+                   for v in ("tp", "fp"))
+    return agree, (agree - expected) / (1 - expected) if expected < 1 else 1.0
+
+
+def kappa(answers_path: str, other_path: str = "") -> int:
+    answers = read_answers(answers_path)
     key = json.loads((OUT / "key.json").read_text(encoding="utf-8"))
-    truth = {(lb["repo"], lb["rule"], lb["file"], lb["line"]): lb["verdict"] for lb in _labels()}
-    pairs = []
-    for sid, verdict in answers.items():
-        k = key.get(sid)
-        if k and verdict in ("tp", "fp"):
-            mine = truth.get((k["repo"], k["rule"], k["file"], k["line"]))
+    if other_path:  # two reviewers: the maintainers' labels play no part
+        other = read_answers(other_path)
+        pairs = [(sid, answers[sid], other[sid]) for sid in sorted(answers) if sid in other]
+        names = (Path(answers_path).stem, Path(other_path).stem)
+    else:
+        truth = {(lb["repo"], lb["rule"], lb["file"], lb["line"]): lb["verdict"] for lb in _labels()}
+        pairs = []
+        for sid, verdict in sorted(answers.items()):
+            k = key.get(sid)
+            mine = truth.get((k["repo"], k["rule"], k["file"], k["line"])) if k else None
             if mine:
                 pairs.append((sid, mine, verdict))
+        names = ("maintainers", Path(answers_path).stem)
     if not pairs:
         print("no comparable answers")
         return 1
-    n = len(pairs)
-    agree = sum(a == b for _, a, b in pairs) / n
-    expected = sum((sum(a == v for _, a, _b in pairs) / n) * (sum(b == v for _, _a, b in pairs) / n) for v in ("tp", "fp"))
-    k = (agree - expected) / (1 - expected) if expected < 1 else 1.0
-    print(f"{n} findings compared: raw agreement {agree:.1%}, Cohen's kappa {k:.2f}")
-    print(f"maintainers tp/fp: {sum(a == 'tp' for _, a, _b in pairs)}/{sum(a == 'fp' for _, a, _b in pairs)}; "
-          f"second labeller tp/fp: {sum(b == 'tp' for _, _a, b in pairs)}/{sum(b == 'fp' for _, _a, b in pairs)}")
-    print("disagreements: " + (", ".join(sid for sid, a, b in pairs if a != b) or "none"))
+    agree, k = agreement(pairs)
+    print(f"{len(pairs)} findings compared: raw agreement {agree:.1%}, Cohen's kappa {k:.2f}")
+    print(f"{names[0]} tp/fp: {sum(a == 'tp' for _, a, _b in pairs)}/{sum(a == 'fp' for _, a, _b in pairs)}; "
+          f"{names[1]} tp/fp: {sum(b == 'tp' for _, _a, b in pairs)}/{sum(b == 'fp' for _, _a, b in pairs)}")
+    items = {it["id"]: it for it in json.loads((OUT / "sample.json").read_text(encoding="utf-8"))["items"]}
+    diff = [{"id": sid, "rule": items[sid]["rule"], "repo": items[sid]["repo"], "commit": items[sid]["commit"],
+             "file": items[sid]["file"], "line": items[sid]["line"], names[0]: a, names[1]: b}
+            for sid, a, b in pairs if a != b and sid in items]
+    out = Path(answers_path).with_suffix(".disagreements.json")
+    out.write_text(json.dumps({"compared": len(pairs), "raw_agreement": round(agree, 4), "kappa": round(k, 4),
+                               "disagreements": diff}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(f"{len(diff)} disagreements written to {out}")
     return 0
 
 
@@ -115,7 +160,9 @@ if __name__ == "__main__":
         sys.exit(sample())
     if len(sys.argv) >= 2 and sys.argv[1] == "show":
         sys.exit(show())
+    if len(sys.argv) >= 3 and sys.argv[1] == "export":
+        sys.exit(export(sys.argv[2]))
     if len(sys.argv) >= 3 and sys.argv[1] == "kappa":
-        sys.exit(kappa(sys.argv[2]))
+        sys.exit(kappa(sys.argv[2], sys.argv[3] if len(sys.argv) >= 4 else ""))
     print(__doc__)
     sys.exit(2)

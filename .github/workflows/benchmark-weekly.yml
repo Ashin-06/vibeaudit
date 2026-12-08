@@ -1,0 +1,66 @@
+name: Weekly benchmark
+
+# The whole benchmark once a week on the default branch: the precision gate on the labelled corpus, then
+# docs/BENCHMARK.md regenerated from a fresh scan of every pinned repository, the advisory sets included
+# (tuned2, heldout2 and the hidden heldout3). Nothing is committed: the regenerated files are uploaded, and the
+# job summary shows whether the committed docs still match. Semgrep and Bandit run in compare.yml.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Restore the corpus checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/vibeaudit-bench
+          key: vibeaudit-bench-all-${{ hashFiles('benchmark/corpus.json') }}
+      - name: Fetch every pinned repository
+        run: python tools/benchmark.py fetch --all
+      - name: Precision gate
+        run: python tools/benchmark.py check --json benchmark-results.json
+      - name: Regenerate docs/BENCHMARK.md
+        if: always()
+        run: python tools/benchmark.py report
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Weekly benchmark"
+            echo
+            echo '```'
+            cat benchmark/recall_now.json 2>/dev/null || echo "no recall_now.json"
+            echo '```'
+            echo
+            if git diff --quiet -- docs/BENCHMARK.md README.md benchmark/recall_now.json; then
+              echo "The committed docs match this run."
+            else
+              echo "The committed docs differ from this run:"
+              echo '```'
+              git diff --stat -- docs/BENCHMARK.md README.md benchmark/recall_now.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: weekly-benchmark
+          path: |
+            benchmark-results.json
+            benchmark/recall_now.json
+            docs/BENCHMARK.md
+            README.md
+          if-no-files-found: ignore

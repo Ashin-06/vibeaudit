@@ -129,6 +129,23 @@ in one codebase on the same side. The first run of vibeaudit on both halves is r
 recall_firstrun.json, which no tool writes; docs/BENCHMARK.md shows it next to the current numbers
 and lists only tuned2 misses.
 
+On 2026-12-07 heldout2 became a development set: its first run stays its held-out number, and its misses
+are now listed in docs/BENCHMARK.md like tuned2's.
+
+## Hidden advisory set: heldout3 (2026-12-07)
+
+23 vulnerable locations from 23 GitHub security advisories published in 2026, one per repository, none of
+which appears in any other set, in corpus.json or in advisories.json. They were chosen for application types
+the earlier sets cover thinly: MCP servers (7), RAG and LLM apps (3), multi-tenant SaaS (8), payments and
+commerce (2) and auth-heavy apps (3); 6 locations sit in monorepos (`"monorepo": true`) and each carries its
+`"app_type"`. Each repository is pinned at the parent of the fix commit, and each location is the code the fix
+removed or guarded, read in the fix diff and checked in the pinned checkout. Advisories whose fix spread over
+many files with no single vulnerable location were left out before anything was scanned.
+
+heldout3 is hidden: it is measured, its misses are not printed by any tool or document, and no rule may be
+changed because of it. Its first run is recorded in recall_firstrun.json. When work is tuned on it, it becomes
+a development set like heldout2, and a new hidden set replaces it.
+
 ## Pre-fix commits and training apps (0.8.0)
 
 Real vulnerabilities are rare in the original corpus, so 13 repositories were added in 0.8.0:

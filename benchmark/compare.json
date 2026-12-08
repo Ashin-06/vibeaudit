@@ -1,21 +1,475 @@
 {
- "method": "Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations (benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every tool (looser than vibeaudit's own recall, which needs a matching rule). Semgrep runs `--config p/default` with no login (the community rules); Bandit runs on Python only, tests excluded. Precision is estimated from 50 findings per tool drawn with a fixed seed (2026) and labelled by the rubric in benchmark/README.md; vibeaudit's precision is the full labelled count in RESULTS.md.",
- "limits": "Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. Seventeen advisory locations are too few for a precise recall figure, and they are Python and JavaScript web and agent code, where vibeaudit is strongest; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.",
+ "method": "Each tool scans the same pinned repositories. Advisory recall counts the known vulnerable locations (benchmark/recall.json) where the tool reports any finding within 3 lines, the same rule for every tool (looser than vibeaudit's own recall, which needs a matching rule), separately for the original advisory locations and for each newer set (tuned2, heldout2, and the hidden heldout3). Run time is the wall time each tool spent on the whole corpus, one repository after another, on the same machine. Semgrep runs `--config p/default` with no login (the community rules); Bandit runs on Python only, tests excluded. Precision is estimated from 50 findings per tool drawn with a fixed seed (2026) and labelled by the rubric in benchmark/README.md; vibeaudit's precision is the full labelled count in RESULTS.md.",
+ "limits": "Semgrep's paid rules (Pro, cross-file) and Bandit plugins are not used. The original advisory locations are few and are Python and JavaScript web and agent code, where vibeaudit is strongest; the newer set is larger and also covers PHP and Go, but is weighted toward the classes vibeaudit targets; Semgrep covers far more languages, and Bandit covers Python only. A sample of 50 gives a precision estimate within about +-14 points at 95% confidence. All three tools' findings were labelled by vibeaudit's maintainers with vibeaudit's rubric (a real risk or defect at that location, worth telling the maintainers), which counts Bandit's and Semgrep's hygiene and hardening findings (asserts, mutable first-party action tags, cooldown settings) as false positives; with a looser rubric their precision would be higher. The labels are in benchmark/compare_labels.json for anyone to re-check.",
+ "run": {
+  "date": "2026-12-07",
+  "semgrep": "1.100.0",
+  "bandit": "bandit 1.8.0",
+  "vibeaudit_commit": "60b4f51352d6aa988c0105f7457a81b3359633cb",
+  "host": "GitHub Actions ubuntu-latest"
+ },
  "tools": {
   "vibeaudit": {
-   "findings": 4295,
+   "findings": 4305,
    "recall": [
-    8,
+    9,
     17
    ],
+   "recall_new": {
+    "tuned2": [
+     13,
+     47
+    ],
+    "heldout2": [
+     6,
+     42
+    ],
+    "heldout3": [
+     1,
+     23
+    ]
+   },
+   "new_by_class": {
+    "tuned2": {
+     "auth": [
+      0,
+      2
+     ],
+     "command": [
+      4,
+      8
+     ],
+     "idor": [
+      1,
+      11
+     ],
+     "injection": [
+      2,
+      4
+     ],
+     "path": [
+      1,
+      10
+     ],
+     "ssrf": [
+      2,
+      5
+     ],
+     "tenant": [
+      2,
+      5
+     ],
+     "xss": [
+      1,
+      2
+     ]
+    },
+    "heldout2": {
+     "auth": [
+      0,
+      5
+     ],
+     "code": [
+      0,
+      2
+     ],
+     "command": [
+      6,
+      7
+     ],
+     "idor": [
+      0,
+      9
+     ],
+     "injection": [
+      0,
+      4
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      0,
+      5
+     ],
+     "rag": [
+      0,
+      1
+     ],
+     "ssrf": [
+      0,
+      4
+     ],
+     "tenant": [
+      0,
+      2
+     ],
+     "xss": [
+      0,
+      2
+     ]
+    },
+    "heldout3": {
+     "auth": [
+      0,
+      4
+     ],
+     "command": [
+      1,
+      1
+     ],
+     "idor": [
+      0,
+      5
+     ],
+     "injection": [
+      0,
+      2
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      0,
+      4
+     ],
+     "ssrf": [
+      0,
+      1
+     ],
+     "tenant": [
+      0,
+      5
+     ]
+    }
+   },
+   "recall_by_language": {
+    "Go": [
+     1,
+     25
+    ],
+    "JavaScript": [
+     2,
+     6
+    ],
+    "PHP": [
+     2,
+     25
+    ],
+    "Python": [
+     12,
+     43
+    ],
+    "TypeScript": [
+     12,
+     29
+    ],
+    "Vue": [
+     0,
+     1
+    ]
+   },
+   "recall_by_class": {
+    "auth": [
+     0,
+     11
+    ],
+    "code": [
+     0,
+     2
+    ],
+    "command": [
+     13,
+     18
+    ],
+    "idor": [
+     1,
+     25
+    ],
+    "injection": [
+     9,
+     21
+    ],
+    "mcp-tool": [
+     0,
+     2
+    ],
+    "path": [
+     1,
+     22
+    ],
+    "rag": [
+     0,
+     1
+    ],
+    "ssrf": [
+     2,
+     11
+    ],
+    "tenant": [
+     2,
+     12
+    ],
+    "xss": [
+     1,
+     4
+    ]
+   },
+   "finding_languages": [
+    "C#",
+    "Dockerfile",
+    "Go",
+    "HTML",
+    "JSON",
+    "Java",
+    "JavaScript",
+    "Kotlin",
+    "PHP",
+    "Python",
+    "Ruby",
+    "Rust",
+    "SQL",
+    "TOML",
+    "Terraform",
+    "TypeScript",
+    "Vue",
+    "YAML",
+    "dotenv"
+   ],
+   "seconds": 3870,
    "precision_sample": null
   },
   "semgrep": {
-   "findings": 4078,
+   "findings": 4061,
    "recall": [
     6,
     17
    ],
+   "recall_new": {
+    "tuned2": [
+     3,
+     47
+    ],
+    "heldout2": [
+     2,
+     42
+    ],
+    "heldout3": [
+     2,
+     23
+    ]
+   },
+   "new_by_class": {
+    "tuned2": {
+     "auth": [
+      0,
+      2
+     ],
+     "command": [
+      0,
+      8
+     ],
+     "idor": [
+      0,
+      11
+     ],
+     "injection": [
+      1,
+      4
+     ],
+     "path": [
+      1,
+      10
+     ],
+     "ssrf": [
+      1,
+      5
+     ],
+     "tenant": [
+      0,
+      5
+     ],
+     "xss": [
+      0,
+      2
+     ]
+    },
+    "heldout2": {
+     "auth": [
+      0,
+      5
+     ],
+     "code": [
+      0,
+      2
+     ],
+     "command": [
+      1,
+      7
+     ],
+     "idor": [
+      0,
+      9
+     ],
+     "injection": [
+      0,
+      4
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      1,
+      5
+     ],
+     "rag": [
+      0,
+      1
+     ],
+     "ssrf": [
+      0,
+      4
+     ],
+     "tenant": [
+      0,
+      2
+     ],
+     "xss": [
+      0,
+      2
+     ]
+    },
+    "heldout3": {
+     "auth": [
+      0,
+      4
+     ],
+     "command": [
+      1,
+      1
+     ],
+     "idor": [
+      0,
+      5
+     ],
+     "injection": [
+      1,
+      2
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      0,
+      4
+     ],
+     "ssrf": [
+      0,
+      1
+     ],
+     "tenant": [
+      0,
+      5
+     ]
+    }
+   },
+   "recall_by_language": {
+    "Go": [
+     0,
+     25
+    ],
+    "JavaScript": [
+     0,
+     6
+    ],
+    "PHP": [
+     0,
+     25
+    ],
+    "Python": [
+     9,
+     43
+    ],
+    "TypeScript": [
+     4,
+     29
+    ],
+    "Vue": [
+     0,
+     1
+    ]
+   },
+   "recall_by_class": {
+    "auth": [
+     0,
+     11
+    ],
+    "code": [
+     0,
+     2
+    ],
+    "command": [
+     3,
+     18
+    ],
+    "idor": [
+     0,
+     25
+    ],
+    "injection": [
+     7,
+     21
+    ],
+    "mcp-tool": [
+     0,
+     2
+    ],
+    "path": [
+     2,
+     22
+    ],
+    "rag": [
+     0,
+     1
+    ],
+    "ssrf": [
+     1,
+     11
+    ],
+    "tenant": [
+     0,
+     12
+    ],
+    "xss": [
+     0,
+     4
+    ]
+   },
+   "finding_languages": [
+    "C#",
+    "Dockerfile",
+    "Go",
+    "HTML",
+    "JSON",
+    "Java",
+    "JavaScript",
+    "PHP",
+    "Python",
+    "Ruby",
+    "Rust",
+    "SQL",
+    "TOML",
+    "Terraform",
+    "TypeScript",
+    "Vue",
+    "YAML",
+    "dotenv"
+   ],
+   "seconds": 6499,
    "precision_sample": null
   },
   "bandit": {
@@ -24,10 +478,216 @@
     6,
     17
    ],
+   "recall_new": {
+    "tuned2": [
+     2,
+     47
+    ],
+    "heldout2": [
+     0,
+     42
+    ],
+    "heldout3": [
+     0,
+     23
+    ]
+   },
+   "new_by_class": {
+    "tuned2": {
+     "auth": [
+      0,
+      2
+     ],
+     "command": [
+      0,
+      8
+     ],
+     "idor": [
+      0,
+      11
+     ],
+     "injection": [
+      1,
+      4
+     ],
+     "path": [
+      0,
+      10
+     ],
+     "ssrf": [
+      1,
+      5
+     ],
+     "tenant": [
+      0,
+      5
+     ],
+     "xss": [
+      0,
+      2
+     ]
+    },
+    "heldout2": {
+     "auth": [
+      0,
+      5
+     ],
+     "code": [
+      0,
+      2
+     ],
+     "command": [
+      0,
+      7
+     ],
+     "idor": [
+      0,
+      9
+     ],
+     "injection": [
+      0,
+      4
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      0,
+      5
+     ],
+     "rag": [
+      0,
+      1
+     ],
+     "ssrf": [
+      0,
+      4
+     ],
+     "tenant": [
+      0,
+      2
+     ],
+     "xss": [
+      0,
+      2
+     ]
+    },
+    "heldout3": {
+     "auth": [
+      0,
+      4
+     ],
+     "command": [
+      0,
+      1
+     ],
+     "idor": [
+      0,
+      5
+     ],
+     "injection": [
+      0,
+      2
+     ],
+     "mcp-tool": [
+      0,
+      1
+     ],
+     "path": [
+      0,
+      4
+     ],
+     "ssrf": [
+      0,
+      1
+     ],
+     "tenant": [
+      0,
+      5
+     ]
+    }
+   },
+   "recall_by_language": {
+    "Go": [
+     0,
+     25
+    ],
+    "JavaScript": [
+     0,
+     6
+    ],
+    "PHP": [
+     0,
+     25
+    ],
+    "Python": [
+     8,
+     43
+    ],
+    "TypeScript": [
+     0,
+     29
+    ],
+    "Vue": [
+     0,
+     1
+    ]
+   },
+   "recall_by_class": {
+    "auth": [
+     0,
+     11
+    ],
+    "code": [
+     0,
+     2
+    ],
+    "command": [
+     1,
+     18
+    ],
+    "idor": [
+     0,
+     25
+    ],
+    "injection": [
+     6,
+     21
+    ],
+    "mcp-tool": [
+     0,
+     2
+    ],
+    "path": [
+     0,
+     22
+    ],
+    "rag": [
+     0,
+     1
+    ],
+    "ssrf": [
+     1,
+     11
+    ],
+    "tenant": [
+     0,
+     12
+    ],
+    "xss": [
+     0,
+     4
+    ]
+   },
+   "finding_languages": [
+    "Python"
+   ],
+   "seconds": 300,
    "precision_sample": null
   }
  },
- "overlap": 6,
+ "overlap": 10,
  "advisory_hits": {
   "adx-mcp-server:src/adx_mcp_server/server.py:217": [],
   "adx-mcp-server:src/adx_mcp_server/server.py:237": [],
@@ -38,7 +698,9 @@
   "flexible-graphrag:flexible-graphrag/langchain/graph/pg_store_adapters/falkordb_adapter.py:100": [
    "vibeaudit"
   ],
-  "nodejs-whisper:src/whisper.ts:81": [],
+  "nodejs-whisper:src/whisper.ts:81": [
+   "vibeaudit"
+  ],
   "vibe-trading:agent/src/tools/bash_tool.py:44": [
    "vibeaudit",
    "semgrep",
@@ -73,7 +735,172 @@
    "vibeaudit",
    "semgrep",
    "bandit"
-  ]
+  ],
+  "praktor:internal/telegram/bot.go:428": [],
+  "mem0:mem0/memory/main.py:413": [],
+  "ckan-mcp-server:src/tools/quality.ts:14": [
+   "vibeaudit"
+  ],
+  "kirby:src/Filesystem/Dir.php:550": [
+   "vibeaudit"
+  ],
+  "mantisbt:api/soap/mc_api.php:486": [],
+  "wger:wger/manager/api/permissions.py:38": [],
+  "grav-plugin-api:classes/Api/Controllers/UsersController.php:214": [],
+  "new-api:controller/video_proxy.go:38": [],
+  "khoj:src/khoj/routers/notion.py:40": [],
+  "filebrowser:http/share.go:80": [],
+  "torrentpier:modcp.php:76": [],
+  "create-mcp-server-stdio:src/index.ts:26": [
+   "vibeaudit",
+   "semgrep"
+  ],
+  "mcp-cli:src/oauth/provider.js:42": [
+   "vibeaudit"
+  ],
+  "sequa-mcp:src/helpers/node-oauth-client-provider.ts:33": [
+   "vibeaudit"
+  ],
+  "ai-controller-frontend:src/Controller/Frontend/Review/Standard.php:219": [],
+  "silverstripe-versioned:src/RestoreAction.php:89": [],
+  "prompty:runtime/typescript/packages/core/src/renderers/nunjucks.ts:28": [],
+  "panel:app/Http/Controllers/Base/LocaleController.php:25": [],
+  "openhole:internal/server/public_proxy.go:35": [],
+  "langroid:langroid/agent/special/sql/sql_chat_agent.py:115": [],
+  "mcp-server:src/tools/handlers.ts:358": [],
+  "mcp-ssh-manager:src/database-manager.js:30": [],
+  "agent-router:internal/mcpproxy/mcpproxy.go:298": [],
+  "LightRAG:lightrag/parser/markdown/parser.py:320": [],
+  "magento2-dev-mcp:src/index.ts:58": [
+   "vibeaudit"
+  ],
+  "mcp-maigret:src/index.ts:102": [
+   "vibeaudit"
+  ],
+  "serverless:packages/mcp/src/lib/project-finder.js:23": [
+   "vibeaudit"
+  ],
+  "adb-mcp:src/index.ts:185": [
+   "vibeaudit"
+  ],
+  "markdownify-mcp:src/Markdownify.ts:35": [
+   "vibeaudit"
+  ],
+  "qwed-mcp:src/qwed_mcp/engines/math_engine.py:50": [],
+  "aegra:libs/aegra-api/src/aegra_api/api/runs.py:53": [],
+  "PraisonAI:src/praisonai-platform/praisonai_platform/services/project_service.py:108": [],
+  "LightRAG-xpjq:lightrag_webui/src/components/retrieval/ChatMessage.tsx:254": [
+   "vibeaudit"
+  ],
+  "atomic-agents-stack:atomic_agents/dashboard/serve.py:73": [],
+  "mcp-for-stata:src/stata_mcp/stata/stata_do/do.py:82": [],
+  "heim-mcp:src/tools.ts:64": [
+   "vibeaudit"
+  ],
+  "nmap-mcp-server:src/index.ts:34": [],
+  "Figma-Context-MCP:src/utils/fetch-with-retry.ts:38": [],
+  "line-desktop-mcp:src/server.js:558": [],
+  "frontmcp:libs/adapters/src/openapi/openapi.adapter.ts:917": [],
+  "Flowise:packages/server/src/enterprise/controllers/organization.controller.ts:64": [],
+  "khoj-hq4h:src/khoj/routers/api_subscription.py:97": [
+   "vibeaudit"
+  ],
+  "openwisp-controller:openwisp_controller/pki/api/views.py:59": [],
+  "listmonk:internal/core/subscribers.go:596": [
+   "vibeaudit"
+  ],
+  "signalk-server:packages/resources-provider-plugin/src/filestorage.ts:122": [
+   "semgrep"
+  ],
+  "sharp:src/Http/Controllers/Api/ApiFormAutocompleteController.php:107": [],
+  "Network-AI:lib/approval-inbox.ts:389": [],
+  "wger-c72h:wger/gym/views/admin_notes.py:75": [
+   "vibeaudit"
+  ],
+  "wger-c72h:wger/gym/views/contract.py:139": [
+   "vibeaudit"
+  ],
+  "convoy:internal/sources/impl.go:436": [],
+  "openwisp-ipam:openwisp_ipam/admin.py:148": [],
+  "django-cms:cms/views.py:255": [],
+  "froxlor:lib/Froxlor/Api/Commands/Domains.php:1016": [],
+  "cms:src/Http/Controllers/CP/Navigation/NavigationPagesController.php:20": [],
+  "filebrowser-vvp7:backend/http/media.go:63": [],
+  "cloudreve:routers/router.go:1009": [],
+  "gonic:server/ctrlsubsonic/handlers_playlist.go:58": [],
+  "gonic:server/ctrlsubsonic/handlers_playlist.go:183": [],
+  "kimai-v33r:src/API/InvoiceController.php:78": [],
+  "commerce-pmgj:src/controllers/InventoryController.php:254": [],
+  "arcane:backend/internal/auth/middleware.go:155": [],
+  "pyload:src/pyload/plugins/addons/WindowsPhoneNotify.py:52": [],
+  "MolliePlugin:src/Controller/Shop/QrCodeAction.php:84": [],
+  "koillection:src/Form/DataTransformer/UrlToImageTransformer.php:36": [
+   "vibeaudit"
+  ],
+  "connect-cms:app/Plugins/Mypage/ProfileMypage/ProfileMypage.php:78": [],
+  "postgraas_server:postgraas_server/backends/postgres_cluster/postgres_cluster_driver.py:22": [
+   "vibeaudit",
+   "semgrep",
+   "bandit"
+  ],
+  "mantisbt-vcrw:admin/install.php:770": [],
+  "listmonk-jmr4:frontend/src/components/CampaignPreview.vue:21": [],
+  "core-bundle-dev-app:lib/Documents/src/DownloadedFile.php:70": [],
+  "neko:server/internal/api/session.go:90": [],
+  "dynatrace-mcp:src/index.ts:1596": [],
+  "OpenList:server/handles/fsbatch.go:188": [],
+  "sqladmin:sqladmin/application.py:732": [],
+  "froxlor-jvx4:lib/Froxlor/Api/Commands/Domains.php:420": [],
+  "admidio:modules/events/events_function.php:414": [],
+  "INSATutorat:middlewares/admin.go:14": [],
+  "opencve:web/projects/notifications.py:60": [
+   "semgrep",
+   "bandit"
+  ],
+  "MineAdmin:plugin/mine-admin/app-store/src/Service/Service.php:32": [],
+  "langchain-nvidia:libs/ai-endpoints/langchain_nvidia_ai_endpoints/_utils.py:40": [],
+  "langgraphjs:libs/checkpoint-mongodb/src/checkpoint.ts:76": [],
+  "atlantis:server/events/working_dir.go:785": [],
+  "goploy:cmd/server/api/deploy/handler.go:300": [],
+  "Open-Web-Analytics:owa_db.php:446": [],
+  "mcp-ssh-manager-qwwm:src/health-monitor.js:175": [],
+  "mcp-server-kubernetes:src/tools/exec_in_pod.ts:80": [
+   "vibeaudit"
+  ],
+  "mcp-atlassian:src/mcp_atlassian/confluence/attachments.py:153": [],
+  "PraisonAI-gxmw:src/praisonai-agents/praisonaiagents/memory/file_memory.py:135": [],
+  "open-webui:backend/open_webui/routers/files.py:178": [],
+  "token-optimizer-mcp:src/server/web-server.ts:74": [
+   "semgrep"
+  ],
+  "code-review-mcp-server:src/utils/getGitHandler.ts:17": [
+   "vibeaudit",
+   "semgrep"
+  ],
+  "sqlite-mcp:internal/tools/query.go:25": [],
+  "kicad-mcp-pro:src/kicad_mcp/tools/variants.py:351": [],
+  "k8s-mcp-server:main.go:128": [],
+  "kubeshark:cmd/mcpRunner.go:871": [],
+  "anymd:src/index.ts:20": [],
+  "code-graph-rag:codebase_rag/mcp/tools.py:562": [],
+  "langflow:src/backend/base/langflow/api/v1/mcp_utils.py:104": [],
+  "lobe-chat:packages/database/src/models/knowledgeBase.ts:46": [],
+  "agenta:api/oss/src/dbs/postgres/tracing/utils.py:681": [
+   "semgrep"
+  ],
+  "budibase:packages/worker/src/api/controllers/global/users.ts:229": [],
+  "fider:app/services/sqlstore/postgres/tenant.go:133": [],
+  "openchoreo:internal/openchoreo-api/services/workflowrun/service_authz.go:94": [],
+  "filament-curator:src/Components/Modals/CuratorPanel.php:313": [],
+  "vikunja:pkg/models/task_search.go:631": [],
+  "AVideo:plugin/PayPalYPT/agreementCancel.json.php:26": [],
+  "bagisto:packages/Webkul/Shop/src/Http/Controllers/Customer/Account/OrderController.php:65": [],
+  "vendure:packages/core/src/service/helpers/external-authentication/external-authentication.service.ts:106": [],
+  "novu:libs/application-generic/src/usecases/conditions-filter/conditions-filter.usecase.ts:258": [],
+  "filegator:backend/Controllers/DownloadController.php:142": [],
+  "DOMShell:mcp-server/index.ts:113": [],
+  "arc:internal/api/query.go:2058": [],
+  "dagu:internal/persis/file/dag/store.go:1042": []
  },
  "training_apps": {
   "DVWA": {
