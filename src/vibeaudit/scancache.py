@@ -5,11 +5,11 @@ import hashlib
 import json
 import re
 import time
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__, feed, store
-from .files import Project, SourceFile
+from .files import Project, SourceFile, not_relative
 from .model import SEVERITIES, Finding, Route
 from .projectscan import outer_repo_state
 
@@ -24,8 +24,7 @@ RULE_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
 def _rel(v: Any) -> str:
     """A cached path must be relative to the scan root: no absolute, drive, UNC or `..` path from a tampered cache."""
     s = str(v)
-    if "\x00" in s or PurePosixPath(s).is_absolute() or PureWindowsPath(s).drive or PureWindowsPath(s).is_absolute() \
-            or ".." in PurePosixPath(s.replace("\\", "/")).parts:
+    if not_relative(s):
         raise ValueError("cached path is not relative to the root")
     return s
 

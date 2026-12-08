@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
+from .files import not_relative
 from .lexer import js_views, match_close, py_views, split_args, stmt_end
 from .model import SEVERITY_RANK, Finding
 from .pyscan import LC_CTORS, TOKEN_LIMIT_CALLS, dotted, last_name
@@ -937,7 +938,7 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
         fs = sorted(by_file[rel], key=lambda f: f.line)
         path = root / rel
         try:
-            if os.path.isabs(rel) or rel.replace("\\", "/").startswith("/") or (os.name == "nt" and ":" in rel) or "\x00" in rel:
+            if not_relative(rel) or os.path.isabs(rel) or (os.name == "nt" and ":" in rel):  # `:` also: NTFS streams
                 raise OSError("not a relative path")  # absolute, drive, UNC or NUL: never resolve it
             inside = path.resolve().is_relative_to(resolved_root) if hasattr(Path, "is_relative_to") else \
                 str(path.resolve()).startswith(str(resolved_root))

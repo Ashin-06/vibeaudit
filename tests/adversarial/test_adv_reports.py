@@ -7,7 +7,7 @@ import re
 from vibeaudit.model import Finding
 from vibeaudit.report import Result, render_html, render_json, render_junit, render_markdown, render_sarif
 
-EVIL = '<img src=x onerror=alert(1)></script><script>alert(2)</script>"\'`|](javascript:alert(3))‮\x1b[31m'
+EVIL = '<img src=x onerror=alert(1)></script><script>alert(2)</script>"\'`|](javascript:alert(3))\u202e\x1b[31m'
 
 
 def evil_result() -> Result:
@@ -22,7 +22,7 @@ def test_html_escapes_everything():
     out = render_html(evil_result())
     assert "<img src=x" not in out and "onerror=alert(1)>" not in out
     # the only scripts are the report's own: none carries the injected payload
-    for body in re.findall(r"<script[^>]*>(.*?)</script>", out, re.S):
+    for body in re.findall(r"<script[^>]*>(.*?)</script>", out, re.S | re.I):
         assert "alert(2)" not in body
     assert "\x1b" not in out or "&#" in out
 

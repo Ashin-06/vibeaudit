@@ -612,6 +612,10 @@ def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
     if only is not None:
         if not isinstance(only, str) or not only:
             raise ToolError("file must be a non-empty string")
+        from .files import not_relative
+
+        if not Path(only).is_absolute() and not_relative(only):  # `C:\x` on POSIX is not a name inside the project
+            raise ToolError("the file is not inside the project")
         target = _check_allowed(Path(only) if Path(only).is_absolute() else Path(root) / only)
         try:
             only = target.relative_to(Path(root).resolve()).as_posix()

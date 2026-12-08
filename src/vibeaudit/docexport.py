@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 import io
-import re
 import textwrap
 import zipfile
 from typing import List
 from xml.sax.saxutils import escape
 
 # characters XML 1.0 forbids (a scanned file's name or code can contain them); left in, the document is unreadable
-XML_INVALID = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+# characters XML 1.0 forbids: C0 controls but tab, LF and CR; lone surrogates; U+FFFE and U+FFFF
+XML_INVALID = dict.fromkeys([*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0xD800, 0xE000), 0xFFFE, 0xFFFF], 0xFFFD)
 
 
 def xml_safe(s: str) -> str:
-    return XML_INVALID.sub("\ufffd", s)
+    return s.translate(XML_INVALID)
 
 
 def _wrap(lines: List[str], width: int) -> List[str]:

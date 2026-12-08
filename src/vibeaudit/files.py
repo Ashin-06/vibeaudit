@@ -7,7 +7,7 @@ import os
 import re
 import stat
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from .store import loads_json
 
@@ -71,6 +71,13 @@ ENV_EXAMPLE_RE = re.compile(
     r"\.(?:example|sample|template|dist|defaults?|tmpl|tpl|demo|tests?|testing|unit-tests?|e2e|ci)(?:[._-][\w.-]+)?$",
     re.I,
 )
+
+
+def not_relative(s: str) -> bool:
+    """True unless `s` is a plain project-relative path on every OS: absolute, drive (`C:`), UNC, NUL and `..`
+    paths are refused alike, so a Windows path from a hostile finding or cache is not a relative name on POSIX."""
+    posix = s.replace("\\", "/")
+    return "\x00" in s or posix.startswith("/") or bool(PureWindowsPath(s).drive) or ".." in PurePosixPath(posix).parts
 
 
 def kind_of(rel: str) -> str:

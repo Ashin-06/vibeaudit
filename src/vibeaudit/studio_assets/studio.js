@@ -182,7 +182,7 @@ async function showFinding(fp) {
     const e = await api("/api/explain?fingerprint=" + encodeURIComponent(fp));
     openDetail(el("h2", {}, sev(e.severity), `${e.rule_id} ${e.title}`), el("p", {}, el("code", {}, `${e.file}:${e.line}`)),
       el("p", {}, e.message),
-      el("p", { class: "muted" }, `Severity ${e.severity} · Confidence ${e.confidence || "high"} · Verification ${e.verification || "static"}`),
+      el("p", { class: "muted" }, `Severity ${e.severity} \u00b7 Confidence ${e.confidence || "high"} \u00b7 Verification ${e.verification || "static"}`),
       el("h3", {}, "Why it matters"), el("p", {}, e.why), el("h3", {}, "How to fix it"), el("p", {}, e.fix),
       (e.checklist || []).length ? [el("h3", {}, "Verification checklist"), el("ul", {}, e.checklist.map((c) => el("li", {}, c)))] : "",
       e.code.length ? [el("h3", {}, "Code"), codeBlock(e.code)] : "",
