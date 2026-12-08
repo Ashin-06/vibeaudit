@@ -186,7 +186,7 @@ def extract(root: Path, rev: str, dest: Path) -> None:
     with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
         members = [m for m in tar.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith(("/", ".."))
                    and ".." not in Path(m.name).parts]
-        tar.extractall(dest, members=members)  # noqa: S202 - members filtered above: regular files inside dest only
+        tar.extractall(dest, members=members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # type: ignore[arg-type]  # noqa: S202 - members filtered above: regular files inside dest only
 
 
 def changed_files(root: Path, point: str) -> Dict[str, Tuple[Optional[str], Optional[str]]]:
@@ -223,7 +223,7 @@ def _scan(path: Path):
 def _tools(project) -> Dict[str, dict]:
     from .agentmap import inventory
     try:
-        return {f"{t['module']}:{t['name']}": t for t in inventory(project)["tools"]}  # type: ignore[union-attr]
+        return {f"{t['module']}:{t['name']}": t for t in inventory(project)["tools"]}  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001 - the tool map is extra context; never fail the report over it
         return {}
 
@@ -278,14 +278,14 @@ def build(root: str, base: str) -> dict:
                 new_actions.append({**row, "actions": gained})
 
     deps = {"added": [], "removed": [], "changed": []}  # type: Dict[str, List[dict]]
-    for key in sorted(set(base_deps) | set(head_deps)):
-        eco, name = key
-        if key not in base_deps:
-            deps["added"].append({"ecosystem": eco, "name": name, "version": head_deps[key]})
-        elif key not in head_deps:
-            deps["removed"].append({"ecosystem": eco, "name": name, "version": base_deps[key]})
-        elif base_deps[key] != head_deps[key]:
-            deps["changed"].append({"ecosystem": eco, "name": name, "from": base_deps[key], "to": head_deps[key]})
+    for dk in sorted(set(base_deps) | set(head_deps)):
+        eco, name = dk
+        if dk not in base_deps:
+            deps["added"].append({"ecosystem": eco, "name": name, "version": head_deps[dk]})
+        elif dk not in head_deps:
+            deps["removed"].append({"ecosystem": eco, "name": name, "version": base_deps[dk]})
+        elif base_deps[dk] != head_deps[dk]:
+            deps["changed"].append({"ecosystem": eco, "name": name, "from": base_deps[dk], "to": head_deps[dk]})
 
     return {
         "base": base, "merge_base": point, "files_changed": sorted(files),

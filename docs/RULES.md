@@ -3,11 +3,11 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-203 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+212 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot.
 
-108 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+117 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -997,6 +997,11 @@ References: CWE-200, A02:2021
 | [AUTH019](#auth019) | high | experimental | unmeasured | Role taken from the client request |
 | [AUTH020](#auth020) | high | experimental | unmeasured | Payment confirmed without a signed provider webhook |
 | [CSHARP001](#csharp001) | high | experimental | unmeasured | ASP.NET Core endpoints with no authorization |
+| [CTL001](#ctl001) | high | experimental | unmeasured | Security check that always passes |
+| [CTL002](#ctl002) | high | experimental | unmeasured | Sanitizer that returns its input unchanged |
+| [CTL003](#ctl003) | high | experimental | unmeasured | Authorization flag hard-coded to true |
+| [CTL004](#ctl004) | high | experimental | unmeasured | Security check that can never run |
+| [CTL005](#ctl005) | medium | experimental | unmeasured | Auth middleware defined but never used |
 | [JAVA001](#java001) | high | preview | low, 3/5 (60%) | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | experimental | unmeasured | Security chain permits every request |
 
@@ -1330,6 +1335,76 @@ Why it matters: The project uses no [Authorize], RequireAuthorization or fallbac
 How to fix: Add authentication and a fallback policy that requires an authenticated user (`options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build()`), and mark the public endpoints with [AllowAnonymous].
 
 References: CWE-306, A01:2021
+
+### CTL001
+
+**Security check that always passes** (high, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A function named as an auth or permission check returns True for every caller, or has an empty body where it should raise. It reads like a control, so callers rely on it, but it lets everyone through.
+
+How to fix: Implement the check (compare the caller's identity, role or ownership and raise or return False on a mismatch), or delete it so callers cannot rely on it.
+
+References: CWE-285, A01:2021
+
+### CTL002
+
+**Sanitizer that returns its input unchanged** (high, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A function named sanitize, escape or clean returns its argument untouched. Code that calls it believes the value is safe to render or query with.
+
+How to fix: Use a vetted escaper (html.escape, markupsafe, DOMPurify, parameterized queries) or remove the function.
+
+References: CWE-116, A03:2021
+
+### CTL003
+
+**Authorization flag hard-coded to true** (high, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A flag such as is_admin, authorized or skip_auth is set to true and never changes, so the check it feeds always passes. This is a typical leftover from a demo or a debugging session.
+
+How to fix: Derive the flag from the authenticated user (role, ownership, session) or delete the bypass.
+
+References: CWE-284, A01:2021
+
+### CTL004
+
+**Security check that can never run** (high, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A validation or auth call sits after an unconditional return or raise, or under `if False`, so it never executes even though the code appears to check.
+
+How to fix: Move the check before the return, or remove the dead branch and add the check where it runs.
+
+References: CWE-561, A01:2021
+
+### CTL005
+
+**Auth middleware defined but never used** (medium, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A guard or auth middleware is defined but no route, router or app refers to it. The project looks protected while every endpoint is open.
+
+How to fix: Mount it (app.use, a router dependency or a decorator on each route) or delete it.
+
+References: CWE-306, A07:2021
 
 ### JAVA001
 
@@ -2368,6 +2443,10 @@ References: CWE-250, LLM06:2025
 | [QA010](#qa010) | medium | experimental | unmeasured | Made-up data used as a fallback |
 | [QA011](#qa011) | low | stable | high, 17/18 (94%) | Same function copied into several files |
 | [QA015](#qa015) | low | experimental | unmeasured | Integration tests never run by CI |
+| [TQ001](#tq001) | medium | experimental | unmeasured | Test mocks away the authorization it relies on |
+| [TQ002](#tq002) | medium | experimental | unmeasured | Security tests without a negative case |
+| [TQ003](#tq003) | low | experimental | unmeasured | Security test asserts only the status code |
+| [TQ004](#tq004) | medium | experimental | unmeasured | Denied-write test never checks the data is unchanged |
 
 ### QA001
 
@@ -2562,6 +2641,62 @@ Held-out confidence: unmeasured.
 Why it matters: The project has integration or end-to-end tests, but CI excludes them (--ignore, -m 'not integration', testpaths) or never names them, so a green build says nothing about the flows they cover.
 
 How to fix: Run them in a CI job (with the database or services they need), or delete them if they are dead.
+
+### TQ001
+
+**Test mocks away the authorization it relies on** (medium, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: The test file patches an auth or permission check to always pass and no test in it checks that a caller without access is refused, so a broken check would never fail the suite.
+
+How to fix: Keep the real check in at least one test and add a case where an unauthorized caller gets 401 or 403.
+
+References: CWE-1164
+
+### TQ002
+
+**Security tests without a negative case** (medium, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An auth, permission or tenant test file only tests callers that are allowed. Removing the check would not fail any test.
+
+How to fix: Add tests for an anonymous caller, a caller with the wrong role and a caller who does not own the record.
+
+References: CWE-1164
+
+### TQ003
+
+**Security test asserts only the status code** (low, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A test about access control checks the status code and nothing else. A handler that returns 200 with someone else's data, or with an error body, still passes.
+
+How to fix: Also assert the response body (whose data came back) or the state that changed.
+
+References: CWE-1164
+
+### TQ004
+
+**Denied-write test never checks the data is unchanged** (medium, experimental)
+
+Experimental: New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: The test sends a write as a caller who should be refused and checks only for the 401/403/404. A handler that writes first and refuses afterwards passes the test.
+
+How to fix: After the refused request, read the record back and assert it was not created, changed or deleted.
+
+References: CWE-1164
 
 ## LLM review (model-generated, unverified)
 

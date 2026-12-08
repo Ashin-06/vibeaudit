@@ -904,8 +904,7 @@ def cmd_impact(a: argparse.Namespace) -> int:
         return 2
     text = impact.to_json(rep) if a.format == "json" else impact.to_markdown(rep)
     if a.output:
-        Path(a.output).write_text(text + "
-", encoding="utf-8")
+        Path(a.output).write_text(text + chr(10), encoding="utf-8")
     else:
         print(text)
     return 1 if a.fail_on_weakened and impact.weakened(rep) else 0
