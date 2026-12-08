@@ -230,7 +230,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
             out.append(f"{tag} {f.rule_id} {f.title}{conf_note}{ctx_note}" + (" (preview)" if f.preview else "") + gate_note)
             out.append(f"  {loc}  {f.message}")
         if verbose:
-            out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification}")
+            out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification_status}")
             if len(grp) == 1 and f.snippet:
                 out.append(f"    > {f.snippet[:160]}")
             if f.why:
@@ -363,7 +363,7 @@ def render_sarif(res: Result) -> str:
                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
-            "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification": f.verification,
+            "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification_status": f.verification_status,
                            "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
                            "reachable": getattr(f, "reachable", "unknown") or "unknown",
@@ -451,7 +451,7 @@ def render_markdown(res: Result) -> str:
                 f"Locations: {locs}{more} - {_md(f.message)}",
                 "",
                 f"- **Confidence:** {f.confidence or 'high'}",
-                f"- **Verification:** {f.verification}",
+                f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
             ]
@@ -464,7 +464,7 @@ def render_markdown(res: Result) -> str:
                 out += ["```", f.snippet.replace("```", "'''"), "```", ""]
             out += [
                 f"- **Confidence:** {f.confidence or 'high'}",
-                f"- **Verification:** {f.verification}",
+                f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
                 "- **Verification checklist:**",
@@ -560,7 +560,7 @@ def render_html(res: Result) -> str:
     for f in res.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
-                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}, verification: {e(f.verification)})</span></div>")
+                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}, verification: {e(f.verification_status)})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
         if evidence_summary(f.evidence):
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")

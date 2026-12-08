@@ -96,11 +96,14 @@ class Finding:
         return self.fingerprint
 
     @property
-    def verification(self) -> str:
-        """static, dynamically-confirmed or inconclusive. Kept apart from severity and confidence; a finding is
-        dynamically confirmed only when a probe result is recorded in `confirmed`."""
+    def verification_status(self) -> str:
+        """static, dynamically_confirmed, dynamically_refuted or inconclusive, apart from severity and confidence.
+        Taken from a `vibeaudit verify` result when there is one; otherwise a finding is dynamically confirmed only
+        when a probe result is recorded in `confirmed`."""
+        if self.verification and self.verification.get("status"):
+            return str(self.verification["status"])
         if self.confirmed:
-            return "dynamically-confirmed"
+            return "dynamically_confirmed"
         return "inconclusive" if self.inconclusive else "static"
 
     def checklist(self) -> List[str]:
@@ -136,7 +139,7 @@ class Finding:
             "asi": self.asi,
             "source": self.source,
             "confidence": self.confidence or "high",
-            "verification": self.verification,
+            "verification_status": self.verification_status,
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
             "priority": self.priority or "P2",

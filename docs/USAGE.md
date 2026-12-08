@@ -17,9 +17,10 @@ Every finding carries three separate fields, in the text output, JSON, SARIF (`p
 
 - `severity` (critical to info): how bad it is if the finding is real.
 - `confidence` (high, medium, low): how sure the static analysis is that it is real.
-- `verification`: `static` (found by reading code, not run), `dynamically-confirmed` (only when `vibeaudit probe`
-  reproduced it against a running app; the probe's observation is in `confirmed`) or `inconclusive` (a dynamic check
-  ran but could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
+- `verification_status`: `static` (found by reading code, not run), `dynamically_confirmed` (only when `vibeaudit verify`
+  or `vibeaudit probe` reproduced it against a running app; the observation is in `confirmed` and `verification`),
+  `dynamically_refuted` (`vibeaudit verify` showed the attack does not work) or `inconclusive` (a dynamic check ran but
+  could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
 
 Each finding also says what is wrong (`message`), why it matters (`why`), its evidence (`snippet`, and `evidence`
 for data flows), the remediation (`fix`) and a `checklist` of steps to verify the finding and the fix.

@@ -31,7 +31,7 @@ def poison(root, **finding):
 
 def test_clean_cache_round_trips(cache):
     got = scancache.load_snapshot(cache, "fp")
-    assert got is not None and got[0][0].file == "app.py" and got[0][0].verification == "static"
+    assert got is not None and got[0][0].file == "app.py" and got[0][0].verification_status == "static"
 
 
 @pytest.mark.parametrize("bad", [
@@ -47,7 +47,7 @@ def test_poisoned_entries_are_rejected(cache, bad):
 def test_cache_can_never_claim_dynamic_confirmation(cache):
     poison(cache, confirmed="HTTP 200 for an unauthenticated request")
     got = scancache.load_snapshot(cache, "fp")
-    assert got is not None and got[0][0].confirmed is None and got[0][0].verification == "static"
+    assert got is not None and got[0][0].confirmed is None and got[0][0].verification_status == "static"
 
 
 def test_route_flags_must_be_booleans(cache):

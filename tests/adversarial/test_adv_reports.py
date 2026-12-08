@@ -39,7 +39,7 @@ def test_json_and_sarif_round_trip():
     assert doc["findings"][0]["message"] == f"message {EVIL}" and doc["findings"][0]["file"] == f"src/{EVIL}.js"
     sarif = json.loads(render_sarif(evil_result()))
     res = sarif["runs"][0]["results"][0]
-    assert res["properties"]["verification"] == "static" and EVIL in res["message"]["text"]
+    assert res["properties"]["verification_status"] == "static" and EVIL in res["message"]["text"]
     assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"].endswith(".js")
 
 
