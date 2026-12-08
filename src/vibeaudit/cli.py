@@ -907,6 +907,11 @@ def cmd_fix(a: argparse.Namespace) -> int:
         max_tokens = a.max_tokens
     opts.excludes += a.exclude
     plan = fix.plan(a.path, rules, opts, max_tokens=max_tokens)
+    if a.apply and getattr(a, "verify", False) and any(c.file.lower().endswith(fix.JS_FIX_EXTS) for c in plan.changes):
+        plan._tsc_before = fix.typecheck(Path(a.path))[1]  # type: ignore[attr-defined] # baseline: only new tsc errors fail
+    if not a.quiet:
+        for c in plan.changes:
+            print(f"vibeaudit: syntax check {c.file}: {c.check}", file=sys.stderr)
     if a.apply:
         written = plan.apply()
         for rel in written:
@@ -929,7 +934,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
         if ver["ok"]:
             print(f"vibeaudit: verify passed ({ver['resolved']} resolved, 0 introduced).", file=sys.stderr)
         else:
-            print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
+            print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, type check {ver['checks']['type check']}, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
                   file=sys.stderr)
             return 1
     if a.llm:
@@ -1112,7 +1117,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
         from .scanner import _risky_files
 
         proj = Project(cfg_dir.resolve(), opts.excludes, opts.max_file_bytes,
-                       single_file=target.resolve() if is_single_file else None)
+                       single_file=target.resolve() if is_single_file else None, ignore_file=not opts.no_config)
         pr = llm.privacy_report(proj, res.findings, _risky_files(proj, res.findings, res.routes),
                                 opts.llm_max_requests, include_review=bool(a.llm_review))
         lines = [

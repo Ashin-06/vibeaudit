@@ -382,16 +382,18 @@ def gitignore_covers(root: Path, rel: str) -> bool:
 class Project:
     def __init__(self, root: Path, excludes: Iterable[str] = (), max_bytes: int = DEFAULT_MAX_BYTES,
                  outer: Optional[Tuple[str, List[str]]] = None, single_file: Optional[Path] = None,
-                 prediscovered: Optional[Dict[str, Any]] = None):
+                 prediscovered: Optional[Dict[str, Any]] = None, ignore_file: bool = True):
         """`outer`: (this folder's path in an enclosing repository + "/", that repository's exclude patterns),
         for one package of a monorepo scanned on its own (see monorepo.py).
         `single_file`: when set, discover only that regular file inside `root`.
-        `prediscovered`: pre-computed discovery snapshot reused by parallel worker processes."""
+        `prediscovered`: pre-computed discovery snapshot reused by parallel worker processes.
+        `ignore_file`: read the repository's .vibeauditignore (False under --no-config)."""
         self.root = root.resolve()
         self._base_excludes = list(excludes)
         self._outer = outer
         self.single_file: Optional[str] = single_file.name if single_file is not None else None
         self._prediscovered = prediscovered
+        self.ignore_file = ignore_file
         self.max_bytes = max_bytes
         self.is_git = False
         self.tracked: Set[str] = set()
@@ -423,7 +425,7 @@ class Project:
         return changed
 
     def _discover(self, previous: Optional[Dict[str, "SourceFile"]] = None) -> None:
-        self.excludes = self._base_excludes + read_ignore_file(self.root / ".vibeauditignore") + ["vibeaudit-report*"]
+        self.excludes = self._base_excludes + (read_ignore_file(self.root / ".vibeauditignore") if self.ignore_file else []) + ["vibeaudit-report*"]
         self.tracked, self.untracked, self.binary = set(), set(), set()
         self.files, self._by_rel = [], {}
         self.skipped_files = []

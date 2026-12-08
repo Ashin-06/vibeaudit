@@ -2,7 +2,9 @@
 
 Every codemod works on one finding and returns text edits against the original file, so the edits of several
 findings in one file never shift each other. A file's edits are kept only when the result still parses
-(`ast.parse` for Python, balanced brackets for JavaScript and TypeScript). Nothing is written unless the
+(`ast.parse` for Python; for JavaScript and TypeScript a tree-sitter parse of the whole file when
+`vibeaudit[parse]` is installed, balanced brackets otherwise, and every change says which check ran).
+With `--verify`, `tsc --noEmit` also runs when the project has a tsconfig.json and tsc. Nothing is written unless the
 caller asks for it (`Plan.apply`); the default output is a unified diff.
 
 A finding without a codemod, or whose code does not have the expected shape, is reported as skipped with the
@@ -762,6 +764,70 @@ def parses(kind: str, text: str) -> bool:
     return True
 
 
+def js_grammar(rel: str) -> str:
+    low = rel.lower()
+    return "tsx" if low.endswith(".tsx") else "ts" if low.endswith((".ts", ".mts", ".cts")) else "js"
+
+
+def js_syntax_ok(rel: str, text: str) -> Optional[bool]:
+    """Whether tree-sitter parses the whole file without an error node, or None when tree-sitter is unavailable."""
+    from .parse import parser
+
+    p = parser(js_grammar(rel))
+    if p is None:
+        return None
+    try:
+        return not p.parse(text.encode("utf-8", "surrogatepass")).root_node.has_error
+    except Exception:  # binding or grammar failure: treat like a missing parser
+        return None
+
+
+def js_check(rel: str, before: str, after: str, edits: List[Edit]) -> Tuple[bool, str]:
+    """(the fixed JS/TS file is syntactically sound, which check decided it)."""
+    old = js_syntax_ok(rel, before)
+    if old:
+        return js_syntax_ok(rel, after) is True, f"tree-sitter parse of the whole file ({js_grammar(rel)})"
+    why = "tree-sitter is not installed: pip install vibeaudit[parse]" if old is None else \
+        "the original file already has tree-sitter parse errors"
+    if parses("js", before):
+        ok = parses("js", after)
+    else:
+        ok = all(balanced(js_views(s).bare) for _a, _b, s in edits) and all(balanced(js_views(before[a:b]).bare) for a, b, _s in edits)
+    return ok, f"balanced brackets only ({why})"
+
+
+TSC_DIAG = re.compile(r"^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$")
+
+
+def typecheck(root: Path) -> Tuple[str, Optional[Dict[Tuple[str, str, str], int]]]:
+    """Run `tsc --noEmit` for a project with a tsconfig.json. Returns (status, errors keyed by file, code and
+    message without positions, since a fix moves lines), or (reason it did not run, None)."""
+    import shutil
+    import subprocess
+    from collections import Counter
+
+    cfg = root / "tsconfig.json"
+    if not cfg.is_file():
+        return "skipped (no tsconfig.json at the project root)", None
+    local = root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
+    tsc = str(local) if local.is_file() else shutil.which("tsc")
+    if not tsc:
+        return "skipped (tsc not found in node_modules/.bin or on PATH)", None
+    try:
+        run = subprocess.run([tsc, "--noEmit", "--pretty", "false", "-p", str(cfg)], cwd=root, capture_output=True,  # noqa: S603 - project's own tsc
+                             text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"failed to run: {e}", None
+    errs: Counter = Counter()
+    for ln in (run.stdout + run.stderr).splitlines():
+        m = TSC_DIAG.match(ln.strip())
+        if m:
+            errs[(os.path.normcase(os.path.normpath(m.group(1))), m.group(2), m.group(3))] += 1
+    if run.returncode and not errs:
+        return f"failed to run (exit {run.returncode})", None
+    return ("passed" if not errs else f"{sum(errs.values())} errors"), dict(errs)
+
+
 def balanced(bare: str) -> bool:
     stack: List[str] = []
     pairs = {")": "(", "]": "[", "}": "{"}
@@ -790,6 +856,7 @@ class Change:
     eol: str
     bom: bool
     fixed: List[Finding] = field(default_factory=list)
+    check: str = ""  # the syntax check the fixed file passed
 
     def diff(self) -> str:
         def split(text: str) -> List[str]:  # the file's own line endings, so `git apply` takes the patch
@@ -870,6 +937,8 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
         fs = sorted(by_file[rel], key=lambda f: f.line)
         path = root / rel
         try:
+            if os.path.isabs(rel) or rel.replace("\\", "/").startswith("/") or (os.name == "nt" and ":" in rel) or "\x00" in rel:
+                raise OSError("not a relative path")  # absolute, drive, UNC or NUL: never resolve it
             inside = path.resolve().is_relative_to(resolved_root) if hasattr(Path, "is_relative_to") else \
                 str(path.resolve()).startswith(str(resolved_root))
         except OSError:
@@ -913,14 +982,15 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
         if not fixed:
             continue
         after = apply_edits(text, edits)
-        old_ok = parses(ctx.kind, text)
-        ok = parses(ctx.kind, after) if (ctx.kind != "js" or old_ok) else all(
-            balanced(js_views(s).bare) for _a, _b, s in edits) and all(balanced(js_views(text[a:b]).bare) for a, b, _s in edits)
+        if ctx.kind == "js":
+            ok, check = js_check(rel, text, after, edits)
+        else:
+            ok, check = parses(ctx.kind, after), {"py": "Python ast.parse of the whole file"}.get(ctx.kind, "no syntax check for this file type")
         if not ok or after == text:
-            plan.skipped += [(f, "the fixed file would not parse") for f in fixed]
+            plan.skipped += [(f, f"the fixed file would not parse ({check})") for f in fixed]
             continue
         original = b"" if texts is not None and rel in texts else path.read_bytes()
-        plan.changes.append(Change(rel, path, original, text, after, eol, bom, fixed))
+        plan.changes.append(Change(rel, path, original, text, after, eol, bom, fixed, check))
     return plan
 
 
@@ -966,11 +1036,24 @@ def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Op
             {"rule_id": f.rule_id, "file": f.file, "line": f.line}
             for f in after.findings if f.file in touched and f.fingerprint not in before_all
         ]
-    checks = {"parse": "passed", "rescan": "passed" if not remaining and not introduced else "failed",
+    checks = {"parse": "passed (" + "; ".join(f"{c.file}: {c.check}" for c in written) + ")",
+              "rescan": "passed" if not remaining and not introduced else "failed",
+              "type check": "skipped (no JavaScript or TypeScript file was changed)",
               "tests": "skipped (pass --test CMD to run the project's tests)",
-              "type check, build, authorization behaviour": "not run by vibeaudit"}
+              "build, authorization behaviour": "not run by vibeaudit"}
+    types_ok = True
+    if any(c.file.lower().endswith(JS_FIX_EXTS) for c in written):
+        status, errs = typecheck(root)
+        if errs is None:
+            checks["type check"] = f"tsc --noEmit {status}"
+        else:
+            before = getattr(applied_plan, "_tsc_before", None) or {}
+            new = sum(max(0, n - before.get(k, 0)) for k, n in errs.items())
+            types_ok = not new
+            checks["type check"] = "tsc --noEmit passed" + (f" (no new errors; {status} already there)" if errs else "") \
+                if types_ok else f"tsc --noEmit failed ({new} new errors)"
     tests_ok = True
-    if test_cmd and checks["rescan"] == "passed":
+    if test_cmd and checks["rescan"] == "passed" and types_ok:
         import shlex
         import subprocess
 
@@ -982,7 +1065,7 @@ def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Op
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             tests_ok = False
             checks["tests"] = f"failed to run: {e}"
-    ok = not remaining and not introduced and tests_ok
+    ok = not remaining and not introduced and tests_ok and types_ok
     rolled_back = []
     if not ok:
         for c in written:

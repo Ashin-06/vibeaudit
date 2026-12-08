@@ -336,6 +336,7 @@ def explain(f: Finding, text: str) -> dict:
     rule_url = f"{TOOL_URL}/blob/main/docs/RULES.md#{f.rule_id.lower()}"
     return {"rule_id": f.rule_id, "title": f.title, "severity": f.severity,
             "confidence": getattr(f, "confidence", "high"),
+            "verification": f.verification, "confirmed": f.confirmed, "checklist": f.checklist(),
             "context": getattr(f, "context", "production"),
             "reachable": getattr(f, "reachable", "unknown"),
             "gates": getattr(f, "gates", None),
@@ -395,7 +396,10 @@ def render(e: dict) -> str:
     gate_s = " (non-gating)" if e.get("gates") is False else ""
     out = [f"{e['rule_id']} {e['severity']}{conf}{ctx}  {e['file']}:{e['line']}  {e['title']}"
            + (" (preview)" if e["preview"] else "") + gate_s,
-           f"  {e['message']}", "", f"Why: {e['why']}", f"Fix: {e['fix']}"]
+           f"  {e['message']}",
+           f"  Severity: {e['severity']} | Confidence: {e.get('confidence') or 'high'} | Verification: {e.get('verification', 'static')}",
+           "", f"Why: {e['why']}", f"Fix: {e['fix']}"]
+    out += ["Verify:"] + [f"  - {c}" for c in e.get("checklist") or []]
     summary = evidence_summary(e.get("evidence"))
     if summary:
         out.append(f"Evidence: {summary}")
