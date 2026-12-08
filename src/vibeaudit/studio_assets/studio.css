@@ -50,3 +50,5 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 details { margin: 4px 0; } summary { cursor: pointer; }
 tr.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 footer { padding: 12px 20px; font-size: 13px; }
+tr.anomaly > td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+tr.anomaly-note td { color: var(--critical); padding-top: 0; }

@@ -15,10 +15,10 @@ def test_provenance_is_pinned_and_drift_fails_check(tmp_path, capsys):
     assert len(prov["executable_sha256"]) == 64 and prov["resolved_command"]
     assert len(prov["entrypoint_sha256"]) == 64 and prov["package_lock"]["file"] == "uv.lock"
     assert prov["environment"] == {"inherit": False, "names": []}
-    assert cli.main(["mcp-pin", "--check", "-o", str(lock)]) == 0
+    assert cli.main(["mcp-pin", "--allow-exec", "--check", "-o", str(lock)]) == 0
     (tmp_path / "uv.lock").write_text("v2\n")
     capsys.readouterr()
-    assert cli.main(["mcp-pin", "--check", "-o", str(lock)]) == 1
+    assert cli.main(["mcp-pin", "--allow-exec", "--check", "-o", str(lock)]) == 1
     assert "package_lock changed" in capsys.readouterr().out
 
 

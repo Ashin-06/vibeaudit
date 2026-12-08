@@ -34,6 +34,8 @@ LIMITS_NOTE = ("Static analysis cannot prove runtime behaviour: model jailbreaks
                "time, authorization against a live database, race conditions and deployed configuration need tests "
                "against the running app (vibeaudit probe). Known CVEs in dependencies are checked against OSV during "
                "the scan unless --offline; for a full audit also run pip-audit, npm audit or OSV-Scanner.")
+# what vibeaudit does not check at all; every report links it, so a passing scan is never read as a certification
+LIMITATIONS_URL = f"{TOOL_URL}/blob/main/docs/LIMITATIONS.md"
 
 
 def _diminishing_score(penalty: int, files: int) -> int:
@@ -303,6 +305,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         out.append(f"  Note: {note}")
     if verbose:
         out.append(f"  Limits: {LIMITS_NOTE}")
+        out.append(f"  What vibeaudit does not check (a pass is not a certification): {LIMITATIONS_URL}")
     paths = res.meta.get("attack_paths") or []
     if paths:
         out.append(f"  Attack paths ({len(paths)} correlated):")
@@ -444,7 +447,7 @@ def render_markdown(res: Result) -> str:
     out += [f"| {_cat(k)} | {v} |" for k, v in Counter(f.category for f in res.findings).most_common()]
     for note in res.meta.get("notes", []):
         out += ["", f"> Note: {note}"]
-    out += ["", f"> Limits: {LIMITS_NOTE}"]
+    out += ["", f"> Limits: {LIMITS_NOTE} [What vibeaudit does not check]({LIMITATIONS_URL}): a pass is not a certification."]
     out += ["", "## Findings", ""]
     if not res.findings:
         out.append("No findings.")
@@ -590,6 +593,8 @@ def render_html(res: Result) -> str:
         if f.llm_verdict:
             parts.append(f"<dt>LLM triage</dt><dd>{e(f.llm_verdict)} - {e(f.llm_reason or '')}</dd>")
         parts.append("</dl></section>")
+    parts.append(f'<footer><p>{e(LIMITS_NOTE)} <a href="{LIMITATIONS_URL}">What vibeaudit does not check</a>: '
+                 "a pass is not a certification.</p></footer>")
     parts.append(f"</main><script>{JS}</script></body></html>")
     # Character references keep the page plain ASCII whatever the scanned code contains.
     return ("\n".join(parts) + "\n").encode("ascii", "xmlcharrefreplace").decode("ascii")
