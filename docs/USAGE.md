@@ -50,6 +50,7 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with the capabilities each declares by keyword (shell, file write, network, payment, or `unknown` when none matched, which does not mean safe) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. |
 | `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a tool name listed twice, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull. |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
+| `vibeaudit verify --target URL` | Check each static finding against your running app: confirmed, refuted, inconclusive or static only, with redacted request and response evidence, and rank attack paths (see [Runtime verification](#runtime-verification-and-attack-paths-vibeaudit-verify)). Localhost only unless `--allow-host`; writes only with `--allow-writes`. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
 | `vibeaudit regress [PATH] [--rule R] [--finding F] [--out DIR]` | Write security regression tests for findings: pytest with the test client for Flask, FastAPI and Django, `node:test` + fetch for Express and Next.js. Each sends the attack request and fails while it succeeds. |
 | `vibeaudit explain TARGET` | Explain a rule (`BE001`) with unsafe/safe examples, or one finding (`FILE:LINE`, `FILE:LINE:RULE` or a fingerprint prefix) with its data flow (`--format json`, `--path DIR` for another project). |
@@ -238,6 +239,52 @@ fresh `scan`. A changed manifest or config file, or an added or removed file, re
 benchmark repositories a re-scan after one edit takes 0.13 to 0.46 s (median per repository; under 0.3 s on
 four of five), against 0.5 to 4 s for a cold scan (`tools/watch_latency.py`). It runs offline, without
 external tools, and honours the configuration, `--exclude` and `--config` like `scan`.
+
+## Runtime verification and attack paths (`vibeaudit verify`)
+
+`vibeaudit verify --target http://127.0.0.1:5000` scans the project, then sends one targeted probe per finding to
+the running app and records what happened. Each finding gets a `verification` object in the JSON and HTML reports:
+
+| Status | Meaning |
+| --- | --- |
+| `dynamically_confirmed` | A probe reproduced the finding. Never set without a recorded probe. |
+| `dynamically_refuted` | The probe ran and the app defended itself (401/403, a 4xx on the payload, a 429). |
+| `inconclusive` | The probe could not decide: no route for the finding, no test users, a write needed, an error answer. |
+| `static` | No runtime probe exists for the rule; the static result stands. |
+
+Checks: missing auth (AUTH001, AUTH017, AUTH018, JAVA001, JAVA003, CSHARP001), admin routes reached by a regular
+user (AUTH002), IDOR and tenant isolation (AUTH003, AUTH016), path traversal (BE006), SSRF (BE005, MCP005), open
+redirect (BE008), CORS (BE012) and rate limits (AUTH010, LLM004). The `verification.evidence` list holds up to eight
+request/response pairs, redacted: credential headers, the test users' header values and anything the secret rules
+recognise are replaced with `<REDACTED>`, and bodies are cut to 300 characters.
+
+Two synthetic test users enable the IDOR, tenant and role checks: `VIBEAUDIT_USER1` / `VIBEAUDIT_USER2`, one
+`Header: value` per line, or `--users users.json` with `{"user1": {"Authorization": "Bearer ..."}, "user2": {...}}`.
+Create these accounts for the test (in different tenants for AUTH016); never use a real person's credentials.
+
+### Safety boundaries
+
+Only test systems you own or are authorised to test.
+
+- Targets localhost, 127.0.0.1 and ::1 only. `--allow-host HOST` allows one other host, and it must be the
+  target's own host (a staging app you control).
+- GET, HEAD and OPTIONS only. POST, PUT, PATCH and DELETE are sent only with `--allow-writes`; a check that needs one
+  is inconclusive without it. Redirects are never followed. Logout routes are never probed.
+- SSRF and path traversal aim at canaries only: a local canary server and a random canary file vibeaudit writes and
+  deletes on this machine. Both are tested only when the target is local; no external host is contacted (the open
+  redirect canary host, `vibeaudit-canary.invalid`, never resolves).
+- Rate limits are tested with one bounded burst (`--burst`, default 12, at most 30). Requests are paced (`--rate`)
+  and capped (`--max-requests`, default 400).
+
+### Attack paths
+
+Every scan (and every verify run) adds `meta.attack_graph` to the JSON report: `nodes` (entry points, auth checks,
+model output, database and outbound calls, sinks), `edges` (each with a `why`), and `paths`, ranked. A path starts at
+a route, states whether an auth check was found, then lists the findings in that handler in the order data moves
+(model output, database, outbound request, sink), each step with its file and line, its evidence and its verification
+status. Findings with no HTTP entry but a model-output source form their own paths. The rank adds severity, the
+number of stages crossed, an anonymous entry and each confirmed step; refuted steps add nothing. The HTML report
+lists the top 20 paths, and Studio has an Attack paths view.
 
 ## Automatic fixes (`vibeaudit fix`)
 

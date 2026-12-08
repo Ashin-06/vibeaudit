@@ -35,7 +35,7 @@ from .pyscan import PyScanner
 from .qualityscan import QualityScanner
 from .datascan import DataScanner
 from .relscan import ReliabilityScanner
-from . import agentmap
+from . import agentmap, attackgraph
 from .aiscan import AiScanner
 from .uiscan import UiScanner
 from .contracts import ContractScanner
@@ -580,6 +580,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         "config_disabled": sorted(opts.config_disabled),
         **({"external_configs_detected": ext_configs} if ext_configs else {}),
         "attack_paths": correlate.attack_paths(findings, all_routes),
+        "attack_graph": attackgraph.build(findings, all_routes),
         "ai_risk_profile": correlate.ai_risk_profile(findings),
         "coverage": cov,
     }

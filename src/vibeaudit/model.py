@@ -82,6 +82,9 @@ class Finding:
     reachable: str = "unknown"  # external | model | internal | unknown
     gates: Optional[bool] = None
     evidence: Optional[dict] = None
+    # `vibeaudit verify`: {"status": static | dynamically_confirmed | dynamically_refuted | inconclusive,
+    #  "check", "reason", "evidence": [redacted request/response pairs]}; None when no verify run looked at it
+    verification: Optional[dict] = None
 
     def compute_fingerprint(self) -> str:
         # Line numbers move when code is edited, so the fingerprint uses the
@@ -118,6 +121,8 @@ class Finding:
             d["gates"] = self.gates
         if self.evidence:
             d["evidence"] = self.evidence
+        if self.verification:
+            d["verification"] = self.verification
         if self.confirmed:
             d["confirmed"] = self.confirmed
         if self.preview:

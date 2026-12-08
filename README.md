@@ -53,6 +53,7 @@ No Python setup? `uvx vibeaudit scan .` runs it without installing anything perm
 vibeaudit scan path/to/your/project      # or a single file: vibeaudit scan app.py
 vibeaudit init --mcp --agent-hooks       # starter config, CI workflow, MCP & Claude Code hook
 vibeaudit probe --mcp-cmd "python s.py"  # inspect a live MCP server for tool poisoning / rug-pulls
+vibeaudit verify --target http://127.0.0.1:5000  # confirm or refute findings on your own running app
 ```
 
 ```bash
