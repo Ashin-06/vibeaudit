@@ -1,6 +1,6 @@
 from vibeaudit.scanner import Options, scan
 
-RULES = {"CTL001", "CTL002", "CTL003", "CTL004", "CTL005", "TQ001", "TQ002", "TQ003", "TQ004"}
+RULES = {"AUTH008", "CTL001", "CTL002", "CTL003", "CTL004", "CTL005", "TQ001", "TQ002", "TQ003", "TQ004"}
 
 
 def _hits(tmp_path, files):
@@ -99,7 +99,9 @@ def save(user, data):
 
 def test_python_hallucinated_controls(tmp_path):
     got = {(r, line) for r, f, line in _hits(tmp_path, {"app.py": PY_BAD})}
-    assert {("CTL001", 5), ("CTL001", 9), ("CTL002", 13), ("CTL005", 17), ("CTL003", 22), ("CTL004", 30)} <= got
+    # an AUTH008 stub line is not reported again as CTL001
+    assert ("CTL001", 5) not in got
+    assert {("AUTH008", 5), ("CTL001", 9), ("CTL002", 13), ("CTL005", 17), ("CTL003", 22), ("CTL004", 30)} <= got
 
 
 def test_python_near_misses_are_quiet(tmp_path):
@@ -129,7 +131,7 @@ app.get('/x', requireAuth, (req, res) => { if (isAdmin) res.send(escapeHtml('a')
 
 def test_js_hallucinated_controls(tmp_path):
     got = {(r, line) for r, f, line in _hits(tmp_path, {"server.js": JS_BAD})}
-    assert {("CTL001", 3), ("CTL001", 4), ("CTL002", 5), ("CTL003", 6), ("CTL005", 8)} <= got
+    assert {("AUTH008", 3), ("CTL001", 4), ("CTL002", 5), ("CTL003", 6), ("CTL005", 8)} <= got
 
 
 def test_js_near_misses_are_quiet(tmp_path):

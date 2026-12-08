@@ -726,6 +726,9 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     # taint followed through a call (pyscan) replaces the plain finding of the same rule on the same line
     followed = {(f.rule_id, f.file, f.line) for f in out if FOLLOWED in f.message}
     out = [f for f in out if FOLLOWED in f.message or (f.rule_id, f.file, f.line) not in followed]
+    # an AUTH008 stub already names the check that always passes; the CTL rules add nothing on that line
+    stubs = {(f.file, f.line) for f in out if f.rule_id == "AUTH008"}
+    out = [f for f in out if not (f.rule_id.startswith("CTL") and (f.file, f.line) in stubs)]
     out = merge_same_sink(out)
     out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
     return out
