@@ -32,6 +32,9 @@ Only the latest release receives security fixes.
 
 `vibeaudit` is designed to scan untrusted code safely without executing it.
 
+The full threat model (assets, trust boundaries, what is left to you) is in
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md); what the scan does not check is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
 | Threat vector | Mitigation |
 | --- | --- |
 | Malicious symlinks (escape / loops) | Resolved against repository root; escapes and loops skipped and recorded in `meta.coverage`. |

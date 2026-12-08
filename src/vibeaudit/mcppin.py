@@ -214,7 +214,8 @@ def config_servers(path: str) -> Dict[str, Tuple[List[str], Dict[str, str]]]:
     return out
 
 
-def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
+def command(source: Dict[str, Any], base: str) -> Tuple[List[str], Dict[str, str], Tuple[str, ...]]:
+    """The exact argv that will be started for `source` (container wrapping included), its env and passed names."""
     argv, env = _resolve(source, base)
     pass_env = tuple(str(n) for n in source.get("pass_env") or ())
     container = [str(a) for a in source.get("container") or []]
@@ -222,6 +223,39 @@ def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
         at = container.index("run") + 1 if "run" in container else len(container)
         names = [*env, *pass_env]
         argv = container[:at] + [x for n in names for x in ("-e", n)] + container[at:] + argv
+    return argv, env, pass_env
+
+
+def consent(sources: Dict[str, Dict[str, Any]], base: str, origin: str, allow_exec: bool) -> bool:
+    """Print every command a repository file asks us to start, then start them only with --allow-exec or a `y`
+    typed at a terminal. A config or lockfile in a cloned repository is untrusted input: running it is running
+    the repository's code."""
+    import shlex
+    import sys
+
+    print(f"vibeaudit: {origin} asks to start these commands on this machine:", file=sys.stderr)
+    for label, source in sources.items():
+        try:
+            argv = command(source, base)[0]
+        except PinError as e:
+            argv = [f"<{e}>"]
+        print(f"  {label}: {shlex.join(argv)}", file=sys.stderr)
+    if allow_exec:
+        return True
+    if not (sys.stdin and sys.stdin.isatty()):
+        print("vibeaudit: not starting them: pass --allow-exec to run commands from a config or lockfile "
+              "(no terminal to ask)", file=sys.stderr)
+        return False
+    sys.stderr.write("Start them? [y/N] ")
+    sys.stderr.flush()
+    if sys.stdin.readline().strip().lower() in ("y", "yes"):
+        return True
+    print("vibeaudit: not started (pass --allow-exec to skip this question)", file=sys.stderr)
+    return False
+
+
+def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
+    argv, env, pass_env = command(source, base)
     try:
         return mcp_probe.probe_stdio(argv, timeout=timeout, env=env or None,
                                      inherit_env=bool(source.get("inherit_env")), pass_env=pass_env)
@@ -351,7 +385,7 @@ def render(report: Dict[str, Any]) -> str:
 
 
 def cli_pin(target: List[str], config: Optional[str], output: str, timeout: float, inherit_env: bool = False,
-            pass_env: Optional[List[str]] = None, container: str = "") -> int:
+            pass_env: Optional[List[str]] = None, container: str = "", allow_exec: bool = False) -> int:
     import shlex
     import sys
 
@@ -377,6 +411,9 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
             sources = {" ".join(argv): {"command": argv, **run}}
         else:
             raise PinError("pass a server command, or --config FILE (optionally with server names)")
+        # a command typed on this command line is consent; one read from a config file is not
+        if not consent(sources, base, config or "the command line", allow_exec or not config):
+            return 2
         lock = pin(sources, base, timeout)
     except PinError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
@@ -398,7 +435,7 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
     return 0
 
 
-def cli_diff(lockfile: str, fmt: str, timeout: float) -> int:
+def cli_diff(lockfile: str, fmt: str, timeout: float, allow_exec: bool = False) -> int:
     import sys
 
     print(RUN_WARNING, file=sys.stderr)
@@ -406,7 +443,12 @@ def cli_diff(lockfile: str, fmt: str, timeout: float) -> int:
     try:
         with open(lockfile, encoding="utf-8") as fh:
             lock = json.load(fh)
-        report = diff(lock, os.path.dirname(os.path.abspath(lockfile)), timeout)
+        base = os.path.dirname(os.path.abspath(lockfile))
+        servers = lock.get("servers") if isinstance(lock, dict) else None
+        if isinstance(servers, dict) and not consent({k: v.get("source") or {} for k, v in servers.items()
+                                                      if isinstance(v, dict)}, base, lockfile, allow_exec):
+            return 2
+        report = diff(lock, base, timeout)
     except (OSError, ValueError) as e:
         print(f"vibeaudit: cannot read {lockfile}: {e}", file=sys.stderr)
         return 2

@@ -112,12 +112,12 @@ def build(res, project) -> Dict[str, Any]:
     by_file: Dict[str, List[dict]] = {}
     for f in findings:
         by_file.setdefault(f["file"], []).append(f)
-    routes = []
-    for r in sorted(res.routes, key=lambda r: (r.file, r.line)):
-        d = r.to_dict()
+    from . import routematrix
+
+    routes = routematrix.build(res.routes, project)
+    for r, d in zip(sorted(res.routes, key=lambda r: (r.file, r.line)), routes, strict=True):
         d["findings"] = [f["fingerprint"] for f in by_file.get(r.file, []) if f["line"] >= r.line
                          and f["line"] <= r.line + r.body.count("\n") + 1]
-        routes.append(d)
     flows: List[dict] = []
     for f in res.findings:
         if f.rule_id not in FLOW_RULES or not f.line or len(flows) >= MAX_FLOWS:
