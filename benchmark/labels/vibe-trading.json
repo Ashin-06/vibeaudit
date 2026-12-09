@@ -556,14 +556,6 @@
   },
   {
    "rule": "LLM005",
-   "file": "agent/src/core/runner.py",
-   "line": 236,
-   "fingerprint": "8739d6551c4cfa1c759be8b3705474de",
-   "verdict": "tp",
-   "reason": "The model-chosen run_dir from the backtest tool is appended to the subprocess argument list."
-  },
-  {
-   "rule": "LLM005",
    "file": "agent/src/tools/edit_file_tool.py",
    "line": 51,
    "fingerprint": "71b4885f43873f2b37c88765d6a33b33",
