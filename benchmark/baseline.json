@@ -29,6 +29,11 @@
     ]
    }
   },
+  "API003": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
   "AUTH001": {
    "precision": 0.8111,
    "seeded_recall": 1.0,
@@ -569,6 +574,21 @@
      0
     ]
    }
+  },
+  "AUTH020": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "AUTH025": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "AUTH026": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
   },
   "BE001": {
    "precision": 0.913,
@@ -2079,6 +2099,20 @@
     ]
    }
   },
+  "CFG021": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "bella-openapi": [
+     0,
+     0
+    ],
+    "jira-meridian": [
+     0,
+     0
+    ]
+   }
+  },
   "CSHARP001": {
    "precision": 1.0,
    "seeded_recall": null,
@@ -2098,6 +2132,58 @@
    "precision": null,
    "seeded_recall": null,
    "by_repo": {}
+  },
+  "CTL001": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "werkzeug": [
+     0,
+     0
+    ],
+    "wsgidav": [
+     0,
+     0
+    ]
+   }
+  },
+  "CTL002": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "act-solo-ai": [
+     0,
+     0
+    ],
+    "careconnect": [
+     0,
+     0
+    ]
+   }
+  },
+  "CTL003": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "CTL004": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "CTL005": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "fastapi-react": [
+     0,
+     0
+    ],
+    "next-saas-stripe-starter": [
+     0,
+     0
+    ]
+   }
   },
   "DATA001": {
    "precision": 0.852,
@@ -2615,6 +2701,31 @@
    }
   },
   "DATA016": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "DATA017": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "DATA025": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0
+    ]
+   }
+  },
+  "DATA026": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "DATA027": {
    "precision": null,
    "seeded_recall": 1.0,
    "by_repo": {}
@@ -3195,7 +3306,7 @@
      0
     ],
     "vibe-trading": [
-     16,
+     15,
      0
     ]
    }
@@ -4218,6 +4329,11 @@
     ]
    }
   },
+  "QA015": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
   "REL001": {
    "precision": 1.0,
    "seeded_recall": 1.0,
@@ -4411,6 +4527,46 @@
      0
     ]
    }
+  },
+  "REL007": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "REL008": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "REL025": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "flexible-graphrag": [
+     0,
+     0
+    ]
+   }
+  },
+  "REL026": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0
+    ]
+   }
+  },
+  "REL027": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "REL028": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
   },
   "SEC001": {
    "precision": 0.9032,
@@ -4802,6 +4958,197 @@
     "sili-smart-hr": [
      2,
      31
+    ]
+   }
+  },
+  "TQ001": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "bella-openapi": [
+     0,
+     0
+    ],
+    "chat-systems": [
+     0,
+     0
+    ],
+    "koel": [
+     0,
+     0
+    ]
+   }
+  },
+  "TQ002": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "ai-chatbot": [
+     0,
+     0
+    ],
+    "bella-openapi": [
+     0,
+     0
+    ],
+    "chatbot-ui": [
+     0,
+     0
+    ],
+    "dvga": [
+     0,
+     0
+    ],
+    "express": [
+     0,
+     0
+    ],
+    "fastapi-react": [
+     0,
+     0
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0
+    ],
+    "flask": [
+     0,
+     0
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0
+    ],
+    "jasontaylordev-CleanArchitecture": [
+     0,
+     0
+    ],
+    "jhipster-sample-app": [
+     0,
+     0
+    ],
+    "jira-meridian": [
+     0,
+     0
+    ],
+    "kellnr": [
+     0,
+     0
+    ],
+    "koel": [
+     0,
+     0
+    ],
+    "mCaptcha": [
+     0,
+     0
+    ],
+    "nodegoat": [
+     0,
+     0
+    ],
+    "realworld-rust-axum-sqlx": [
+     0,
+     0
+    ],
+    "sili-smart-hr": [
+     0,
+     0
+    ]
+   }
+  },
+  "TQ003": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "djangoproject.com": [
+     0,
+     0
+    ],
+    "fastapi-react": [
+     0,
+     0
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0
+    ],
+    "flasky": [
+     0,
+     0
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0
+    ],
+    "koel": [
+     0,
+     0
+    ],
+    "node-express-boilerplate": [
+     0,
+     0
+    ],
+    "pygoat": [
+     0,
+     0
+    ]
+   }
+  },
+  "TQ004": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "fastapi-react": [
+     0,
+     0
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0
+    ],
+    "flask": [
+     0,
+     0
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0
+    ]
+   }
+  },
+  "TRUST001": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "TRUST002": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "TRUST003": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0
+    ]
+   }
+  },
+  "TRUST004": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {}
+  },
+  "TRUST005": {
+   "precision": null,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0
     ]
    }
   },

@@ -53,9 +53,9 @@
  ],
  "repos": {
   "act-solo-ai": {
-   "findings": 22,
+   "findings": 23,
    "labelled": 22,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 4
   },
@@ -102,9 +102,9 @@
    "fixed_fp": 8
   },
   "ai-chatbot": {
-   "findings": 26,
+   "findings": 27,
    "labelled": 26,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -116,9 +116,9 @@
    "fixed_fp": 4
   },
   "chatbot-ui": {
-   "findings": 77,
+   "findings": 78,
    "labelled": 76,
-   "needs_review": 1,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 1
   },
@@ -179,30 +179,30 @@
    "fixed_fp": 3
   },
   "djangoproject.com": {
-   "findings": 26,
+   "findings": 27,
    "labelled": 26,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 64
   },
   "express": {
-   "findings": 0,
+   "findings": 1,
    "labelled": 0,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 10
   },
   "flask": {
-   "findings": 1,
+   "findings": 3,
    "labelled": 1,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 8
   },
   "full-stack-fastapi-template": {
-   "findings": 10,
+   "findings": 14,
    "labelled": 10,
-   "needs_review": 0,
+   "needs_review": 4,
    "lost_tp": [],
    "fixed_fp": 4
   },
@@ -228,9 +228,9 @@
    "fixed_fp": 3
   },
   "node-express-boilerplate": {
-   "findings": 1,
+   "findings": 14,
    "labelled": 1,
-   "needs_review": 0,
+   "needs_review": 13,
    "lost_tp": [],
    "fixed_fp": 3
   },
@@ -256,9 +256,9 @@
    "fixed_fp": 0
   },
   "werkzeug": {
-   "findings": 6,
+   "findings": 7,
    "labelled": 6,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 28
   },
@@ -270,9 +270,9 @@
    "fixed_fp": 17
   },
   "careconnect": {
-   "findings": 42,
+   "findings": 43,
    "labelled": 42,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -305,9 +305,9 @@
    "fixed_fp": 1
   },
   "flasky": {
-   "findings": 16,
+   "findings": 17,
    "labelled": 16,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -347,9 +347,9 @@
    "fixed_fp": 0
   },
   "dvga": {
-   "findings": 11,
+   "findings": 12,
    "labelled": 11,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 17
   },
@@ -368,16 +368,16 @@
    "fixed_fp": 4
   },
   "flexible-graphrag": {
-   "findings": 260,
+   "findings": 261,
    "labelled": 260,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 25
   },
   "nodegoat": {
-   "findings": 13,
+   "findings": 15,
    "labelled": 13,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 9
   },
@@ -389,15 +389,15 @@
    "fixed_fp": 0
   },
   "pygoat": {
-   "findings": 170,
+   "findings": 180,
    "labelled": 170,
-   "needs_review": 0,
+   "needs_review": 10,
    "lost_tp": [],
    "fixed_fp": 16
   },
   "vibe-trading": {
-   "findings": 73,
-   "labelled": 73,
+   "findings": 72,
+   "labelled": 72,
    "needs_review": 0,
    "lost_tp": [],
    "fixed_fp": 1
@@ -410,16 +410,16 @@
    "fixed_fp": 2
   },
   "wsgidav": {
-   "findings": 28,
+   "findings": 31,
    "labelled": 28,
-   "needs_review": 0,
+   "needs_review": 3,
    "lost_tp": [],
    "fixed_fp": 13
   },
   "next-saas-stripe-starter": {
-   "findings": 12,
+   "findings": 13,
    "labelled": 12,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 2
   },
@@ -438,9 +438,9 @@
    "fixed_fp": 0
   },
   "bella-openapi": {
-   "findings": 82,
+   "findings": 90,
    "labelled": 82,
-   "needs_review": 0,
+   "needs_review": 8,
    "lost_tp": [],
    "fixed_fp": 2
   },
@@ -466,9 +466,9 @@
    "fixed_fp": 4
   },
   "jhipster-sample-app": {
-   "findings": 17,
+   "findings": 26,
    "labelled": 17,
-   "needs_review": 0,
+   "needs_review": 9,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -515,9 +515,9 @@
    "fixed_fp": 0
   },
   "sili-smart-hr": {
-   "findings": 141,
+   "findings": 143,
    "labelled": 141,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 9
   },
@@ -599,9 +599,9 @@
    "fixed_fp": 0
   },
   "realworld-rust-axum-sqlx": {
-   "findings": 17,
+   "findings": 19,
    "labelled": 17,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -613,9 +613,9 @@
    "fixed_fp": 6
   },
   "jira-meridian": {
-   "findings": 61,
+   "findings": 63,
    "labelled": 61,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 69
   },
@@ -627,16 +627,16 @@
    "fixed_fp": 12
   },
   "chat-systems": {
-   "findings": 208,
+   "findings": 220,
    "labelled": 208,
-   "needs_review": 0,
+   "needs_review": 12,
    "lost_tp": [],
    "fixed_fp": 3
   },
   "mCaptcha": {
-   "findings": 38,
+   "findings": 39,
    "labelled": 38,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 1
   },
@@ -746,9 +746,9 @@
    "fixed_fp": 0
   },
   "koel": {
-   "findings": 45,
+   "findings": 62,
    "labelled": 45,
-   "needs_review": 0,
+   "needs_review": 17,
    "lost_tp": [],
    "fixed_fp": 1
   },
@@ -823,16 +823,16 @@
    "fixed_fp": 0
   },
   "fastapi-realworld-example-app": {
-   "findings": 10,
+   "findings": 27,
    "labelled": 10,
-   "needs_review": 0,
+   "needs_review": 17,
    "lost_tp": [],
    "fixed_fp": 1
   },
   "fastapi-react": {
-   "findings": 18,
+   "findings": 27,
    "labelled": 18,
-   "needs_review": 0,
+   "needs_review": 9,
    "lost_tp": [],
    "fixed_fp": 1
   },
@@ -886,9 +886,9 @@
    "fixed_fp": 4
   },
   "jasontaylordev-CleanArchitecture": {
-   "findings": 15,
+   "findings": 16,
    "labelled": 15,
-   "needs_review": 0,
+   "needs_review": 1,
    "lost_tp": [],
    "fixed_fp": 0
   },
@@ -900,9 +900,9 @@
    "fixed_fp": 0
   },
   "kellnr": {
-   "findings": 44,
+   "findings": 46,
    "labelled": 44,
-   "needs_review": 0,
+   "needs_review": 2,
    "lost_tp": [],
    "fixed_fp": 2
   },
@@ -1108,6 +1108,21 @@
      0
     ]
    },
+   "preview_by_repo": {}
+  },
+  "API003": {
+   "title": "Duplicate API surface for one resource",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
    "preview_by_repo": {}
   },
   "AUTH001": {
@@ -2315,6 +2330,51 @@
      0
     ]
    }
+  },
+  "AUTH020": {
+   "title": "Payment confirmed without a signed provider webhook",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "AUTH025": {
+   "title": "Record changed by id without an owner check",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "AUTH026": {
+   "title": "Short random id used as a capability",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 2,
+   "seeded_found": 2,
+   "seeded_recall": 1.0,
+   "by_repo": {},
+   "preview_by_repo": {}
   },
   "BE001": {
    "title": "SQL injection",
@@ -5150,6 +5210,43 @@
     ]
    }
   },
+  "CFG021": {
+   "title": "Session cookie without the Secure flag",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 3,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "bella-openapi": [
+     0,
+     0,
+     2
+    ],
+    "jira-meridian": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "bella-openapi": [
+     0,
+     0,
+     2
+    ],
+    "jira-meridian": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
   "CSHARP001": {
    "title": "ASP.NET Core endpoints with no authorization",
    "preview": true,
@@ -5206,6 +5303,147 @@
    "seeded_recall": null,
    "by_repo": {},
    "preview_by_repo": {}
+  },
+  "CTL001": {
+   "title": "Security check that always passes",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 4,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "werkzeug": [
+     0,
+     0,
+     1
+    ],
+    "wsgidav": [
+     0,
+     0,
+     3
+    ]
+   },
+   "preview_by_repo": {
+    "werkzeug": [
+     0,
+     0,
+     1
+    ],
+    "wsgidav": [
+     0,
+     0,
+     3
+    ]
+   }
+  },
+  "CTL002": {
+   "title": "Sanitizer that returns its input unchanged",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 2,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "act-solo-ai": [
+     0,
+     0,
+     1
+    ],
+    "careconnect": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "act-solo-ai": [
+     0,
+     0,
+     1
+    ],
+    "careconnect": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "CTL003": {
+   "title": "Authorization flag hard-coded to true",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "CTL004": {
+   "title": "Security check that can never run",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "CTL005": {
+   "title": "Auth middleware defined but never used",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 2,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "fastapi-react": [
+     0,
+     0,
+     1
+    ],
+    "next-saas-stripe-starter": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "fastapi-react": [
+     0,
+     0,
+     1
+    ],
+    "next-saas-stripe-starter": [
+     0,
+     0,
+     1
+    ]
+   }
   },
   "DATA001": {
    "title": "Database query inside a loop (N+1)",
@@ -6454,6 +6692,78 @@
   },
   "DATA016": {
    "title": "Background job not safe to retry",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "DATA017": {
+   "title": "Soft-deleted record still served",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "DATA025": {
+   "title": "Route returns a secret or expected value",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 1,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "DATA026": {
+   "title": "Health endpoint lists users or ids",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "DATA027": {
+   "title": "Evidence hash computed over decoded data",
    "preview": true,
    "tp": 0,
    "fp": 0,
@@ -7720,7 +8030,7 @@
   "LLM005": {
    "title": "Agent tool with dangerous capability",
    "preview": false,
-   "tp": 20,
+   "tp": 19,
    "fp": 0,
    "needs_review": 0,
    "lost_tp": 0,
@@ -7736,7 +8046,7 @@
      0
     ],
     "vibe-trading": [
-     16,
+     15,
      0,
      0
     ]
@@ -10063,6 +10373,21 @@
    },
    "preview_by_repo": {}
   },
+  "QA015": {
+   "title": "Integration tests never run by CI",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
   "REL001": {
    "title": "Outbound HTTP request without a timeout",
    "preview": false,
@@ -10422,6 +10747,120 @@
      0
     ]
    },
+   "preview_by_repo": {}
+  },
+  "REL007": {
+   "title": "Route without the rate limit its sibling routes have",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "REL008": {
+   "title": "Process-local rate limiter in a multi-process deployment",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "REL025": {
+   "title": "Request field with no bound drives compute",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 1,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "flexible-graphrag": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "flexible-graphrag": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "REL026": {
+   "title": "Upload decoded with no duration, pixel or member cap",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 1,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "REL027": {
+   "title": "Request input parsed without error handling",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "REL028": {
+   "title": "Model loaded on every request",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 1,
+   "seeded_found": 1,
+   "seeded_recall": 1.0,
+   "by_repo": {},
    "preview_by_repo": {}
   },
   "SEC001": {
@@ -11351,6 +11790,503 @@
      2,
      31,
      0
+    ]
+   }
+  },
+  "TQ001": {
+   "title": "Test mocks away the authorization it relies on",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 17,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "bella-openapi": [
+     0,
+     0,
+     4
+    ],
+    "chat-systems": [
+     0,
+     0,
+     12
+    ],
+    "koel": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "bella-openapi": [
+     0,
+     0,
+     4
+    ],
+    "chat-systems": [
+     0,
+     0,
+     12
+    ],
+    "koel": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "TQ002": {
+   "title": "Security tests without a negative case",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 46,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "ai-chatbot": [
+     0,
+     0,
+     1
+    ],
+    "bella-openapi": [
+     0,
+     0,
+     2
+    ],
+    "chatbot-ui": [
+     0,
+     0,
+     1
+    ],
+    "dvga": [
+     0,
+     0,
+     1
+    ],
+    "express": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-react": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     1
+    ],
+    "flask": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     2
+    ],
+    "jasontaylordev-CleanArchitecture": [
+     0,
+     0,
+     1
+    ],
+    "jhipster-sample-app": [
+     0,
+     0,
+     9
+    ],
+    "jira-meridian": [
+     0,
+     0,
+     1
+    ],
+    "kellnr": [
+     0,
+     0,
+     2
+    ],
+    "koel": [
+     0,
+     0,
+     15
+    ],
+    "mCaptcha": [
+     0,
+     0,
+     1
+    ],
+    "nodegoat": [
+     0,
+     0,
+     2
+    ],
+    "realworld-rust-axum-sqlx": [
+     0,
+     0,
+     2
+    ],
+    "sili-smart-hr": [
+     0,
+     0,
+     2
+    ]
+   },
+   "preview_by_repo": {
+    "ai-chatbot": [
+     0,
+     0,
+     1
+    ],
+    "bella-openapi": [
+     0,
+     0,
+     2
+    ],
+    "chatbot-ui": [
+     0,
+     0,
+     1
+    ],
+    "dvga": [
+     0,
+     0,
+     1
+    ],
+    "express": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-react": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     1
+    ],
+    "flask": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     2
+    ],
+    "jasontaylordev-CleanArchitecture": [
+     0,
+     0,
+     1
+    ],
+    "jhipster-sample-app": [
+     0,
+     0,
+     9
+    ],
+    "jira-meridian": [
+     0,
+     0,
+     1
+    ],
+    "kellnr": [
+     0,
+     0,
+     2
+    ],
+    "koel": [
+     0,
+     0,
+     15
+    ],
+    "mCaptcha": [
+     0,
+     0,
+     1
+    ],
+    "nodegoat": [
+     0,
+     0,
+     2
+    ],
+    "realworld-rust-axum-sqlx": [
+     0,
+     0,
+     2
+    ],
+    "sili-smart-hr": [
+     0,
+     0,
+     2
+    ]
+   }
+  },
+  "TQ003": {
+   "title": "Security test asserts only the status code",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 39,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "djangoproject.com": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-react": [
+     0,
+     0,
+     3
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     14
+    ],
+    "flasky": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     1
+    ],
+    "koel": [
+     0,
+     0,
+     1
+    ],
+    "node-express-boilerplate": [
+     0,
+     0,
+     13
+    ],
+    "pygoat": [
+     0,
+     0,
+     5
+    ]
+   },
+   "preview_by_repo": {
+    "djangoproject.com": [
+     0,
+     0,
+     1
+    ],
+    "fastapi-react": [
+     0,
+     0,
+     3
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     14
+    ],
+    "flasky": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     1
+    ],
+    "koel": [
+     0,
+     0,
+     1
+    ],
+    "node-express-boilerplate": [
+     0,
+     0,
+     13
+    ],
+    "pygoat": [
+     0,
+     0,
+     5
+    ]
+   }
+  },
+  "TQ004": {
+   "title": "Denied-write test never checks the data is unchanged",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 8,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "fastapi-react": [
+     0,
+     0,
+     4
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     2
+    ],
+    "flask": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "fastapi-react": [
+     0,
+     0,
+     4
+    ],
+    "fastapi-realworld-example-app": [
+     0,
+     0,
+     2
+    ],
+    "flask": [
+     0,
+     0,
+     1
+    ],
+    "full-stack-fastapi-template": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "TRUST001": {
+   "title": "Sensitive route without the auth check other routes have",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "TRUST002": {
+   "title": "Simulation or demo route on the production app",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "TRUST003": {
+   "title": "Client-controlled trust label decides policy",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 1,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   },
+   "preview_by_repo": {
+    "pygoat": [
+     0,
+     0,
+     1
+    ]
+   }
+  },
+  "TRUST004": {
+   "title": "Signing key falls back to an ephemeral or placeholder value",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 0,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": null,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {},
+   "preview_by_repo": {}
+  },
+  "TRUST005": {
+   "title": "Security state kept only in memory",
+   "preview": true,
+   "tp": 0,
+   "fp": 0,
+   "needs_review": 2,
+   "lost_tp": 0,
+   "precision": null,
+   "precision_pessimistic": 0.0,
+   "seeded_expected": 0,
+   "seeded_found": 0,
+   "seeded_recall": null,
+   "by_repo": {
+    "pygoat": [
+     0,
+     0,
+     2
+    ]
+   },
+   "preview_by_repo": {
+    "pygoat": [
+     0,
+     0,
+     2
     ]
    }
   },
