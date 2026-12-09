@@ -12,7 +12,7 @@ from vibeaudit.cli import main
 from vibeaudit.exploit import ExploitError
 from vibeaudit.model import Finding
 from vibeaudit.scanner import Options, scan
-from vibeaudit.verify import CONFIRMED, INCONCLUSIVE, REFUTED, STATIC, Verifier, load_users, make_target
+from vibeaudit.verify import CONFIRMED, INCONCLUSIVE, NOT_TESTED, REFUTED, STATIC, Verifier, load_users, make_target
 
 flask = pytest.importorskip("flask")
 
@@ -105,6 +105,7 @@ def login():
     return "bad credentials", 401
 '''
 USERS = ({"Authorization": "Bearer test-user-1"}, {"Authorization": "Bearer test-user-2"})
+FAST = {"burst": 5, "sustained_gap": 0}
 
 
 def _load(tmp_path, source, name):
@@ -146,28 +147,33 @@ CASES = [("AUTH003", "/notes/<nid>"), ("AUTH002", "/admin/stats"), ("BE006", "/f
 def test_flask_vulnerable_app_is_confirmed_with_redacted_evidence(flask_app):
     url, tmp_path = flask_app
     findings, routes = _findings(tmp_path, *CASES)
-    counts = Verifier(make_target(url, allow_writes=True), routes, *USERS, burst=5).run(findings)
+    counts = Verifier(make_target(url, allow_writes=True), routes, *USERS, **FAST).run(findings)
     got = {f.rule_id: f.verification for f in findings}
     assert all(v["status"] == CONFIRMED for v in got.values()), {k: (v["status"], v["reason"]) for k, v in got.items()}
     assert counts[CONFIRMED] == len(CASES)
     assert all(f.confirmed and f.verification["evidence"] for f in findings)  # never confirmed without a recorded probe
     dumped = json.dumps([f.to_dict() for f in findings])
     assert "test-user-1" not in dumped and "test-user-2" not in dumped and "<REDACTED>" in dumped
-    graph = attackgraph.build(findings, routes)
-    assert graph["paths"][0]["confirmed"] >= 1 and graph["paths"][0]["rank"] == 1
-    assert all(p["steps"][0]["stage"] == "entry" for p in graph["paths"])
+    assert all(f.verification["evidence"][0]["reproduce"].startswith("curl ") for f in findings)
+    assert "test-user" not in json.dumps([f.verification["evidence"] for f in findings])
+    graph = attackgraph.build(findings, routes)  # no data-flow evidence on these findings: associations, not paths
+    assert graph["paths"] == [] and graph["associations"]
+    assert all(e["evidence_type"] == "same_route_association" for e in graph["edges"])
 
 
 @pytest.mark.parametrize("flask_app", [SAFE], indirect=True)
 def test_flask_safe_app_is_refuted(flask_app):
     url, tmp_path = flask_app
     findings, routes = _findings(tmp_path, *CASES)
-    Verifier(make_target(url, allow_writes=True), routes, *USERS, burst=5).run(findings)
+    Verifier(make_target(url, allow_writes=True), routes, *USERS, **FAST).run(findings)
     got = {f.rule_id: f.verification for f in findings}
     assert all(v["status"] == REFUTED for v in got.values()), {k: (v["status"], v["reason"]) for k, v in got.items()}
     assert not any(f.confirmed for f in findings)
     graph = attackgraph.build(findings, routes)
     assert all(p["score"] == 0 for p in graph["paths"])  # refuted steps add nothing to a path's rank
+    assert all(v["conditions"] and v["scope"].startswith("refuted only for the conditions tested") for v in got.values())
+    assert "not tested: other tenant" in got["AUTH003"]["reason"]
+    assert "admin context was not tested" in got["AUTH002"]["reason"]
 
 
 @pytest.mark.parametrize("flask_app", [VULNERABLE], indirect=True)
@@ -179,8 +185,11 @@ def test_inconclusive_without_users_writes_or_route(flask_app):
     Verifier(make_target(url), routes).run(findings + [stray, other])  # no users, no --allow-writes
     assert [f.verification["status"] for f in findings + [stray]] == [INCONCLUSIVE] * 3
     assert "two synthetic test users" in findings[0].verification["reason"]
-    assert "--allow-writes" in findings[1].verification["reason"]
-    assert other.verification["status"] == STATIC
+    assert "VIBEAUDIT_USER1" in findings[0].verification["missing"]
+    assert "--allow-writes" in findings[1].verification["reason"] and findings[1].verification["missing"].startswith("--allow-writes")
+    assert "HTTP route" in stray.verification["missing"]
+    assert other.verification["status"] == NOT_TESTED and other.verification_status == NOT_TESTED
+    assert Finding("SEC001", "a.py", 1, "m", "high").verification_status == STATIC  # never verified
 
 
 @pytest.mark.parametrize("flask_app", [VULNERABLE], indirect=True)
@@ -189,13 +198,15 @@ def test_cli_verify_writes_json_html_and_attack_graph(flask_app, tmp_path_factor
     monkeypatch.setenv("VIBEAUDIT_USER1", "Authorization: Bearer test-user-1")
     monkeypatch.setenv("VIBEAUDIT_USER2", "Authorization: Bearer test-user-2")
     out = tmp_path_factory.mktemp("out")
-    code = main(["verify", "--target", url, "--path", str(tmp_path), "--format", "json", "-o", str(out / "v.json")])
+    code = main(["verify", "--target", url, "--path", str(tmp_path), "--format", "json", "-o", str(out / "v.json"),
+                 "--sustained-gap", "0"])
     data = json.loads((out / "v.json").read_text())
     statuses = {f["verification"]["status"] for f in data["findings"]}
-    assert statuses <= {STATIC, CONFIRMED, REFUTED, INCONCLUSIVE} and data["meta"]["verify"]["requests"] > 0
+    assert statuses <= {NOT_TESTED, CONFIRMED, REFUTED, INCONCLUSIVE} and data["meta"]["verify"]["requests"] > 0
     assert code == (1 if CONFIRMED in statuses else 0)
     assert "paths" in data["meta"]["attack_graph"] and data["meta"]["attack_graph"]["nodes"]
-    main(["verify", "--target", url, "--path", str(tmp_path), "--format", "html", "-o", str(out / "v.html")])
+    main(["verify", "--target", url, "--path", str(tmp_path), "--format", "html", "-o", str(out / "v.html"),
+          "--sustained-gap", "0"])
     assert "Verification:" in (out / "v.html").read_text()
 
 
@@ -249,7 +260,8 @@ def test_target_safety_boundaries(tmp_path, monkeypatch):
     with pytest.raises(ExploitError, match="not sent"):
         t.request("POST", "/x")
     (tmp_path / "u.json").write_text(json.dumps({"user1": {"Authorization": "Bearer a"}, "user2": {"Cookie": "s=b"}}))
-    assert load_users(str(tmp_path / "u.json")) == ({"Authorization": "Bearer a"}, {"Cookie": "s=b"})
+    assert load_users(str(tmp_path / "u.json")) == {"user1": {"Authorization": "Bearer a"}, "user2": {"Cookie": "s=b"},
+                                                    "other_tenant": {}, "admin": {}}
     monkeypatch.setenv("VIBEAUDIT_USER1", "no colon here")
     with pytest.raises(ExploitError):
         load_users()

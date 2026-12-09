@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Attack graph: findings are linked only by recorded data-flow evidence (taint flow, call argument or return, model output, a named shared store). Same-route findings with no flow are listed as code associations, not path steps. Every edge carries both nodes and locations, the evidence type, a confidence and a verification state. Paths are candidates unless every finding step is `dynamically_confirmed` by `vibeaudit verify`, and are ranked by evidence, reachability, trust-boundary crossings, attacker control, auth bypass and runtime confirmation. The text report now shows these paths instead of the category-based correlation.
+- `vibeaudit verify`: results are `dynamically_confirmed`, `dynamically_refuted` (scoped to the listed conditions tested), `inconclusive` (with the exact `missing` prerequisite) or `not_tested` (no probe). Role checks use anonymous, regular-user and admin contexts; IDOR checks owner, non-owner and other-tenant users (`VIBEAUDIT_OTHER_TENANT`, `VIBEAUDIT_ADMIN`); rate limits are probed with a burst and sustained requests (`--sustained-gap`); SSRF with a private address, a private host name and a canary redirect, all local. Evidence keeps each request's context and a redacted curl line. Probes never send an absolute URL. `docs/VERIFY_COVERAGE.md` is the generated rule-to-probe matrix.
+
 ## [0.30.0] - 2026-12-09
 
 ### Added
