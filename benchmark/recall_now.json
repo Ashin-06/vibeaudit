@@ -1,8 +1,8 @@
 {
  "original": {
   "locations": 17,
-  "matching_rule": 8,
-  "any_finding": 9
+  "matching_rule": 11,
+  "any_finding": 12
  },
  "tuned2": {
   "locations": 47,

@@ -31,6 +31,11 @@ DB_READS = {"fetchrow", "fetchval", "fetchone", "fetchall", "fetchmany", "scalar
 ORM_BUILDERS = {"select", "where", "filter", "filter_by", "limit", "offset", "order_by", "join", "outerjoin", "values",
                 "select_from", "returning", "group_by", "having", "options", "distinct", "with_only_columns", "in_"}
 FIXED_HOST = re.compile(r"https?://[^/{%]+/")
+VECTOR_METHODS = {"similarity_search", "similarity_search_with_score", "similarity_search_with_relevance_scores",
+                  "max_marginal_relevance_search", "asimilarity_search", "query", "search", "get", "delete", "query_points"}
+VECTOR_FILTER_KWS = {"filter", "filters", "where", "where_document", "query_filter", "expr"}
+NON_DB_RECEIVER = re.compile(r"(?i)(?:registry|tools?$|tool_|executor|dispatcher|handler)")
+CONTAINER_ADDS = {"append", "extend", "insert", "add", "appendleft"}
 CALL_DEPTH = 3  # calls followed from a route, tool or model output to a sink
 Taint = Dict[str, int]  # kind -> line where it entered
 
@@ -643,6 +648,7 @@ class Ctx:
         self.try_depth = 0
         self.depth = 0  # calls followed to get here (cross-function taint)
         self.cli = False  # a click / Typer command the developer runs, not a request handler
+        self.origin: Dict[str, int] = {}  # line where a name last took on tainted data
 
 
 class PyScanner:
@@ -1270,9 +1276,13 @@ class PyScanner:
                     if got is not None:
                         got_key = (got[0], getattr(got[1], "name", ""))
                         # safe_path(p, root) confines p under root; a root chosen by the caller confines nothing
-                        if got_key in self.path_sanitizers and not any(
-                                self.taint(x, ctx) for x in [*node.args[1:], *[k.value for k in node.keywords]]):
-                            ctxs = ctxs | {"path", "path_rw"}
+                        if got_key in self.path_sanitizers:
+                            roots = [*node.args[1:], *[k.value for k in node.keywords]]
+                            root_t = merge(*(self.taint(x, ctx) for x in roots))
+                            if not root_t:
+                                ctxs = ctxs | {"path", "path_rw"}
+                            elif node.args and self.taint(node.args[0], ctx):
+                                self._unconfined_root(node, roots, root_t, ctx)
                         if got_key in self.slug_sanitizers:
                             ctxs = ctxs | {"path_rw"}
             if "*" in ctxs or (sink and (sink in ctxs or (sink == "path_rw" and "path" in ctxs))):
@@ -1323,6 +1333,8 @@ class PyScanner:
                 ctx.sanitized.pop(target.id, None)
             if value is not None:
                 ctx.assigned[target.id] = value
+                if t:
+                    ctx.origin[target.id] = value.lineno  # type: ignore[attr-defined]
         elif isinstance(target, (ast.Tuple, ast.List)):
             if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts) \
                     and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts)):
@@ -1396,6 +1408,8 @@ class PyScanner:
                             ctx.sanitized.pop(base, None)
             elif isinstance(st, (ast.For, ast.AsyncFor)):
                 self.assign(st.target, self.taint(st.iter, ctx), ctx)
+                if isinstance(st.target, ast.Name) and root_name(st.iter) in ctx.origin:
+                    ctx.origin[st.target.id] = ctx.origin[root_name(st.iter)]
                 self.walk_block(st.body, ctx)
                 self.walk_block(st.orelse, ctx)
             elif isinstance(st, ast.While):
@@ -1465,6 +1479,15 @@ class PyScanner:
                 if value_error_exits and guarded_try_paths:
                     for pname in guarded_try_paths:
                         ctx.sanitized.setdefault(pname, set()).add("path")
+            elif isinstance(st, ast.Expr) and isinstance(st.value, ast.Call) and isinstance(st.value.func, ast.Attribute) \
+                    and st.value.func.attr in CONTAINER_ADDS and isinstance(st.value.func.value, ast.Name):
+                # roots.append(tainted): the container now holds tainted data, so iterating it yields tainted items
+                added = merge(*(self.taint(a, ctx) for a in st.value.args))
+                if added:
+                    name = st.value.func.value.id
+                    ctx.env[name] = merge(ctx.env.get(name, {}), added)
+                    ctx.origin[name] = st.lineno
+                    ctx.sanitized.pop(name, None)
             elif type(st).__name__ == "Match":
                 for case in st.cases:  # type: ignore[attr-defined]
                     self.walk_block(case.body, ctx)
@@ -1508,6 +1531,15 @@ class PyScanner:
         else:
             return False
         return True
+
+    def _unconfined_root(self, call: ast.Call, roots: List[ast.expr], t: Taint, ctx: Ctx) -> None:
+        """safe_path(p, root) with a model-chosen root: reported where that root comes in, which is what to fix."""
+        t = {k: v for k, v in t.items() if k in ("tool", "llm")}
+        names = [r.id for r in roots if isinstance(r, ast.Name)]
+        line = ctx.origin.get(names[0], call.lineno) if names else call.lineno
+        anchor = ast.Pass(lineno=line, col_offset=0)
+        self.sink(anchor, t, "BE006", f"the root of the confinement helper `{last_name(call.func)}` (line {call.lineno}), "
+                  "so the path it confines can be anywhere", "high", False)
 
     def _check_mongo_json_loads(self, st: ast.Assign, t: Taint, ctx: Ctx) -> None:
         """Detect `query = json.loads(...)` in MongoDB code without `$`-operator stripping/type validation."""
@@ -1692,9 +1724,16 @@ class PyScanner:
                 t_mongo = self.taint(arg0, ctx, sink="nosql")
                 if "user" in t_mongo and not _safe_mongo_filter(msrc):
                     self.sink(call, {"user": t_mongo["user"]}, "BE010", "a MongoDB query filter without type checks", "high", False)
+        # vector-store metadata filter chosen by the model: it decides whose documents are retrieved or deleted
+        if is_attr and name in VECTOR_METHODS:
+            for vkw in call.keywords:
+                if vkw.arg in VECTOR_FILTER_KWS:
+                    t_vec = {key: v for key, v in self.taint(vkw.value, ctx).items() if key in ("tool", "llm")}
+                    if t_vec and self.sink(call, t_vec, "LLM005", "a vector-store metadata filter", "high", False):
+                        break
         # SQL
         if is_attr and name in ("execute", "executemany", "executescript", "raw", "read_sql", "read_sql_query") or d in ("text", "sqlalchemy.text", "sa.text"):
-            if arg0 is not None:
+            if arg0 is not None and not (is_attr and NON_DB_RECEIVER.search(dotted(call.func.value))):  # type: ignore[attr-defined]
                 src = self.resolve(arg0, ctx)
                 t_sql = self.taint(arg0, ctx, sink="sql")
                 formatted = is_formatted(src) and re.search(r"(?i)\b(select|insert|update|delete|drop|create|alter|where)\b", string_parts(src))
