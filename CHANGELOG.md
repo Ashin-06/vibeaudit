@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-09
+
 ### Added
 - Trust-boundary rules (experimental): TRUST001 a sensitive route (consent, tokens, revocation, audit, enrollment, keys, roles) without the auth check other routes have; TRUST002 a simulation or demo route on the production app that changes objects the real routes use; TRUST003 a client-sent role, channel, verified, trusted or sensitivity field that decides policy; TRUST004 a signing key that falls back to a per-process random value or a placeholder literal; TRUST005 revocation, consent, audit or token state kept only in memory. A voice ground-truth set (benchmark/voice_manifest.json, 21 flaws in three apps) with `tools/voice_recall.py`.
 - `vibeaudit routes` is a route authorization matrix: every route's auth guard, rate limit (route, router or app level), input validation and owner check, with anomalies such as a route that lacks a guard most routes of its file have. New `--format sarif` and `--fail-on-anomaly`; Studio's routes view shows the same matrix.
