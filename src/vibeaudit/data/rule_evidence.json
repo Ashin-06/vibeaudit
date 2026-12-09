@@ -207,6 +207,27 @@
    0
   ]
  },
+ "AUTH027": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "AUTH028": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "AUTH029": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "BE001": {
   "false_positive_causes": [
    "The f-strings interpolate constant enum and table identifiers in an Alembic migration; parameters cannot bind identifiers.",
@@ -1270,6 +1291,13 @@
   ]
  },
  "MCP006": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "MCP007": {
   "false_positive_causes": [],
   "heldout": [
    0,

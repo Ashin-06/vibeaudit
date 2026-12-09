@@ -93,7 +93,8 @@ def training_app_recall(tools: Dict[str, List[dict]]) -> Dict[str, Dict]:
 
 
 def main() -> int:
-    gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+    gt = [g for g in json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+          if not g.get("split") or g["split"] in bench_report.NEW_SPLITS]  # tuned3 is not in the published comparison yet
     labels: Dict[str, str] = {}
     if (BENCH / "compare_labels.json").is_file():
         labels = json.loads((BENCH / "compare_labels.json").read_text(encoding="utf-8"))

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Authorization-flow rules (experimental), found by following a request-controlled id to the query that uses it rather than by route patterns: AUTH027 a record read or changed by a request id with no owner condition and no check after it, while other queries on the model filter by the caller (Django ORM, SQLAlchemy, Prisma, Mongoose, Sequelize, one hop into helpers; an owner check wrapped in `if record.owner:` counts as missing); AUTH028 a record loaded by id without the workspace or tenant the function was given; AUTH029 a router without the auth middleware its siblings use, a route that skips the access check its sibling routes call for the same parameter, or a raw Starlette/FastMCP custom route with no credential check; MCP007 an MCP server whose auth is off unless configured while it binds to 0.0.0.0. Findings land on the query or mount line.
+- tuned3, a tuning split of 19 authorization locations from fixed 2025-2026 advisories (IDOR, tenant isolation, missing auth, MCP tool authorization, RAG ownership), with no advisory or repository shared with heldout2, heldout3 or heldout4.
+
 ## [0.30.0] - 2026-12-09
 
 ### Added

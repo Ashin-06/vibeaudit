@@ -1176,6 +1176,11 @@ _R = [
          "Split capabilities across servers the user enables separately, mount only the project directory, and "
          "keep shell tools behind approval or a sandbox.",
          "CWE-250", "LLM06:2025", preview=True, preview_reason=NEW_MCP),
+    Rule("MCP007", "MCP server on all interfaces with auth off by default", "mcp", "high",
+         "An MCP server served over HTTP passes an auth provider that stays None unless OAuth is configured, and binds "
+         "to 0.0.0.0. In the default setup any host on the network can call its tools without credentials.",
+         "Bind to 127.0.0.1 by default, or refuse to start over HTTP on a public interface without auth configured.",
+         "CWE-306", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
     Rule("LLM033", "Vector search filter not bound to the signed-in user", "llm", "high",
          "A signed-in route filters its vector search, but not on the signed-in user: the owner or tenant id in the "
          "filter comes from the request, a project helper builds a filter that never uses the user, or documents are "
@@ -1300,6 +1305,27 @@ _R = [
          "with the record's owner. Anyone who learns or guesses the id changes another user's record.",
          "Load the record, compare its owner with the signed-in user (or require an admin permission), then change it.",
          "CWE-639", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH027", "Record reached by a request id with no owner condition", "auth", "high",
+         "An id from the request reaches a database read, update or delete whose condition has no owner or user, and "
+         "nothing after the query compares the record with the caller, while other queries on the same model do "
+         "filter by the caller. An owner check wrapped in `if record.owner:` counts as missing: a record with no owner "
+         "set is served to anyone. Any caller who knows or guesses an id reaches another user's record.",
+         "Put the caller in the query (`Model.objects.get(id=pk, user=request.user)`, `where: { id, userId: user.id }`) "
+         "or compare the loaded record's owner with the caller before using it, also when the owner field is empty.",
+         "CWE-639", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH028", "Record loaded by id without the caller's tenant scope", "auth", "high",
+         "A function receives the caller's workspace, tenant or organization, then loads a record by another id "
+         "without that scope in the query. A caller reaches a record of another workspace by its id.",
+         "Add the scope to the query (`where: { id, workspaceId: workspace.id }`, `.filter(Doc.workspace_id == ws.id)`).",
+         "CWE-639", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH029", "Route or router without the auth check its siblings have", "auth", "high",
+         "A router registers state-changing routes without the auth middleware its sibling routers import from the "
+         "same module; a route takes a path parameter that its siblings pass to an access-check function and never "
+         "calls it; or a raw Starlette Route or FastMCP custom_route, which skips the server's auth, mounts a "
+         "state-changing handler that checks no credential, or checks it only when a secret is configured.",
+         "Add the same auth middleware or access check the sibling routes use; in raw routes, reject the request "
+         "unless a credential is configured and matches.",
+         "CWE-306", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
     Rule("AUTH026", "Short random id used as a capability", "auth", "medium",
          "A random value under 64 bits (uuid4().hex[:8], token_hex(4), randomBytes(4)) names a token, challenge, "
          "consent or record that a request looks up. At 32 to 40 bits a client can enumerate live ids.",

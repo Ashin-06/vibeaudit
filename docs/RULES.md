@@ -3,11 +3,11 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-226 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+230 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot.
 
-131 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+135 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1013,6 +1013,9 @@ References: CWE-200, A02:2021
 | [AUTH020](#auth020) | high | experimental | unmeasured | Payment confirmed without a signed provider webhook |
 | [AUTH025](#auth025) | high | experimental | unmeasured | Record changed by id without an owner check |
 | [AUTH026](#auth026) | medium | experimental | unmeasured | Short random id used as a capability |
+| [AUTH027](#auth027) | high | experimental | unmeasured | Record reached by a request id with no owner condition |
+| [AUTH028](#auth028) | high | experimental | unmeasured | Record loaded by id without the caller's tenant scope |
+| [AUTH029](#auth029) | high | experimental | unmeasured | Route or router without the auth check its siblings have |
 | [CSHARP001](#csharp001) | high | experimental | unmeasured | ASP.NET Core endpoints with no authorization |
 | [CTL001](#ctl001) | high | experimental | unmeasured | Security check that always passes |
 | [CTL002](#ctl002) | high | experimental | unmeasured | Sanitizer that returns its input unchanged |
@@ -1370,6 +1373,48 @@ Why it matters: A random value under 64 bits (uuid4().hex[:8], token_hex(4), ran
 How to fix: Use at least 64 random bits for ids that grant access: the full uuid4().hex or secrets.token_urlsafe(16).
 
 References: CWE-334, A07:2021
+
+### AUTH027
+
+**Record reached by a request id with no owner condition** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An id from the request reaches a database read, update or delete whose condition has no owner or user, and nothing after the query compares the record with the caller, while other queries on the same model do filter by the caller. An owner check wrapped in `if record.owner:` counts as missing: a record with no owner set is served to anyone. Any caller who knows or guesses an id reaches another user's record.
+
+How to fix: Put the caller in the query (`Model.objects.get(id=pk, user=request.user)`, `where: { id, userId: user.id }`) or compare the loaded record's owner with the caller before using it, also when the owner field is empty.
+
+References: CWE-639, A01:2021
+
+### AUTH028
+
+**Record loaded by id without the caller's tenant scope** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A function receives the caller's workspace, tenant or organization, then loads a record by another id without that scope in the query. A caller reaches a record of another workspace by its id.
+
+How to fix: Add the scope to the query (`where: { id, workspaceId: workspace.id }`, `.filter(Doc.workspace_id == ws.id)`).
+
+References: CWE-639, A01:2021
+
+### AUTH029
+
+**Route or router without the auth check its siblings have** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A router registers state-changing routes without the auth middleware its sibling routers import from the same module; a route takes a path parameter that its siblings pass to an access-check function and never calls it; or a raw Starlette Route or FastMCP custom_route, which skips the server's auth, mounts a state-changing handler that checks no credential, or checks it only when a secret is configured.
+
+How to fix: Add the same auth middleware or access check the sibling routes use; in raw routes, reject the request unless a credential is configured and matches.
+
+References: CWE-306, A01:2021
 
 ### CSHARP001
 
@@ -2447,6 +2492,7 @@ References: CWE-639, LLM08:2025
 | [MCP004](#mcp004) | high | experimental | unmeasured | MCP tool loads state by a model-supplied id with no owner check |
 | [MCP005](#mcp005) | high | experimental | unmeasured | SSRF through an MCP tool's URL argument |
 | [MCP006](#mcp006) | medium | experimental | unmeasured | MCP server with excessive capability |
+| [MCP007](#mcp007) | high | experimental | unmeasured | MCP server on all interfaces with auth off by default |
 
 ### MCP001
 
@@ -2531,6 +2577,20 @@ Why it matters: One server gives the agent a shell, file writes and network acce
 How to fix: Split capabilities across servers the user enables separately, mount only the project directory, and keep shell tools behind approval or a sandbox.
 
 References: CWE-250, LLM06:2025
+
+### MCP007
+
+**MCP server on all interfaces with auth off by default** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An MCP server served over HTTP passes an auth provider that stays None unless OAuth is configured, and binds to 0.0.0.0. In the default setup any host on the network can call its tools without credentials.
+
+How to fix: Bind to 127.0.0.1 by default, or refuse to start over HTTP on a public interface without auth configured.
+
+References: CWE-306, A01:2021
 
 ## Code quality and tests
 

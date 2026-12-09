@@ -2235,6 +2235,196 @@
    "advisory": "GHSA-5m6c-38r8-5w76",
    "split": "heldout3",
    "recall_only": true
+  },
+  {
+   "name": "anything-llm-2qmm",
+   "url": "https://github.com/Mintplex-Labs/anything-llm",
+   "commit": "f2030343d7a3701d096622efaa22fc4aaadd174c",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-2qmm-82f7-8qj5",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "anything-llm-p5rf",
+   "url": "https://github.com/Mintplex-Labs/anything-llm",
+   "commit": "6b2ed8ec124e31097107a7887e6ee828491a77b4",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p5rf-8p88-979c",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "anything-llm-8wh8",
+   "url": "https://github.com/Mintplex-Labs/anything-llm",
+   "commit": "296852d23b020173f8508d390e77e347e82e0cae",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-8wh8-3v68-whwj",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "LibreChat-wwj3",
+   "url": "https://github.com/danny-avila/LibreChat",
+   "commit": "3571dfcf22282f6be5ff6ef70e2a498c8cd366de",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-wwj3-x5mw-wq7x",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "MaxKB-39qj",
+   "url": "https://github.com/1Panel-dev/MaxKB",
+   "commit": "232f209afa11f166fe4d9864528ed6df9c85fdc1",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-39qj-6jrm-7mh8",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "nocodb-p9x3",
+   "url": "https://github.com/nocodb/nocodb",
+   "commit": "dfbe836577354ba780563a5cf8cb50bfc61a203e",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p9x3-w98f-7j3q",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "askbot-r2jv",
+   "url": "https://github.com/askbot/askbot-devel",
+   "commit": "ffae1aee7db8d4c909a412aa763d41f08853a8fa",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-r2jv-fwfr-4j8c",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "pretix-pmjj",
+   "url": "https://github.com/pretix/pretix",
+   "commit": "703be2ebb82c0d1cacb41fc76e55ba30561414d6",
+   "licence": "NOASSERTION",
+   "kind": "pre-fix",
+   "advisory": "GHSA-pmjj-h5jm-vxh4",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "django-mdeditor-qp2c",
+   "url": "https://github.com/pylixm/django-mdeditor",
+   "commit": "cebeec95fd9d9e6ee510a2b697fefa263b3c70f8",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-qp2c-xqv6-phh6",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "actual-m2cq",
+   "url": "https://github.com/actualbudget/actual",
+   "commit": "0d6742664b7a5f111013bc6392bf3fda5e2c8a7c",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-m2cq-xjgm-f668",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "gittensory-382c",
+   "url": "https://github.com/jsonbored/gittensory",
+   "commit": "0fb238021991ac9f1cb033f311078b9e5643f239",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-382c-vx95-w3p5",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "better-auth-4vcf",
+   "url": "https://github.com/better-auth/better-auth",
+   "commit": "8c8b8a2fae7038bf9098977aa13372b9d537b36b",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4vcf-q4xf-f48m",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "calibre-web-fj5v",
+   "url": "https://github.com/janeczku/calibre-web",
+   "commit": "6aad9378b8fc8d0edf1b8754593024325d8fe456",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-fj5v-w2jp-wqvj",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "geolens-p23g",
+   "url": "https://github.com/geolens-io/geolens",
+   "commit": "9e1c345b111d5b82edc23171dfdc497f90c8bd4e",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-p23g-mvhj-jh3j",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "ha-mcp-q855",
+   "url": "https://github.com/homeassistant-ai/ha-mcp",
+   "commit": "4f737ac7c116e9afa046ab45b1230e2cdb5ae959",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-q855-8rh5-jfgq",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "deeptutor-jg88",
+   "url": "https://github.com/hkuds/deeptutor",
+   "commit": "86ff120668c92c2d9a67d4570df636b8167b770c",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-jg88-rvpc-qvxj",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "superset-w6c7",
+   "url": "https://github.com/apache/superset",
+   "commit": "d8686c2d12988dfb488b13c3655f26ccb6c77c0c",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-w6c7-j32f-rq8j",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "mcp-pinot-73cv",
+   "url": "https://github.com/startreedata/mcp-pinot",
+   "commit": "dfa420a3aaee51f073450a729266f2ba7801ba0b",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-73cv-556c-w3g6",
+   "split": "tuned3",
+   "recall_only": true
+  },
+  {
+   "name": "weblate-vj45",
+   "url": "https://github.com/WeblateOrg/weblate",
+   "commit": "8ea7c0a7e3add9345ffa385ad6423cc7e7c6ce2d",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vj45-x3pj-f4w4",
+   "split": "tuned3",
+   "recall_only": true
   }
  ]
 }
