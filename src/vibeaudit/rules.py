@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 CATEGORIES = {
     "secrets": "Secrets",
@@ -51,6 +52,10 @@ class Rule:
 LEVELS = ("experimental", "preview", "stable", "deprecated")
 MIN_LABELLED = 5  # a rule is measured once this many of its held-out findings are labelled
 PROMOTION_PRECISION = 0.9
+CRITICAL_TARGET = 30  # labelled held-out findings a critical rule aims for (30 to 50), beyond the bar of MIN_LABELLED
+# the evidence behind a stable rule, from the snapshot: a promotion record, held-out data that meets the bar today, or
+# neither (stable before promotion records were kept, and not yet revalidated on fresh held-out findings)
+EVIDENCE_STATES = ("promoted", "held-out", "legacy-evidence")
 
 
 NEW_CTL = "New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos."
@@ -1373,14 +1378,35 @@ def _evidence() -> Dict[str, dict]:
 EVIDENCE = _evidence()
 
 
+def wilson(tp: int, n: int, z: float = 1.96) -> Optional[List[float]]:
+    """The 95% Wilson score interval of a precision tp/n, or None below MIN_LABELLED labelled findings, where an
+    interval would be too wide to say anything."""
+    if n < MIN_LABELLED:
+        return None
+    p = tp / n
+    centre, half = (p + z * z / (2 * n)) / (1 + z * z / n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [round(max(0.0, centre - half), 3), round(min(1.0, centre + half), 3)]
+
+
 def confidence(rid: str) -> Dict[str, Any]:
     """Held-out precision of a rule's gating findings from the evidence snapshot, with a level: high (>= 90%),
-    medium (>= 75%), low, or unmeasured (fewer than MIN_LABELLED labelled held-out findings)."""
-    tp, fp = (EVIDENCE.get(rid) or {}).get("heldout") or (0, 0)
+    medium (>= 75%), low, or unmeasured (fewer than MIN_LABELLED labelled held-out findings); its 95% interval once
+    the sample supports one; the sample a rule of its severity aims for; and, for a stable rule, its evidence state."""
+    ev = EVIDENCE.get(rid) or {}
+    tp, fp = ev.get("heldout") or (0, 0)
     n = tp + fp
     p = round(tp / n, 3) if n >= MIN_LABELLED else None
     level = "unmeasured" if p is None else "high" if p >= PROMOTION_PRECISION else "medium" if p >= 0.75 else "low"
-    return {"level": level, "precision": p, "tp": tp, "labelled": n}
+    r = RULES.get(rid)
+    return {"level": level, "precision": p, "tp": tp, "labelled": n, "ci95": wilson(tp, n),
+            "target": CRITICAL_TARGET if r is not None and r.severity == "critical" else MIN_LABELLED,
+            "evidence": evidence_state(rid)}
+
+
+def evidence_state(rid: str) -> Optional[str]:
+    """promoted, held-out or legacy-evidence for a stable rule (see EVIDENCE_STATES); None for any other rule."""
+    r = RULES.get(rid)
+    return (EVIDENCE.get(rid) or {}).get("evidence") if r is not None and r.maturity == "stable" else None
 
 
 def known_limitations(rid: str) -> List[str]:
