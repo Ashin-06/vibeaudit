@@ -66,7 +66,7 @@ QUERY_CALL = re.compile(r"(?i)\b(?:filter|filter_by|where|find\w{0,12}|get_or_40
                         r"|delete\w{0,6}|eq|match|get)\s*\(|\bwhere\s*:|\.objects\s*\.\s*get\s*\(")
 COMPARE = re.compile(r"!==?|===?|\bis\s+not\b|\bnot\s+in\b")
 NEGATED = re.compile(r"!==?|\bis\s+not\b|\bnot\s+in\b")
-GATE = re.compile(r"\s*(?:\}\s*)?(?:if|elif|unless|assert|else\s+if)\b")
+GATE = re.compile(r"^[ \t]*(?:\}[ \t]*)?(?:if|elif|unless|assert|else[ \t]+if)\b")
 DENY = re.compile(r"(?i)\braise\b|\babort\s*\(|\bthrow\b|status\s*\(\s*40[134]|\b40[134]\b|Forbidden|PermissionDenied"
                   r"|Unauthorized|notFound\s*\(|redirect\s*\(|\breturn\b")
 # a recognised ownership helper or a lookup through the caller's association, among OWNERSHIP_EVIDENCE's forms
