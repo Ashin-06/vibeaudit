@@ -745,7 +745,7 @@ def _constant(arg: str) -> bool:
 GO_PATH_SANITIZER = re.compile(r"\b(?:filepath|path)\s*\.\s*Base\s*\(\s*[\w.]*(?:\([^()\n]{0,80}\))?\s*\)")
 # `if !filepath.IsLocal(name) {`, `if strings.Contains(name, "..") {`, `if !strings.HasPrefix(full, root) {` before the sink
 GO_PATH_GUARD = (r"\bif\s+(?:!\s*filepath\s*\.\s*IsLocal\s*\(\s*NAME\s*\)|strings\s*\.\s*Contains\s*\(\s*NAME\s*,\s*\"\.\.\"\s*\)"
-                 r"|!\s*strings\s*\.\s*HasPrefix\s*\(\s*NAME\s*,)")
+                 r"|!\s*strings\s*\.\s*HasPrefix\s*\(\s*NAME\s*,|!\s*[\w.]*IsSub(?:Path|Dir)\s*\(\s*[^,()\n]+,\s*NAME\s*\))")
 SQL_BUILT = re.compile(r"\bfmt\s*\.\s*Sprintf\s*\(|\+\s*\w|\w\s*\+|strings\s*\.\s*(?:Join|Replace)\s*\(")
 
 SINKS = [

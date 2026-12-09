@@ -227,6 +227,17 @@ CASES = {
             "\texec.Command(\"sh\", \"-c\", q).Run()\n"  # 10
             "\treturn nil\n}\n"
         )}, {("BE002", 10)}, set()),
+    "go_gin_file_issubpath_guard": ({
+        "main.go": (
+            "package main\n\nimport (\n\t\"path/filepath\"\n\t\"github.com/gin-gonic/gin\"\n)\n\n"
+            "func serve(c *gin.Context) {\n"
+            "\tc.File(filepath.Join(\"/srv\", c.Request.URL.Path))\n"  # 9
+            "\tfull := filepath.Join(\"/srv\", c.Request.URL.Path)\n"
+            "\tif !gulu.File.IsSubPath(\"/srv\", full) {\n"
+            "\t\treturn\n\t}\n"
+            "\tc.File(full)\n"  # 14
+            "}\n"
+        )}, {("BE006", 9)}, {("BE006", 14)}),
     # ---------------------------------------------------------------- PHP
     "php_request_helper_and_psr7": ({
         "app/Http/Controllers/FileController.php": (
