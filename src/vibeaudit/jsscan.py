@@ -30,11 +30,26 @@ USER_SRC = re.compile(
     r"|\b(?:req|request)\s*\.\s*(?:json|formData|text)\s*\(\s*\)"
     r"|\bsearchParams\s*\.\s*get\s*\(|\bformData\s*\.\s*get\s*\("
     r"|\bevent\s*\.\s*(?:body|queryStringParameters|pathParameters)\b"
-    r"|\bctx\s*\.\s*(?:request\s*\.\s*body|query|params)\b"
-    r"|\bc\s*\.\s*req\s*\.\s*(?:json|query|param|parseBody|formData)\s*\("
+    r"|\bctx\s*\.\s*(?:request\s*\.\s*(?:body|query|files)|query|params)\b"
+    r"|\bc\s*\.\s*req\s*\.\s*(?:json|query|queries|param|parseBody|formData|header|valid|text)\s*\("
+    r"|\b(?:req|request)\s*\.\s*nextUrl\s*\.\s*(?:searchParams|pathname)\b"
     r"|\b(?:window\s*\.\s*)?location\s*\.\s*(?:hash|search)\b|\bdocument\s*\.\s*(?:URL|referrer)\b"
     r"|\bjob\s*\.\s*data\b"  # BullMQ / Bull worker payload, enqueued from request data
 )
+# NestJS parameter decorators that bind request data: `@Param('name') name: string`, `@Body() dto: Dto`
+NEST_PARAM = re.compile(r"@(?:Param|Query|Body|Headers|UploadedFile)\s*\([^()\n]{0,80}\)\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*[:,)]")
+PATH_PREFIX_GUARD = re.compile(
+    r"\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)\s*\.\s*startsWith\s*\(\s*[A-Za-z_$][\w$.]*\s*\+\s*(?:path\s*\.\s*sep|['\"]/['\"])\s*\)"
+    r"\s*\)\s*\{?\s*(?:return|throw)\b")
+TEMPLATE_COMPILE = re.compile(
+    r"\b(?:ejs|nunjucks|pug|jade|Handlebars|handlebars|hbs|Mustache|mustache|doT|dot|eta|Eta|Sqrl|_|lodash)\s*\.\s*"
+    r"(?:render|renderString|compile|template)\s*\(")
+# a URL whose origin is a server setting: `${getBackendOrigin()}/x`, `${API_BASE_URL}/x`, `${process.env.API_URL}/x`
+SERVER_ORIGIN = re.compile(r"`\$\{\s*(?:[\w$.]*(?i:origin|base_?url|api_?url|backend\w*|upstream\w*)\s*(?:\(\s*\))?"
+                           r"|process\s*\.\s*env\s*\.\s*[A-Z_][A-Z0-9_]*)\s*\}/")
+NEXT_ROUTE_FILE = re.compile(r"(?:^|/)route\.[cm]?[jt]sx?$")
+NEXT_HANDLER = re.compile(r"\bexport\s+(?:async\s+)?function\s+(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*\("
+                          r"|\bexport\s+const\s+(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=\s*(?:async\s*)?\(")
 LLM_SRC = re.compile(
     r"\.\s*choices\s*\[\s*\d+\s*\]|\.\s*output_text\b|\.\s*content\s*\[\s*0\s*\]\s*\.\s*text\b"
     r"|\.\s*response\s*\.\s*text\s*\(\s*\)|\b(?:generateText|generateObject)\s*\("
@@ -696,6 +711,7 @@ class JsScanner:
                 if SQL_KW.search(rhs) and ("${" in rhs or re.search(r"['\"`]\s*\+|\+\s*['\"`]", rhs)):
                     fs.sql_names.setdefault(names[0], set()).add(scope)
         self._taint_server_action_params(fs)
+        self._taint_framework_params(fs)
         self._taint_tool_params(fs)
         fs.scoped = scoped
         self._fixpoint(fs)
@@ -736,6 +752,12 @@ class JsScanner:
                 safe = ctxs - dirty.get((n, scope), set())
                 if safe:
                     fs.sanitized.setdefault(n, {})[scope] = safe
+        # `const p = path.resolve(base, name); if (!p.startsWith(base + path.sep)) return ...`: contained under base
+        # the guard counts for the whole function, not only for uses after it (a known simplification)
+        for m in finditer(PATH_PREFIX_GUARD, code):
+            rhs = fs.decl_rhs.get(m.group(1), "")
+            if re.search(r"\b(?:path\s*\.\s*resolve|realpath(?:Sync)?)\s*\(", rhs):
+                fs.sanitized.setdefault(m.group(1), {}).setdefault(fs.scope_of(m.start()), set()).add("path")
 
     # ------------------------------------------------- cross-function taint
     def follow_calls(self) -> None:
@@ -849,6 +871,33 @@ class JsScanner:
                     names = [m.group(1)] if m else []
                 for name in names:
                     fs.add_taint(name, (a, b), {"user"})
+
+    def _taint_framework_params(self, fs: FileState) -> None:
+        """Handler parameters that frameworks fill from the request: NestJS `@Param('id') id`, `@Query() q`,
+        `@Body() dto`, `@Headers('x') h`; the second argument of a Next.js App Router handler
+        (`export async function GET(req, { params })` in route.ts), whose params are URL segments."""
+        code, bare = fs.v.code, fs.v.bare
+        for m in finditer(NEST_PARAM, code):
+            fs.add_taint(m.group(1), fs.scope_of(m.start()), {"user"})
+        if not NEXT_ROUTE_FILE.search(fs.sf.rel):
+            return
+        for m in finditer(NEXT_HANDLER, bare):
+            p_open = m.end() - 1
+            p_close = match_close(bare, p_open)
+            if p_close < 0:
+                continue
+            pieces = split_args(bare, p_open + 1, p_close)
+            if len(pieces) < 2:
+                continue
+            x, y = pieces[1]
+            piece = code[x:y].strip()
+            if piece.startswith("{"):
+                names = _decl_names(piece[:match_close(bare[x:y].strip(), 0) + 1])
+            else:
+                mm = re.match(r"([A-Za-z_$][\w$]*)", piece)
+                names = [mm.group(1)] if mm else []
+            for name in names:
+                fs.add_taint(name, fs.scope_of(p_close + 1), {"user"})
 
     def _from_param(self, fs: FileState, at: int, arg: str) -> bool:
         """`arg` is a parameter of the function around `at`, or a string built in place (or in one local
@@ -1006,6 +1055,13 @@ class JsScanner:
                     elif len(args) > 1 and args[1][1].lstrip().startswith("[") and "'--'" not in args[1][0]                             and '"--"' not in args[1][0] and "llm" in fs.kinds(args[1][0], args[1][1], m.start(), sink="shell"):
                         self.add(fs, "LLM019", m.start(), "Model output is passed as an argument of a spawned process; "
                                                           "a value such as `--upload-pack=...` becomes an option.", "high", "llm")
+        # template engines compiling a string: user text in the template source is template code (SSTI)
+        if server:
+            for m in finditer(TEMPLATE_COMPILE, bare):
+                args = self.call_args(fs, m.end() - 1)
+                if args and not is_static_string(args[0][0]):
+                    report("BE007", m.start(), fs.kinds(args[0][0], args[0][1], m.start(), sink="code"),
+                           "a template the server compiles", "high")
         # shelljs: shell.exec(cmd) runs cmd through the system shell
         sj = re.search(r"""\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s+['"]shelljs['"]|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]shelljs['"]\s*\)""", code)
         if sj and server:
@@ -1196,12 +1252,13 @@ class JsScanner:
             if not arg:
                 continue
             a_code = code[arg[0]:arg[1]].strip()
-            if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code):
-                continue  # fixed host or relative path
+            if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code) or self._server_origin(fs, a_code, m.start()):
+                continue  # fixed host, relative path, or `${getBackendOrigin()}/api/...` (an origin the server chose)
             if re.fullmatch(r"[\w$]+", a_code):
                 assigns = re.findall(r"\b(?:const|let|var)\s+%s\s*=\s*([^;\n]+)" % re.escape(a_code), code[:m.start()])
                 # const feedUrl = `https://letterboxd.com/${name}/rss/`; or Replicate's polling URL (prediction.urls.get)
-                if assigns and re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip()):
+                if assigns and (re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip())
+                                or self._server_origin(fs, assigns[-1].strip(), m.start())):
                     continue
             k = fs.kinds(a_code, bare[arg[0]:arg[1]], m.start(), sink="url")
             if k & {"user", "llm"}:
@@ -1210,6 +1267,10 @@ class JsScanner:
         fs_import = re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", code)
         for m in finditer(r"\b(?:res|reply|response)\s*\.\s*(?:sendFile|download)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync)\s*\(" + (r"|(?<![\w$.])(?:readFile|writeFile|unlink|rm|appendFile)\s*\(" if fs_import else ""), bare):
             arg = first_arg(bare, m.end() - 1)
+            if arg and re.search(r"(?:sendFile|download)\s*\($", bare[m.start():m.end()]):
+                p_args = self.call_args(fs, m.end() - 1) or []
+                if any(re.search(r"(?:^|[{,])\s*root\s*[:,}]", a[1]) for a in p_args[1:]):
+                    continue  # Express `send` with a root rejects `..` segments and absolute paths
             if arg:
                 k = fs.kinds(code[arg[0]:arg[1]], bare[arg[0]:arg[1]], m.start(), sink="path")
                 if k & {"user", "llm"}:
@@ -1231,6 +1292,12 @@ class JsScanner:
             k = fs.kinds(t_code, target[1], m.start(), sink="redirect")
             if k & {"user", "llm"} and not self._api_result(fs, t_code, m.start()):
                 report("BE008", m.start(), k, "a redirect target", "medium")
+
+    @staticmethod
+    def _server_origin(fs: FileState, url: str, at: int) -> bool:
+        """`${getBackendOrigin()}/api/...`: the origin is a server setting, unless that value is itself request data."""
+        mm = SERVER_ORIGIN.match(url)
+        return mm is not None and not fs.kinds(mm.group(0), mm.group(0), at) & {"user", "llm"}
 
     @staticmethod
     def _api_result(fs: FileState, t_code: str, at: int) -> bool:

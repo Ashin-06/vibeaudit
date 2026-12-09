@@ -1,0 +1,366 @@
+{
+ "about": "tuned3: fresh reviewed GitHub advisories (traversal, SSRF, SQL / command injection) in Python, Go and PHP applications, published 2025-2026, none in advisories.json, corpus.json, recall.json (tuned2, heldout2, heldout3) or heldout4 by advisory id or repository. Each case pins the vulnerable commit (the fix's parent) and the fix; the vulnerable commit must have a matching-rule finding within 3 lines of the lines the fix changed, and the fix commit must have none within 3 lines of the lines it changed. Chosen by a filter (fix touches at most 3 application files, the changed hunk spans at most 40 lines and contains a sink of the class) before any scan. A tuning set: its misses may be studied.",
+ "cases": [
+  {
+   "advisory": "GHSA-3mp7-vp6j-2mxx",
+   "class": "ssrf",
+   "ecosystem": "pip",
+   "repo": "blacklanternsecurity/bbot",
+   "commit": "b34d49b51a6acd18117485694186d0eef623aca8",
+   "fix": "c2f4bc0f4e4bb4d00f06750dcabf1d9c74c0d3b4",
+   "file": "bbot/modules/docker_pull.py",
+   "lines": [
+    83,
+    100
+   ],
+   "rules": [
+    "BE005"
+   ],
+   "published": "2026-06-18"
+  },
+  {
+   "advisory": "GHSA-7gj6-22m4-qfhx",
+   "class": "sqli",
+   "ecosystem": "pip",
+   "repo": "eosphoros-ai/DB-GPT",
+   "commit": "d40e80153b743c9763e397ce2bb4b40568912152",
+   "fix": "295cdb8723663d5b0954d5d1dfb4f02b7223b8ff",
+   "file": "dbgpt/app/openapi/api_v1/editor/api_editor_v1.py",
+   "lines": [
+    225,
+    236
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2025-03-20"
+  },
+  {
+   "advisory": "GHSA-73wf-9vmv-5pv9",
+   "class": "command",
+   "ecosystem": "pip",
+   "repo": "nicolargo/glances",
+   "commit": "92156d069425fbe57326e3bdc268c5bfdf994f62",
+   "fix": "ea4cf2f54f0d961e24aa0b24fff9584bab39db93",
+   "file": "glances/actions.py",
+   "lines": [
+    27,
+    46
+   ],
+   "rules": [
+    "BE002",
+    "BE003"
+   ],
+   "published": "2026-08-17"
+  },
+  {
+   "advisory": "GHSA-4c65-9gqf-4w8h",
+   "class": "command",
+   "ecosystem": "pip",
+   "repo": "aliasrobotics/cai",
+   "commit": "d37584f4571bb97b904aa51a0c925ac89114c05a",
+   "fix": "09ccb6e0baccf56c40e6cb429c698750843a999c",
+   "file": "src/cai/tools/command_and_control/sshpass.py",
+   "lines": [
+    17,
+    47
+   ],
+   "rules": [
+    "BE002",
+    "BE003"
+   ],
+   "published": "2025-12-09"
+  },
+  {
+   "advisory": "GHSA-p23f-cm6q-2qp8",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "siyuan-note/siyuan",
+   "commit": "c7a3d465b26e354991e1581cf6274c8078dbe8bc",
+   "fix": "b26a4a307b8ae5067387ea76ce1fad6b7f4bf9e7",
+   "file": "kernel/mcp/tools/asset.go",
+   "lines": [
+    205,
+    225
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-10-02"
+  },
+  {
+   "advisory": "GHSA-gw25-m53r-qh88",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "siyuan-note/siyuan",
+   "commit": "bb55695925b4b360b67f7fa5e1462dacbc1fe0b0",
+   "fix": "b763d787d1f2b862c577049e4ee147c5857fe413",
+   "file": "kernel/server/serve.go",
+   "lines": [
+    307,
+    310
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-09-03"
+  },
+  {
+   "advisory": "GHSA-275h-v5h9-vr82",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "siyuan-note/siyuan",
+   "commit": "efbe3a557720034782643e55c9e0282530cb6bbb",
+   "fix": "68cc0f537dfa4502496dfa794e71835421c25c09",
+   "file": "kernel/server/serve.go",
+   "lines": [
+    420,
+    420
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-09-02"
+  },
+  {
+   "advisory": "GHSA-7jvx-g65v-r899",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "go-gitea/gitea",
+   "commit": "9fe5b70e3ed12b158e99875d50bb356d899842ff",
+   "fix": "833304ac15bce17d0f03c4852af5f60c186f6a70",
+   "file": "services/migrations/dump.go",
+   "lines": [
+    291,
+    296
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-07-03"
+  },
+  {
+   "advisory": "GHSA-vwxw-jrg6-9jxv",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "googleapis/mcp-toolbox",
+   "commit": "54853e227fd7567303234d9c45cb338924d78195",
+   "fix": "80a66021205e032a424fff87b3dc6d92da58aa77",
+   "file": "internal/tools/http/http.go",
+   "lines": [
+    172,
+    202
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-06-29"
+  },
+  {
+   "advisory": "GHSA-89mr-xqfv-758m",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "gogs/gogs",
+   "commit": "7c9cf53aca957959bcd98b0cc987d9901b7cb184",
+   "fix": "04cb8afbb01d855454e59977a1cdbf522ea1db31",
+   "file": "internal/database/repo_editor.go",
+   "lines": [
+    604,
+    606
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-06-23"
+  },
+  {
+   "advisory": "GHSA-wc3v-3457-c8cm",
+   "class": "sqli",
+   "ecosystem": "go",
+   "repo": "openmeterio/openmeter",
+   "commit": "85646c441fe8c9e591a3ca2c54594d0d7c74080d",
+   "fix": "6ce29e743165890c10346f4c71d5bf79f1ecaf6f",
+   "file": "openmeter/streaming/clickhouse/utils_query.go",
+   "lines": [
+    3,
+    19
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2026-06-04"
+  },
+  {
+   "advisory": "GHSA-5wgp-vjxm-3x2r",
+   "class": "sqli",
+   "ecosystem": "go",
+   "repo": "navidrome/navidrome",
+   "commit": "175964b17a8bdd092e59b91d99cd81b61506b837",
+   "fix": "b19d5f0d3e079639904cac95735228f445c798b6",
+   "file": "persistence/artist_repository.go",
+   "lines": [
+    132,
+    132
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2025-05-29"
+  },
+  {
+   "advisory": "GHSA-cv2p-68f4-f4pw",
+   "class": "command",
+   "ecosystem": "go",
+   "repo": "sipeed/picoclaw",
+   "commit": "8807d8254f202ea4852662e2d26fdfa438e1591b",
+   "fix": "01d694b9985a66c3d7119fc9f74ce8ed4f0f21b5",
+   "file": "pkg/tools/shell.go",
+   "lines": [
+    33,
+    33
+   ],
+   "rules": [
+    "BE002",
+    "BE003"
+   ],
+   "published": "2026-05-27"
+  },
+  {
+   "advisory": "GHSA-xrqc-7xgx-c9vh",
+   "class": "path",
+   "ecosystem": "go",
+   "repo": "argoproj/argo-workflows",
+   "commit": "1dd4a4daa7369128f5895da7ed79d28181a67739",
+   "fix": "6b92af23f35aed4d4de8b04adcaf19d68f006de1",
+   "file": "workflow/executor/executor.go",
+   "lines": [
+    1029,
+    1046
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2025-12-09"
+  },
+  {
+   "advisory": "GHSA-mrvp-7wmx-5m4h",
+   "class": "path",
+   "ecosystem": "composer",
+   "repo": "contao/contao",
+   "commit": "22505d5f79bc1a7f52e2cba5fddf6007e1f0408a",
+   "fix": "867c055122fdf12220f973f862082037b695b9bd",
+   "file": "core-bundle/src/Controller/ImagesController.php",
+   "lines": [
+    44,
+    47
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-10-09"
+  },
+  {
+   "advisory": "GHSA-chm7-4vch-h8vr",
+   "class": "path",
+   "ecosystem": "composer",
+   "repo": "TYPO3/typo3",
+   "commit": "195356996a60e40aeb2cd3e45a5f5c8940d5e116",
+   "fix": "ad636b6183843b57c758a1e12174a75093ac93c3",
+   "file": "typo3/sysext/filelist/Classes/Controller/FileDownloadController.php",
+   "lines": [
+    104,
+    136
+   ],
+   "rules": [
+    "BE006"
+   ],
+   "published": "2026-06-12"
+  },
+  {
+   "advisory": "GHSA-8xch-674f-grqr",
+   "class": "ssrf",
+   "ecosystem": "composer",
+   "repo": "nukeviet/nukeviet",
+   "commit": "8f7b3698f1c08b6cdedb500a0d2d2f528d4f0c87",
+   "fix": "a2ceabdacd5fb3135bde6cdfb106e76b24736095",
+   "file": "includes/ini.php",
+   "lines": [
+    382,
+    387
+   ],
+   "rules": [
+    "BE005"
+   ],
+   "published": "2026-11-30"
+  },
+  {
+   "advisory": "GHSA-2mhj-fhvg-v428",
+   "class": "sqli",
+   "ecosystem": "composer",
+   "repo": "pimcore/pimcore",
+   "commit": "f7565e26ca7ad5f3811db833ba486d0c105734f5",
+   "fix": "33a0e1887e1e31b4283b016ac5440c35ea5697b4",
+   "file": "models/DataObject/ClassDefinition.php",
+   "lines": [
+    1149,
+    1154
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2026-08-13"
+  },
+  {
+   "advisory": "GHSA-2fr7-cc4f-wh98",
+   "class": "sqli",
+   "ecosystem": "composer",
+   "repo": "devcode-it/openstamanager",
+   "commit": "fd1b30698e5ed59a5eb055fc633997536eecc456",
+   "fix": "43970676bcd6636ff8663652fd82579f737abb74",
+   "file": "modules/aggiornamenti/actions.php",
+   "lines": [
+    67,
+    82
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2026-04-03"
+  },
+  {
+   "advisory": "GHSA-3gw8-3mg3-jmpc",
+   "class": "sqli",
+   "ecosystem": "composer",
+   "repo": "devcode-it/openstamanager",
+   "commit": "679c40fa5b3acad4263b537f367c0695ff9666dc",
+   "fix": "50b9089c506ba2ca249afb1dfead2af5d42c10e7",
+   "file": "modules/contratti/ajax/select.php",
+   "lines": [
+    60,
+    60
+   ],
+   "rules": [
+    "BE001",
+    "GO004",
+    "BE010",
+    "BE022"
+   ],
+   "published": "2026-04-01"
+  }
+ ]
+}

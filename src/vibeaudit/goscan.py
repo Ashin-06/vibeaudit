@@ -536,7 +536,12 @@ class GoScanner:
                         continue  # prepared statement: arguments are bound parameters, not SQL text
                 if what == "a SQL clause" and pick and re.match(r'\s*"/', pick[0]):
                     continue  # a router's Group("/prefix" + ...), not a GORM clause
-                hit = next((x for x in pick if _is_tainted(x, tainted)), None)
+                if rule == "BE006":  # filepath.Base keeps the last element only; a guarded name stays inside its root
+                    pick = [GO_PATH_SANITIZER.sub("", x) for x in pick]
+                    guarded = {g for g in tainted if re.search(GO_PATH_GUARD.replace("NAME", re.escape(g)), bare[:m.start()])}
+                    hit = next((x for x in pick if _is_tainted(x, tainted - guarded)), None)
+                else:
+                    hit = next((x for x in pick if _is_tainted(x, tainted)), None)
                 if hit is not None and rule == "BE008" and _api_result(hit, code, bare, m.start(), tainted):
                     continue
                 if hit is not None:
@@ -673,7 +678,12 @@ SOURCES = re.compile(
     r"\b(?:r|req|request)\s*\.\s*(?:URL\s*\.\s*Query\s*\(\s*\)\s*\.\s*Get|FormValue|PostFormValue|Form\s*\.\s*Get|PostForm\s*\.\s*Get"
     r"|Header\s*\.\s*Get|URL\s*\.\s*Path|URL\s*\.\s*RawQuery|PathValue|Cookie)\b"
     r"|\bmux\s*\.\s*Vars\s*\(|\bchi\s*\.\s*URLParam\s*\("
-    r"|\b(?:c|ctx)\s*\.\s*(?:Param|Params|Query|DefaultQuery|QueryParam|QueryParams|PostForm|DefaultPostForm|FormValue|GetHeader|Cookie)\s*\(")
+    r"|\b(?:c|ctx)\s*\.\s*(?:Param|Params|Query|DefaultQuery|QueryParam|QueryParams|PostForm|DefaultPostForm|FormValue|GetHeader|Cookie"
+    r"|GetQuery|GetPostForm|QueryArray|PostFormArray|QueryMap|PostFormMap|GetRawData|FormParams)\s*\("
+    # gin `c.Request.URL...` / echo `c.Request().URL...`, and *http.Request methods under any variable name
+    r"|\b(?:c|ctx)\s*\.\s*Request\s*(?:\(\s*\))?\s*\.\s*(?:URL\s*\.\s*(?:Query|Path|RawQuery)|Form|PostForm|FormValue|PostFormValue"
+    r"|Header\s*\.\s*Get|PathValue|Body)\b"
+    r"|\b\w+\s*\.\s*(?:FormValue|PostFormValue|PathValue)\s*\(|\b\w+\s*\.\s*URL\s*\.\s*Query\s*\(\s*\)\s*\.\s*Get\s*\(")
 BINDS = re.compile(
     r"\b(?:c|ctx)\s*\.\s*(?:ShouldBind\w*|Bind\w*|BodyParser|QueryParser)\s*\(\s*&?\s*(\w+)"
     r"|\bjson\s*\.\s*NewDecoder\s*\(\s*(?:r|req|request)\s*\.\s*Body\s*\)\s*\.\s*Decode\s*\(\s*&?\s*(\w+)"
@@ -732,6 +742,10 @@ def _constant(arg: str) -> bool:
     return bool(re.fullmatch(r"\s*(?:\"[^\"\n]*\"|`[^`]*`)(?:\s*\+\s*(?:\"[^\"\n]*\"|`[^`]*`))*\s*", arg))
 
 
+GO_PATH_SANITIZER = re.compile(r"\b(?:filepath|path)\s*\.\s*Base\s*\(\s*[\w.]*(?:\([^()\n]{0,80}\))?\s*\)")
+# `if !filepath.IsLocal(name) {`, `if strings.Contains(name, "..") {`, `if !strings.HasPrefix(full, root) {` before the sink
+GO_PATH_GUARD = (r"\bif\s+(?:!\s*filepath\s*\.\s*IsLocal\s*\(\s*NAME\s*\)|strings\s*\.\s*Contains\s*\(\s*NAME\s*,\s*\"\.\.\"\s*\)"
+                 r"|!\s*strings\s*\.\s*HasPrefix\s*\(\s*NAME\s*,)")
 SQL_BUILT = re.compile(r"\bfmt\s*\.\s*Sprintf\s*\(|\+\s*\w|\w\s*\+|strings\s*\.\s*(?:Join|Replace)\s*\(")
 
 SINKS = [
@@ -746,6 +760,9 @@ SINKS = [
                 r"|\bhttp\s*\.\s*ServeFile\s*\(|\b(?:c|ctx)\s*\.\s*(?:File|FileAttachment|SendFile|Attachment)\s*\("),
      "BE006", "a file system path", "high"),
     (re.compile(r"\bhttp\s*\.\s*Redirect\s*\(|\b(?:c|ctx)\s*\.\s*Redirect\s*\("), "BE008", "a redirect target", "medium"),
+    # template.New("x").Parse(src): request text in the template source is template code (SSTI)
+    (re.compile(r"\btemplate\s*\.\s*New\s*\([^()\n]{0,80}\)\s*(?:\.\s*(?:Funcs|Delims|Option)\s*\([^()\n]{0,200}\)\s*)*\.\s*Parse\s*\("),
+     "BE007", "a template the server parses", "high"),
 ]
 
 
