@@ -159,6 +159,10 @@ class Finding:
         if self.inconclusive:
             d["inconclusive"] = self.inconclusive
         d["checklist"] = self.checklist()
+        from .rules import evidence_state
+
+        if evidence_state(self.rule_id):  # promoted, held-out, or legacy-evidence (stable before promotion records)
+            d["rule_evidence"] = evidence_state(self.rule_id)
         if self.preview:
             d["preview"] = True
             if self.gates_in_preview:

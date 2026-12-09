@@ -907,11 +907,12 @@ class JsScanner:
         def is_auth(c: str) -> bool:
             return (bool(H.AUTH_MIDDLEWARE.search(c)) and not not_auth.search(c)) or H.CUSTOM.is_auth(c)
 
-        for fs in self.files:
+        # to a fixed point: a router mounted behind auth passes it on to the routers it mounts (nested routers)
+        for fs in [f for _ in range(4) for f in self.files]:
             if not fs.is_framework:
                 continue
             imports = self.imports(fs)
-            global_auth = False
+            global_auth = fs.sf.rel in self.authed_files
             for m in finditer(USE_CALL, fs.v.bare):
                 args = self.call_args(fs, m.end() - 1)
                 mw = [c.strip() for c, _b, _o in args if not is_static_string(c)]

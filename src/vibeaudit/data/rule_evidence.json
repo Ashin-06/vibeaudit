@@ -1,5 +1,6 @@
 {
  "AI001": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -7,6 +8,7 @@
   ]
  },
  "API001": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "app/api/assistants/files/route.tsx handles this path; routes in .tsx files are not recognised.",
    "post :sync is a member route of resources :plaid_items."
@@ -17,6 +19,7 @@
   ]
  },
  "API002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "resource :current_session, only: [:update] routes PUT /current_session."
   ],
@@ -26,6 +29,7 @@
   ]
  },
  "AUTH001": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "Authenticated by the app's Authentication concern (before_action inside `included do`), which is not followed.",
    "The handler takes the OrgContext extractor, which requires a signed-in member; the scanner does not know that type.",
@@ -37,6 +41,7 @@
   ]
  },
  "AUTH002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The admin router uses authorize.RequiresRole(roleAdmin) and is mounted inside a group with JWT verification (Mount inside r.Group is not followed).",
    "The scope wraps reject_anonymous_users and the app has a single kind of user: every account is the newsletter admin, created by migration.",
@@ -48,6 +53,7 @@
   ]
  },
  "AUTH003": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A single-user, self-hosted app: sources and title links are global settings, not records owned by a user.",
    "The record is found through Current.user or Current.family (CurrentAttributes), which is not read as an owner check.",
@@ -59,6 +65,7 @@
   ]
  },
  "AUTH004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The webhook is authenticated with @permission('write:webhooks') (an API key), which replaces a signature.",
    "The webhook management API (signed-in admins), not an inbound webhook receiver.",
@@ -80,6 +87,7 @@
   ]
  },
  "AUTH006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The policy applies TO service_role, which bypasses RLS anyway; no extra access.",
    "Anonymous inserts are the intended design of the public brief submission form."
@@ -90,6 +98,7 @@
   ]
  },
  "AUTH007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -97,6 +106,7 @@
   ]
  },
  "AUTH008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "require_authentication() returning True means authentication is required for the realm.",
    "SimpleUser represents an authenticated user; UnauthenticatedUser returns False."
@@ -107,6 +117,7 @@
   ]
  },
  "AUTH009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The Stripe webhook verifies the signature with construct_event, so CSRF is not needed.",
    "CSRF is disabled in TestingConfig only."
@@ -117,6 +128,7 @@
   ]
  },
  "AUTH010": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "Demo code in the library's examples/ directory, not deployed application code.",
    "test-token takes no password; it only echoes the bearer token's user.",
@@ -208,6 +220,7 @@
   ]
  },
  "BE001": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "The f-strings interpolate constant enum and table identifiers in an Alembic migration; parameters cannot bind identifiers.",
    "postgres.js sql tagged templates send ${} values as parameters.",
@@ -252,6 +265,7 @@
   ]
  },
  "BE005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A fixed host with the package name or code appended; the request does not pick the host.",
    "The webhook URL comes from server settings (register_webhook_url), not from request input.",
@@ -263,6 +277,7 @@
   ]
  },
  "BE006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A server-built export file or a cleaned theme path, not a path from the request.",
    "An uploaded file's temporary path and a generated storage name, not a path from the request.",
@@ -274,6 +289,7 @@
   ]
  },
  "BE007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -292,6 +308,7 @@
   ]
  },
  "BE009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "update_data comes from a Pydantic model's dict(exclude_unset=True), so only declared fields are set.",
    "Only administrators reach it (Current.user.admin? check) and the role is chosen for an invitation."
@@ -302,6 +319,7 @@
   ]
  },
  "BE010": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The value is compared with $eq, which blocks operator injection.",
    "req.params.tag is always a string in Express, so no query operators can be injected"
@@ -312,6 +330,7 @@
   ]
  },
  "BE011": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "DEBUG is switched on only when the DEBUG environment variable is set.",
    "base.py is the dev settings; production.py sets DEBUG = False.",
@@ -323,6 +342,7 @@
   ]
  },
  "BE012": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "Wildcard CORS without credentials: browsers send no cookies, so no call as the logged-in user.",
    "Wildcard CORS without credentials: browsers send no cookies; the rule's claim (call as the logged-in user) does not hold.",
@@ -334,6 +354,7 @@
   ]
  },
  "BE013": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    2,
@@ -341,6 +362,7 @@
   ]
  },
  "BE014": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "sha256 of query text for a cache key, not a password."
   ],
@@ -350,6 +372,7 @@
   ]
  },
  "BE015": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "random.SystemRandom() is backed by os.urandom and is cryptographically secure."
   ],
@@ -359,6 +382,7 @@
   ]
  },
  "BE016": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The id_token comes straight from Google's token endpoint over TLS, where Google says signature checks may be skipped."
   ],
@@ -368,6 +392,7 @@
   ]
  },
  "BE017": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    7,
@@ -428,6 +453,7 @@
   ]
  },
  "CFG001": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    38,
@@ -444,6 +470,7 @@
   ]
  },
  "CFG003": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -451,6 +478,7 @@
   ]
  },
  "CFG004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -458,6 +486,7 @@
   ]
  },
  "CFG005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -465,6 +494,7 @@
   ]
  },
  "CFG006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "dev.py and test.py settings, not production.",
    "base.py is shared dev settings; production.py reads ALLOWED_HOSTS from the environment with an empty default."
@@ -475,6 +505,7 @@
   ]
  },
  "CFG007": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    14,
@@ -482,6 +513,7 @@
   ]
  },
  "CFG008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -489,6 +521,7 @@
   ]
  },
  "CFG009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The only env file is .envrc with `use flake` (direnv), which holds no values.",
    "scripts/docker/.env.production holds only non-secret defaults (APP_KEY is empty).",
@@ -500,6 +533,7 @@
   ]
  },
  "CFG010": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    106,
@@ -545,6 +579,7 @@
   ]
  },
  "CFG016": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    11,
@@ -615,6 +650,7 @@
   ]
  },
  "DATA002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The user record goes to passport's done() callback, which serializes only the id; it is not sent to the client."
   ],
@@ -624,6 +660,7 @@
   ]
  },
  "DATA003": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "ALTER COLUMN TYPE UUID USING user_id::UUID keeps the values; nothing is destroyed.",
    "ALTER COLUMN TYPE widens heading from varchar(30) to varchar(100); no data is lost.",
@@ -635,6 +672,7 @@
   ]
  },
  "DATA004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -642,6 +680,7 @@
   ]
  },
  "DATA005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    1,
@@ -671,6 +710,7 @@
   ]
  },
  "DATA008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    1,
@@ -678,6 +718,7 @@
   ]
  },
  "DATA009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -765,6 +806,7 @@
   ]
  },
  "DEP001": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -772,6 +814,7 @@
   ]
  },
  "DEP002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "flash is a real, long-standing package (connect-style flash messages), not a typo of slash.",
    "phpass is a real package (PHP-compatible password hashing), not a typo."
@@ -782,6 +825,7 @@
   ]
  },
  "DEP003": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -789,6 +833,7 @@
   ]
  },
  "DEP004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -796,6 +841,7 @@
   ]
  },
  "DEP005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "express is a published library; libraries deliberately leave lockfiles out.",
    "Docs build requirements with compatible-release pins."
@@ -806,6 +852,7 @@
   ]
  },
  "DEP006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -813,6 +860,7 @@
   ]
  },
  "DEP007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    1,
@@ -845,6 +893,7 @@
   ]
  },
  "FE002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A default API URL for the account form, saved by the app's own backend; the browser does not call the provider.",
    "A static HTML prototype with mock data; it is not shipped and holds no real key."
@@ -855,6 +904,7 @@
   ]
  },
  "FE003": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    5,
@@ -862,6 +912,7 @@
   ]
  },
  "FE004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "These are Web Worker message handlers; a worker only talks to its own page, so there is no origin to check.",
    "A BroadcastChannel message, which only same-origin pages can send.",
@@ -873,6 +924,7 @@
   ]
  },
  "FE005": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "localStorage holds the WebAuthn credential id and public key, not a token."
   ],
@@ -882,6 +934,7 @@
   ]
  },
  "FE006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -971,6 +1024,7 @@
   ]
  },
  "LLM001": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -978,6 +1032,7 @@
   ]
  },
  "LLM002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The path is built from constants and a counter; only the dict it is stored in also holds model output (taint is not tracked per field)."
   ],
@@ -987,6 +1042,7 @@
   ]
  },
  "LLM003": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    1,
@@ -994,6 +1050,7 @@
   ]
  },
  "LLM004": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    11,
@@ -1001,6 +1058,7 @@
   ]
  },
  "LLM005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The URL goes to a fixed reader host (r.jina.ai) prefix, so the model cannot reach internal addresses."
   ],
@@ -1010,6 +1068,7 @@
   ]
  },
  "LLM006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1017,6 +1076,7 @@
   ]
  },
  "LLM007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1024,6 +1084,7 @@
   ]
  },
  "LLM008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1031,6 +1092,7 @@
   ]
  },
  "LLM009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "An interactive prompt loop paced by the user's input."
   ],
@@ -1040,6 +1102,7 @@
   ]
  },
  "LLM010": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "/ai/rag/ask searches one shared demo knowledge base indexed from a fixed server folder; no per-user documents exist, and the route has no isAuthenticated."
   ],
@@ -1049,6 +1112,7 @@
   ]
  },
  "LLM011": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1056,6 +1120,7 @@
   ]
  },
  "LLM012": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "gpt-4-32k is only named to reject it (\"Model not supported\")."
   ],
@@ -1065,6 +1130,7 @@
   ]
  },
  "LLM013": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1072,6 +1138,7 @@
   ]
  },
  "LLM014": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    1,
@@ -1079,6 +1146,7 @@
   ]
  },
  "LLM015": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1288,6 +1356,7 @@
   ]
  },
  "QA002": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    10,
@@ -1350,6 +1419,7 @@
   ]
  },
  "QA008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1371,6 +1441,7 @@
   ]
  },
  "QA011": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "Generated client code duplicated between the public and internal API modules."
   ],
@@ -1380,6 +1451,7 @@
   ]
  },
  "REL001": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "Test code inside a #[cfg(test)] module.",
    "Test code checking network access."
@@ -1390,6 +1462,7 @@
   ]
  },
  "REL002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1397,6 +1470,7 @@
   ]
  },
  "REL003": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The webhook management API, not an inbound webhook receiver.",
    "Each event sets the user's subscription fields to absolute values with update(); replaying it changes nothing."
@@ -1407,6 +1481,7 @@
   ]
  },
  "REL004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1414,6 +1489,7 @@
   ]
  },
  "REL005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1421,6 +1497,7 @@
   ]
  },
  "REL006": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    2,
@@ -1467,6 +1544,7 @@
   ]
  },
  "SEC002": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A test key in test helpers.",
    "Test keys for simulating key rotation in a test module.",
@@ -1500,6 +1578,7 @@
   ]
  },
  "SEC005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "An example connection string in the README documentation.",
    "A test vector for the secret-redaction feature."
@@ -1521,6 +1600,7 @@
   ]
  },
  "SEC007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1528,6 +1608,7 @@
   ]
  },
  "SEC008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "Read only by the Playwright end-to-end tests; the app never references it, so it is not bundled.",
    "Algolia's search-only key, which browser search uses by design.",
@@ -1539,6 +1620,7 @@
   ]
  },
  "SEC009": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The text only names the SUPABASE_SERVICE_ROLE_KEY secret in a help message; no key value or env access in the browser."
   ],
@@ -1548,6 +1630,7 @@
   ]
  },
  "SEC010": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "A CLI helper whose purpose is to print the token it obtained.",
    "The value is a WebDAV lock token (a lock id), logged at debug level.",
@@ -1605,6 +1688,7 @@
   ]
  },
  "UI001": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "The img tag is inside an HTML comment."
   ],
@@ -1614,6 +1698,7 @@
   ]
  },
  "UI002": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "A full-screen overlay that closes the dropdown or modal; keyboard users close it with Escape.",
    "A wrapper around a slot; the interactive element is whatever the parent passes in.",
@@ -1625,6 +1710,7 @@
   ]
  },
  "UI003": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "A generic checkbox component; the caller supplies the label around it.",
    "The checkbox is inside a shadcn FormControl, which gives it the id its FormLabel points to.",
@@ -1636,6 +1722,7 @@
   ]
  },
  "UI004": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1643,6 +1730,7 @@
   ]
  },
  "UI005": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1661,6 +1749,7 @@
   ]
  },
  "UI007": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    3,
@@ -1668,6 +1757,7 @@
   ]
  },
  "UI008": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The concise arrow returns subscribe's unsubscribe function, which React runs as the cleanup."
   ],
@@ -1686,6 +1776,7 @@
   ]
  },
  "UI010": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [
    "The lorem ipsum is inside a {% comment %} block and never rendered."
   ],
@@ -1695,6 +1786,7 @@
   ]
  },
  "UI011": {
+  "evidence": "held-out",
   "false_positive_causes": [],
   "heldout": [
    5,
@@ -1702,6 +1794,7 @@
   ]
  },
  "UI012": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1709,6 +1802,7 @@
   ]
  },
  "UI013": {
+  "evidence": "legacy-evidence",
   "false_positive_causes": [],
   "heldout": [
    2,
@@ -1716,6 +1810,7 @@
   ]
  },
  "UI014": {
+  "evidence": "held-out",
   "false_positive_causes": [
    "Avatar images are sized by style.css (width and height 100% inside a fixed-size disc).",
    "Custom emoji are sized by the .custom-emoji CSS rule.",

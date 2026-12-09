@@ -77,15 +77,23 @@ function renderScore(root) {
 function renderRoutes(root) {
   const flagged = data.routes.filter((r) => r.anomalies.length).length;
   root.append(el("h2", {}, `${data.routes.length} routes`),
-    el("p", { class: "muted" }, `Authorization matrix: the guards visible in each route's code. ${flagged} routes have anomalies, such as a guard most routes of the same file have.`));
-  const check = (v) => v === "n/a" ? el("span", { class: "muted" }, "n/a") : yesno(v !== "no" && v !== "none", v, v);
+    el("p", { class: "muted" }, `Authorization matrix: the guards visible in each route's code, each present, missing, unknown (a custom helper it cannot read) or conflicting; hover a cell for its evidence. ${flagged} routes have anomalies, such as a guard most routes of the same file have.`));
+  // each control is present, missing, unknown (a custom helper the matrix cannot read) or conflicting
+  const check = (r, k) => {
+    const c = r.controls[k], v = c.state;
+    const ev = c.evidence && typeof c.evidence === "object"
+      ? `${c.evidence.expression || ""}${c.evidence.restricts === false ? " (does not restrict the query)" : ""}` : c.evidence;
+    const title = [c.via, ev].filter(Boolean).join(": ");
+    if (v === "n/a") return el("span", { class: "muted", title }, c.via === "public path" ? "public" : "n/a");
+    if (v === "unknown" || v === "conflicting") return el("span", { class: "badge neutral", title }, v);
+    return el("span", { title }, yesno(v === "present", v, v));
+  };
   root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Method", "Path", "Auth", "Rate limit", "Validation", "Owner check", "Writes", "AI", "Findings", "Location"].map((h) => el("th", {}, h)))),
     el("tbody", {}, data.routes.flatMap((r) => [el("tr", { class: "clickable" + (r.anomalies.length ? " anomaly" : ""), tabindex: "0",
       onclick: () => showCode(r.file, r.line), onkeydown: (e) => { if (e.key === "Enter") showCode(r.file, r.line); } },
       el("td", {}, r.methods.join("/")), el("td", {}, el("code", {}, r.path)),
-      el("td", {}, r.public && !r.authenticated ? el("span", { class: "badge neutral" }, "public") : yesno(r.authenticated, "auth", "no auth"),
-        (r.authenticated && r.auth_evidence) ? el("span", { class: "muted" }, ` (${r.auth_evidence})`) : ""),
-      el("td", {}, check(r.rate_limit)), el("td", {}, check(r.validation)), el("td", {}, check(r.owner_check)),
+      el("td", {}, check(r, "auth"), (r.authenticated && r.auth_evidence) ? el("span", { class: "muted" }, ` (${r.auth_evidence})`) : ""),
+      el("td", {}, check(r, "rate_limit")), el("td", {}, check(r, "validation")), el("td", {}, check(r, "owner_check")),
       el("td", {}, r.writes_data ? el("span", { class: "badge neutral" }, "writes") : ""),
       el("td", {}, r.calls_llm ? el("span", { class: "badge neutral" }, "calls AI") : ""),
       el("td", {}, r.findings.length ? r.findings.map((fp) => sev(byFp(fp).severity)) : ""),

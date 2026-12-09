@@ -888,22 +888,29 @@ def cmd_routes(a: argparse.Namespace) -> int:
         return code
 
     def auth(r: dict) -> str:
-        return "yes" if r["authenticated"] else "public" if r["public"] else "no"
+        return "public" if r["auth"] == "n/a" else r["auth"]
+
+    def cell(r: dict, check: str) -> str:
+        c = r["controls"][check]
+        ev = c["evidence"]
+        if isinstance(ev, dict):  # an owner check: the comparison or scoped query, and whether it restricts
+            ev = f"{ev['expression']}; restricts: {ev['restricts']}" if ev.get("expression") else None
+        extra = "; ".join(str(x) for x in (c["via"], ev) if x)
+        return f"{c['state']} ({extra})" if extra else c["state"]
 
     if a.format == "md":
         print("| Method | Path | Auth | Rate limit | Validation | Owner check | Writes | AI call | Location | Anomalies |\n"
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for r in rows:
-            ev = f" ({r['auth_evidence']})" if r["auth_evidence"] else ""
-            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {auth(r)}{ev} | {r['rate_limit']} | {r['validation']} | "
-                  f"{r['owner_check']} | {'yes' if r['writes_data'] else 'no'} | {'yes' if r['calls_llm'] else 'no'} | "
-                  f"{r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
+            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {cell(r, 'auth')} | {cell(r, 'rate_limit')} | "
+                  f"{cell(r, 'validation')} | {cell(r, 'owner_check')} | {'yes' if r['writes_data'] else 'no'} | "
+                  f"{'yes' if r['calls_llm'] else 'no'} | {r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
         return code
     width = max([len(r["path"]) for r in rows] + [4])
-    print(f"{'METHOD':10} {'PATH':{width}}  AUTH    LIMIT   VALID  OWNER  WRITES  AI   LOCATION")
+    print(f"{'METHOD':10} {'PATH':{width}}  {'AUTH':11}  {'LIMIT':11}  {'VALID':11}  {'OWNER':11}  WRITES  AI   LOCATION")
     for r in rows:
-        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):6}  {r['rate_limit']:6}  "
-              f"{r['validation']:5}  {r['owner_check']:5}  {'yes' if r['writes_data'] else 'no':6}  "
+        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):11}  "
+              f"{r['rate_limit']:11}  {r['validation']:11}  {r['owner_check']:11}  {'yes' if r['writes_data'] else 'no':6}  "
               f"{'yes' if r['calls_llm'] else 'no':3}  {r['file']}:{r['line']}")
         for an in r["anomalies"]:
             print(f"    ! {an}")
