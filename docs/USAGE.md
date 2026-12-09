@@ -268,25 +268,32 @@ external tools, and honours the configuration, `--exclude` and `--config` like `
 
 ## Runtime verification and attack paths (`vibeaudit verify`)
 
-`vibeaudit verify --target http://127.0.0.1:5000` scans the project, then sends one targeted probe per finding to
+`vibeaudit verify --target http://127.0.0.1:5000` scans the project, then sends targeted probes per finding to
 the running app and records what happened. Each finding gets a `verification` object in the JSON and HTML reports:
 
 | Status | Meaning |
 | --- | --- |
 | `dynamically_confirmed` | A probe reproduced the finding. Never set without a recorded probe. |
-| `dynamically_refuted` | The probe ran and the app defended itself (401/403, a 4xx on the payload, a 429). |
-| `inconclusive` | The probe could not decide: no route for the finding, no test users, a write needed, an error answer. |
-| `static` | No runtime probe exists for the rule; the static result stands. |
+| `dynamically_refuted` | The probe ran and the app defended itself. This holds only for the conditions tested: `conditions` lists every context and case sent, `scope` says so, and the reason names what was not tested (for example the admin or other-tenant context). |
+| `inconclusive` | The probe could not decide. `missing` names the exact prerequisite: a test user, `--allow-writes`, a route, a local target, a decisive answer. |
+| `not_tested` | No runtime probe exists for the rule; the static result stands. |
 
-Checks: missing auth (AUTH001, AUTH017, AUTH018, JAVA001, JAVA003, CSHARP001), admin routes reached by a regular
-user (AUTH002), IDOR and tenant isolation (AUTH003, AUTH016), path traversal (BE006), SSRF (BE005, MCP005), open
-redirect (BE008), CORS (BE012) and rate limits (AUTH010, LLM004). The `verification.evidence` list holds up to eight
-request/response pairs, redacted: credential headers, the test users' header values and anything the secret rules
-recognise are replaced with `<REDACTED>`, and bodies are cut to 300 characters.
+A finding no verify run looked at keeps `verification_status: static`. [VERIFY_COVERAGE.md](VERIFY_COVERAGE.md) is
+the rule-to-probe matrix, generated from the code (`python tools/gen_verify_coverage.py`; a test fails on drift).
 
-Two synthetic test users enable the IDOR, tenant and role checks: `VIBEAUDIT_USER1` / `VIBEAUDIT_USER2`, one
-`Header: value` per line, or `--users users.json` with `{"user1": {"Authorization": "Bearer ..."}, "user2": {...}}`.
-Create these accounts for the test (in different tenants for AUTH016); never use a real person's credentials.
+Probes: missing auth (anonymous request, compared with the regular-user and admin answers); admin routes (anonymous,
+regular user, admin: refuted only when a regular user is refused and an admin is served); IDOR and tenant isolation
+(the owner reads a record, then a non-owner in the same tenant and a user of another tenant ask for it); path
+traversal and SSRF (a loopback address, a local host name and a canary redirect, all to a local canary server); open
+redirect; CORS; rate limits (a burst, then as many paced, sustained requests). The `verification.evidence` list holds
+up to twelve request/response pairs, each with its context and a `reproduce` curl line, redacted: credential headers,
+the test users' header values and anything the secret rules recognise are replaced with `<REDACTED>`, and bodies are
+cut to 300 characters.
+
+Synthetic test users enable the role, IDOR and tenant checks: `VIBEAUDIT_USER1` (owner), `VIBEAUDIT_USER2` (another
+user in the same tenant), `VIBEAUDIT_OTHER_TENANT` and `VIBEAUDIT_ADMIN`, one `Header: value` per line, or
+`--users users.json` with `{"user1": {...}, "user2": {...}, "other_tenant": {...}, "admin": {...}}`. Create these
+accounts for the test; never use a real person's credentials.
 
 ### Safety boundaries
 
@@ -299,18 +306,27 @@ Only test systems you own or are authorised to test.
 - SSRF and path traversal aim at canaries only: a local canary server and a random canary file vibeaudit writes and
   deletes on this machine. Both are tested only when the target is local; no external host is contacted (the open
   redirect canary host, `vibeaudit-canary.invalid`, never resolves).
-- Rate limits are tested with one bounded burst (`--burst`, default 12, at most 30). Requests are paced (`--rate`)
-  and capped (`--max-requests`, default 400).
+- Requests go to the target's host only; a probe never sends an absolute URL.
+- Rate limits are tested with one bounded burst (`--burst`, default 12, at most 30), then as many sustained requests
+  `--sustained-gap` seconds apart (default 1). Requests are paced (`--rate`) and capped (`--max-requests`, default 400).
 
 ### Attack paths
 
-Every scan (and every verify run) adds `meta.attack_graph` to the JSON report: `nodes` (entry points, auth checks,
-model output, database and outbound calls, sinks), `edges` (each with a `why`), and `paths`, ranked. A path starts at
-a route, states whether an auth check was found, then lists the findings in that handler in the order data moves
-(model output, database, outbound request, sink), each step with its file and line, its evidence and its verification
-status. Findings with no HTTP entry but a model-output source form their own paths. The rank adds severity, the
-number of stages crossed, an anonymous entry and each confirmed step; refuted steps add nothing. The HTML report
-lists the top 20 paths, and Studio has an Attack paths view.
+Every scan (and every verify run) adds `meta.attack_graph` to the JSON report, in three labelled tiers:
+
+- `associations` (code association): findings in the same route handler with no data flow traced between them or
+  from the request. They are listed per route and never chained.
+- `paths` with `tier: potential_attack_path` (a candidate): an entry point (a route, or model output) linked to one or
+  more findings only by evidence the static analysis recorded.
+- `paths` with `tier: verified_attack_path`: every finding step has a `vibeaudit verify` `dynamically_confirmed`
+  result. Titles say "Candidate" unless the path is verified.
+
+Every edge has `from`, `to`, `from_location`, `to_location`, `evidence_type` (`taint_flow`, `call_arg_return`,
+`model_output`, `shared_state` or `same_route_association`), `confidence`, `verification` and `why`. Paths are ranked
+by evidence strength, reachability (an anonymous route ranks higher), trust-boundary crossings, attacker control,
+auth bypass and runtime confirmation (`ranking` shows each factor), not by how many categories a path touches; a
+refuted step scores the path 0. The HTML report lists the top 20 paths and the associations, and Studio has an
+Attack paths view.
 
 ## Automatic fixes (`vibeaudit fix`)
 

@@ -113,16 +113,30 @@ function renderFlows(root) {
 
 function renderPaths(root) {
   const paths = data.attack_paths || [];
+  const assoc = data.code_associations || [];
   root.append(el("h2", {}, `${paths.length} attack paths`),
-    el("p", { class: "muted" }, "Entry points, auth checks, model output, database and outbound calls and sinks joined into ranked paths. Run vibeaudit verify to mark steps confirmed or refuted."));
+    el("p", { class: "muted" }, "Entry points linked to findings only by data-flow evidence (taint flow, call argument or return, model output, shared state). A path is a candidate until vibeaudit verify confirms every finding step."));
   for (const p of paths) {
     root.append(el("details", {},
-      el("summary", {}, `${p.rank}. `, sev(p.severity), ` ${p.title} (score ${p.score})`),
+      el("summary", {}, `${p.rank}. `, sev(p.severity), " ", el("span", { class: "badge" }, p.label || "candidate attack path"), ` ${p.title} (score ${p.score})`),
       el("ol", { class: "flow" }, p.steps.map((s) => el("li", {},
         el("b", {}, s.stage), ` ${s.rule_id || ""} ${s.title} `, el("code", {}, `${s.file}:${s.line}`),
         s.verification && s.verification !== "static" ? el("span", { class: "badge" }, s.verification) : "",
         s.evidence ? el("div", { class: "muted" }, s.evidence) : "",
-        s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : "")))));
+        s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : ""))),
+      el("ul", {}, (p.edges || []).map((e) => el("li", { class: "muted" },
+        `${e.evidence_type} (${e.confidence} confidence, ${e.verification}): ${e.why} `,
+        el("code", {}, `${e.from_location.file}:${e.from_location.line} -> ${e.to_location.file}:${e.to_location.line}`))))));
+  }
+  if (assoc.length) {
+    root.append(el("h3", {}, `${assoc.length} code associations`),
+      el("p", { class: "muted" }, "Findings in the same handler with no data flow traced between them: not an attack path."));
+    for (const a of assoc) {
+      root.append(el("details", {},
+        el("summary", {}, `${a.route} `, el("code", {}, `${a.file}:${a.line}`), ` (${a.findings.length} findings)`),
+        el("ul", {}, a.findings.map((s) => el("li", {}, sev(s.severity), ` ${s.rule_id} ${s.title} `, el("code", {}, `${s.file}:${s.line}`),
+          s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : "")))));
+    }
   }
 }
 

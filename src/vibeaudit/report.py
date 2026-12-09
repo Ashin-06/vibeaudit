@@ -306,11 +306,11 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
     if verbose:
         out.append(f"  Limits: {LIMITS_NOTE}")
         out.append(f"  What vibeaudit does not check (a pass is not a certification): {LIMITATIONS_URL}")
-    paths = res.meta.get("attack_paths") or []
+    paths = (res.meta.get("attack_graph") or {}).get("paths") or []
     if paths:
-        out.append(f"  Attack paths ({len(paths)} correlated):")
+        out.append(f"  Attack paths ({len(paths)}, linked by data-flow evidence; candidates unless verified):")
         for ap in paths[:5]:
-            out.append(f"    - [{ap['severity'].upper()}] {ap['title']}: {' -> '.join(ap['steps'])}")
+            out.append(f"    - [{ap['severity'].upper()}] {ap['title']}")
     return "\n".join(out) + "\n"
 
 
@@ -552,11 +552,14 @@ def render_html(res: Result) -> str:
                  "<button data-sev=\"all\" aria-pressed=\"true\">All</button>"
                  + "".join(f"<button data-sev=\"{s}\" aria-pressed=\"false\">{s.title()}</button>" for s in SEVERITIES[:4])
                  + "</div>")
-    paths = (res.meta.get("attack_graph") or {}).get("paths") or []
+    graph = res.meta.get("attack_graph") or {}
+    paths = graph.get("paths") or []
     if paths:
-        parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2>")
+        parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2><p class=\"muted\">Each step is linked to the next by "
+                     "data-flow evidence. A path is a candidate until vibeaudit verify confirms every finding step.</p>")
         for p in paths[:20]:
             parts.append(f"<section class=\"f {e(p['severity'])}\"><div><b>{p['rank']}.</b> <span class=\"sev\">{e(p['severity'])}</span> "
+                         f"<span class=\"badge\">{e(p.get('label', 'candidate attack path'))}</span> "
                          f"{e(p['title'])} <span class=\"muted\">(score {p['score']}, {p['confirmed']} confirmed, "
                          f"{p['refuted']} refuted)</span></div><ol>")
             for st in p["steps"]:
@@ -565,7 +568,20 @@ def render_html(res: Result) -> str:
                 parts.append(f"<li><b>{e(st['stage'])}</b> {e(st.get('rule_id', ''))} {e(st['title'])} "
                              f"<span class=\"loc\">{e(st['file'])}:{st['line']}</span>{badge}"
                              f"<div class=\"muted\">{e(st.get('evidence', ''))}</div></li>")
-            parts.append("</ol></section>")
+            parts.append("</ol>")
+            for ed in p.get("edges") or []:
+                parts.append(f"<div class=\"muted\">link: {e(ed['evidence_type'])} ({e(ed['confidence'])} confidence, "
+                             f"{e(ed['verification'])}): {e(ed['why'])}</div>")
+            parts.append("</section>")
+    assoc = graph.get("associations") or []
+    if assoc:
+        parts.append(f"<h2>Code associations ({len(assoc)} routes)</h2><p class=\"muted\">Findings in the same handler "
+                     "with no data flow traced between them or from the request: not an attack path.</p><ul>")
+        for a in assoc[:40]:
+            parts.append(f"<li>{e(a['route'])} <span class=\"loc\">{e(a['file'])}:{a['line']}</span>: "
+                         + ", ".join(f"{e(st['rule_id'])} ({e(st['file'])}:{st['line']})" for st in a["findings"]) + "</li>")
+        parts.append("</ul>")
+    if paths or assoc:
         parts.append("<h2>Findings</h2>")
     if not res.findings:
         parts.append("<p>No findings.</p>")
