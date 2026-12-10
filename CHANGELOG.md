@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - heldout4, a sealed advisory set: 38 vulnerable locations from 38 GitHub security advisories published from 2026-09-15 to 2026-12-08, pinned at the parent of each fix. `python tools/heldout.py heldout4` measures vibeaudit, Semgrep and Bandit on it per class and prints counts only; the reports leave it out, and it must never be used for tuning.
+- Authorization-flow rules (experimental), found by following a request-controlled id to the query that uses it rather than by route patterns: AUTH027 a record read or changed by a request id with no owner condition and no check after it, while other queries on the model filter by the caller (Django ORM, SQLAlchemy, Prisma, Mongoose, Sequelize, one hop into helpers; an owner check wrapped in `if record.owner:` counts as missing); AUTH028 a record loaded by id without the workspace or tenant the function was given; AUTH029 a router without the auth middleware its siblings use, a route that skips the access check its sibling routes call for the same parameter, or a raw Starlette/FastMCP custom route with no credential check; MCP007 an MCP server whose auth is off unless configured while it binds to 0.0.0.0. Findings land on the query or mount line.
+- tuned3, a tuning split of 19 authorization locations from fixed 2025-2026 advisories (IDOR, tenant isolation, missing auth, MCP tool authorization, RAG ownership), with no advisory or repository shared with heldout2, heldout3 or heldout4.
 
 ## [0.30.0] - 2026-12-09
 

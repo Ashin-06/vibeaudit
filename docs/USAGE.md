@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["226 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["230 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```

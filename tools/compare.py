@@ -94,7 +94,8 @@ def training_app_recall(tools: Dict[str, List[dict]]) -> Dict[str, Dict]:
 
 def main() -> int:
     gt = [g for g in json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
-          if g.get("split") not in bench_report.SEALED_SPLITS]  # sealed sets: tools/heldout.py, counts only
+          if g.get("split") not in bench_report.SEALED_SPLITS  # sealed sets: tools/heldout.py, counts only
+          and g.get("split") != "tuned3"]  # tuned3 is not in the published comparison yet
     sealed = {r["name"] for r in B.all_repos() if r.get("split") in bench_report.SEALED_SPLITS}
     labels: Dict[str, str] = {}
     if (BENCH / "compare_labels.json").is_file():
