@@ -89,9 +89,10 @@ def test_routes_matrix_flags_the_route_missing_guards(tmp_path, capsys):
     assert cli.main(["routes", str(tmp_path), "--format", "json"]) == 0
     rows = {(tuple(r["methods"]), r["path"]): r for r in json.loads(capsys.readouterr().out)}
     ok, force = rows[(("PUT",), "/notes/{note_id}")], rows[(("DELETE",), "/notes/{note_id}/force")]
-    assert (ok["validation"], ok["owner_check"], ok["anomalies"]) == ("yes", "yes", [])
+    assert (ok["validation"], ok["owner_check"], ok["anomalies"]) == ("present", "present", [])
+    assert ok["controls"]["owner_check"]["evidence"]["restricts"] is True
     assert rows[(("DELETE",), "/notes/{note_id}")]["validation"] == "n/a"  # no body to validate
-    assert force["owner_check"] == "no" and force["rate_limit"] == "none"
+    assert force["owner_check"] == "missing" and force["rate_limit"] == "missing" and force["auth"] == "missing"
     assert any("sibling routes" in a and "auth guard" in a for a in force["anomalies"])
     assert any("owner check" in a for a in force["anomalies"])
     assert cli.main(["routes", str(tmp_path), "--fail-on-anomaly"]) == 1
@@ -108,7 +109,7 @@ def test_owner_check_ignores_the_path_parameter_itself(tmp_path, capsys):
                                      '@app.route("/users/<user_id>", methods=["DELETE"])\n'
                                      'def drop(user_id):\n    db.execute("DELETE FROM users WHERE id=?", user_id)\n')
     assert cli.main(["routes", str(tmp_path), "--format", "json"]) == 0
-    assert json.loads(capsys.readouterr().out)[0]["owner_check"] == "no"
+    assert json.loads(capsys.readouterr().out)[0]["owner_check"] == "missing"
 
 
 def test_reports_link_the_limitations_page(tmp_path, capsys):

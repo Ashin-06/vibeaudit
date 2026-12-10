@@ -306,9 +306,13 @@ def build_parser() -> argparse.ArgumentParser:
     vr.add_argument("--allow-host", default="", metavar="HOST",
                     help="allow this non-local host (it must be the target's host): a staging app you own")
     vr.add_argument("--allow-writes", action="store_true", help="also send POST, PUT, PATCH and DELETE requests")
-    vr.add_argument("--users", metavar="FILE", help='JSON {"user1": {"Header": "value"}, "user2": {...}} for two '
-                                                    "synthetic test users (default: VIBEAUDIT_USER1 / VIBEAUDIT_USER2)")
-    vr.add_argument("--burst", type=int, default=12, help="requests in the rate-limit burst (default 12, at most 30)")
+    vr.add_argument("--users", metavar="FILE", help='JSON {"user1": {"Header": "value"}, "user2": {...}, "other_tenant": '
+                                                    '{...}, "admin": {...}} for synthetic test users (default: '
+                                                    "VIBEAUDIT_USER1 / _USER2 / _OTHER_TENANT / _ADMIN)")
+    vr.add_argument("--burst", type=int, default=12, help="requests in the rate-limit burst, and again paced as sustained "
+                                                          "requests (default 12, at most 30)")
+    vr.add_argument("--sustained-gap", type=float, default=1.0, metavar="SECONDS",
+                    help="pause between sustained rate-limit requests (default 1, at most 2)")
     vr.add_argument("--rate", type=float, default=10.0, help="requests per second (default 10)")
     vr.add_argument("--max-requests", type=int, default=400, help="stop after this many requests (default 400)")
     vr.add_argument("--format", choices=["text", "json", "html"], default="text")
@@ -821,28 +825,31 @@ def cmd_verify(a: argparse.Namespace) -> int:
         return 2
     try:
         target = verify.make_target(a.target, a.allow_host, a.allow_writes, a.rate, a.max_requests)
-        user1, user2 = verify.load_users(a.users)
+        users = verify.load_users(a.users)
         opts = project_options(a.path, a.config, offline=True, external="none", min_severity="info", include_preview=True)
     except (ConfigError, ExploitError) as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
     res = scan(a.path, opts)
-    counts = verify.Verifier(target, res.routes, user1, user2, a.burst).run(res.findings)
+    counts = verify.Verifier(target, res.routes, users["user1"], users["user2"], a.burst, admin=users["admin"],
+                             other_tenant=users["other_tenant"], sustained_gap=a.sustained_gap).run(res.findings)
     graph = attackgraph.build(res.findings, res.routes)
-    info = {"target": a.target, "requests": target.sent, "allow_writes": a.allow_writes, "users": bool(user1) + bool(user2),
+    info = {"target": a.target, "requests": target.sent, "allow_writes": a.allow_writes,
+            "users": sorted(k for k, v in users.items() if v),
             **counts}
     meta = dict(res.meta, verify=info, attack_graph=graph)
     out = Result(res.root, res.findings, meta, res.routes)
     if a.format == "text":
         lines = [f"vibeaudit verify: {target.sent} requests to {a.target}: {counts['dynamically_confirmed']} confirmed, "
                  f"{counts['dynamically_refuted']} refuted, {counts['inconclusive']} inconclusive, "
-                 f"{counts['static']} static only"]
+                 f"{counts['not_tested']} not tested (no probe)"]
         for f in res.findings:
             v = f.verification or {}
-            if v.get("status") not in (None, "static"):
-                lines.append(f"  {v['status']:22} {f.rule_id} {f.file}:{f.line}  {v.get('reason', '')}")
+            if v.get("status") not in (None, "static", "not_tested"):
+                extra = f" (missing: {v['missing']})" if v.get("missing") else f" ({v['scope']})" if v.get("scope") else ""
+                lines.append(f"  {v['status']:22} {f.rule_id} {f.file}:{f.line}  {v.get('reason', '')}{extra}")
         if graph["paths"]:
-            lines.append(f"Attack paths ({len(graph['paths'])}, ranked):")
+            lines.append(f"Attack paths ({len(graph['paths'])}, ranked; candidates unless verified):")
             lines += [f"  {p['rank']}. [{p['severity'].upper()}] {p['title']}" for p in graph["paths"][:5]]
         text = "\n".join(lines) + "\n"
         if a.output == "-":
@@ -881,22 +888,29 @@ def cmd_routes(a: argparse.Namespace) -> int:
         return code
 
     def auth(r: dict) -> str:
-        return "yes" if r["authenticated"] else "public" if r["public"] else "no"
+        return "public" if r["auth"] == "n/a" else r["auth"]
+
+    def cell(r: dict, check: str) -> str:
+        c = r["controls"][check]
+        ev = c["evidence"]
+        if isinstance(ev, dict):  # an owner check: the comparison or scoped query, and whether it restricts
+            ev = f"{ev['expression']}; restricts: {ev['restricts']}" if ev.get("expression") else None
+        extra = "; ".join(str(x) for x in (c["via"], ev) if x)
+        return f"{c['state']} ({extra})" if extra else c["state"]
 
     if a.format == "md":
         print("| Method | Path | Auth | Rate limit | Validation | Owner check | Writes | AI call | Location | Anomalies |\n"
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for r in rows:
-            ev = f" ({r['auth_evidence']})" if r["auth_evidence"] else ""
-            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {auth(r)}{ev} | {r['rate_limit']} | {r['validation']} | "
-                  f"{r['owner_check']} | {'yes' if r['writes_data'] else 'no'} | {'yes' if r['calls_llm'] else 'no'} | "
-                  f"{r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
+            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {cell(r, 'auth')} | {cell(r, 'rate_limit')} | "
+                  f"{cell(r, 'validation')} | {cell(r, 'owner_check')} | {'yes' if r['writes_data'] else 'no'} | "
+                  f"{'yes' if r['calls_llm'] else 'no'} | {r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
         return code
     width = max([len(r["path"]) for r in rows] + [4])
-    print(f"{'METHOD':10} {'PATH':{width}}  AUTH    LIMIT   VALID  OWNER  WRITES  AI   LOCATION")
+    print(f"{'METHOD':10} {'PATH':{width}}  {'AUTH':11}  {'LIMIT':11}  {'VALID':11}  {'OWNER':11}  WRITES  AI   LOCATION")
     for r in rows:
-        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):6}  {r['rate_limit']:6}  "
-              f"{r['validation']:5}  {r['owner_check']:5}  {'yes' if r['writes_data'] else 'no':6}  "
+        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):11}  "
+              f"{r['rate_limit']:11}  {r['validation']:11}  {r['owner_check']:11}  {'yes' if r['writes_data'] else 'no':6}  "
               f"{'yes' if r['calls_llm'] else 'no':3}  {r['file']}:{r['line']}")
         for an in r["anomalies"]:
             print(f"    ! {an}")

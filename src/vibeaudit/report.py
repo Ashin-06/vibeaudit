@@ -12,7 +12,15 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__, compliance
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary
-from .rules import CATEGORIES, RULES, SECURITY_SEVERITY
+from .rules import CATEGORIES, RULES, SECURITY_SEVERITY, evidence_state
+
+# a stable rule that has not yet shown 5 labelled held-out findings at 90%: see STABILITY.md#legacy-evidence
+LEGACY_NOTE = " (rule with legacy evidence: stable before promotion records, being revalidated)"
+
+
+def _legacy(rid: str) -> bool:
+    return evidence_state(rid) == "legacy-evidence"
+
 
 TOOL_URL = "https://github.com/Ashin-06/vibeaudit"
 
@@ -222,6 +230,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         f = grp[0]
         tag = paint(f"[{f.severity.upper()}]", colors[f.severity])
         conf_note = f" [confidence: {f.confidence}]" if getattr(f, "confidence", "high") != "high" else ""
+        conf_note += " [legacy evidence]" if _legacy(f.rule_id) else ""
         ctx_val = getattr(f, "context", "production")
         ctx_note = f" [context: {ctx_val}]" if ctx_val != "production" else ""
         gate_note = " (non-gating)" if getattr(f, "gates", None) is False else ""
@@ -306,11 +315,11 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
     if verbose:
         out.append(f"  Limits: {LIMITS_NOTE}")
         out.append(f"  What vibeaudit does not check (a pass is not a certification): {LIMITATIONS_URL}")
-    paths = res.meta.get("attack_paths") or []
+    paths = (res.meta.get("attack_graph") or {}).get("paths") or []
     if paths:
-        out.append(f"  Attack paths ({len(paths)} correlated):")
+        out.append(f"  Attack paths ({len(paths)}, linked by data-flow evidence; candidates unless verified):")
         for ap in paths[:5]:
-            out.append(f"    - [{ap['severity'].upper()}] {ap['title']}: {' -> '.join(ap['steps'])}")
+            out.append(f"    - [{ap['severity'].upper()}] {ap['title']}")
     return "\n".join(out) + "\n"
 
 
@@ -375,6 +384,7 @@ def render_sarif(res: Result) -> str:
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
             "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification_status": f.verification_status,
+                           **({"rule_evidence": evidence_state(f.rule_id)} if evidence_state(f.rule_id) else {}),
                            "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
                            "reachable": getattr(f, "reachable", "unknown") or "unknown",
@@ -462,7 +472,7 @@ def render_markdown(res: Result) -> str:
                 "",
                 f"Locations: {locs}{more} - {_md(f.message)}",
                 "",
-                f"- **Confidence:** {f.confidence or 'high'}",
+                f"- **Confidence:** {f.confidence or 'high'}{LEGACY_NOTE if _legacy(f.rule_id) else ''}",
                 f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
@@ -475,7 +485,7 @@ def render_markdown(res: Result) -> str:
             if f.snippet:
                 out += ["```", f.snippet.replace("```", "'''"), "```", ""]
             out += [
-                f"- **Confidence:** {f.confidence or 'high'}",
+                f"- **Confidence:** {f.confidence or 'high'}{LEGACY_NOTE if _legacy(f.rule_id) else ''}",
                 f"- **Verification:** {f.verification_status}",
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
@@ -552,11 +562,14 @@ def render_html(res: Result) -> str:
                  "<button data-sev=\"all\" aria-pressed=\"true\">All</button>"
                  + "".join(f"<button data-sev=\"{s}\" aria-pressed=\"false\">{s.title()}</button>" for s in SEVERITIES[:4])
                  + "</div>")
-    paths = (res.meta.get("attack_graph") or {}).get("paths") or []
+    graph = res.meta.get("attack_graph") or {}
+    paths = graph.get("paths") or []
     if paths:
-        parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2>")
+        parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2><p class=\"muted\">Each step is linked to the next by "
+                     "data-flow evidence. A path is a candidate until vibeaudit verify confirms every finding step.</p>")
         for p in paths[:20]:
             parts.append(f"<section class=\"f {e(p['severity'])}\"><div><b>{p['rank']}.</b> <span class=\"sev\">{e(p['severity'])}</span> "
+                         f"<span class=\"badge\">{e(p.get('label', 'candidate attack path'))}</span> "
                          f"{e(p['title'])} <span class=\"muted\">(score {p['score']}, {p['confirmed']} confirmed, "
                          f"{p['refuted']} refuted)</span></div><ol>")
             for st in p["steps"]:
@@ -565,14 +578,27 @@ def render_html(res: Result) -> str:
                 parts.append(f"<li><b>{e(st['stage'])}</b> {e(st.get('rule_id', ''))} {e(st['title'])} "
                              f"<span class=\"loc\">{e(st['file'])}:{st['line']}</span>{badge}"
                              f"<div class=\"muted\">{e(st.get('evidence', ''))}</div></li>")
-            parts.append("</ol></section>")
+            parts.append("</ol>")
+            for ed in p.get("edges") or []:
+                parts.append(f"<div class=\"muted\">link: {e(ed['evidence_type'])} ({e(ed['confidence'])} confidence, "
+                             f"{e(ed['verification'])}): {e(ed['why'])}</div>")
+            parts.append("</section>")
+    assoc = graph.get("associations") or []
+    if assoc:
+        parts.append(f"<h2>Code associations ({len(assoc)} routes)</h2><p class=\"muted\">Findings in the same handler "
+                     "with no data flow traced between them or from the request: not an attack path.</p><ul>")
+        for a in assoc[:40]:
+            parts.append(f"<li>{e(a['route'])} <span class=\"loc\">{e(a['file'])}:{a['line']}</span>: "
+                         + ", ".join(f"{e(st['rule_id'])} ({e(st['file'])}:{st['line']})" for st in a["findings"]) + "</li>")
+        parts.append("</ul>")
+    if paths or assoc:
         parts.append("<h2>Findings</h2>")
     if not res.findings:
         parts.append("<p>No findings.</p>")
     for f in res.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
-                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}, verification: {e(f.verification_status)})</span></div>")
+                     f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}{e(LEGACY_NOTE) if _legacy(f.rule_id) else ''}, verification: {e(f.verification_status)})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
         if evidence_summary(f.evidence):
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")

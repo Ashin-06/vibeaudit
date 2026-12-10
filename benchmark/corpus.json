@@ -2237,6 +2237,386 @@
    "recall_only": true
   },
   {
+   "name": "nextcloud-mcp-server",
+   "url": "https://github.com/cbcoutinho/nextcloud-mcp-server",
+   "commit": "25b898622b10f90eae65442194afa5135a0a0dc8",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-x88r-fhx7-52h6",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "mobile-mcp",
+   "url": "https://github.com/mobile-next/mobile-mcp",
+   "commit": "11a1d089c3e3a3cd0e101e37b7685f42647cf273",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-7fcv-4hr6-54fw",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "dbhub",
+   "url": "https://github.com/bytebase/dbhub",
+   "commit": "d65c6b424e9d10678fb6f7dda93fba180d7baff9",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-mwwr-p57h-56pf",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "ruflo",
+   "url": "https://github.com/ruvnet/ruflo",
+   "commit": "4e18ad84c6c61be7ef43f62e371f8303a0f7517d",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-c4hm-4h84-2cf3",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "everos",
+   "url": "https://github.com/evermind-ai/everos",
+   "commit": "6dcd3ebda24720e4459075603d9f2fa1ff6ef92f",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-grm3-hcqf-hm28",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "langchainjs",
+   "url": "https://github.com/langchain-ai/langchainjs",
+   "commit": "71e53f1c07bc60e2c2304b10f0edd3c85c62b192",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-5x6v-p487-7qh2",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "directus",
+   "url": "https://github.com/directus/directus",
+   "commit": "2d9902964aacee0c7b352bf7104c3dca686c4d98",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-7h45-q5jx-7r87",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "django-filer",
+   "url": "https://github.com/django-cms/django-filer",
+   "commit": "731b3620ee74b95b5017841fd5a37da5625ca2e4",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vf85-8ff2-3r9w",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "djangocms-moderation",
+   "url": "https://github.com/django-cms/djangocms-moderation",
+   "commit": "eae60da9df75bacebff13be378ac3341c2c7b798",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-pj7p-238h-76pv",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "djangocms-versioning",
+   "url": "https://github.com/django-cms/djangocms-versioning",
+   "commit": "986e9f30c46d55ff784ab7c5d175e24e23e510bb",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-5g9x-qwh5-33x4",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "gpustack",
+   "url": "https://github.com/gpustack/gpustack",
+   "commit": "2c82867391cd5f35502b540422eb6400e6d46fad",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-3hch-x692-6qj3",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "hatchet",
+   "url": "https://github.com/hatchet-dev/hatchet",
+   "commit": "2c8593fb631860545c92509597a7cb19fac4f163",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-992g-9cr3-vm5x",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "leantime",
+   "url": "https://github.com/leantime/leantime",
+   "commit": "056835f1c29cf1f587415e6c45ddaf8d69f8d24c",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-54mm-6729-r5wp",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "nautobot",
+   "url": "https://github.com/nautobot/nautobot",
+   "commit": "e6ff20d50e0759135c6d278e7b2ceec56ed9b3c8",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-q4c5-2j6f-r476",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "teampass",
+   "url": "https://github.com/nilsteampassnet/teampass",
+   "commit": "d30b821721e0e980c783460d5841573e6d0e5138",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-66q9-mxf2-xqw6",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "payload",
+   "url": "https://github.com/payloadcms/payload",
+   "commit": "cf3a6458193c707b3586ab86b27ce01b61c7d1fc",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-fx49-4h83-wjv9",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "portainer",
+   "url": "https://github.com/portainer/portainer",
+   "commit": "c821a1c59f451e37268928568bffa43f5d060c23",
+   "licence": "Zlib",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xgxf-49p8-rqqp",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "ghost",
+   "url": "https://github.com/tryghost/ghost",
+   "commit": "d23d552e257e2696c60293bc5cd7898a49d6bd1f",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4pvx-fwjj-8gpc",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "unleash",
+   "url": "https://github.com/unleash/unleash",
+   "commit": "b38bf1ec4b8c6fd8d82396fa73e7086ad1815826",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-5ffh-6f9q-5hhr",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "formie",
+   "url": "https://github.com/verbb/formie",
+   "commit": "7c26b34e195ff765e6a2e3799582e066488dad3f",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-9rg8-2wvr-fgjh",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "mercury",
+   "url": "https://github.com/mljar/mercury",
+   "commit": "4dc524304a56af25e5878e081d1bfd485851e88f",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-f8c7-rwf9-fmgm",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "dozzle",
+   "url": "https://github.com/amir20/dozzle",
+   "commit": "b38117bfaecabf4ade318b93ff06269dbde273e9",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-xcw9-qmmf-vqxj",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "whodb",
+   "url": "https://github.com/clidey/whodb",
+   "commit": "050e438706717582b14d563ecfd03aae9ea11d51",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-2mwr-p8j5-rm33",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "silverstripe-userforms",
+   "url": "https://github.com/silverstripe/silverstripe-userforms",
+   "commit": "a2bd92d77f094e414258cd0e66e596a184c50bd0",
+   "licence": "BSD-3-Clause",
+   "kind": "pre-fix",
+   "advisory": "GHSA-c7hh-3mcg-3rjx",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "mlflow",
+   "url": "https://github.com/mlflow/mlflow",
+   "commit": "7e90050109819dff7e0a0404cd12f3849c6fac10",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-m65p-9j7q-6w33",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "perses",
+   "url": "https://github.com/perses/perses",
+   "commit": "ae51c3b6dda160d48696a2974cc485f79a0f73ab",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vr5f-w35q-98jp",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "versitygw",
+   "url": "https://github.com/versity/versitygw",
+   "commit": "7416c53ba6c9cac5fc60b5f1047cc38b03d7dbe0",
+   "licence": "Apache-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-4j3m-92w4-89g3",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "potato",
+   "url": "https://github.com/davidjurgens/potato",
+   "commit": "37b54a7640b2c6b3680c76f5a3bdeb758c35ff9d",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-hh7f-fmp2-c679",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "9router",
+   "url": "https://github.com/decolua/9router",
+   "commit": "7ae9fff663b5227fe214c5225a767ed4c4380a7b",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-cmhj-wh2f-9cgx",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "nocobase",
+   "url": "https://github.com/nocobase/nocobase",
+   "commit": "a88f6e63959990c0009736f3622ba035373541bf",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-wrr5-j383-f7h2",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "indico",
+   "url": "https://github.com/indico/indico",
+   "commit": "d7a07ccc7001915f049479f8ab51fd86baae8f82",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-2v95-h47v-g4x9",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "daptin",
+   "url": "https://github.com/daptin/daptin",
+   "commit": "7880d086c46f879fe015ca44080dd86d3c71a836",
+   "licence": "LGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-hq2p-f2vj-v3cm",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "dolibarr",
+   "url": "https://github.com/dolibarr/dolibarr",
+   "commit": "72eb17471bf6f346fd7687e93496649ea5137bfe",
+   "licence": "GPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-v5fq-cf5m-vwv7",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "sulu",
+   "url": "https://github.com/sulu/sulu",
+   "commit": "d061094f5b7bb1d5e974544fce30bede9c7adf8e",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-jg26-q8hg-3pq4",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "phpmyfaq",
+   "url": "https://github.com/thorsten/phpmyfaq",
+   "commit": "70413bef20398b3dd55f21fde4b5778e02b168db",
+   "licence": "MPL-2.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-rw77-vq4g-x3hp",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "pygeoapi",
+   "url": "https://github.com/geopython/pygeoapi",
+   "commit": "1a9c2e92ef43c7a8d81591fa12310f79393a5444",
+   "licence": "MIT",
+   "kind": "pre-fix",
+   "advisory": "GHSA-6x95-wq6m-qwpf",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "geonode",
+   "url": "https://github.com/geonode/geonode",
+   "commit": "a595f66fd68b09dd138417d0d63db4c399b0508f",
+   "licence": "unknown",
+   "kind": "pre-fix",
+   "advisory": "GHSA-9fpx-fr6j-2vh6",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
+   "name": "olivetin",
+   "url": "https://github.com/olivetin/olivetin",
+   "commit": "1396184777bee36eeea9c5a646744bd3e0f9d4e9",
+   "licence": "AGPL-3.0",
+   "kind": "pre-fix",
+   "advisory": "GHSA-vc6p-m6vx-6cwq",
+   "split": "heldout4",
+   "recall_only": true
+  },
+  {
    "name": "anything-llm-2qmm",
    "url": "https://github.com/Mintplex-Labs/anything-llm",
    "commit": "f2030343d7a3701d096622efaa22fc4aaadd174c",

@@ -41,7 +41,8 @@ def _pct(x: float) -> str:
 
 def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], scan_repo: Callable[[dict], List[dict]],
           rules_meta: Dict[str, object], recall_corpus: Optional[List[dict]] = None) -> str:
-    all_gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+    all_gt = [g for g in json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+              if g.get("split") not in SEALED_SPLITS]
     repos = {r["name"]: r for r in recall_corpus or corpus}
     found_by_repo: Dict[str, List[dict]] = {}
     for name in sorted({g["repo"] for g in all_gt}):
@@ -180,6 +181,8 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
 
 
 NEW_SPLITS = ("tuned2", "heldout2", "heldout3")
+# sealed hidden sets: measured only by tools/heldout.py, counts only, and left out of every report here and in compare.py
+SEALED_SPLITS = ("heldout4",)
 HELDOUT2_FROZEN = "2026-12-07"  # heldout2 is a development set from this date: its misses may be studied
 HELDOUT3_ADDED = "2026-12-07"  # heldout3 is hidden: measured, never studied or tuned on
 

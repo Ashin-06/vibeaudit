@@ -84,8 +84,9 @@ class Finding:
     reachable: str = "unknown"  # external | model | internal | unknown
     gates: Optional[bool] = None
     evidence: Optional[dict] = None
-    # `vibeaudit verify`: {"status": static | dynamically_confirmed | dynamically_refuted | inconclusive,
-    #  "check", "reason", "evidence": [redacted request/response pairs]}; None when no verify run looked at it
+    # `vibeaudit verify`: {"status": not_tested | dynamically_confirmed | dynamically_refuted | inconclusive,
+    #  "check", "reason", "conditions", "scope" (refuted), "missing" (inconclusive), "evidence": [redacted
+    #  request/response pairs with a curl line]}; None when no verify run looked at it
     verification: Optional[dict] = None
 
     def compute_fingerprint(self) -> str:
@@ -158,6 +159,10 @@ class Finding:
         if self.inconclusive:
             d["inconclusive"] = self.inconclusive
         d["checklist"] = self.checklist()
+        from .rules import evidence_state
+
+        if evidence_state(self.rule_id):  # promoted, held-out, or legacy-evidence (stable before promotion records)
+            d["rule_evidence"] = evidence_state(self.rule_id)
         if self.preview:
             d["preview"] = True
             if self.gates_in_preview:

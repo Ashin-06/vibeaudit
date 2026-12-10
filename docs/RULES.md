@@ -5,7 +5,9 @@ Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do n
 
 230 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
-Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot.
+Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
+
+77 of the 95 stable rules have legacy evidence.
 
 135 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
@@ -13,16 +15,16 @@ Maturity is one of experimental (preview, fewer than 5 labelled held-out finding
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [SEC001](#sec001) | critical | experimental, gates | unmeasured | Hardcoded API key or access token |
-| [SEC002](#sec002) | critical | stable | unmeasured | Private key committed |
-| [SEC003](#sec003) | high | preview | low, 9/67 (13%) | High-entropy secret assigned in code |
+| [SEC001](#sec001) | critical | experimental, gates | unmeasured; 3 of the 30 labelled findings a critical rule aims for | Hardcoded API key or access token |
+| [SEC002](#sec002) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | Private key committed |
+| [SEC003](#sec003) | high | preview | low, 9/67 (13%, 95% CI 7%-24%) | High-entropy secret assigned in code |
 | [SEC004](#sec004) | high | experimental, gates | unmeasured | Hardcoded or default signing secret |
-| [SEC005](#sec005) | high | stable | unmeasured | Database URL with embedded password |
-| [SEC006](#sec006) | high | preview | low, 0/6 (0%) | Environment file committed to git |
-| [SEC007](#sec007) | medium | stable | unmeasured | Environment file not git-ignored |
-| [SEC008](#sec008) | critical | stable | unmeasured | Secret exposed to the browser through a public env var |
-| [SEC009](#sec009) | critical | stable | unmeasured | Supabase service_role key outside the server |
-| [SEC010](#sec010) | medium | stable | unmeasured | Secret written to logs |
+| [SEC005](#sec005) | high | stable | unmeasured; legacy evidence | Database URL with embedded password |
+| [SEC006](#sec006) | high | preview | low, 0/6 (0%, 95% CI 0%-39%) | Environment file committed to git |
+| [SEC007](#sec007) | medium | stable | unmeasured; legacy evidence | Environment file not git-ignored |
+| [SEC008](#sec008) | critical | stable | unmeasured; legacy evidence; 1 of the 30 labelled findings a critical rule aims for | Secret exposed to the browser through a public env var |
+| [SEC009](#sec009) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | Supabase service_role key outside the server |
+| [SEC010](#sec010) | medium | stable | unmeasured; legacy evidence | Secret written to logs |
 | [SEC011](#sec011) | high | experimental | unmeasured | Hardcoded password |
 | [TRUST004](#trust004) | medium | experimental | unmeasured | Signing key falls back to an ephemeral or placeholder value |
 
@@ -32,7 +34,7 @@ Maturity is one of experimental (preview, fewer than 5 labelled held-out finding
 
 Experimental: Held-out 2 of 17 (11.8%) after the corpus grew to 125 repositories: test vectors of a secret-redaction library were reported; it leaves preview on a fresh held-out batch, not on the repositories that showed the cause.
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; 3 of the 30 labelled findings a critical rule aims for.
 
 Known limitations (labelled false positives):
 
@@ -50,7 +52,9 @@ References: CWE-798, A07:2021
 
 **Private key committed** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -70,7 +74,7 @@ References: CWE-321, A02:2021
 
 Preview: Benchmark precision 82% (9 of 11): public client keys and documented demo tokens look like secrets.
 
-Held-out confidence: low, 9/67 (13%).
+Held-out confidence: low, 9/67 (13%, 95% CI 7%-24%).
 
 Known limitations (labelled false positives):
 
@@ -108,7 +112,9 @@ References: CWE-321, A02:2021
 
 **Database URL with embedded password** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -127,7 +133,7 @@ References: CWE-798, A07:2021
 
 Preview: Held-out 0 of 6 in 0.24.0: committed template .env files (.env.dev, .env.local.demo, .env.erb) with placeholder values or secrets read at deploy time.
 
-Held-out confidence: low, 0/6 (0%).
+Held-out confidence: low, 0/6 (0%, 95% CI 0%-39%).
 
 Known limitations (labelled false positives):
 
@@ -145,7 +151,9 @@ References: CWE-538, A05:2021
 
 **Environment file not git-ignored** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: A .env file exists but .gitignore does not cover it, so the next `git add .` publishes every secret.
 
@@ -157,7 +165,9 @@ References: CWE-538, A05:2021
 
 **Secret exposed to the browser through a public env var** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 1 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -175,7 +185,9 @@ References: CWE-200, A01:2021
 
 **Supabase service_role key outside the server** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -191,7 +203,9 @@ References: CWE-798, A01:2021
 
 **Secret written to logs** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -243,13 +257,13 @@ References: CWE-1188, A05:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [DEP001](#dep001) | critical | stable | unmeasured | Dependency does not exist on the registry |
-| [DEP002](#dep002) | high | stable | unmeasured | Package name looks like a typo of a popular package |
-| [DEP003](#dep003) | medium | stable | unmeasured | Very new package |
-| [DEP004](#dep004) | high | stable | unmeasured | Dependency with known vulnerabilities |
-| [DEP005](#dep005) | low | stable | unmeasured | Dependencies are not locked |
-| [DEP006](#dep006) | high | stable | unmeasured | Install script downloads and runs remote code |
-| [DEP007](#dep007) | medium | stable | unmeasured | MCP server launched from an unpinned package |
+| [DEP001](#dep001) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | Dependency does not exist on the registry |
+| [DEP002](#dep002) | high | stable | unmeasured; legacy evidence | Package name looks like a typo of a popular package |
+| [DEP003](#dep003) | medium | stable | unmeasured; legacy evidence | Very new package |
+| [DEP004](#dep004) | high | stable | unmeasured; legacy evidence | Dependency with known vulnerabilities |
+| [DEP005](#dep005) | low | stable | unmeasured; legacy evidence | Dependencies are not locked |
+| [DEP006](#dep006) | high | stable | unmeasured; legacy evidence | Install script downloads and runs remote code |
+| [DEP007](#dep007) | medium | stable | unmeasured; legacy evidence | MCP server launched from an unpinned package |
 | [DEP008](#dep008) | medium | experimental | unmeasured | Extra package index (dependency confusion) |
 | [DEP009](#dep009) | high | experimental | unmeasured | Transitive dependency with known vulnerabilities |
 
@@ -257,7 +271,9 @@ References: CWE-1188, A05:2021
 
 **Dependency does not exist on the registry** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: AI assistants regularly invent plausible package names. Attackers register those names (slopsquatting) so the next install runs their code.
 
@@ -269,7 +285,9 @@ References: CWE-1357, LLM03:2025
 
 **Package name looks like a typo of a popular package** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -286,7 +304,9 @@ References: CWE-1357, A06:2021
 
 **Very new package** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: The package was first published only days ago. Freshly registered packages are how hallucinated names get weaponised.
 
@@ -298,7 +318,9 @@ References: CWE-1357, A06:2021
 
 **Dependency with known vulnerabilities** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: The pinned version has published security advisories (from the OSV database).
 
@@ -310,7 +332,9 @@ References: CWE-1395, A06:2021
 
 **Dependencies are not locked** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -327,7 +351,9 @@ References: CWE-1357, A08:2021
 
 **Install script downloads and runs remote code** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: An npm lifecycle script fetches code from the network at install time, which bypasses lockfiles and review.
 
@@ -339,7 +365,9 @@ References: CWE-494, A08:2021
 
 **MCP server launched from an unpinned package** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: The agent config runs `npx -y` / `uvx` on a package without a version, so a malicious update gets code execution inside your AI assistant.
 
@@ -379,38 +407,38 @@ References: CWE-1395, A06:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [BE001](#be001) | high | stable | high, 34/37 (92%) | SQL injection |
-| [BE002](#be002) | critical | preview, gates | medium, 10/13 (77%) | Command injection |
-| [BE003](#be003) | critical | experimental, gates | unmeasured | Dynamic code execution |
+| [BE001](#be001) | high | stable | high, 34/37 (92%, 95% CI 79%-97%) | SQL injection |
+| [BE002](#be002) | critical | preview, gates | medium, 10/13 (77%, 95% CI 50%-92%); 13 of the 30 labelled findings a critical rule aims for | Command injection |
+| [BE003](#be003) | critical | experimental, gates | unmeasured; 2 of the 30 labelled findings a critical rule aims for | Dynamic code execution |
 | [BE004](#be004) | high | experimental, gates | unmeasured | Unsafe deserialization |
-| [BE005](#be005) | high | stable | unmeasured | Server-side request forgery (SSRF) |
-| [BE006](#be006) | high | stable | unmeasured | Path traversal |
-| [BE007](#be007) | high | stable | unmeasured | Server-side template injection |
-| [BE008](#be008) | medium | preview, gates | low, 4/6 (67%) | Open redirect |
-| [BE009](#be009) | high | stable | unmeasured | Mass assignment |
-| [BE010](#be010) | high | stable | unmeasured | NoSQL injection |
-| [BE011](#be011) | medium | stable | unmeasured | Debug mode enabled |
-| [BE012](#be012) | high | stable | unmeasured | Insecure CORS policy |
-| [BE013](#be013) | medium | stable | unmeasured | TLS certificate verification disabled |
-| [BE014](#be014) | high | stable | unmeasured | Weak or plaintext password storage |
-| [BE015](#be015) | medium | stable | unmeasured | Insecure randomness for secrets |
-| [BE016](#be016) | high | stable | unmeasured | JWT signature not verified |
-| [BE017](#be017) | low | stable | high, 7/7 (100%) | Internal error details sent to the client |
+| [BE005](#be005) | high | stable | unmeasured; legacy evidence | Server-side request forgery (SSRF) |
+| [BE006](#be006) | high | stable | unmeasured; legacy evidence | Path traversal |
+| [BE007](#be007) | high | stable | unmeasured; legacy evidence | Server-side template injection |
+| [BE008](#be008) | medium | preview, gates | low, 4/6 (67%, 95% CI 30%-90%) | Open redirect |
+| [BE009](#be009) | high | stable | unmeasured; legacy evidence | Mass assignment |
+| [BE010](#be010) | high | stable | unmeasured; legacy evidence | NoSQL injection |
+| [BE011](#be011) | medium | stable | unmeasured; legacy evidence | Debug mode enabled |
+| [BE012](#be012) | high | stable | unmeasured; legacy evidence | Insecure CORS policy |
+| [BE013](#be013) | medium | stable | unmeasured; legacy evidence | TLS certificate verification disabled |
+| [BE014](#be014) | high | stable | unmeasured; legacy evidence | Weak or plaintext password storage |
+| [BE015](#be015) | medium | stable | unmeasured; legacy evidence | Insecure randomness for secrets |
+| [BE016](#be016) | high | stable | unmeasured; legacy evidence | JWT signature not verified |
+| [BE017](#be017) | low | stable | high, 7/7 (100%, 95% CI 65%-100%) | Internal error details sent to the client |
 | [BE018](#be018) | medium | experimental | unmeasured | No server-side input validation |
 | [BE019](#be019) | high | experimental | unmeasured | Payment amount taken from the client |
 | [BE020](#be020) | medium | experimental | unmeasured | Email header injection |
 | [BE021](#be021) | high | experimental | unmeasured | XML external entity (XXE) processing enabled |
 | [BE022](#be022) | high | experimental | unmeasured | Graph or analytics query injection (Cypher / KQL) |
 | [BE023](#be023) | medium | experimental | unmeasured | Regular expression vulnerable to ReDoS |
-| [CSHARP002](#csharp002) | critical | experimental | unmeasured | Deserialization that lets the payload pick the type |
+| [CSHARP002](#csharp002) | critical | experimental | unmeasured; 0 of the 30 labelled findings a critical rule aims for | Deserialization that lets the payload pick the type |
 | [GO004](#go004) | medium | experimental | unmeasured | SQL built with string formatting (Go) |
-| [JAVA004](#java004) | critical | experimental | unmeasured | Polymorphic deserialization without an allow-list |
+| [JAVA004](#java004) | critical | experimental | unmeasured; 0 of the 30 labelled findings a critical rule aims for | Polymorphic deserialization without an allow-list |
 
 ### BE001
 
 **SQL injection** (high, stable)
 
-Held-out confidence: high, 34/37 (92%).
+Held-out confidence: high, 34/37 (92%, 95% CI 79%-97%).
 
 Known limitations (labelled false positives):
 
@@ -430,7 +458,7 @@ References: CWE-89, A03:2021
 
 Preview: Benchmark precision 50% (4 of 8): build scripts and developer CLIs that run their own commands are reported too.
 
-Held-out confidence: medium, 10/13 (77%).
+Held-out confidence: medium, 10/13 (77%, 95% CI 50%-92%); 13 of the 30 labelled findings a critical rule aims for.
 
 Known limitations (labelled false positives):
 
@@ -450,7 +478,7 @@ References: CWE-78, A03:2021
 
 Experimental: Benchmark precision 36% (4 of 11): code a library or tool executes by design (config files, a debugger console, code samples in a tutorial page) is reported too.
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; 2 of the 30 labelled findings a critical rule aims for.
 
 Known limitations (labelled false positives):
 
@@ -488,7 +516,9 @@ References: CWE-502, A08:2021
 
 **Server-side request forgery (SSRF)** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -506,7 +536,9 @@ References: CWE-918, A10:2021
 
 **Path traversal** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -524,7 +556,9 @@ References: CWE-22, A01:2021
 
 **Server-side template injection** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Rendering a user-controlled string as a template executes template code on the server.
 
@@ -538,7 +572,7 @@ References: CWE-1336, A03:2021
 
 Preview: Benchmark precision 83% (5 of 6): a redirect target that comes from the application's own results is reported too.
 
-Held-out confidence: low, 4/6 (67%).
+Held-out confidence: low, 4/6 (67%, 95% CI 30%-90%).
 
 Known limitations (labelled false positives):
 
@@ -556,7 +590,9 @@ References: CWE-601, A01:2021
 
 **Mass assignment** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -573,7 +609,9 @@ References: CWE-915, A04:2021
 
 **NoSQL injection** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -590,7 +628,9 @@ References: CWE-943, A03:2021
 
 **Debug mode enabled** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -608,7 +648,9 @@ References: CWE-489, A05:2021
 
 **Insecure CORS policy** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -626,7 +668,9 @@ References: CWE-942, A05:2021
 
 **TLS certificate verification disabled** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Turning off certificate checks allows man-in-the-middle attackers to read and change traffic, including API keys.
 
@@ -638,7 +682,9 @@ References: CWE-295, A02:2021
 
 **Weak or plaintext password storage** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -654,7 +700,9 @@ References: CWE-916, A02:2021
 
 **Insecure randomness for secrets** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -670,7 +718,9 @@ References: CWE-338, A02:2021
 
 **JWT signature not verified** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -686,7 +736,7 @@ References: CWE-347, A07:2021
 
 **Internal error details sent to the client** (low, stable)
 
-Held-out confidence: high, 7/7 (100%).
+Held-out confidence: high, 7/7 (100%, 95% CI 65%-100%).
 
 Why it matters: Stack traces and exception text reveal file paths, queries and library versions that help an attacker.
 
@@ -803,7 +853,7 @@ References: CWE-1333, A06:2021
 
 Experimental: New with C# support: not yet measured on enough held-out findings in the benchmark.
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; 0 of the 30 labelled findings a critical rule aims for.
 
 Why it matters: Json.NET with TypeNameHandling other than None (and no SerializationBinder), or BinaryFormatter and its relatives, create whatever type the payload names. A gadget type turns a request into remote code execution.
 
@@ -837,7 +887,7 @@ References: CWE-89, A03:2021
 
 Experimental: New with Java and Kotlin support: not yet measured on enough held-out findings in the benchmark.
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; 0 of the 30 labelled findings a critical rule aims for.
 
 Why it matters: Jackson default typing or class-based type ids (`JsonTypeInfo.Id.CLASS`), or XStream without an allow-list, let the JSON or XML name the class to create. A gadget class on the classpath turns a request into remote code execution.
 
@@ -849,12 +899,12 @@ References: CWE-502, A08:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [FE001](#fe001) | high | preview, gates | low, 41/83 (49%) | Cross-site scripting through a raw HTML sink |
-| [FE002](#fe002) | critical | stable | unmeasured | LLM or secret API called directly from the browser |
-| [FE003](#fe003) | high | stable | high, 5/5 (100%) | Authorization state kept in browser storage |
-| [FE004](#fe004) | medium | stable | unmeasured | postMessage handler without origin check |
-| [FE005](#fe005) | low | stable | high, 8/8 (100%) | Auth token stored in localStorage |
-| [FE006](#fe006) | low | stable | unmeasured | Production source maps enabled |
+| [FE001](#fe001) | high | preview, gates | low, 41/83 (49%, 95% CI 39%-60%) | Cross-site scripting through a raw HTML sink |
+| [FE002](#fe002) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | LLM or secret API called directly from the browser |
+| [FE003](#fe003) | high | stable | high, 5/5 (100%, 95% CI 57%-100%) | Authorization state kept in browser storage |
+| [FE004](#fe004) | medium | stable | unmeasured; legacy evidence | postMessage handler without origin check |
+| [FE005](#fe005) | low | stable | high, 8/8 (100%, 95% CI 68%-100%) | Auth token stored in localStorage |
+| [FE006](#fe006) | low | stable | unmeasured; legacy evidence | Production source maps enabled |
 | [FE007](#fe007) | low | experimental | unmeasured | Hardcoded localhost URL in frontend code |
 | [FE008](#fe008) | high | experimental | unmeasured | Server action exposes a server secret |
 
@@ -864,7 +914,7 @@ References: CWE-502, A08:2021
 
 Preview: Benchmark precision 67% (20 of 30): the source of the HTML is often not visible in the file (markdown from the repo, CMS content, constants), so trusted content is reported too.
 
-Held-out confidence: low, 41/83 (49%).
+Held-out confidence: low, 41/83 (49%, 95% CI 39%-60%).
 
 Known limitations (labelled false positives):
 
@@ -882,7 +932,9 @@ References: CWE-79, A03:2021
 
 **LLM or secret API called directly from the browser** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -899,7 +951,7 @@ References: CWE-522, LLM02:2025
 
 **Authorization state kept in browser storage** (high, stable)
 
-Held-out confidence: high, 5/5 (100%).
+Held-out confidence: high, 5/5 (100%, 95% CI 57%-100%).
 
 Why it matters: Roles, admin flags or plan limits read from localStorage/sessionStorage can be edited by any user in the dev tools.
 
@@ -911,7 +963,9 @@ References: CWE-602, A01:2021
 
 **postMessage handler without origin check** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -929,7 +983,7 @@ References: CWE-346, A01:2021
 
 **Auth token stored in localStorage** (low, stable)
 
-Held-out confidence: high, 8/8 (100%).
+Held-out confidence: high, 8/8 (100%, 95% CI 68%-100%).
 
 Known limitations (labelled false positives):
 
@@ -945,7 +999,9 @@ References: CWE-922, A04:2021
 
 **Production source maps enabled** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Public source maps hand out your original source code, comments and sometimes internal URLs.
 
@@ -991,16 +1047,16 @@ References: CWE-200, A02:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [AUTH001](#auth001) | high | stable | high, 21/21 (100%) | State-changing endpoint without authentication |
-| [AUTH002](#auth002) | high | stable | unmeasured | Admin endpoint without a role check |
-| [AUTH003](#auth003) | medium | stable | unmeasured | Possible insecure direct object reference (IDOR) |
-| [AUTH004](#auth004) | high | stable | unmeasured | Webhook without signature verification |
+| [AUTH001](#auth001) | high | stable | high, 21/21 (100%, 95% CI 84%-100%) | State-changing endpoint without authentication |
+| [AUTH002](#auth002) | high | stable | unmeasured; legacy evidence | Admin endpoint without a role check |
+| [AUTH003](#auth003) | medium | stable | unmeasured; legacy evidence | Possible insecure direct object reference (IDOR) |
+| [AUTH004](#auth004) | high | stable | unmeasured; legacy evidence | Webhook without signature verification |
 | [AUTH005](#auth005) | high | experimental | unmeasured | Supabase table without Row Level Security |
-| [AUTH006](#auth006) | high | stable | unmeasured | Permissive Supabase policy |
-| [AUTH007](#auth007) | critical | stable | unmeasured | Open Firebase security rules |
-| [AUTH008](#auth008) | critical | stable | unmeasured | Auth check stub always succeeds |
-| [AUTH009](#auth009) | medium | stable | unmeasured | CSRF protection disabled |
-| [AUTH010](#auth010) | medium | stable | unmeasured | Login endpoint without rate limiting |
+| [AUTH006](#auth006) | high | stable | unmeasured; legacy evidence | Permissive Supabase policy |
+| [AUTH007](#auth007) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | Open Firebase security rules |
+| [AUTH008](#auth008) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | Auth check stub always succeeds |
+| [AUTH009](#auth009) | medium | stable | unmeasured; legacy evidence | CSRF protection disabled |
+| [AUTH010](#auth010) | medium | stable | unmeasured; legacy evidence | Login endpoint without rate limiting |
 | [AUTH011](#auth011) | high | experimental | unmeasured | JWT accepted without pinned algorithms |
 | [AUTH012](#auth012) | medium | experimental | unmeasured | Session cookie without SameSite and no CSRF protection |
 | [AUTH013](#auth013) | medium | experimental | unmeasured | Webhook signature without replay protection |
@@ -1022,7 +1078,7 @@ References: CWE-200, A02:2021
 | [CTL003](#ctl003) | high | experimental | unmeasured | Authorization flag hard-coded to true |
 | [CTL004](#ctl004) | high | experimental | unmeasured | Security check that can never run |
 | [CTL005](#ctl005) | medium | experimental | unmeasured | Auth middleware defined but never used |
-| [JAVA001](#java001) | high | preview | low, 3/5 (60%) | Spring controllers with no security configuration |
+| [JAVA001](#java001) | high | preview | low, 3/5 (60%, 95% CI 23%-88%) | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | experimental | unmeasured | Security chain permits every request |
 | [TRUST001](#trust001) | high | experimental | unmeasured | Sensitive route without the auth check other routes have |
 | [TRUST002](#trust002) | high | experimental | unmeasured | Simulation or demo route on the production app |
@@ -1033,7 +1089,7 @@ References: CWE-200, A02:2021
 
 **State-changing endpoint without authentication** (high, stable)
 
-Held-out confidence: high, 21/21 (100%).
+Held-out confidence: high, 21/21 (100%, 95% CI 84%-100%).
 
 Known limitations (labelled false positives):
 
@@ -1051,7 +1107,9 @@ References: CWE-306, A01:2021
 
 **Admin endpoint without a role check** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1069,7 +1127,9 @@ References: CWE-285, A01:2021
 
 **Possible insecure direct object reference (IDOR)** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1087,7 +1147,9 @@ References: CWE-639, A01:2021
 
 **Webhook without signature verification** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1124,7 +1186,9 @@ References: CWE-284, A01:2021
 
 **Permissive Supabase policy** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1141,7 +1205,9 @@ References: CWE-284, A01:2021
 
 **Open Firebase security rules** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Rules that allow reads or writes for everyone (or until a date, the default test mode) expose the whole database to anyone with the public config.
 
@@ -1153,7 +1219,9 @@ References: CWE-284, A01:2021
 
 **Auth check stub always succeeds** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1170,7 +1238,9 @@ References: CWE-287, A07:2021
 
 **CSRF protection disabled** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1187,7 +1257,9 @@ References: CWE-352, A01:2021
 
 **Login endpoint without rate limiting** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1506,7 +1578,7 @@ References: CWE-306, A07:2021
 
 Preview: New with Java and Kotlin support: not yet measured on enough held-out findings in the benchmark.
 
-Held-out confidence: low, 3/5 (60%).
+Held-out confidence: low, 3/5 (60%, 95% CI 23%-88%).
 
 Known limitations (labelled false positives):
 
@@ -1594,24 +1666,24 @@ References: CWE-613, A07:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [CFG001](#cfg001) | low | stable | high, 38/38 (100%) | Container runs as root |
-| [CFG002](#cfg002) | low | preview | medium, 8/9 (89%) | Unpinned container base image |
-| [CFG003](#cfg003) | high | stable | unmeasured | Secret baked into the container image |
-| [CFG004](#cfg004) | high | stable | unmeasured | GitHub Actions script injection |
-| [CFG005](#cfg005) | high | stable | unmeasured | pull_request_target checks out untrusted code |
-| [CFG006](#cfg006) | medium | stable | unmeasured | Any Host header accepted |
-| [CFG007](#cfg007) | medium | stable | high, 14/14 (100%) | Default database credentials |
-| [CFG008](#cfg008) | low | stable | unmeasured | Express app without security headers |
-| [CFG009](#cfg009) | medium | stable | unmeasured | .env file copied into the container image |
-| [CFG010](#cfg010) | medium | stable | high, 106/106 (100%) | Third-party GitHub Action not pinned to a commit |
+| [CFG001](#cfg001) | low | stable | high, 38/38 (100%, 95% CI 91%-100%) | Container runs as root |
+| [CFG002](#cfg002) | low | preview | medium, 8/9 (89%, 95% CI 56%-98%) | Unpinned container base image |
+| [CFG003](#cfg003) | high | stable | unmeasured; legacy evidence | Secret baked into the container image |
+| [CFG004](#cfg004) | high | stable | unmeasured; legacy evidence | GitHub Actions script injection |
+| [CFG005](#cfg005) | high | stable | unmeasured; legacy evidence | pull_request_target checks out untrusted code |
+| [CFG006](#cfg006) | medium | stable | unmeasured; legacy evidence | Any Host header accepted |
+| [CFG007](#cfg007) | medium | stable | high, 14/14 (100%, 95% CI 78%-100%) | Default database credentials |
+| [CFG008](#cfg008) | low | stable | unmeasured; legacy evidence | Express app without security headers |
+| [CFG009](#cfg009) | medium | stable | unmeasured; legacy evidence | .env file copied into the container image |
+| [CFG010](#cfg010) | medium | stable | high, 106/106 (100%, 95% CI 96%-100%) | Third-party GitHub Action not pinned to a commit |
 | [CFG011](#cfg011) | medium | experimental | unmeasured | Workflow token with write access to everything |
 | [CFG012](#cfg012) | high | experimental | unmeasured | Privileged or host-mounted Kubernetes container |
-| [CFG013](#cfg013) | low | preview | low, 4/6 (67%) | Kubernetes container without resource limits |
+| [CFG013](#cfg013) | low | preview | low, 4/6 (67%, 95% CI 30%-90%) | Kubernetes container without resource limits |
 | [CFG014](#cfg014) | high | experimental | unmeasured | Public S3 bucket |
 | [CFG015](#cfg015) | high | experimental | unmeasured | Admin or database port open to the internet |
-| [CFG016](#cfg016) | medium | stable | high, 11/11 (100%) | Unencrypted database or disk storage |
+| [CFG016](#cfg016) | medium | stable | high, 11/11 (100%, 95% CI 74%-100%) | Unencrypted database or disk storage |
 | [CFG017](#cfg017) | high | experimental | unmeasured | Secret file or build argument in the final image |
-| [CFG018](#cfg018) | critical | experimental | unmeasured | Pull request code run with secrets (pull_request_target) |
+| [CFG018](#cfg018) | critical | experimental | unmeasured; 0 of the 30 labelled findings a critical rule aims for | Pull request code run with secrets (pull_request_target) |
 | [CFG019](#cfg019) | low | experimental | unmeasured | Security headers missing on responses |
 | [CFG020](#cfg020) | high | experimental | unmeasured | Cloud infrastructure misconfiguration (GCP / Azure) |
 | [CFG021](#cfg021) | medium | experimental | unmeasured | Session cookie without the Secure flag |
@@ -1622,7 +1694,7 @@ References: CWE-613, A07:2021
 
 **Container runs as root** (low, stable)
 
-Held-out confidence: high, 38/38 (100%).
+Held-out confidence: high, 38/38 (100%, 95% CI 91%-100%).
 
 Why it matters: If the app is compromised the attacker is root inside the container, which makes escaping and tampering easier.
 
@@ -1636,7 +1708,7 @@ References: CWE-250, A05:2021
 
 Preview: Held-out 5 of 6 (83.3%) after the Go and Rust held-out repositories: a Gitpod development workspace image was reported.
 
-Held-out confidence: medium, 8/9 (89%).
+Held-out confidence: medium, 8/9 (89%, 95% CI 56%-98%).
 
 Known limitations (labelled false positives):
 
@@ -1652,7 +1724,9 @@ References: CWE-1357, A08:2021
 
 **Secret baked into the container image** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: ENV and ARG values are stored in the image layers and visible to anyone who can pull the image.
 
@@ -1664,7 +1738,9 @@ References: CWE-538, A05:2021
 
 **GitHub Actions script injection** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Untrusted event fields (issue titles, PR bodies, branch names) are pasted into a shell script, so a crafted title runs commands with the workflow's secrets.
 
@@ -1676,7 +1752,9 @@ References: CWE-78, A03:2021
 
 **pull_request_target checks out untrusted code** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: pull_request_target runs with repository secrets. Checking out and building the PR head runs the attacker's code with those secrets.
 
@@ -1688,7 +1766,9 @@ References: CWE-829, A08:2021
 
 **Any Host header accepted** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1705,7 +1785,7 @@ References: CWE-644, A05:2021
 
 **Default database credentials** (medium, stable)
 
-Held-out confidence: high, 14/14 (100%).
+Held-out confidence: high, 14/14 (100%, 95% CI 78%-100%).
 
 Why it matters: Default passwords like postgres/password/admin are the first thing scanners try, especially on published ports.
 
@@ -1717,7 +1797,9 @@ References: CWE-1392, A07:2021
 
 **Express app without security headers** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Without helmet (or equivalent) the app sends no CSP, frame or MIME-sniffing protections.
 
@@ -1729,7 +1811,9 @@ References: CWE-693, A05:2021
 
 **.env file copied into the container image** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -1747,7 +1831,7 @@ References: CWE-538, A05:2021
 
 **Third-party GitHub Action not pinned to a commit** (medium, stable)
 
-Held-out confidence: high, 106/106 (100%).
+Held-out confidence: high, 106/106 (100%, 95% CI 96%-100%).
 
 Why it matters: A tag like `@v3` can be moved by whoever controls the action's repository; if it is compromised, your workflow runs their code with your secrets and token (as in the tj-actions/changed-files attack).
 
@@ -1789,7 +1873,7 @@ References: CWE-250, A05:2021
 
 Preview: New in 0.7.0: not yet measured on enough real-world findings in the benchmark.
 
-Held-out confidence: low, 4/6 (67%).
+Held-out confidence: low, 4/6 (67%, 95% CI 30%-90%).
 
 Known limitations (labelled false positives):
 
@@ -1834,7 +1918,7 @@ References: CWE-284, A05:2021
 
 **Unencrypted database or disk storage** (medium, stable)
 
-Held-out confidence: high, 11/11 (100%).
+Held-out confidence: high, 11/11 (100%, 95% CI 74%-100%).
 
 Why it matters: A database or volume without encryption at rest exposes its data in snapshots, backups and discarded disks.
 
@@ -1867,7 +1951,7 @@ References: CWE-538, A05:2021
 
 Experimental: New in 0.8.8: not yet measured on enough held-out findings in the benchmark.
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; 0 of the 30 labelled findings a critical rule aims for.
 
 Why it matters: A pull_request_target workflow runs with this repository's secrets and a write token, and this one checks out the pull request's code. Anyone who opens a pull request from a fork can run code with your secrets.
 
@@ -1949,21 +2033,21 @@ References: CWE-215, A05:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [LLM001](#llm001) | high | stable | unmeasured | Untrusted input placed in the system prompt |
-| [LLM002](#llm002) | critical | stable | unmeasured | LLM output used in a dangerous operation |
-| [LLM003](#llm003) | medium | stable | unmeasured | LLM call without an output token limit |
-| [LLM004](#llm004) | high | stable | high, 11/11 (100%) | LLM endpoint without rate limiting |
-| [LLM005](#llm005) | high | stable | unmeasured | Agent tool with dangerous capability |
-| [LLM006](#llm006) | high | stable | unmeasured | Dangerous agent or framework option enabled |
-| [LLM007](#llm007) | medium | stable | unmeasured | System prompt shipped to the browser |
-| [LLM008](#llm008) | high | stable | unmeasured | Unsafe model loading |
-| [LLM009](#llm009) | medium | stable | unmeasured | Unbounded agent loop |
-| [LLM010](#llm010) | medium | stable | unmeasured | Vector search without a user or tenant filter |
-| [LLM011](#llm011) | medium | stable | unmeasured | Model output parsed as JSON without error handling |
-| [LLM012](#llm012) | medium | stable | unmeasured | Retired or deprecated model hardcoded |
-| [LLM013](#llm013) | high | stable | unmeasured | MCP server with broad access |
-| [LLM014](#llm014) | high | stable | unmeasured | Secret in an MCP configuration |
-| [LLM015](#llm015) | high | stable | unmeasured | Agent combines untrusted input with dangerous tools |
+| [LLM001](#llm001) | high | stable | unmeasured; legacy evidence | Untrusted input placed in the system prompt |
+| [LLM002](#llm002) | critical | stable | unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for | LLM output used in a dangerous operation |
+| [LLM003](#llm003) | medium | stable | unmeasured; legacy evidence | LLM call without an output token limit |
+| [LLM004](#llm004) | high | stable | high, 11/11 (100%, 95% CI 74%-100%) | LLM endpoint without rate limiting |
+| [LLM005](#llm005) | high | stable | unmeasured; legacy evidence | Agent tool with dangerous capability |
+| [LLM006](#llm006) | high | stable | unmeasured; legacy evidence | Dangerous agent or framework option enabled |
+| [LLM007](#llm007) | medium | stable | unmeasured; legacy evidence | System prompt shipped to the browser |
+| [LLM008](#llm008) | high | stable | unmeasured; legacy evidence | Unsafe model loading |
+| [LLM009](#llm009) | medium | stable | unmeasured; legacy evidence | Unbounded agent loop |
+| [LLM010](#llm010) | medium | stable | unmeasured; legacy evidence | Vector search without a user or tenant filter |
+| [LLM011](#llm011) | medium | stable | unmeasured; legacy evidence | Model output parsed as JSON without error handling |
+| [LLM012](#llm012) | medium | stable | unmeasured; legacy evidence | Retired or deprecated model hardcoded |
+| [LLM013](#llm013) | high | stable | unmeasured; legacy evidence | MCP server with broad access |
+| [LLM014](#llm014) | high | stable | unmeasured; legacy evidence | Secret in an MCP configuration |
+| [LLM015](#llm015) | high | stable | unmeasured; legacy evidence | Agent combines untrusted input with dangerous tools |
 | [LLM016](#llm016) | high | experimental | unmeasured | Coding agent allowed to act without asking |
 | [LLM017](#llm017) | medium | experimental | unmeasured | Streamed completion not cancelled on disconnect |
 | [LLM018](#llm018) | medium | experimental | unmeasured | Prompts or completions written to logs |
@@ -1990,7 +2074,9 @@ References: CWE-215, A05:2021
 
 **Untrusted input placed in the system prompt** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: User text inside the system prompt gets system-level authority, which makes prompt injection trivial ("ignore previous instructions...").
 
@@ -2002,7 +2088,9 @@ References: CWE-77, LLM01:2025
 
 **LLM output used in a dangerous operation** (critical, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence; 0 of the 30 labelled findings a critical rule aims for.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2018,7 +2106,9 @@ References: CWE-94, LLM05:2025
 
 **LLM call without an output token limit** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Without max tokens a single request (or a prompt-injected loop) can generate very long, expensive responses.
 
@@ -2030,7 +2120,7 @@ References: CWE-770, LLM10:2025
 
 **LLM endpoint without rate limiting** (high, stable)
 
-Held-out confidence: high, 11/11 (100%).
+Held-out confidence: high, 11/11 (100%, 95% CI 74%-100%).
 
 Why it matters: Anyone can call this endpoint in a loop and spend your model budget (denial of wallet), or use your app as a free LLM proxy.
 
@@ -2042,7 +2132,9 @@ References: CWE-770, LLM10:2025
 
 **Agent tool with dangerous capability** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2058,7 +2150,9 @@ References: CWE-250, LLM06:2025
 
 **Dangerous agent or framework option enabled** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: This option gives the model arbitrary code, shell or network execution (for example allow_dangerous_code=True or a Python REPL tool).
 
@@ -2070,7 +2164,9 @@ References: CWE-94, LLM06:2025
 
 **System prompt shipped to the browser** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Prompts in client code are visible to every user, which reveals business logic and makes jailbreaks easier.
 
@@ -2082,7 +2178,9 @@ References: CWE-200, LLM07:2025
 
 **Unsafe model loading** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: trust_remote_code runs Python from the model repository, and torch.load / pickle model files can execute code when loaded.
 
@@ -2094,7 +2192,9 @@ References: CWE-502, LLM03:2025
 
 **Unbounded agent loop** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2110,7 +2210,9 @@ References: CWE-834, LLM10:2025
 
 **Vector search without a user or tenant filter** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2126,7 +2228,9 @@ References: CWE-639, LLM08:2025
 
 **Model output parsed as JSON without error handling** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Models regularly return almost-JSON (markdown fences, a trailing sentence, a cut-off answer). Parsing it without handling the error crashes the request.
 
@@ -2138,7 +2242,9 @@ References: CWE-20, LLM05:2025
 
 **Retired or deprecated model hardcoded** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2152,7 +2258,9 @@ How to fix: Move to a current model and keep the model id in configuration rathe
 
 **MCP server with broad access** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: An MCP filesystem server rooted at / or the home folder lets the agent (and any prompt injection it reads) read or change every file, including SSH keys and credentials; a remote server over plain HTTP exposes the conversation and tokens.
 
@@ -2164,7 +2272,9 @@ References: CWE-250, LLM06:2025
 
 **Secret in an MCP configuration** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: MCP config files are often committed or shared; a key written into `env` or `headers` leaks with them.
 
@@ -2176,7 +2286,9 @@ References: CWE-798, LLM02:2025
 
 **Agent combines untrusted input with dangerous tools** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: An agent that reads web pages, emails or files and can also run commands, send messages or change data can be steered by instructions hidden in that content (indirect prompt injection).
 
@@ -2596,17 +2708,17 @@ References: CWE-306, A01:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [QA001](#qa001) | medium | preview | high, 8/8 (100%) | No automated tests |
-| [QA002](#qa002) | low | stable | high, 10/10 (100%) | No continuous integration |
-| [QA003](#qa003) | low | preview | low, 7/15 (47%) | Exception silently swallowed |
+| [QA001](#qa001) | medium | preview | high, 8/8 (100%, 95% CI 68%-100%) | No automated tests |
+| [QA002](#qa002) | low | stable | high, 10/10 (100%, 95% CI 72%-100%) | No continuous integration |
+| [QA003](#qa003) | low | preview | low, 7/15 (47%, 95% CI 25%-70%) | Exception silently swallowed |
 | [QA004](#qa004) | medium | experimental | unmeasured | Security placeholder or TODO left in code |
 | [QA005](#qa005) | medium | experimental | unmeasured | Unfinished stub left in code |
-| [QA006](#qa006) | high | preview | low, 4/58 (7%) | Import of a file or name that does not exist |
-| [QA007](#qa007) | medium | preview | low, 11/25 (44%) | Package imported but not declared as a dependency |
-| [QA008](#qa008) | low | stable | unmeasured | TypeScript checking disabled for a whole file |
+| [QA006](#qa006) | high | preview | low, 4/58 (7%, 95% CI 3%-16%) | Import of a file or name that does not exist |
+| [QA007](#qa007) | medium | preview | low, 11/25 (44%, 95% CI 27%-63%) | Package imported but not declared as a dependency |
+| [QA008](#qa008) | low | stable | unmeasured; legacy evidence | TypeScript checking disabled for a whole file |
 | [QA009](#qa009) | medium | experimental | unmeasured | Pages Router code in an App Router file |
 | [QA010](#qa010) | medium | experimental | unmeasured | Made-up data used as a fallback |
-| [QA011](#qa011) | low | stable | high, 17/18 (94%) | Same function copied into several files |
+| [QA011](#qa011) | low | stable | high, 17/18 (94%, 95% CI 74%-99%) | Same function copied into several files |
 | [QA015](#qa015) | low | experimental | unmeasured | Integration tests never run by CI |
 | [TQ001](#tq001) | medium | experimental | unmeasured | Test mocks away the authorization it relies on |
 | [TQ002](#tq002) | medium | experimental | unmeasured | Security tests without a negative case |
@@ -2619,7 +2731,7 @@ References: CWE-306, A01:2021
 
 Preview: Held-out 6 of 8 (75.0%) after the Java held-out repositories: Java tests under src/test were not counted. Fixed (tests in every language count); it leaves preview again on fresh held-out data, not on the repositories that showed the cause.
 
-Held-out confidence: high, 8/8 (100%).
+Held-out confidence: high, 8/8 (100%, 95% CI 68%-100%).
 
 Known limitations (labelled false positives):
 
@@ -2635,7 +2747,7 @@ How to fix: Add tests for the critical paths first (auth, payments, data writes)
 
 **No continuous integration** (low, stable)
 
-Held-out confidence: high, 10/10 (100%).
+Held-out confidence: high, 10/10 (100%, 95% CI 72%-100%).
 
 Why it matters: Without CI, tests and security checks only run when someone remembers to run them.
 
@@ -2647,7 +2759,7 @@ How to fix: Add a CI workflow (for example GitHub Actions) that runs tests and `
 
 Preview: Benchmark precision 33% (2 of 6): a broad except in a library's best-effort cleanup path is often deliberate.
 
-Held-out confidence: low, 7/15 (47%).
+Held-out confidence: low, 7/15 (47%, 95% CI 25%-70%).
 
 Known limitations (labelled false positives):
 
@@ -2707,7 +2819,7 @@ References: CWE-1164
 
 Preview: Held-out precision 15% (4 of 27): a TypeScript import ending in .js that resolves to a .d.ts file is reported as missing.
 
-Held-out confidence: low, 4/58 (7%).
+Held-out confidence: low, 4/58 (7%, 95% CI 3%-16%).
 
 Known limitations (labelled false positives):
 
@@ -2727,7 +2839,7 @@ References: CWE-1164
 
 Preview: Held-out 6 of 7 (85.7%) after the Rust held-out repositories: an example script importing a client that is not published under that name.
 
-Held-out confidence: low, 11/25 (44%).
+Held-out confidence: low, 11/25 (44%, 95% CI 27%-63%).
 
 Known limitations (labelled false positives):
 
@@ -2745,7 +2857,9 @@ References: CWE-1104
 
 **TypeScript checking disabled for a whole file** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: `// @ts-nocheck` hides every type error in the file, including the ones that would catch broken AI edits.
 
@@ -2783,7 +2897,7 @@ References: CWE-754
 
 **Same function copied into several files** (low, stable)
 
-Held-out confidence: high, 17/18 (94%).
+Held-out confidence: high, 17/18 (94%, 95% CI 74%-99%).
 
 Known limitations (labelled false positives):
 
@@ -2867,13 +2981,15 @@ References: CWE-1164
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [AI001](#ai001) | medium | stable | unmeasured | Issue reported by the LLM review (unverified) |
+| [AI001](#ai001) | medium | stable | unmeasured; legacy evidence | Issue reported by the LLM review (unverified) |
 
 ### AI001
 
 **Issue reported by the LLM review (unverified)** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are suggestions from a model and can be wrong.
 
@@ -2883,19 +2999,19 @@ How to fix: Check the issue by hand before acting on it; suppress or disable AI0
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [DATA001](#data001) | medium | preview | low, 10/17 (59%) | Database query inside a loop (N+1) |
-| [DATA002](#data002) | high | stable | unmeasured | Whole user record returned to the client |
-| [DATA003](#data003) | low | stable | high, 22/23 (96%) | Destructive database migration |
-| [DATA004](#data004) | medium | stable | unmeasured | Money stored as a floating-point number |
-| [DATA005](#data005) | high | stable | unmeasured | Private table readable by everyone |
-| [DATA006](#data006) | low | preview | medium, 35/39 (90%) | Timestamp without time zone |
-| [DATA007](#data007) | low | preview | low, 1/6 (17%) | Environment variable missing from the example env file |
-| [DATA008](#data008) | medium | stable | unmeasured | Database client created per request |
-| [DATA009](#data009) | medium | stable | unmeasured | SQLite file database on a serverless host |
+| [DATA001](#data001) | medium | preview | low, 10/17 (59%, 95% CI 36%-78%) | Database query inside a loop (N+1) |
+| [DATA002](#data002) | high | stable | unmeasured; legacy evidence | Whole user record returned to the client |
+| [DATA003](#data003) | low | stable | high, 22/23 (96%, 95% CI 79%-99%) | Destructive database migration |
+| [DATA004](#data004) | medium | stable | unmeasured; legacy evidence | Money stored as a floating-point number |
+| [DATA005](#data005) | high | stable | unmeasured; legacy evidence | Private table readable by everyone |
+| [DATA006](#data006) | low | preview | medium, 35/39 (90%, 95% CI 76%-96%) | Timestamp without time zone |
+| [DATA007](#data007) | low | preview | low, 1/6 (17%, 95% CI 3%-56%) | Environment variable missing from the example env file |
+| [DATA008](#data008) | medium | stable | unmeasured; legacy evidence | Database client created per request |
+| [DATA009](#data009) | medium | stable | unmeasured; legacy evidence | SQLite file database on a serverless host |
 | [DATA010](#data010) | low | experimental | unmeasured | Several writes without a transaction |
-| [DATA011](#data011) | low | preview | low, 6/13 (46%) | Index built without CONCURRENTLY on an existing table |
-| [DATA012](#data012) | low | preview | low, 21/37 (57%) | Foreign key without an index |
-| [DATA013](#data013) | low | preview | high, 6/6 (100%) | Redis key without an expiry |
+| [DATA011](#data011) | low | preview | low, 6/13 (46%, 95% CI 23%-71%) | Index built without CONCURRENTLY on an existing table |
+| [DATA012](#data012) | low | preview | low, 21/37 (57%, 95% CI 41%-71%) | Foreign key without an index |
+| [DATA013](#data013) | low | preview | high, 6/6 (100%, 95% CI 61%-100%) | Redis key without an expiry |
 | [DATA014](#data014) | medium | experimental | unmeasured | Personal data in vector store metadata |
 | [DATA015](#data015) | low | experimental | unmeasured | Cache refilled without a lock (stampede) |
 | [DATA016](#data016) | medium | experimental | unmeasured | Background job not safe to retry |
@@ -2910,7 +3026,7 @@ How to fix: Check the issue by hand before acting on it; suppress or disable AI0
 
 Preview: Benchmark precision 20% (1 of 5): a loop over a few fixed items, a deliberate per-row transaction or an offline job looks the same as a request-time N+1.
 
-Held-out confidence: low, 10/17 (59%).
+Held-out confidence: low, 10/17 (59%, 95% CI 36%-78%).
 
 Known limitations (labelled false positives):
 
@@ -2928,7 +3044,9 @@ References: CWE-1050
 
 **Whole user record returned to the client** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -2944,7 +3062,7 @@ References: CWE-213, A01:2021
 
 **Destructive database migration** (low, stable)
 
-Held-out confidence: high, 22/23 (96%).
+Held-out confidence: high, 22/23 (96%, 95% CI 79%-99%).
 
 Known limitations (labelled false positives):
 
@@ -2960,7 +3078,9 @@ How to fix: Back up first, deploy in steps (stop writing, copy, then drop) and k
 
 **Money stored as a floating-point number** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Floats cannot represent most decimal amounts exactly (0.1 + 0.2 != 0.3), so totals, refunds and balances drift by cents.
 
@@ -2972,7 +3092,9 @@ References: CWE-1339
 
 **Private table readable by everyone** (high, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: A Supabase policy `for select using (true)` on a table that holds users, orders, messages or keys lets anyone with the public anon key read every row.
 
@@ -2986,7 +3108,7 @@ References: CWE-284, A01:2021
 
 Preview: Held-out 11 of 23 (47.8%) after the corpus grew to 125 repositories: MySQL, SQLite and H2 timestamp columns, which the Postgres advice does not fit, were reported; it leaves preview on a fresh held-out batch, not on the repositories that showed the cause.
 
-Held-out confidence: medium, 35/39 (90%).
+Held-out confidence: medium, 35/39 (90%, 95% CI 76%-96%).
 
 Known limitations (labelled false positives):
 
@@ -3004,7 +3126,7 @@ How to fix: Use timezone-aware values: `datetime.now(timezone.utc)` and `timesta
 
 Preview: Benchmark precision 50% (6 of 12): a setting that is optional by design (an SDK default, a feature that is simply off) looks the same as a required one.
 
-Held-out confidence: low, 1/6 (17%).
+Held-out confidence: low, 1/6 (17%, 95% CI 3%-56%).
 
 Known limitations (labelled false positives):
 
@@ -3020,7 +3142,9 @@ How to fix: Add the variable (with a placeholder value) to .env.example.
 
 **Database client created per request** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Creating a client, pool or engine inside a handler opens new connections on every request and exhausts the database's connection limit under load.
 
@@ -3032,7 +3156,9 @@ References: CWE-400
 
 **SQLite file database on a serverless host** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Serverless platforms give each request a fresh, read-only or throw-away file system, so data written to a SQLite file disappears or fails to save.
 
@@ -3062,7 +3188,7 @@ References: CWE-662
 
 Preview: New in 0.8.3: not yet measured on enough held-out findings in the benchmark.
 
-Held-out confidence: low, 6/13 (46%).
+Held-out confidence: low, 6/13 (46%, 95% CI 23%-71%).
 
 Known limitations (labelled false positives):
 
@@ -3080,7 +3206,7 @@ References: CWE-833
 
 Preview: Held-out 19 of 28 (67.9%) after the Rust held-out repositories: MariaDB/MySQL migrations, where InnoDB indexes every foreign key itself, were reported.
 
-Held-out confidence: low, 21/37 (57%).
+Held-out confidence: low, 21/37 (57%, 95% CI 41%-71%).
 
 Known limitations (labelled false positives):
 
@@ -3100,7 +3226,7 @@ References: CWE-1050
 
 Preview: Held-out 6 of 6, but 6 of 8 over the whole corpus (75%): kept in preview until more held-out findings are labelled.
 
-Held-out confidence: high, 6/6 (100%).
+Held-out confidence: high, 6/6 (100%, 95% CI 61%-100%).
 
 Known limitations (labelled false positives):
 
@@ -3217,12 +3343,12 @@ References: CWE-345, A08:2021
 | [GO001](#go001) | medium | experimental | unmeasured | Goroutine that never stops |
 | [GO002](#go002) | medium | experimental | unmeasured | HTTP response body never closed |
 | [GO003](#go003) | high | experimental | unmeasured | Map written concurrently without a lock |
-| [REL001](#rel001) | medium | stable | unmeasured | Outbound HTTP request without a timeout |
-| [REL002](#rel002) | medium | stable | unmeasured | Blocking call inside an async handler |
-| [REL003](#rel003) | medium | stable | unmeasured | Webhook handler is not idempotent |
-| [REL004](#rel004) | medium | stable | unmeasured | Upload accepted without a size limit |
-| [REL005](#rel005) | medium | stable | unmeasured | In-memory state on a serverless host |
-| [REL006](#rel006) | low | stable | unmeasured | No health-check endpoint |
+| [REL001](#rel001) | medium | stable | unmeasured; legacy evidence | Outbound HTTP request without a timeout |
+| [REL002](#rel002) | medium | stable | unmeasured; legacy evidence | Blocking call inside an async handler |
+| [REL003](#rel003) | medium | stable | unmeasured; legacy evidence | Webhook handler is not idempotent |
+| [REL004](#rel004) | medium | stable | unmeasured; legacy evidence | Upload accepted without a size limit |
+| [REL005](#rel005) | medium | stable | unmeasured; legacy evidence | In-memory state on a serverless host |
+| [REL006](#rel006) | low | stable | unmeasured; legacy evidence | No health-check endpoint |
 | [REL007](#rel007) | medium | experimental | unmeasured | Route without the rate limit its sibling routes have |
 | [REL008](#rel008) | medium | experimental | unmeasured | Process-local rate limiter in a multi-process deployment |
 | [REL025](#rel025) | medium | experimental | unmeasured | Request field with no bound drives compute |
@@ -3276,7 +3402,9 @@ References: CWE-362
 
 **Outbound HTTP request without a timeout** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -3293,7 +3421,9 @@ References: CWE-1088
 
 **Blocking call inside an async handler** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: time.sleep, requests and subprocess block the event loop, so every other request on that worker waits until the call finishes.
 
@@ -3305,7 +3435,9 @@ References: CWE-1050
 
 **Webhook handler is not idempotent** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -3322,7 +3454,9 @@ References: CWE-837
 
 **Upload accepted without a size limit** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Reading an upload with no size limit lets one large request exhaust memory or disk and crash the server.
 
@@ -3334,7 +3468,9 @@ References: CWE-770
 
 **In-memory state on a serverless host** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Serverless functions run many short-lived instances that do not share memory, so rate limits, sessions and caches kept in a module-level Map or object silently reset and never apply across instances.
 
@@ -3344,7 +3480,9 @@ How to fix: Keep shared state in Redis/Upstash, the database or the platform's K
 
 **No health-check endpoint** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Load balancers, containers and uptime monitors need a cheap endpoint to tell a dead instance from a live one.
 
@@ -3438,29 +3576,29 @@ References: CWE-400, A04:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [UI001](#ui001) | low | stable | high, 13/13 (100%) | Image without alt text |
-| [UI002](#ui002) | low | stable | high, 12/12 (100%) | Click handler on a non-interactive element |
-| [UI003](#ui003) | low | stable | high, 47/48 (98%) | Form field without a label |
-| [UI004](#ui004) | medium | stable | unmeasured | Control that does nothing |
-| [UI005](#ui005) | low | stable | unmeasured | Array index used as key for a changing list |
+| [UI001](#ui001) | low | stable | high, 13/13 (100%, 95% CI 77%-100%) | Image without alt text |
+| [UI002](#ui002) | low | stable | high, 12/12 (100%, 95% CI 76%-100%) | Click handler on a non-interactive element |
+| [UI003](#ui003) | low | stable | high, 47/48 (98%, 95% CI 89%-100%) | Form field without a label |
+| [UI004](#ui004) | medium | stable | unmeasured; legacy evidence | Control that does nothing |
+| [UI005](#ui005) | low | stable | unmeasured; legacy evidence | Array index used as key for a changing list |
 | [UI006](#ui006) | low | experimental | unmeasured | Destructive action without confirmation |
-| [UI007](#ui007) | medium | stable | unmeasured | Hydration mismatch |
-| [UI008](#ui008) | medium | stable | unmeasured | Effect without cleanup |
-| [UI009](#ui009) | low | preview | medium, 4/5 (80%) | Data loaded without loading or error state |
-| [UI010](#ui010) | low | stable | unmeasured | Placeholder content left in the UI |
-| [UI011](#ui011) | low | stable | high, 5/5 (100%) | No error page |
-| [UI012](#ui012) | low | stable | unmeasured | Missing page metadata or viewport |
-| [UI013](#ui013) | medium | stable | unmeasured | Link to a page that does not exist |
-| [UI014](#ui014) | low | stable | high, 9/10 (90%) | Image without width and height |
+| [UI007](#ui007) | medium | stable | unmeasured; legacy evidence | Hydration mismatch |
+| [UI008](#ui008) | medium | stable | unmeasured; legacy evidence | Effect without cleanup |
+| [UI009](#ui009) | low | preview | medium, 4/5 (80%, 95% CI 38%-96%) | Data loaded without loading or error state |
+| [UI010](#ui010) | low | stable | unmeasured; legacy evidence | Placeholder content left in the UI |
+| [UI011](#ui011) | low | stable | high, 5/5 (100%, 95% CI 57%-100%) | No error page |
+| [UI012](#ui012) | low | stable | unmeasured; legacy evidence | Missing page metadata or viewport |
+| [UI013](#ui013) | medium | stable | unmeasured; legacy evidence | Link to a page that does not exist |
+| [UI014](#ui014) | low | stable | high, 9/10 (90%, 95% CI 60%-98%) | Image without width and height |
 | [UI015](#ui015) | low | experimental | unmeasured | Form error not announced to screen readers |
-| [UI016](#ui016) | medium | preview | low, 4/17 (24%) | Focus outline removed |
+| [UI016](#ui016) | medium | preview | low, 4/17 (24%, 95% CI 10%-47%) | Focus outline removed |
 | [UI017](#ui017) | medium | experimental | unmeasured | Link to an asset that does not exist |
 
 ### UI001
 
 **Image without alt text** (low, stable)
 
-Held-out confidence: high, 13/13 (100%).
+Held-out confidence: high, 13/13 (100%, 95% CI 77%-100%).
 
 Known limitations (labelled false positives):
 
@@ -3476,7 +3614,7 @@ References: CWE-1078
 
 **Click handler on a non-interactive element** (low, stable)
 
-Held-out confidence: high, 12/12 (100%).
+Held-out confidence: high, 12/12 (100%, 95% CI 76%-100%).
 
 Known limitations (labelled false positives):
 
@@ -3494,7 +3632,7 @@ References: CWE-1078
 
 **Form field without a label** (low, stable)
 
-Held-out confidence: high, 47/48 (98%).
+Held-out confidence: high, 47/48 (98%, 95% CI 89%-100%).
 
 Known limitations (labelled false positives):
 
@@ -3512,7 +3650,9 @@ References: CWE-1078
 
 **Control that does nothing** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: A button whose handler is empty or only logs, or a link to "#", looks finished but does nothing: a typical sign of generated UI that was never wired up.
 
@@ -3522,7 +3662,9 @@ How to fix: Wire the control to its action, or remove it until the feature exist
 
 **Array index used as key for a changing list** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: When items are added, removed or reordered, React reuses the wrong component state (inputs keep the old text, the wrong row stays checked).
 
@@ -3550,7 +3692,9 @@ How to fix: Ask for confirmation (a dialog), or offer undo for a few seconds bef
 
 **Hydration mismatch** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Random numbers or the current time rendered on the server differ on the client, so React reports a hydration error and re-renders the page.
 
@@ -3560,7 +3704,9 @@ How to fix: Compute the value in useEffect after mount, or pass it from the serv
 
 **Effect without cleanup** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -3578,7 +3724,7 @@ References: CWE-401
 
 Preview: Held-out 4 of 5 (80.0%) after the Go held-out repositories: an effect that only fills a form field was reported.
 
-Held-out confidence: medium, 4/5 (80%).
+Held-out confidence: medium, 4/5 (80%, 95% CI 38%-96%).
 
 Known limitations (labelled false positives):
 
@@ -3592,7 +3738,9 @@ How to fix: Track loading and error state (or use a data library such as SWR or 
 
 **Placeholder content left in the UI** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -3606,7 +3754,7 @@ How to fix: Replace it with real copy, or hide the section until it has content.
 
 **No error page** (low, stable)
 
-Held-out confidence: high, 5/5 (100%).
+Held-out confidence: high, 5/5 (100%, 95% CI 57%-100%).
 
 Why it matters: Without app/error.tsx a thrown error replaces the page with the generic Next.js "Application error" screen, with no way back.
 
@@ -3616,7 +3764,9 @@ How to fix: Add app/error.tsx (and app/global-error.tsx) with a friendly message
 
 **Missing page metadata or viewport** (low, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: Pages without a title and description look broken in tabs, bookmarks and search results; without a viewport tag phones show a tiny zoomed-out page.
 
@@ -3626,7 +3776,9 @@ How to fix: Export metadata (title, description) from the root layout and includ
 
 **Link to a page that does not exist** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Why it matters: The link points to a path with no matching page or route, so users land on a 404.
 
@@ -3636,7 +3788,7 @@ How to fix: Fix the path, or create the page.
 
 **Image without width and height** (low, stable)
 
-Held-out confidence: high, 9/10 (90%).
+Held-out confidence: high, 9/10 (90%, 95% CI 60%-98%).
 
 Known limitations (labelled false positives):
 
@@ -3666,7 +3818,7 @@ How to fix: Give the message an id and point the input's `aria-describedby` at i
 
 Preview: New in 0.7.1: not yet measured on enough real-world findings in the benchmark.
 
-Held-out confidence: low, 4/17 (24%).
+Held-out confidence: low, 4/17 (24%, 95% CI 10%-47%).
 
 Known limitations (labelled false positives):
 
@@ -3694,15 +3846,17 @@ How to fix: Add the file to the public folder, or fix the path.
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
-| [API001](#api001) | medium | stable | unmeasured | Frontend calls an API path that no route handles |
-| [API002](#api002) | medium | stable | unmeasured | Frontend calls an API route with the wrong method |
+| [API001](#api001) | medium | stable | unmeasured; legacy evidence | Frontend calls an API path that no route handles |
+| [API002](#api002) | medium | stable | unmeasured; legacy evidence | Frontend calls an API route with the wrong method |
 | [API003](#api003) | low | experimental | unmeasured | Duplicate API surface for one resource |
 
 ### API001
 
 **Frontend calls an API path that no route handles** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
@@ -3717,7 +3871,9 @@ How to fix: Create the route, or fix the path in the call.
 
 **Frontend calls an API route with the wrong method** (medium, stable)
 
-Held-out confidence: unmeasured.
+Held-out confidence: unmeasured; legacy evidence.
+
+Evidence: legacy. Stable before promotion records were kept, without 5 labelled held-out findings at 90% yet; it is being revalidated on fresh held-out findings.
 
 Known limitations (labelled false positives):
 
