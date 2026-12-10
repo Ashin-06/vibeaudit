@@ -503,8 +503,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         from vibeaudit.rules import RULES
 
         results = json.loads((BENCH / "results.json").read_text(encoding="utf-8"))
-        fetch_all(quiet=True, repos=all_repos())
-        text = bench_report.build(results, corpus(), checkout_path, scan_repo, RULES, all_repos())
+        reported = [r for r in all_repos() if r.get("split") not in bench_report.SEALED_SPLITS]  # sealed: tools/heldout.py
+        fetch_all(quiet=True, repos=reported)
+        text = bench_report.build(results, corpus(), checkout_path, scan_repo, RULES, reported)
         (ROOT / "docs" / "BENCHMARK.md").write_text(text, encoding="utf-8", newline="\n")
         update_readme(results, ROOT / "README.md")  # its comparison reads the recall this report just stored
         print("wrote docs/BENCHMARK.md, benchmark/recall_now.json and the README numbers")

@@ -146,7 +146,32 @@ heldout3 is hidden: it is measured, its misses are not printed by any tool or do
 changed because of it. Its first run is recorded in recall_firstrun.json. When work is tuned on it, it becomes
 a development set like heldout2, and a new hidden set replaces it.
 
-## Tuning set for traversal, SSRF and injection: tuned3 (2026-12-09)
+## Sealed advisory set: heldout4 (2026-12-09)
+
+heldout3 is nearly used up as a hidden set (vibeaudit finds 1 of its 23 locations, and every look at a result risks
+tuning), so a fresh sealed set was built the same way. heldout4 holds 38 vulnerable locations from 38 GitHub security
+advisories published between 2026-09-15 and 2026-12-08, one per repository, none of which appears in any other set, in
+the precision corpus or in advisories.json. They are fixed advisories in Python, JavaScript/TypeScript, Go and PHP web
+apps, AI and agent apps and MCP servers, by class: missing authentication or roles (10), IDOR (5), tenant isolation
+(3), MCP authorization (3) and MCP tool limits (1), RAG ownership (1), path traversal (4, one in a RAG upload), SSRF (4),
+query injection (5) and command injection (2). Tenant isolation and RAG ownership are thin: few recent advisories in
+those classes had a single-location fix. Each repository is pinned at the parent of the fix commit (`commit` in
+corpus.json, `fix` in recall.json), and each location is the code the fix removed or guarded: read in the fix diff,
+and checked in the pinned checkout by matching the removed lines at those line numbers. Advisories whose fix spread
+over many files with no single vulnerable location, or whose fix commit holds no source change, were dropped before
+anything was scanned.
+
+heldout4 is **sealed, and must never be used for tuning**:
+
+- No rule may be written, changed or tuned because of it, and nobody studies its misses.
+- `python tools/heldout.py heldout4` is the only tool that measures it: it fetches the pinned repositories, runs
+  vibeaudit, Semgrep (community rules) and Bandit, and prints per-class counts and nothing else (no file, line or
+  missed advisory). `tools/bench_report.py` and `tools/compare.py` leave it out (`SEALED_SPLITS`), so docs/BENCHMARK.md,
+  the README and compare.json never show it.
+- Its numbers are reported in the pull request or release that measures it, not committed.
+- When work is tuned on it, it stops being sealed, joins the development sets, and a new sealed set replaces it.
+
+## Tuning set, traversal, SSRF and injection half: tuned3 (2026-12-09)
 
 [tuned3.json](tuned3.json) holds 20 reviewed GitHub advisories published in 2025 and 2026 (path traversal, SSRF, and
 SQL and command injection) in Python, Go and PHP applications. None appears in
@@ -155,7 +180,8 @@ repository. They were chosen by a fixed filter before any scan: the fix touches 
 and the changed hunk in the target file spans at most 40 lines and contains a sink of the class. Each case pins the
 vulnerable commit (the fix's parent) and the fix itself, and scores both: the vulnerable commit must have a finding of
 the class's rules within 3 lines of the fixed lines, and the fixed commit must have none within 3 lines of the lines
-the fix changed. `python tools/advisories.py tuned3` runs it. It is a tuning set: its misses may be studied.
+the fix changed. `python tools/advisories.py tuned3` runs it. It is a tuning set: its misses may be studied. The authorization half of tuned3 (19 locations) lives in recall.json
+with `split: tuned3`.
 
 ## Pre-fix commits and training apps (0.8.0)
 

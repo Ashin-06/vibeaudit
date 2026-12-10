@@ -148,7 +148,8 @@ def build(res, project) -> Dict[str, Any]:
     return {"version": __version__, "root": res.root, "score": res.score, "grade": res.grade, "counts": res.counts,
             "files_scanned": res.meta.get("files_scanned"), "notes": res.meta.get("notes", []),
             "findings": findings, "routes": routes, "flows": flows, "domains": domains,
-            "attack_paths": (res.meta.get("attack_graph") or {}).get("paths", [])}
+            "attack_paths": (res.meta.get("attack_graph") or {}).get("paths", []),
+            "code_associations": (res.meta.get("attack_graph") or {}).get("associations", [])}
 
 
 class Handler(BaseHTTPRequestHandler):

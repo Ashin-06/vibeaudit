@@ -133,7 +133,11 @@ class Canary:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 hits.append(self.path)
-                self.send_response(204)
+                if self.path.endswith("-ssrf-redirect"):  # `vibeaudit verify`: does the app follow a redirect?
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/{MARKER}-ssrf-landed")
+                else:
+                    self.send_response(204)
                 self.end_headers()
 
             do_POST = do_GET  # noqa: N815

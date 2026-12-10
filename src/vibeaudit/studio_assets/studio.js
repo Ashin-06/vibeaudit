@@ -77,15 +77,23 @@ function renderScore(root) {
 function renderRoutes(root) {
   const flagged = data.routes.filter((r) => r.anomalies.length).length;
   root.append(el("h2", {}, `${data.routes.length} routes`),
-    el("p", { class: "muted" }, `Authorization matrix: the guards visible in each route's code. ${flagged} routes have anomalies, such as a guard most routes of the same file have.`));
-  const check = (v) => v === "n/a" ? el("span", { class: "muted" }, "n/a") : yesno(v !== "no" && v !== "none", v, v);
+    el("p", { class: "muted" }, `Authorization matrix: the guards visible in each route's code, each present, missing, unknown (a custom helper it cannot read) or conflicting; hover a cell for its evidence. ${flagged} routes have anomalies, such as a guard most routes of the same file have.`));
+  // each control is present, missing, unknown (a custom helper the matrix cannot read) or conflicting
+  const check = (r, k) => {
+    const c = r.controls[k], v = c.state;
+    const ev = c.evidence && typeof c.evidence === "object"
+      ? `${c.evidence.expression || ""}${c.evidence.restricts === false ? " (does not restrict the query)" : ""}` : c.evidence;
+    const title = [c.via, ev].filter(Boolean).join(": ");
+    if (v === "n/a") return el("span", { class: "muted", title }, c.via === "public path" ? "public" : "n/a");
+    if (v === "unknown" || v === "conflicting") return el("span", { class: "badge neutral", title }, v);
+    return el("span", { title }, yesno(v === "present", v, v));
+  };
   root.append(wrap(el("table", {}, el("thead", {}, el("tr", {}, ["Method", "Path", "Auth", "Rate limit", "Validation", "Owner check", "Writes", "AI", "Findings", "Location"].map((h) => el("th", {}, h)))),
     el("tbody", {}, data.routes.flatMap((r) => [el("tr", { class: "clickable" + (r.anomalies.length ? " anomaly" : ""), tabindex: "0",
       onclick: () => showCode(r.file, r.line), onkeydown: (e) => { if (e.key === "Enter") showCode(r.file, r.line); } },
       el("td", {}, r.methods.join("/")), el("td", {}, el("code", {}, r.path)),
-      el("td", {}, r.public && !r.authenticated ? el("span", { class: "badge neutral" }, "public") : yesno(r.authenticated, "auth", "no auth"),
-        (r.authenticated && r.auth_evidence) ? el("span", { class: "muted" }, ` (${r.auth_evidence})`) : ""),
-      el("td", {}, check(r.rate_limit)), el("td", {}, check(r.validation)), el("td", {}, check(r.owner_check)),
+      el("td", {}, check(r, "auth"), (r.authenticated && r.auth_evidence) ? el("span", { class: "muted" }, ` (${r.auth_evidence})`) : ""),
+      el("td", {}, check(r, "rate_limit")), el("td", {}, check(r, "validation")), el("td", {}, check(r, "owner_check")),
       el("td", {}, r.writes_data ? el("span", { class: "badge neutral" }, "writes") : ""),
       el("td", {}, r.calls_llm ? el("span", { class: "badge neutral" }, "calls AI") : ""),
       el("td", {}, r.findings.length ? r.findings.map((fp) => sev(byFp(fp).severity)) : ""),
@@ -113,16 +121,30 @@ function renderFlows(root) {
 
 function renderPaths(root) {
   const paths = data.attack_paths || [];
+  const assoc = data.code_associations || [];
   root.append(el("h2", {}, `${paths.length} attack paths`),
-    el("p", { class: "muted" }, "Entry points, auth checks, model output, database and outbound calls and sinks joined into ranked paths. Run vibeaudit verify to mark steps confirmed or refuted."));
+    el("p", { class: "muted" }, "Entry points linked to findings only by data-flow evidence (taint flow, call argument or return, model output, shared state). A path is a candidate until vibeaudit verify confirms every finding step."));
   for (const p of paths) {
     root.append(el("details", {},
-      el("summary", {}, `${p.rank}. `, sev(p.severity), ` ${p.title} (score ${p.score})`),
+      el("summary", {}, `${p.rank}. `, sev(p.severity), " ", el("span", { class: "badge" }, p.label || "candidate attack path"), ` ${p.title} (score ${p.score})`),
       el("ol", { class: "flow" }, p.steps.map((s) => el("li", {},
         el("b", {}, s.stage), ` ${s.rule_id || ""} ${s.title} `, el("code", {}, `${s.file}:${s.line}`),
         s.verification && s.verification !== "static" ? el("span", { class: "badge" }, s.verification) : "",
         s.evidence ? el("div", { class: "muted" }, s.evidence) : "",
-        s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : "")))));
+        s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : ""))),
+      el("ul", {}, (p.edges || []).map((e) => el("li", { class: "muted" },
+        `${e.evidence_type} (${e.confidence} confidence, ${e.verification}): ${e.why} `,
+        el("code", {}, `${e.from_location.file}:${e.from_location.line} -> ${e.to_location.file}:${e.to_location.line}`))))));
+  }
+  if (assoc.length) {
+    root.append(el("h3", {}, `${assoc.length} code associations`),
+      el("p", { class: "muted" }, "Findings in the same handler with no data flow traced between them: not an attack path."));
+    for (const a of assoc) {
+      root.append(el("details", {},
+        el("summary", {}, `${a.route} `, el("code", {}, `${a.file}:${a.line}`), ` (${a.findings.length} findings)`),
+        el("ul", {}, a.findings.map((s) => el("li", {}, sev(s.severity), ` ${s.rule_id} ${s.title} `, el("code", {}, `${s.file}:${s.line}`),
+          s.fingerprint ? el("button", { type: "button", onclick: () => showFinding(s.fingerprint) }, "Details") : "")))));
+    }
   }
 }
 

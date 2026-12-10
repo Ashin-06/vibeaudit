@@ -41,7 +41,8 @@ def _pct(x: float) -> str:
 
 def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], scan_repo: Callable[[dict], List[dict]],
           rules_meta: Dict[str, object], recall_corpus: Optional[List[dict]] = None) -> str:
-    all_gt = json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+    all_gt = [g for g in json.loads((BENCH / "recall.json").read_text(encoding="utf-8"))["locations"]
+              if g.get("split") not in SEALED_SPLITS]
     repos = {r["name"]: r for r in recall_corpus or corpus}
     found_by_repo: Dict[str, List[dict]] = {}
     for name in sorted({g["repo"] for g in all_gt}):
@@ -52,12 +53,13 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         near = [f for f in found_by_repo[g["repo"]] if f["file"] == g["file"] and a - SLACK <= f["line"] <= b + SLACK]
         detected_all.append((g, any(f["rule"] in g["rules"] for f in near), bool(near)))
     # the original set feeds the per-category tables and the explained misses; the newer set is reported apart
-    detected = [(g, hit) for g, hit, _ in detected_all if g.get("split") not in NEW_SPLITS]
+    # the original set has no split; tuned3 (2026-12, authorization) is scored by tools that ask for it, not reported here
+    detected = [(g, hit) for g, hit, _ in detected_all if not g.get("split")]
     held = [(g, hit, near) for g, hit, near in detected_all if g.get("split") in NEW_SPLITS]
     gt = [g for g, _ in detected]
     now = new_split_counts(held)
     h2, h3 = now["heldout2"], now["heldout3"]
-    orig_any = sum(n for g, _, n in detected_all if g.get("split") not in NEW_SPLITS)
+    orig_any = sum(n for g, _, n in detected_all if not g.get("split"))
     # one stored copy of vibeaudit's live recall, read by the comparison here and by the README's comparison
     NOW.write_text(json.dumps({"original": {"locations": len(gt), "matching_rule": sum(h for _, h in detected),
                                             "any_finding": orig_any},
@@ -179,6 +181,8 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
 
 
 NEW_SPLITS = ("tuned2", "heldout2", "heldout3")
+# sealed hidden sets: measured only by tools/heldout.py, counts only, and left out of every report here and in compare.py
+SEALED_SPLITS = ("heldout4",)
 HELDOUT2_FROZEN = "2026-12-07"  # heldout2 is a development set from this date: its misses may be studied
 HELDOUT3_ADDED = "2026-12-07"  # heldout3 is hidden: measured, never studied or tuned on
 

@@ -31,6 +31,38 @@ labelled held-out findings. Rules that were stable before promotion records were
 at least 5 labelled findings, at least 90% precision, all on held-out repositories, and none of them a repository that
 showed the cause of an earlier demotion. `tests/test_rule_maturity.py` enforces this against benchmark/results.json.
 
+## Legacy evidence
+
+Of the 95 stable rules, 77 are grandfathered without 5 labelled held-out findings at 90% or more. They are marked
+**legacy evidence**, apart from the confidence level: `"evidence": "legacy-evidence"` in
+`src/vibeaudit/data/rule_evidence.json`, "legacy evidence" in docs/RULES.md, `rule_evidence` on each finding in the JSON
+report and the SARIF properties, and a note in the text, Markdown and HTML reports. A stable rule is otherwise
+`promoted` (a promotion record) or `held-out` (grandfathered, and its held-out findings meet the bar today).
+`python tools/gen_rules_doc.py --evidence` recomputes the state from benchmark/results.json and benchmark/promotions.json.
+
+Legacy evidence is not a demotion: these rules still gate. The migration plan, one rule at a time:
+
+1. **Revalidate on fresh held-out findings.** Pick held-out repositories (or a fresh batch, chosen and pinned before it
+   is scanned) where the rule fires, label at least 5 of its findings, and write a promotion record naming them. At
+   90% or more the rule becomes `promoted` and leaves the grandfathered list.
+2. **Or move it to preview.** A rule that cannot reach 5 labelled held-out findings within two minor releases, or that
+   measures below 90%, goes to preview with the measured reason, like any demotion below. Rules that seldom fire on
+   real repositories (most UI, quality and configuration hygiene rules) are expected to take this path unless a
+   targeted fresh batch exercises them.
+3. **Critical rules first, and on a larger sample.** The 8 stable critical rules are revalidated before the others,
+   and aim for 30 to 50 labelled held-out findings, where a 95% interval is narrow enough to tell 90% from 75%.
+
+The grandfathered list in benchmark/promotions.json may only shrink, so the number of legacy-evidence rules only goes
+down. docs/RULES.md prints the current count.
+
+## Promotion bar and intervals
+
+A rule promoted from now on needs at least 5 labelled held-out findings and at least 90% held-out precision, as in
+[Preview rules](#preview-rules); a critical rule aims for 30 to 50. With so few findings a point estimate says little,
+so docs/RULES.md and `vibeaudit rules --format json` (`confidence.ci95`) show the 95% Wilson score interval of every
+precision measured on 5 or more findings, and no interval below that. For example 5/5 is 100% with an interval of
+57% to 100%, and 30/30 is 100% with an interval of 89% to 100%.
+
 ## Preview rules
 
 A rule is in **preview** when it is new or when its measured precision is not good enough to fail a build.

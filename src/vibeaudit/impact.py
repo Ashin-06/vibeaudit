@@ -342,7 +342,7 @@ def to_markdown(r: dict) -> str:
             [f"added {x['ecosystem']} `{x['name']}`" + (f" {x['version']}" if x["version"] else "") for x in d["added"]]
             + [f"removed {x['ecosystem']} `{x['name']}`" for x in d["removed"]]
             + [f"{x['ecosystem']} `{x['name']}` {x['from'] or '?'} -> {x['to'] or '?'}" for x in d["changed"]])
-    section("New attack paths", [f"**{p['severity']}** {p['title']} ({', '.join(p['steps'][:4])})"
+    section("New attack paths (candidates unless verified)", [f"**{p['severity']}** {p['title']} ({', '.join(p['steps'][:4])})"
                                   for p in r["new_attack_paths"]])
     section("New findings", [f"**{f['severity']}** {f['rule_id']} {f['title']} - {f['file']}:{f['line']}"
                              + (" (preview)" if f["preview"] else "") for f in r["new_findings"]])

@@ -22,7 +22,7 @@ def test_routes_text_and_markdown(tmp_path, capsys):
     assert "/api/chat" in out and "app.py:30" in out
     assert "! no auth guard on a route that calls a paid AI API" in out and "with anomalies (marked !)" in out
     assert main(["routes", str(root), "--format", "md"]) == 0
-    assert "| POST | `/api/chat` | no |" in capsys.readouterr().out
+    assert "| POST | `/api/chat` | missing |" in capsys.readouterr().out
     assert main(["routes", str(tmp_path / "missing")]) == 2
 
 
