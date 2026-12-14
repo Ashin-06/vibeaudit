@@ -1,5 +1,5 @@
 {
- "description": "Hand-verified logic and trust-boundary flaws in three voice-security apps at their v3.0.0 release commits (the repositories carry no v3.0.0 tag; commit is the 'Release v3.0.0' commit). A flaw is found when a finding of a rule listed for its class is in the same file within `tolerance` lines of `line`. `anchor` is the text of that line, checked when the repo is fetched.",
+ "description": "Hand-verified logic and trust-boundary flaws in three voice-security apps at their v3.0.0 release commits (the repositories carry no v3.0.0 tag; commit is the 'Release v3.0.0' commit). A flaw is found when a finding of a rule listed for its class is in the same file within `tolerance` lines of `line`. `anchor` is the text of that line, checked when the repo is fetched. `pairs` gives, per repo, the vulnerable v3.0.0 commit (every flaw must be found there) and the latest fixed release (v5.8.0): no rule of a flaw's class may report a medium or higher finding in that flaw's file at the fixed commit, except for flaws marked `still_open_at_fixed`.",
  "tolerance": 25,
  "classes": {
   "missing-auth": [
@@ -36,6 +36,10 @@
   ],
   "model-in-handler": [
    "REL028"
+  ],
+  "unbounded-state": [],
+  "secret-in-response": [
+   "DATA025"
   ]
  },
  "flaws": [
@@ -69,11 +73,12 @@
    "tag": "v3.0.0",
    "commit": "eb544ad2e7990ac1b231d81dd559fc8a62d32f14",
    "file": "src/voicesentinel/api.py",
-   "line": 285,
-   "anchor": "@app.get(\"/api/audit/verify\")",
+   "line": 199,
+   "anchor": "@app.post(\"/api/analyze\", dependencies=[Depends(_rate_limit(\"analyze\"))])",
    "class": "missing-auth",
-   "flaw": "/api/audit/verify has no auth check while the other audit and admin routes require an admin permission.",
-   "expected_rule": "TRUST001"
+   "flaw": "/api/analyze has no auth check (only a rate limit) yet writes the shared session memory and audit log that the admin routes read only after checking a permission.",
+   "expected_rule": "TRUST001",
+   "note": "Re-anchored per the external review; previously /api/audit/verify at line 285, which TRUST001 also reports."
   },
   {
    "id": "VS-04",
@@ -81,11 +86,12 @@
    "tag": "v3.0.0",
    "commit": "eb544ad2e7990ac1b231d81dd559fc8a62d32f14",
    "file": "src/voicesentinel/api.py",
-   "line": 352,
-   "anchor": "sensitivity=body.sensitivity,",
+   "line": 202,
+   "anchor": "source_channel: SourceChannel = Form(SourceChannel.DIRECT_MIC),",
    "class": "client-trust-label",
-   "flaw": "The client sends speaker_role, source_channel and sensitivity (EvalToolBody), and they feed the policy decision.",
-   "expected_rule": "TRUST003"
+   "flaw": "The client picks source_channel on /api/analyze, and the trust decision uses it.",
+   "expected_rule": "TRUST003",
+   "note": "Re-anchored per the external review; previously EvalToolBody's sensitivity at line 352, which TRUST003 also reports."
   },
   {
    "id": "VS-05",
@@ -109,19 +115,22 @@
    "anchor": "rec_hash = hashlib.sha256(audio.astype(np.float32, copy=False).tobytes()).hexdig",
    "class": "evidence-integrity",
    "flaw": "The evidence record hashes the decoded float32 samples, not the original uploaded bytes, so the hash cannot be checked against the recording.",
-   "expected_rule": "DATA027"
+   "expected_rule": "DATA027",
+   "still_open_at_fixed": true,
+   "note": "Not fixed at v5.8.0: pipeline.py still hashes the decoded float32 samples, so DATA027 rightly fires there and the fixed-commit gate skips this flaw."
   },
   {
    "id": "VS-07",
    "repo": "https://github.com/Ashin-06/VoiceSentinel",
    "tag": "v3.0.0",
    "commit": "eb544ad2e7990ac1b231d81dd559fc8a62d32f14",
-   "file": "src/voicesentinel/policy/engine.py",
-   "line": 117,
-   "anchor": "self._token_secret = (token_secret or env_sec or secrets.token_hex(32)).encode(\"",
+   "file": "src/voicesentinel/api.py",
+   "line": 93,
+   "anchor": "resolved_token = admin_token or os.environ.get(\"VOICESENTINEL_ADMIN_TOKEN\") or secrets.token_urlsafe(24)",
    "class": "ephemeral-secret",
-   "flaw": "The token signing key falls back to secrets.token_hex per process when VOICESENTINEL_TOKEN_SECRET is unset.",
-   "expected_rule": "TRUST004"
+   "flaw": "The admin token falls back to a per-process random value when VOICESENTINEL_ADMIN_TOKEN is unset.",
+   "expected_rule": "TRUST004",
+   "note": "Re-anchored per the external review; previously the token signing key at policy/engine.py:117, which TRUST004 also reports."
   },
   {
    "id": "VS-08",
@@ -140,12 +149,13 @@
    "repo": "https://github.com/Ashin-06/VoiceSentinel",
    "tag": "v3.0.0",
    "commit": "eb544ad2e7990ac1b231d81dd559fc8a62d32f14",
-   "file": "src/voicesentinel/policy/engine.py",
-   "line": 120,
-   "anchor": "self._issued_tokens: dict[str, AuthorizationToken] = {}",
-   "class": "in-memory-security-state",
-   "flaw": "The issued-token dict is never pruned and grows without bound.",
-   "expected_rule": "TRUST005"
+   "file": "src/voicesentinel/api.py",
+   "line": 34,
+   "anchor": "class RateLimiter:",
+   "class": "unbounded-state",
+   "flaw": "The in-process rate limiter keeps a deque per client key and never evicts keys, so the map grows with every new client address.",
+   "expected_rule": null,
+   "note": "Re-anchored per the external review (previously the issued-token dict at policy/engine.py:120). The class was in-memory-security-state, which is wrong: v5.8.0 keeps the limiter in memory and fixes only the growth (max_keys). No rule models per-key map growth, so this stays a known miss rather than a rule fitted to one repo."
   },
   {
    "id": "VS-10",
@@ -189,11 +199,12 @@
    "tag": "v3.0.0",
    "commit": "e721a94c181bcff3d3c19f0f27b7a1a7c11ef1e9",
    "file": "src/voiceforensics/api.py",
-   "line": 175,
-   "anchor": "@app.post(\"/api/sim/consent/demo\")",
-   "class": "sim-shared-state",
-   "flaw": "/api/sim/consent/demo runs on the production ConsentGuard: it issues real signed consents and spends real quotas in the production store.",
-   "expected_rule": "TRUST002"
+   "line": 118,
+   "anchor": "return rec.model_dump(mode=\"json\")",
+   "class": "secret-in-response",
+   "flaw": "/api/consent/create returns the whole consent record, including voiceprint_embedding, to the caller.",
+   "expected_rule": "DATA025",
+   "note": "Re-anchored per the external review; previously /api/sim/consent/demo at line 175, which TRUST002 also reports. v5.8.0 returns only voiceprint_sha256. Class changed from sim-shared-state: the v3 flaw at this anchor is the embedding in the response."
   },
   {
    "id": "VF-04",
@@ -229,7 +240,8 @@
    "anchor": "rec_hash = hashlib.sha256(audio.astype(np.float32, copy=False).tobytes()).hexdig",
    "class": "evidence-integrity",
    "flaw": "The evidence chain hashes the decoded samples, not the original bytes.",
-   "expected_rule": "DATA027"
+   "expected_rule": "DATA027",
+   "note": "Found by DATA027 at the v3.0.0 commit."
   },
   {
    "id": "IVS-01",
@@ -241,7 +253,8 @@
    "anchor": "@app.post(\"/api/run\")",
    "class": "missing-auth",
    "flaw": "No route checks auth: the costly /api/run, /api/fuzz and /api/fuzz/adaptive POST routes are open. (The /api/enroll route named in the audit brief does not exist at this release; this entry anchors the open POST surface.)",
-   "expected_rule": "TRUST001"
+   "expected_rule": "TRUST001",
+   "note": "Found by TRUST001's no-auth branch: no route in the app checks the caller and the handler loads a model per call."
   },
   {
    "id": "IVS-02",
@@ -291,5 +304,22 @@
    "flaw": "A Whisper model is constructed inside the request handler on every call.",
    "expected_rule": "REL028"
   }
- ]
+ ],
+ "pairs": {
+  "https://github.com/Ashin-06/VoiceSentinel": {
+   "vulnerable": "eb544ad2e7990ac1b231d81dd559fc8a62d32f14",
+   "fixed": "44f266961c72bab2e9a24519d5aa95ba9f445e5c",
+   "fixed_tag": "v5.8.0"
+  },
+  "https://github.com/Ashin-06/VoiceForensics": {
+   "vulnerable": "e721a94c181bcff3d3c19f0f27b7a1a7c11ef1e9",
+   "fixed": "d863f24a6675cae387ba1fc899d959719238c74a",
+   "fixed_tag": "v5.8.0"
+  },
+  "https://github.com/Ashin-06/IndicVoiceSec": {
+   "vulnerable": "fb1912d6703765fd458c1e6f2cec48c621a4e316",
+   "fixed": "e95008ba0fd13e99f1c5962c9ab54bcaad6c7987",
+   "fixed_tag": "v5.8.0"
+  }
+ }
 }
