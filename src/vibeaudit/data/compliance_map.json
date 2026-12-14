@@ -369,6 +369,7 @@
   "REL027": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
   "DATA027": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
   "REL028": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
+  "REL029": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
   "AI001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "An unverified issue from the LLM review: the controls depend on what it reports."}
 }
 }

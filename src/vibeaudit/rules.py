@@ -1357,6 +1357,12 @@ _R = [
          "requests exhaust the host.",
          "Load the model once at startup (lifespan, a module-level instance, functools.lru_cache) and reuse it.",
          "CWE-400", "A04:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("REL029", "Per-client map that only grows", "reliability", "medium",
+         "A rate limiter, failed-attempt counter or other per-client dict gains a key for every new IP, user or API "
+         "key and never removes one or checks its size. Requests from many distinct clients grow it until the "
+         "process runs out of memory, and a limiter that pays for its own bookkeeping becomes the attack.",
+         "Evict idle keys (drop empty buckets, prune entries past the window), cap the number of keys, or use a "
+         "TTL cache or Redis with expiry.", "CWE-770", "A04:2021", preview=True, preview_reason=NEW_TRUST),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",

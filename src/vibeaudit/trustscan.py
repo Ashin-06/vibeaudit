@@ -9,6 +9,7 @@ TRUST005 revocation, consent, audit or token state kept in an in-memory database
 """
 from __future__ import annotations
 
+import ast
 import re
 from typing import Callable, Dict, List, Set, Tuple
 
@@ -427,6 +428,73 @@ def _heavy_routes(project: Project, routes: List[Route]) -> Set[Tuple[str, int]]
     return out
 
 
+# ------------------------------------------------------------------ REL029
+# a map that tracks clients: a rate limiter, failed-login counter, per-IP or per-key bucket
+PER_CLIENT = re.compile(r"(?i)rate|limit|throttl|hits|attempt|bucket|quota|lockout|fail|_ips?$|^ips?_|by_ip|per_ip|client|visitor")
+BOUNDED = re.compile(r"(?i)maxlen|maxsize|max_keys|max_entries|max_size|ttlcache|lrucache|lru_cache|expire|evict|prune|cleanup")
+EVICT = ("pop", "popitem", "clear")
+
+
+def _empty_map(v: ast.expr) -> bool:
+    return isinstance(v, ast.Dict) and not v.keys or isinstance(v, ast.Call) and \
+        isinstance(v.func, (ast.Name, ast.Attribute)) and \
+        (v.func.id if isinstance(v.func, ast.Name) else v.func.attr) in ("dict", "defaultdict") and not \
+        (isinstance(v.func, ast.Name) and v.func.id == "dict" and (v.args or v.keywords))
+
+
+def _growth(scope: ast.AST, ref: str) -> Tuple[int, bool]:
+    """(line of the first write under a computed key, whether anything removes keys or checks the size)."""
+    line, evicts = 0, False
+    for n in ast.walk(scope):
+        if isinstance(n, (ast.Assign, ast.AugAssign)):
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Subscript) and ast.unparse(t.value) == ref and not isinstance(t.slice, ast.Constant):
+                    line = line or n.lineno
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and ast.unparse(n.func.value) == ref:
+            if n.func.attr == "setdefault" and n.args and not isinstance(n.args[0], ast.Constant):
+                line = line or n.lineno
+            elif n.func.attr in EVICT:
+                evicts = True
+        elif isinstance(n, ast.Delete) and any(isinstance(t, ast.Subscript) and ast.unparse(t.value) == ref for t in n.targets):
+            evicts = True
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "len" and n.args \
+                and ast.unparse(n.args[0]) == ref:
+            evicts = True  # a size check caps it
+    return line, evicts
+
+
+def unbounded_state(project: Project, add: Add) -> None:
+    for f in _code(project):
+        if not f.rel.endswith(".py") or not PER_CLIENT.search(f.text or ""):
+            continue
+        tree = f.cache.get("ast")
+        if not isinstance(tree, ast.Module):
+            try:
+                tree = ast.parse(f.text or "")
+            except (SyntaxError, ValueError):
+                continue
+        cands: List[Tuple[ast.AST, str, str, int]] = []  # (scope, reference, name, line of the empty map)
+        for node in tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and _empty_map(node.value):
+                t = node.targets[0] if isinstance(node, ast.Assign) else node.target
+                if isinstance(t, ast.Name):
+                    cands.append((tree, t.id, t.id, node.lineno))
+            elif isinstance(node, ast.ClassDef):
+                for n in ast.walk(node):
+                    if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and _empty_map(n.value):
+                        t = n.targets[0] if isinstance(n, ast.Assign) else n.target
+                        if isinstance(t, ast.Attribute) and ast.unparse(t.value) == "self":
+                            cands.append((node, "self." + t.attr, node.name + "." + t.attr, n.lineno))
+        for scope, ref, name, decl in cands:
+            if not PER_CLIENT.search(name) or BOUNDED.search(ast.get_source_segment(f.text or "", scope) or f.text or ""):
+                continue  # the scope caps or expires its keys
+            line, evicts = _growth(scope, ref)
+            if line and not evicts:
+                add(f, decl, "REL029",
+                    f"`{ref}` gains a key for every new client (first written on line {line}) and nothing removes keys "
+                    "or caps its size: many distinct addresses or keys grow it until the process runs out of memory.")
+
+
 def run(project: Project, routes: List[Route], add: Add) -> None:
     guarded, memory_guarded = fail_closed(project)
     inconsistent_auth(project, routes, add, _heavy_routes(project, routes))
@@ -434,3 +502,4 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     client_trust_labels(project, routes, add)
     ephemeral_secret(project, add, guarded)
     in_memory_state(project, add, memory_guarded)
+    unbounded_state(project, add)

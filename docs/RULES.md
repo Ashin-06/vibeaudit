@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-230 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+231 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules have legacy evidence.
 
-135 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+136 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -3355,6 +3355,7 @@ References: CWE-345, A08:2021
 | [REL026](#rel026) | medium | experimental | unmeasured | Upload decoded with no duration, pixel or member cap |
 | [REL027](#rel027) | low | experimental | unmeasured | Request input parsed without error handling |
 | [REL028](#rel028) | medium | experimental | unmeasured | Model loaded on every request |
+| [REL029](#rel029) | medium | experimental | unmeasured | Per-client map that only grows |
 
 ### GO001
 
@@ -3571,6 +3572,20 @@ Why it matters: A request handler, or a function or class it calls, constructs a
 How to fix: Load the model once at startup (lifespan, a module-level instance, functools.lru_cache) and reuse it.
 
 References: CWE-400, A04:2021
+
+### REL029
+
+**Per-client map that only grows** (medium, experimental)
+
+Experimental: New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A rate limiter, failed-attempt counter or other per-client dict gains a key for every new IP, user or API key and never removes one or checks its size. Requests from many distinct clients grow it until the process runs out of memory, and a limiter that pays for its own bookkeeping becomes the attack.
+
+How to fix: Evict idle keys (drop empty buckets, prune entries past the window), cap the number of keys, or use a TTL cache or Redis with expiry.
+
+References: CWE-770, A04:2021
 
 ## UI, UX and accessibility
 
