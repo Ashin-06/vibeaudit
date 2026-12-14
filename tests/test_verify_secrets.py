@@ -1,6 +1,8 @@
 """`scan --verify-secrets`: opt-in live identity checks, mocked here (no network in tests)."""
 import datetime as dt
 import json
+import time
+import types
 
 from vibeaudit import secretverify
 from vibeaudit.cli import build_parser
@@ -56,7 +58,7 @@ def test_scan_marks_findings_dedupes_and_never_leaks(tmp_path, monkeypatch, caps
         calls.append(req.full_url)
         return 200, b"{}"
     monkeypatch.setattr(secretverify, "_fetch", fetch)
-    monkeypatch.setattr(secretverify.time, "sleep", sleeps.append)
+    monkeypatch.setattr(secretverify, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=sleeps.append))
     res = scan(str(tmp_path), Options(offline=False, external="none", verify_secrets=True, cache=False))
     sec = [f for f in res.findings if f.rule_id == "SEC001"]
     assert sec and all(f.secret_validity == "active" and f.severity == "critical" for f in sec)
@@ -75,7 +77,7 @@ def test_rate_limit_and_cap(tmp_path, monkeypatch):
     (tmp_path / "c.py").write_text(f'C = "{third}"\n')
     calls, sleeps = [], []
     monkeypatch.setattr(secretverify, "_fetch", lambda req: (calls.append(1), (401, b""))[1])
-    monkeypatch.setattr(secretverify.time, "sleep", sleeps.append)
+    monkeypatch.setattr(secretverify, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=sleeps.append))
     monkeypatch.setattr(secretverify, "MAX_CHECKS", 2)
     res = scan(str(tmp_path), Options(offline=False, external="none", verify_secrets=True, cache=False))
     got = sorted(f.secret_validity for f in res.findings if f.rule_id == "SEC001")
