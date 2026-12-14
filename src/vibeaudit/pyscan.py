@@ -1820,7 +1820,7 @@ class PyScanner:
                                        or fragment_safe(p, ctx.assigned) or self._int_counter_node(p, call)
                                        for p in interpolated(src)):
                     pass  # for table in ['alerts', 'users']: execute('DROP TABLE %s' % table): fixed names
-                elif formatted and not self.sf.is_one_off:  # a migration formats in its own constant identifiers
+                elif formatted and not self.sf.is_one_off and not db_call:  # a migration formats in its own constant identifiers
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
         # Django QuerySet.extra(where=[...], select={...}) and RawSQL(): the strings are SQL
         if (is_attr and name == "extra") or (name == "RawSQL" and arg0 is not None):

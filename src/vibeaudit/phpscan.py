@@ -376,32 +376,36 @@ class PhpScanner:
     def _source_helpers(self) -> None:
         """Project functions that return request data are sources too: `function post($k) { return Filter::getValue($k,
         'post'); }` over a class whose methods read `$_POST`. A function counts when it returns something that is not a
-        sanitizer, a cast or a yes/no test, and its body reads a source or calls another such helper (to a fixpoint)."""
-        bodies: Dict[str, List[Tuple[str, str]]] = {}
-        for name, defs in self.funcs.items():
-            for f, _a, _po, pc, b in defs:
+        sanitizer, a cast or a yes/no test, and its body reads a source or calls another such helper (to a fixpoint).
+        Methods are followed only through `self::`, `static::` or their own class name; only global functions become
+        sources at call sites (a method named `get` must not make every `Arr::get(` request data)."""
+        defs: List[Tuple[str, Optional[str], str, str]] = []  # (name, class or None, body code, body bare)
+        for name, lst in self.funcs.items():
+            for f, a, _po, pc, b in lst:
                 v = f.cache.get("php_views")
-                if v is not None:
-                    bodies.setdefault(name, []).append((v.code[pc:b], v.bare[pc:b]))
-        found: Set[str] = set()
-        for _ in range(4):
-            call = re.compile(r"(?<![\w$>\\])(?:(?:self|static|\\?[A-Z]\w*)\s*::\s*)?(?:%s)\s*\(" % "|".join(sorted(found))) if found else None
-            grew = False
-            for name, lst in bodies.items():
-                if name in found or name.startswith("__"):
+                if v is None or name.startswith("__"):
                     continue
-                for code, bare in lst:
-                    rets = [code[m.end():bare.find(";", m.end())] for m in finditer(r"\breturn\b", bare) if bare.find(";", m.end()) > 0]
-                    rets = [r for r in rets if r.strip() and not _clean(r) and not SANITIZED.match(r)
-                            and not re.match(r"\s*(?:!|\(\s*(?:bool|int|float)\s*\)|(?:isset|empty|is_\w+|in_array|array_key_exists|count|strlen)\s*\(|(?:true|false|null)\b)", r, re.I)]
-                    if rets and (SOURCE.search(code) or (call is not None and call.search(bare))):
-                        found.add(name)
-                        grew = True
-                        break
+                cls = next((c for c, (cf, ca, cb) in self.classes.items() if cf is f and ca < a < cb), None)
+                defs.append((name, cls, v.code[pc:b], v.bare[pc:b]))
+        found: Set[Tuple[str, Optional[str]]] = set()
+        for _ in range(4):
+            calls = [re.compile(r"(?<![\w$>:\\])%s\s*\(" % re.escape(n)) if c is None else
+                     re.compile(r"(?:\bself|\bstatic|\b%s)\s*::\s*%s\s*\(" % (re.escape(c), re.escape(n))) for n, c in found]
+            grew = False
+            for name, cls, code, bare in defs:
+                if (name, cls) in found:
+                    continue
+                rets = [code[m.end():bare.find(";", m.end())] for m in finditer(r"\breturn\b", bare) if bare.find(";", m.end()) > 0]
+                rets = [r for r in rets if r.strip() and not _clean(r) and not SANITIZED.match(r)
+                        and not re.match(r"\s*(?:!|\(\s*(?:bool|int|float)\s*\)|(?:isset|empty|is_\w+|in_array|array_key_exists|count|strlen)\s*\(|(?:true|false|null)\b)", r, re.I)]
+                if rets and (SOURCE.search(code) or any(c.search(bare) for c in calls)):
+                    found.add((name, cls))
+                    grew = True
             if not grew:
                 break
-        if found:
-            self.src = re.compile(SOURCE.pattern + r"|(?<![\w$>\\])(?:(?:self|static|\\?[A-Z]\w*)\s*::\s*)?(?:%s)\s*\(" % "|".join(sorted(found)))
+        names = sorted({n for n, c in found if c is None})
+        if names:
+            self.src = re.compile(SOURCE.pattern + r"|(?<![\w$>:\\])(?:%s)\s*\(" % "|".join(map(re.escape, names)))
 
     def _method(self, cls: str, name: str) -> Optional[Tuple[SourceFile, int, int, int, int]]:
         c = self.classes.get(cls.rsplit("\\", 1)[-1])
@@ -895,14 +899,20 @@ class PhpScanner:
             end = body_b.find(";", m.end())
             rhs = body_c[m.end():end if end > 0 else len(body_c)]
             assigned.setdefault(m.group(1), []).append(rhs)
-        # `foreach ($rows as $k => $row)`: the loop variables carry what the iterated value carries
+        # `foreach (json_decode($raw) as $row)`: the loop value carries the request data it iterates. Only for request
+        # data or a plain transform of it; rows a model method returns (`$link->duplicates()`) are stored data, and a
+        # list's keys are its indexes
+        method_call = re.compile(r"->\s*\w+\s*\(")
         for m in finditer(r"\bforeach\s*\(", body_b):
             close = match_close(body_b, m.end() - 1)
-            fm = re.fullmatch(r"\s*([\s\S]{1,300}?)\s+as\s+(?:(\$\w+)\s*=>\s*)?&?\s*(\$\w+)\s*", body_c[m.end():close]) if close > 0 else None
-            if fm:
-                for var in (fm.group(2), fm.group(3)):
-                    if var:
-                        assigned.setdefault(var, []).append(fm.group(1))
+            fm = re.fullmatch(r"\s*([\s\S]{1,300}?)\s+as\s+(?:\$\w+\s*=>\s*)?&?\s*(\$\w+)\s*", body_c[m.end():close]) if close > 0 else None
+            if not fm:
+                continue
+            it = fm.group(1).strip()
+            plain = self.src.search(it) or (re.fullmatch(r"\$\w+", it) and assigned.get(it)
+                                            and not any(method_call.search(r) and not self.src.search(r) for r in assigned[it]))
+            if plain:
+                assigned.setdefault(fm.group(2), []).append(it)
         for name, rhss in assigned.items():
             if any(self.src.search(r) and not _clean(r) for r in rhss):
                 tainted.add(name)
