@@ -1786,11 +1786,14 @@ class PyScanner:
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
         # Django QuerySet.extra(where=[...], select={...}) and RawSQL(): the strings are SQL
         if (is_attr and name == "extra") or (name == "RawSQL" and arg0 is not None):
-            for q_node in ([arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]):
+            q_nodes: List[Optional[ast.AST]] = [arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]
+            for q_node in q_nodes:
                 if q_node is None:
                     continue
                 q_src = self.resolve(q_node, ctx)
-                parts = q_src.elts if isinstance(q_src, (ast.List, ast.Tuple)) else q_src.values if isinstance(q_src, ast.Dict) else [q_src]
+                parts: List[Optional[ast.AST]] = list(q_src.elts if isinstance(q_src, (ast.List, ast.Tuple))
+                                                      else q_src.values if isinstance(q_src, ast.Dict) else [q_src]  # type: ignore[list-item]
+                                                      )
                 if any(is_formatted(self.resolve(x, ctx)) for x in parts if x is not None):
                     t_x = self.taint(q_node, ctx, sink="sql")
                     if t_x:
