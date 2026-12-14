@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-238 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+239 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules have legacy evidence.
 
-143 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+144 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -2813,6 +2813,7 @@ References: CWE-306, A01:2021
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
 | --- | --- | --- | --- | --- |
+| [CLM001](#clm001) | medium | experimental | unmeasured | Security claim in the docs contradicted by a finding |
 | [QA001](#qa001) | medium | preview | high, 8/8 (100%, 95% CI 68%-100%) | No automated tests |
 | [QA002](#qa002) | low | stable | high, 10/10 (100%, 95% CI 72%-100%) | No continuous integration |
 | [QA003](#qa003) | low | preview | low, 7/15 (47%, 95% CI 25%-70%) | Exception silently swallowed |
@@ -2829,6 +2830,20 @@ References: CWE-306, A01:2021
 | [TQ002](#tq002) | medium | experimental | unmeasured | Security tests without a negative case |
 | [TQ003](#tq003) | low | experimental | unmeasured | Security test asserts only the status code |
 | [TQ004](#tq004) | medium | experimental | unmeasured | Denied-write test never checks the data is unchanged |
+
+### CLM001
+
+**Security claim in the docs contradicted by a finding** (medium, experimental)
+
+Experimental: New with `vibeaudit claims`: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: The README, SECURITY.md or docs promise a control (single-use tokens, a tamper-evident log, rate limits, encryption at rest, data that never leaves the server), and a finding in the code shows the control is missing or broken. Users and reviewers trust the promise.
+
+How to fix: Fix the finding the message names, or correct the claim. Run `vibeaudit claims` for every claim, the tests and code that back it, and what contradicts it.
+
+References: CWE-1059
 
 ### QA001
 

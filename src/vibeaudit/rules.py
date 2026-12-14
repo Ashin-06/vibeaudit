@@ -792,6 +792,13 @@ _R = [
          "that writes first and refuses afterwards passes the test.",
          "After the refused request, read the record back and assert it was not created, changed or deleted.",
          "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+    Rule("CLM001", "Security claim in the docs contradicted by a finding", "quality", "medium",
+         "The README, SECURITY.md or docs promise a control (single-use tokens, a tamper-evident log, rate limits, "
+         "encryption at rest, data that never leaves the server), and a finding in the code shows the control is "
+         "missing or broken. Users and reviewers trust the promise.",
+         "Fix the finding the message names, or correct the claim. Run `vibeaudit claims` for every claim, the tests "
+         "and code that back it, and what contradicts it.", "CWE-1059", "", preview=True,
+         preview_reason="New with `vibeaudit claims`: measured on unit fixtures only, not yet on held-out repos."),
     Rule("DATA001", "Database query inside a loop (N+1)", "data", "medium",
          "One query per item turns a page with 100 rows into 101 round trips: slow pages, timeouts and database "
          "load that grows with your data.",
