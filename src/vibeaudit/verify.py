@@ -44,10 +44,10 @@ STATIC, NOT_TESTED, CONFIRMED, REFUTED, INCONCLUSIVE = (
 READ_ONLY = ("GET", "HEAD", "OPTIONS")
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 CHECKS = {
-    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "CTL005": "auth", "TRUST001": "auth",
+    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "CTL005": "auth", "TRUST001": "auth", "VOICE003": "auth", "VOICE007": "auth",
     "JAVA001": "auth", "JAVA003": "auth", "CSHARP001": "auth",
     "AUTH002": "role",
-    "AUTH003": "idor", "AUTH016": "idor",
+    "AUTH003": "idor", "AUTH016": "idor", "VOICE006": "idor",
     "BE006": "traversal", "BE005": "ssrf", "MCP005": "ssrf",
     "BE008": "redirect", "BE012": "cors", "AUTH010": "rate", "LLM004": "rate", "REL007": "rate",
 }
