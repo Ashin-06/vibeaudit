@@ -306,7 +306,8 @@ def test_voice_recall_live():
     if not res["scored"]:
         pytest.skip("voice repos unreachable: " + "; ".join(res["problems"]))
     assert not [p for p in res["problems"] if "no longer reads" in p]
-    assert res["found"] >= 20, res["flaws"]  # TRUST rules 11, logic-flaw rules 9; IVS-01 still missed
+    assert res["found"] >= 20, res["flaws"]  # VS-09 (unbounded per-key map) has no rule
+    assert res["fixed_fp"] == [], res["fixed_fp"]  # the v5.8.0 releases fixed these: their classes stay quiet
 
 
 def test_trust004_generated_key_saved_to_disk_is_stable(tmp_path):
@@ -320,3 +321,116 @@ if KEY is None:
         f.write(f"APP_SESSION_KEY={KEY}")
 '''
     assert found(tmp_path, {"app/config.py": saved}) == []
+
+
+# ------------------------------------------------------------------ external review: scope and fail-closed guards
+SIM_SAME_FILE = '''from fastapi import FastAPI, Depends
+from app.auth import require_admin
+from app.guard import ChallengeGuard
+guard = ChallengeGuard()
+app = FastAPI()
+
+
+@app.get("/api/audit")
+def audit(_=Depends(require_admin)):
+    return guard.log()
+
+
+@app.post("/api/challenge")
+def challenge(_=Depends(require_admin)):
+    return guard.issue()
+
+
+def create_sim_app():
+    sim = FastAPI()
+    sim_guard = ChallengeGuard()
+
+    @sim.post("/api/sim/challenge")
+    def sim_challenge(source_channel: str):
+        return sim_guard.issue(source_channel)
+
+    @sim.post("/api/revoke")
+    def sim_revoke(req: dict):
+        return sim_guard.revoke(req)
+
+    return sim
+'''
+
+
+def test_sim_app_in_same_file_is_its_own_app(tmp_path):
+    assert found(tmp_path, {"app/api.py": SIM_SAME_FILE}, NEW + ("DATA025",)) == []
+
+
+SHARED_STATE = '''from fastapi import FastAPI, Depends
+from app.auth import require_admin
+from app.memory import SessionMemory
+app = FastAPI()
+memory = SessionMemory()
+
+
+@app.get("/api/memory")
+def read_memory(_=Depends(require_admin)):
+    memory.clear()
+    return {"ok": True}
+
+
+@app.post("/api/analyze")
+def analyze(session_id: str):
+    memory.record(session_id)
+    return {"ok": True}
+'''
+
+
+def test_trust001_unauthed_route_writes_state_an_authed_route_guards(tmp_path):
+    assert ("app/api.py", 15, "TRUST001") in found(tmp_path, {"app/api.py": SHARED_STATE})
+
+
+NO_AUTH_MODEL = '''from fastapi import FastAPI
+from transformers import pipeline
+app = FastAPI()
+
+
+@app.post("/api/run")
+def run(text: str):
+    clf = pipeline("text-classification")
+    return clf(text)
+'''
+
+
+def test_trust001_open_app_loading_a_model_per_call(tmp_path):
+    assert [r for *_, r in found(tmp_path, {"app/api.py": NO_AUTH_MODEL})] == ["TRUST001"]
+
+
+FAIL_CLOSED = '''import os
+import secrets
+
+if os.environ.get("APP_ENV") == "production":
+    if not os.environ.get("APP_ADMIN_TOKEN"):
+        raise SystemExit("APP_ADMIN_TOKEN is required in production")
+
+ADMIN_TOKEN = os.environ.get("APP_ADMIN_TOKEN") or secrets.token_urlsafe(24)
+'''
+
+
+def test_trust004_fail_closed_production_guard_downgrades_to_low(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/config.py").write_text(FAIL_CLOSED, encoding="utf-8")
+    res = scan(str(tmp_path), Options(offline=True, external="none", min_severity="info", cache=False))
+    got = [(f.rule_id, f.severity) for f in res.findings if f.rule_id == "TRUST004"]
+    assert got == [("TRUST004", "low")]
+
+
+def test_voice_fixed_commit_gate():
+    sys.path.insert(0, str(ROOT / "tools"))
+    import voice_recall
+
+    class F:
+        def __init__(self, rule_id, file, line, severity=""):
+            self.rule_id, self.file, self.line, self.severity = rule_id, file, line, severity
+
+    m = _manifest()
+    vs = m["flaws"][0]
+    assert {e["repo"] for e in m["flaws"]} == set(m["pairs"])
+    hits = voice_recall.fixed_hits(m, {vs["repo"]: [F("TRUST002", vs["file"], 1), F("TRUST002", vs["file"], 2, "low"),
+                                                    F("TRUST002", "other.py", 3)]})
+    assert hits and {h["line"] for h in hits} == {1} and "VS-01" in {h["id"] for h in hits}

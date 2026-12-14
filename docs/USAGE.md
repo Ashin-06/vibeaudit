@@ -698,7 +698,8 @@ vibeaudit scan . -r compliance:soc2                 # writes vibeaudit-complianc
 vibeaudit scan . -r compliance:gdpr:reports/gdpr.html
 ```
 
-Frameworks: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`. The report is one self-contained HTML
+Frameworks: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, and for India `dpdp`, `cert-in`, `rbi`
+and `sebi-cscrf`. The report is one self-contained HTML
 file (no scripts, fonts or other external assets) with a print stylesheet, so it prints or saves to PDF as
 is. For every control it shows a status (findings, no findings, not checked because the mapped rules were
 disabled, or not covered by any rule) and links each piece of evidence to its finding.
@@ -707,6 +708,23 @@ disabled, or not covered by any rule) and links each piece of evidence to its fi
 the automated checks found nothing, not that the control is met, and most controls need evidence that code
 scanning cannot provide. The SOC 2, HIPAA, GDPR and EU AI Act reports list only the controls code scanning can
 speak to.
+
+### India (indicative)
+
+The India mappings are **indicative**: each names the provision a finding is relevant to, not whether that
+instrument applies to your organisation or is met. Each page carries this notice; take professional advice before
+relying on it.
+
+| Framework | Instrument | Controls |
+| --- | --- | --- |
+| `dpdp` | Digital Personal Data Protection Act, 2023 (No. 22 of 2023) and DPDP Rules, 2025 | s. 6(1) consent limited to necessary data; s. 8(4) technical and organisational measures; s. 8(5) reasonable security safeguards; s. 8(6) breach intimation; s. 8(7) erasure; Rules r. 6 security safeguards; Rules r. 7 breach intimation |
+| `cert-in` | CERT-In Directions under s. 70B(6) of the IT Act, 2000, No. 20(3)/2022-CERT-In, 28 April 2022 | Direction (i) clock synchronisation (no rule covers it, so the page says "Not covered"); (ii) reporting incidents within 6 hours; (v) logs kept for a rolling 180 days |
+| `rbi` | RBI Cyber Security Framework in Banks, RBI/2015-16/418, DBS.CO/CSITE/BC.11/33.01.001/2015-16, 2 June 2016, Annex 1 (scheduled commercial banks) | Annex 1 baseline areas, cited by heading: Secure Configuration, Application Security Life Cycle, Patch/Vulnerability and Change Management, User Access Control/Management, Authentication Framework for Customers, Data Leak Prevention Strategy, Vendor Risk Management, Audit Logs |
+| `sebi-cscrf` | SEBI Cybersecurity and Cyber Resilience Framework, SEBI/HO/ITD/ITD_VAPT/P/CIR/2024/113, 20 August 2024 | PR.AA identity management, authentication and access control; PR.DS data security; DE.CM continuous monitoring |
+
+For CERT-In, only the logging rules map (secrets in logs, swallowed exceptions and similar): the directions are
+mostly about operations, and incident reporting readiness depends on having usable logs. RBI and SEBI mappings
+apply only to entities those regulators supervise.
 
 ## Scoring
 
@@ -766,6 +784,41 @@ Static analysis guesses, and some findings will be wrong for your project. In or
 
 An empty `except`/`catch` with an explanatory comment is treated as deliberate. If a rule is wrong in a way
 that is not specific to your code, please open an issue with a minimal example.
+
+## Dependency reachability
+
+Every known-vulnerable dependency finding (DEP004 direct, DEP009 transitive) carries `dependency_reachability`
+in JSON and SARIF and a `Reachability:` note in its message:
+
+- **reachable**: non-test project code imports the package. When the advisory names the affected functions (Go
+  vulndb `imports[].symbols`, RustSec `affects.functions`, `affected_functions`), it must also reference one of them.
+- **unreachable**: no non-test code imports it, or it is imported but none of the advisory's affected functions is
+  referenced. The finding stays in the report and still gates `--fail-on`; only its priority drops one step (P1 to
+  P2, for example). A package loaded through a framework, plugin entry point or CLI reads as unreachable, so check
+  before ignoring one.
+- **unknown**: vibeaudit does not read imports for that ecosystem (Maven, NuGet, Packagist), or a transitive package
+  is not imported directly (it may run through the package that pulls it in).
+
+Imports are read for Python, JavaScript and TypeScript, Go, Rust, Dart and Ruby. The match is textual (import
+statements and names), not a call graph.
+
+## Live secret verification (`--verify-secrets`)
+
+```bash
+vibeaudit scan . --verify-secrets
+```
+
+Off by default and command line only. For each committed GitHub, OpenAI, Stripe, Slack or AWS key (AWS needs the
+secret access key in the same file), vibeaudit makes one read-only identity call to that provider's own API and
+adds `secret_validity` (`active`, `inactive` or `unknown`) and rotation steps to the finding. An active key becomes
+critical. Unknown means rate-limited, unavailable, or not checkable. The key is sent only to the provider's fixed
+HTTPS host, never logged or stored; each distinct key is checked once, calls are a second apart and capped at 20 per
+scan, and `--offline` skips the check. See [Privacy](PRIVACY.md).
+
+## Scan attestations (`vibeaudit attest`)
+
+`vibeaudit attest report.json` writes a signed (or explicitly unsigned) in-toto statement of a scan's result; see
+[Attestations](ATTESTATION.md).
 
 ## Offline and air-gapped use
 

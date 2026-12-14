@@ -86,6 +86,7 @@ class Options:
     gate_severe_preview: bool = True  # count severe preview rules (injection, XSS) even without include_preview
     history: bool = False  # scan recent git history commits for high-confidence leaked credentials
     history_commits: int = 200
+    verify_secrets: bool = False  # --verify-secrets only (never from a config file): live provider identity calls
     no_config: bool = False
     score_model: str = "diminishing-v2"
     jobs: int = 1
@@ -451,6 +452,10 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     expired_log: List[Dict[str, object]] = []
     findings = finalize(project, raw, opts, suppression_log=suppression_log,
                         missing_reason_log=missing_reason_log, expired_log=expired_log)
+    if opts.verify_secrets and not opts.offline and not _expired():
+        from . import secretverify
+
+        GUARD.run("<project>", "secret verification", secretverify.run, project, findings, notes, opts.log)
     # docs claims are checked against the final findings, so a suppressed one contradicts nothing
     findings += finalize(project, claims.findings(project, findings), opts, suppression_log=suppression_log,
                          missing_reason_log=missing_reason_log, expired_log=expired_log)
@@ -795,4 +800,6 @@ def prioritise(findings: List[Finding], routes: list) -> None:
             f.priority = "P2"
         else:
             f.priority = "P3"
+        if f.dependency_reachability == "unreachable" and f.priority != "P3":
+            f.priority = f"P{int(f.priority[1]) + 1}"  # lower priority, still reported and still gating
     findings.sort(key=lambda f: f.priority)  # stable: the existing order holds within each priority
