@@ -534,6 +534,8 @@ class GoScanner:
                     recv_m = re.search(r"(\w+)\s*$", bare[max(0, m.start() - 60):m.start()])
                     if recv_m and (recv_m.group(1) in prepared or re.search(r"(?i)(?:^|_)stmt$|Stmt$", recv_m.group(1))):
                         continue  # prepared statement: arguments are bound parameters, not SQL text
+                if what == "a SQL value in a query-builder clause" and not (pick and re.search(r"'[^'\"\n]{0,40}%[svdq]", pick[0])):
+                    continue  # only a value formatted inside SQL quotes (`'%s'`); a formatted column name is an identifier
                 if what == "a SQL clause" and pick and re.match(r'\s*"/', pick[0]):
                     continue  # a router's Group("/prefix" + ...), not a GORM clause
                 if rule == "BE006":  # filepath.Base keeps the last element only; a guarded name stays inside its root
@@ -753,6 +755,9 @@ SINKS = [
      "BE001", "a SQL query", "high"),
     (re.compile(r"\.\s*(?:Where|Order|Group|Having|Joins)\s*\((?=\s*(?:fmt\s*\.\s*Sprintf|\"(?!/)[^\"\n]*\"\s*\+|\w+\s*\+))"),
      "BE001", "a SQL clause", "high"),
+    # query builders (go-sqlbuilder, squirrel, GORM) take raw SQL in their column and expression clauses
+    (re.compile(r"\.\s*(?:Select|Column|Columns|OrderBy|GroupBy|Expr|SelectExpr|Distinct)\s*\((?=\s*fmt\s*\.\s*Sprintf\s*\()"),
+     "BE001", "a SQL value in a query-builder clause", "high"),
     (re.compile(r"\bexec\s*\.\s*Command(?:Context)?\s*\("), "BE002", "a command", "critical"),
     (re.compile(r"\bhttp\s*\.\s*(?:Get|Post|Head|PostForm)\s*\(|\bhttp\s*\.\s*NewRequest(?:WithContext)?\s*\(|\b\w*[cC]lient\s*\.\s*(?:Get|Post|Head)\s*\("),
      "BE005", "an outbound HTTP request URL", "high"),

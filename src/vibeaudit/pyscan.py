@@ -35,6 +35,13 @@ VECTOR_METHODS = {"similarity_search", "similarity_search_with_score", "similari
                   "max_marginal_relevance_search", "asimilarity_search", "query", "search", "get", "delete", "query_points"}
 VECTOR_FILTER_KWS = {"filter", "filters", "where", "where_document", "query_filter", "expr"}
 NON_DB_RECEIVER = re.compile(r"(?i)(?:registry|tools?$|tool_|executor|dispatcher|handler)")
+# raw-SQL entry points of drivers and wrappers (SQLAlchemy, asyncpg, databases, Spark, DB-API helpers); the
+# ambiguous names only count on a receiver named like a database handle (`db_conn.query(sql)`, not `index.query(q)`)
+RAW_SQL_METHODS = {"exec_driver_sql", "execute_sql", "exec_sql", "run_sql", "raw_query", "fetchrow", "fetchval", "query_df",
+                   "mogrify", "execute_raw", "raw_sql"}
+DB_ONLY_METHODS = {"query", "query_ex", "fetch", "fetch_all", "fetch_one", "fetch_val", "sql", "run_query", "execute_query"}
+DB_RECEIVER = re.compile(r"(?i)^(?:\w*_)?(?:db|database|conn|connection|connector|cursor|cur|engine|dbo|pool|spark|duckdb|sqlite|pg|"
+                         r"mysql|postgres|psql|clickhouse|ch_client|snowflake|bq|bigquery)(?:_\w*)?$|^(?:db|conn)\w*$")
 CONTAINER_ADDS = {"append", "extend", "insert", "add", "appendleft"}
 CALL_DEPTH = 3  # calls followed from a route, tool or model output to a sink
 Taint = Dict[str, int]  # kind -> line where it entered
@@ -518,6 +525,30 @@ def validated_idents(tree: ast.AST) -> Tuple[Set[str], List[Tuple[int, int, str]
                     if isinstance(val, ast.Name) and val.id in checked and isinstance(tgt, ast.Attribute)                             and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
                         attrs.add(tgt.attr)
     return attrs, local
+
+
+def _screened(tree: Optional[ast.AST], lineno: int, name: str) -> bool:
+    """A raw value screened before use, in the function around `lineno`: an `if` that tests it (or a name derived from
+    it) with a pattern or keyword check (`re.search(..)`, `any(k in s for k in deny)`) and returns or raises."""
+    fns = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+           and f.lineno <= lineno <= getattr(f, "end_lineno", f.lineno)] if tree is not None else []
+    if not fns:
+        return False
+    fn = max(fns, key=lambda f: f.lineno)
+    names = {name}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and node.lineno < lineno and any(isinstance(x, ast.Name) and x.id == name for x in ast.walk(node.value)):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.If) or node.lineno >= lineno or not node.body \
+                or not isinstance(node.body[-1], (ast.Return, ast.Raise)):
+            continue
+        used = {x.id for x in ast.walk(node.test) if isinstance(x, ast.Name)}
+        checks = any(isinstance(x, ast.Call) and (dotted(x.func) in ("re.search", "re.match", "re.fullmatch") or last_name(x.func) in ("any", "all"))
+                     for x in ast.walk(node.test))
+        if checks and used & names:
+            return True
+    return False
 
 
 def _sequence_safe(node: ast.AST, assigned: Dict[str, ast.AST], bound: AbstractSet[str], depth: int) -> bool:
@@ -1768,13 +1799,20 @@ class PyScanner:
                     if t_vec and self.sink(call, t_vec, "LLM005", "a vector-store metadata filter", "high", False):
                         break
         # SQL
-        if is_attr and name in ("execute", "executemany", "executescript", "raw", "read_sql", "read_sql_query") or d in ("text", "sqlalchemy.text", "sa.text"):
+        recv = call.func.value if isinstance(call.func, ast.Attribute) else None
+        db_call = recv is not None and (name in RAW_SQL_METHODS or (name in DB_ONLY_METHODS and bool(DB_RECEIVER.search(last_name(recv)))
+                                                                    and not LLM_RECEIVER.search(dotted(recv))))
+        if is_attr and name in ("execute", "executemany", "executescript", "raw", "read_sql", "read_sql_query") or db_call \
+                or d in ("text", "sqlalchemy.text", "sa.text"):
             if arg0 is not None and not (is_attr and NON_DB_RECEIVER.search(dotted(call.func.value))):  # type: ignore[attr-defined]
                 src = self.resolve(arg0, ctx)
                 t_sql = self.taint(arg0, ctx, sink="sql")
                 formatted = is_formatted(src) and re.search(r"(?i)\b(select|insert|update|delete|drop|create|alter|where)\b", string_parts(src))
                 if formatted and all(fragment_safe(p, ctx.assigned) or self._checked_ident(p) for p in interpolated(src)):
                     pass  # only bind markers are formatted in; the values are passed as parameters
+                elif db_call and isinstance(arg0, ast.Name) and _screened(next((t for f, t in self.trees if f.rel == self.sf.rel), None),
+                                                                        call.lineno, arg0.id):
+                    pass  # raw SQL from the caller, but screened by a pattern or keyword check that returns first
                 elif t_sql and (formatted or ctx.kind == "tool" or not isinstance(src, (ast.Constant, ast.JoinedStr, ast.BinOp))) \
                         and not (isinstance(src, ast.Call) and last_name(src.func) in ORM_BUILDERS):
                     self.sink(call, t_sql, "BE001", "a SQL query", "high", True)
