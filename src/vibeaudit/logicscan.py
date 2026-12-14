@@ -185,7 +185,8 @@ def _route(r: Route) -> str:
 SECRET_WORDS = ("secret", "signature", "hmac", "embedding", "voiceprint")
 NOT_SECRET = ("is", "has", "valid", "verified", "ok", "required", "present", "algorithm", "alg", "scheme", "version",
               "dim", "dims", "dimension", "model", "count", "size", "type", "name", "url", "provider", "status",
-              "similarity", "score", "distance", "error", "match", "matched", "threshold", "calibration")
+              "similarity", "score", "distance", "error", "match", "matched", "threshold", "calibration",
+              "sha256", "sha512", "hash", "digest")  # a digest of a template is not the template
 
 
 def _secret_field(name: str) -> bool:
@@ -221,8 +222,12 @@ def _model_type(py: _Py, fn: Fn, e: ast.expr) -> Tuple[str, bool]:
     return "", excl
 
 
-def secret_in_response(py: _Py, routes: List[Route], add: Add) -> None:
+def secret_in_response(py: _Py, routes: List[Route], add: Add, project: Project) -> None:
+    from .trustscan import on_sim_app
+
     for r, fn in _handlers(py, routes):
+        if on_sim_app(project, r):
+            continue  # a separate simulation app hands out its own test challenges on purpose
         if any(isinstance(d, ast.Call) and _kw(d, "response_model") for d in fn.decorator_list):
             continue  # FastAPI filters the response to the declared model
         embeds = "embed" in r.path.lower()  # an embeddings API returns embeddings by design
@@ -235,7 +240,9 @@ def secret_in_response(py: _Py, routes: List[Route], add: Add) -> None:
             what = f"the key{'s' if len(keys) > 1 else ''} {', '.join(keys)}" if keys else ""
             if not keys:
                 cls, excl = _model_type(py, fn, ret.value)
-                fields = [n for n, s in py.fields(cls) if _secret_field(n) and not _excluded(s)] if cls and not excl else []
+                fields = [n for n, s in py.fields(cls) if _secret_field(n) and not _excluded(s)
+                          and not (n == "signature" and cls.startswith("Signed"))] if cls and not excl else []
+                # a Signed* record carries its signature to the holder by design
                 fields = [f for f in fields if not (embeds and "embedding" in f.lower())]
                 what = f"`{cls}` with {', '.join(fields)}" if fields else ""
             if what:
@@ -579,7 +586,7 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     health_leak(py, routes, add)
     unhandled_parse(py, project, routes, add)
     if py_routes:
-        secret_in_response(py, py_routes, add)
+        secret_in_response(py, py_routes, add, project)
         unbounded_params(py, py_routes, add)
         decode_bomb(py, py_routes, add)
         model_per_request(py, py_routes, add)
