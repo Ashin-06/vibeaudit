@@ -198,6 +198,8 @@ see the [usage guide](docs/USAGE.md#ci-and-pre-commit).
 
 ## Documentation
 
+The documentation is also published as a site: **https://ashin-06.github.io/vibeaudit/**.
+
 - **[Usage guide](docs/USAGE.md)**: [install](docs/USAGE.md#install), [commands and flags](docs/USAGE.md#commands),
   [automatic fixes](docs/USAGE.md#automatic-fixes-vibeaudit-fix), [configuration](docs/USAGE.md#configuration),
   [CI and pre-commit](docs/USAGE.md#ci-and-pre-commit), [editors](docs/USAGE.md#editors-vs-code-cursor-and-other-lsp-clients),
@@ -207,9 +209,12 @@ see the [usage guide](docs/USAGE.md#ci-and-pre-commit).
   [verifying a release](docs/USAGE.md#verifying-a-release)
 - **[MCP setup guide](docs/MCP.md)**: copy-paste setup and agent prompt for Claude Code, Cursor, and Copilot
 - **[Rule catalogue](docs/RULES.md)**: every rule with why it matters and how to fix it
+- **[Coverage](docs/COVERAGE.md)**: rules per language and framework at each maturity level; files no analyzer
+  understands are listed in every report as unknown surface
 - **[What vibeaudit does not check](docs/LIMITATIONS.md)** and the [threat model for scanning untrusted repositories](docs/THREAT_MODEL.md)
 - **[Benchmark results](benchmark/RESULTS.md)** and [how the corpus is labelled](docs/LABELLING.md)
-- [Stability policy](STABILITY.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [privacy](docs/PRIVACY.md)
+- [Stability policy](STABILITY.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [privacy](PRIVACY.md),
+  [support](SUPPORT.md), [governance](GOVERNANCE.md), [how to cite](CITATION.cff)
 
 ## Accuracy
 
