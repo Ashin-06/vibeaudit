@@ -172,6 +172,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --apply, re-scan modified files to confirm fixed findings cleared and no new findings appeared; rolls back on failure")
     x.add_argument("--test", metavar="CMD", help="with --verify, also run this test command in the project (for example "
                    "\"pytest -q\"); a failing run rolls the fix back")
+    x.add_argument("--prove", action="store_true",
+                   help="write a regression test for each fix (pytest, jest or vitest) and run it on the original and the "
+                   "fixed code in a temporary directory: a fix is proved when the test fails before and passes after. "
+                   "With --apply, unproved fixes are not written and proved tests are added. Runs a test runner: needs "
+                   "--allow-exec or a yes at the prompt")
+    x.add_argument("--allow-exec", action="store_true", help="with --prove, run the test runner without asking")
     x.add_argument("--rule", action="append", default=[], metavar="RULE",
                    help="fix only these rules (repeatable, comma lists allowed)")
     x.add_argument("--max-tokens", type=int, default=None, metavar="N",
@@ -224,6 +230,18 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
     st.add_argument("--no-browser", action="store_true", help="print the link instead of opening a browser")
     st.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+
+    cl = sub.add_parser("claims", help="check the security claims in README, SECURITY.md and docs against code, tests "
+                                       "and findings (experimental)",
+                        description="Find security claims (single-use, tamper-evident, never leaves the server, "
+                                    "encrypted at rest, rate limited, ...) in the README, SECURITY.md and docs, and report "
+                                    "each as supported (a test or code pattern backs it), unsupported (nothing backs it) or "
+                                    "contradicted (a finding contradicts it; also reported by scan as CLM001).")
+    cl.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    cl.add_argument("--format", choices=["text", "json"], default="text")
+    cl.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+    cl.add_argument("--fail-on", choices=["contradicted", "unsupported"],
+                    help="exit 1 when a claim is contradicted (or, with unsupported, also when one is unsupported)")
 
     e = sub.add_parser("explain", help="explain a rule (BE001) with unsafe/safe examples, or a finding's data flow",
                        description="Pass a rule ID (for example `BE001`) to view why it matters, how to fix it and "
@@ -969,8 +987,38 @@ def cmd_impact(a: argparse.Namespace) -> int:
     return 1 if a.fail_on_weakened and impact.weakened(rep) else 0
 
 
+def cmd_claims(a: argparse.Namespace) -> int:
+    from . import claims
+    from .config import project_options
+    from .files import Project
+    from .scanner import scan
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    try:
+        opts = project_options(a.path, a.config, offline=True, external="none")
+    except ConfigError as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    res = scan(a.path, opts)
+    found = claims.check(Project(Path(a.path), opts.excludes, opts.max_file_bytes), res.findings)
+    if a.format == "json":
+        print(json.dumps([fd.as_dict() for fd in found], indent=2))
+    else:
+        for fd in found:
+            print(f"{fd.status.upper():<13} {fd.claim:<18} {fd.file}:{fd.line}  {fd.text}")
+            for label, items in (("test", fd.tests), ("code", fd.code), ("contradicted by", fd.contradictions)):
+                for x in items or []:
+                    print(f"{'':<14}{label}: {x}")
+        counts = {s: sum(fd.status == s for fd in found) for s in ("supported", "unsupported", "contradicted")}
+        print(f"vibeaudit: {len(found)} claims: " + ", ".join(f"{n} {s}" for s, n in counts.items()), file=sys.stderr)
+    bad = {"contradicted"} | ({"unsupported"} if a.fail_on == "unsupported" else set())
+    return 1 if a.fail_on and any(fd.status in bad for fd in found) else 0
+
+
 def cmd_fix(a: argparse.Namespace) -> int:
-    from . import fix
+    from . import fix, prove
     from .config import project_options
 
     if not os.path.isdir(a.path):
@@ -997,6 +1045,18 @@ def cmd_fix(a: argparse.Namespace) -> int:
         max_tokens = a.max_tokens
     opts.excludes += a.exclude
     plan = fix.plan(a.path, rules, opts, max_tokens=max_tokens)
+    proofs: List[prove.Proof] = []
+    if getattr(a, "prove", False) and plan.changes:
+        if not prove.consent(prove.commands(Path(a.path), plan), a.allow_exec):
+            return 2
+        proofs = prove.prove_plan(Path(a.path), plan)
+        for p in proofs:
+            extra = f" ({p.test_file})" if p.status == "proved" else f": {p.detail}" if p.detail else ""
+            print(f"vibeaudit: prove {p.rule} {p.file}: {p.status}{extra}", file=sys.stderr)
+        print("vibeaudit: prove: " + ", ".join(f"{sum(p.status == s for p in proofs)} {s}"
+                                              for s in ("proved", "not-proved", "no test template")), file=sys.stderr)
+        if a.apply:
+            prove.keep_proved(plan, proofs)
     if a.apply and getattr(a, "verify", False) and any(c.file.lower().endswith(fix.JS_FIX_EXTS) for c in plan.changes):
         plan._tsc_before = fix.typecheck(Path(a.path))[1]  # type: ignore[attr-defined] # baseline: only new tsc errors fail
     if not a.quiet:
@@ -1006,8 +1066,11 @@ def cmd_fix(a: argparse.Namespace) -> int:
         written = plan.apply()
         for rel in written:
             print(f"vibeaudit: fixed {rel}", file=sys.stderr)
+        tests_written = prove.write_tests(Path(a.path), [p for p in proofs if p.file in written]) if proofs else []
+        for rel in tests_written:
+            print(f"vibeaudit: added regression test {rel}", file=sys.stderr)
     else:
-        write_raw(plan.diff())
+        write_raw(plan.diff() + (prove.test_diff(proofs) if proofs else ""))
     fixable = [(f, r) for f, r in plan.skipped if f.rule_id in fix.FIXERS]
     if not a.quiet:
         for f, reason in fixable:
@@ -1024,6 +1087,8 @@ def cmd_fix(a: argparse.Namespace) -> int:
         if ver["ok"]:
             print(f"vibeaudit: verify passed ({ver['resolved']} resolved, 0 introduced).", file=sys.stderr)
         else:
+            for rel in tests_written:  # the fix was rolled back, so its test would fail
+                Path(a.path, rel).unlink(missing_ok=True)
             print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, type check {ver['checks']['type check']}, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
                   file=sys.stderr)
             return 1
@@ -1307,6 +1372,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = parser.parse_args(argv)
     if a.command == "rules":
         return cmd_rules("json" if getattr(a, "json", False) else a.format)
+    if a.command == "claims":
+        return cmd_claims(a)
     if a.command == "explain":
         return cmd_explain(a)
     if a.command == "probe":
