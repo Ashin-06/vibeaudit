@@ -1,0 +1,13 @@
+{
+ "canary": {
+  "commit": "5b67c49d1a435b3c79c02ad86f0fe2a36679f5ff",
+  "created": "2026-12-14T04:32:48+00:00",
+  "data_sha256": "0a8f95cab360f79c3aa07ffc053d639ade7e58a61c26e3df1293df3f6574daea",
+  "sha256": "ff0e1c4eae120e5869f63721abbd03288a4cfc66b8d061a72926d7f973425681",
+  "since": "2026-12-14T04:32:48+00:00",
+  "version": 1797222768
+ },
+ "history": [],
+ "hold": null,
+ "stable": null
+}
