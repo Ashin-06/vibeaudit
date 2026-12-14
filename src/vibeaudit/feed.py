@@ -1,5 +1,6 @@
 """The signed threat-intel feed: slopsquatted package names (DEP001), a model sunset calendar (LLM012) and
-prompt-injection patterns for agent instruction files (LLM025).
+prompt-injection patterns for agent instruction files (LLM025), plus a kill-switch list of rule ids that every
+scan turns off (disabled_rules).
 
 The data ships with the package (data/threat_data.json), so every check works offline. `vibeaudit update`
 also downloads threat_feed.json, which a scheduled workflow builds from the same file on main and signs daily:
@@ -25,7 +26,7 @@ from importlib import resources
 from typing import Dict, List, Optional, Tuple
 
 from .bundle import norm
-from .store import cache_dir, loads_json
+from .store import cache_dir, loads_json, read_json
 
 FEED = "threat_feed.json"
 MAX_FEED_BYTES = 2_000_000
@@ -35,6 +36,9 @@ ECOSYSTEMS = ("PyPI", "npm")
 PACKAGE_NAME = re.compile(r"(?i)[@a-z0-9][\w.@/-]{0,213}")
 MODEL_ID = re.compile(r"(?i)[a-z0-9][a-z0-9.@:_-]{1,80}\*?")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+RULE_ID = re.compile(r"[A-Z][A-Z0-9_]{1,15}")
+CHANNELS = ("stable", "canary")
+STATE = "feed_state.json"  # local preferences: {"channel": "stable", "frozen": false}
 # DER prefix of a SHA-256 DigestInfo (RFC 8017, section 9.2)
 SHA256_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 
@@ -120,13 +124,14 @@ def expired(doc: dict, now: Optional[dt.datetime] = None) -> bool:
     return _when(doc["expires"]) <= (now or dt.datetime.now(dt.timezone.utc))
 
 
-def validate_install(raw: bytes, key: Optional[dict] = None, allow_expired: bool = False) -> dict:
-    """Validate signature, expiry, and anti-rollback version against the currently installed feed."""
+def validate_install(raw: bytes, key: Optional[dict] = None, allow_expired: bool = False, allow_older: bool = False) -> dict:
+    """Validate signature, expiry, and anti-rollback version against the currently installed feed (allow_older:
+    when moving from the canary channel back to stable, whose feed may be older)."""
     doc = open_feed(raw, key=key)
     if not allow_expired and expired(doc):
         raise FeedError(f"it expired on {doc['expires'][:10]}")
     current = cached()
-    if current is not None and doc["version"] < current["version"]:
+    if not allow_older and current is not None and doc["version"] < current["version"]:
         raise FeedError("it is older than the installed feed")
     return doc
 
@@ -155,6 +160,9 @@ def check_data(data: dict) -> None:
             re.compile(e["pattern"])
         except re.error as err:
             raise FeedError(f"prompt_injection: {e['id']} does not compile ({err})") from None
+    for e in entries("disabled_rules", ("id", "reason", "source")):
+        if not RULE_ID.fullmatch(e["id"]):
+            raise FeedError(f"disabled_rules: bad rule id {e['id']!r}")
 
 
 # ------------------------------------------------------------------ loading
@@ -196,7 +204,8 @@ def data() -> dict:
         merged = shipped()
         doc = cached()
         if doc is not None:
-            for name, key in (("slopsquatted", ("ecosystem", "name")), ("model_sunsets", ("id",)), ("prompt_injection", ("id",))):
+            for name, key in (("slopsquatted", ("ecosystem", "name")), ("model_sunsets", ("id",)), ("prompt_injection", ("id",)),
+                              ("disabled_rules", ("id",))):
                 by_key = {tuple(e[k] for k in key): e for e in merged.get(name, []) + doc["data"].get(name, [])}
                 merged[name] = list(by_key.values())
         _LOADED.append(merged)
@@ -209,6 +218,37 @@ def slopsquatted() -> Dict[Tuple[str, str], dict]:
 
 def sunsets() -> Dict[str, dict]:
     return {e["id"]: e for e in data().get("model_sunsets", [])}
+
+
+def disabled_rules() -> Dict[str, dict]:
+    """The kill switch: rule id -> entry, for rules the feed turns off in every scan."""
+    return {e["id"]: e for e in data().get("disabled_rules", [])}
+
+
+def state() -> dict:
+    """The update preferences kept next to the installed feed (channel, frozen)."""
+    got = read_json(cache_dir() / "data" / STATE)
+    st = got if isinstance(got, dict) else {}
+    channel, installed = st.get("channel"), st.get("installed_channel")
+    return {"channel": channel if channel in CHANNELS else "stable", "frozen": st.get("frozen") is True,
+            "installed_channel": installed if installed in CHANNELS else None}
+
+
+def status() -> dict:
+    """What a report records about the threat data it used: the installed feed's channel, version and the
+    SHA-256 of its signed bytes, or the shipped data's hash when no feed is in use."""
+    st = state()
+    doc = cached()
+    try:
+        raw = (cache_dir() / "data" / FEED).read_bytes() if doc is not None else b""
+    except OSError:
+        doc = None
+    if doc is not None:
+        return {"source": "feed", "channel": st["installed_channel"] or st["channel"], "version": doc["version"], "created": doc.get("created"),
+                "sha256": hashlib.sha256(raw).hexdigest(), "frozen": st["frozen"]}
+    raw = resources.files("vibeaudit").joinpath("data", "threat_data.json").read_bytes()
+    return {"source": "shipped", "channel": None, "version": None, "created": None,
+            "sha256": hashlib.sha256(raw).hexdigest(), "frozen": st["frozen"]}
 
 
 _PATTERNS: List[List[Tuple[dict, "re.Pattern[str]"]]] = []

@@ -24,6 +24,7 @@ nav:
       - Probe evaluation: PROBE_EVAL.md
       - Verify coverage: VERIFY_COVERAGE.md
   - Threat feed: THREAT_FEED.md
+  - Self-update: SELF_UPDATE.md
   - Project overview: PROJECT_OVERVIEW.md
   - Publishing: PUBLISHING.md
   - Audit 0.9.0: AUDIT-0.9.0.md

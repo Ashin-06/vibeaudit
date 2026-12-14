@@ -46,6 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exit with code 1 if any finding is at least this severe (default: high)")
     s.add_argument("--min-severity", default=None, choices=SEVERITIES, help="hide findings below this severity (default: low)")
     s.add_argument("--offline", action="store_true", default=None, help="no network: skip registry and vulnerability lookups")
+    s.add_argument("--update", dest="update_feed", action="store_true",
+                   help="refresh the signed threat feed before scanning (at most once a day; skipped when frozen or "
+                        "offline; also on with VIBEAUDIT_AUTO_UPDATE=1)")
     s.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
     s.add_argument("--disable", action="append", default=[], metavar="RULE_OR_CATEGORY",
                    help="disable a rule id (e.g. QA002) or a category (e.g. quality). Repeatable, comma lists allowed.")
@@ -348,6 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --export: also bundle a vulnerability index built from OSV's dumps, e.g. PyPI,npm")
     u.add_argument("--import", dest="import_bundle", metavar="FILE",
                    help="install a bundle made with --export (no network needed); then scan with --offline")
+    u.add_argument("--channel", choices=["stable", "canary"],
+                   help="take the threat feed from this channel from now on (default: stable)")
+    u.add_argument("--freeze", action="store_true", help="pin the installed threat feed: updates leave it as it is")
+    u.add_argument("--unfreeze", action="store_true", help="take threat feed updates again")
+    u.add_argument("--rollback", action="store_true",
+                   help="put the previously installed threat feed back (signature checked again) and freeze it")
 
     f = sub.add_parser("feedback", help="record that a finding is a false positive or confirmed, list feedback, export pytest cases or suggest auth helpers")
     f.add_argument("verdict", nargs="?", choices=["false-positive", "confirmed", "list", "export", "suggest-helpers"], default="list")
@@ -370,6 +379,20 @@ def cmd_update(a: argparse.Namespace) -> int:
 
     if a.upgrade_self:
         return 0 if updater.update_self(log) == 0 else 1
+    if a.rollback:
+        return updater.rollback_feed(log)
+    if a.freeze or a.unfreeze or a.channel:
+        if a.freeze and a.unfreeze:
+            print("vibeaudit: use --freeze or --unfreeze, not both", file=sys.stderr)
+            return 2
+        changes = {k: v for k, v in (("channel", a.channel), ("frozen", True if a.freeze else False if a.unfreeze else None))
+                   if v is not None}
+        if not updater.set_state(**changes):
+            print("vibeaudit: could not save the update settings", file=sys.stderr)
+            return 1
+        log("threat feed: " + ", ".join(f"{k} = {v}" for k, v in changes.items()))
+        if a.freeze or not a.channel:
+            return 0
     if a.export or a.import_bundle:
         from . import bundle
 
@@ -1061,6 +1084,12 @@ def cmd_scan(a: argparse.Namespace) -> int:
 
     def pick(flag, key, default):
         return flag if flag is not None else cfg.get(key, default)
+
+    if (a.update_feed or os.environ.get("VIBEAUDIT_AUTO_UPDATE", "") in ("1", "true", "yes")) \
+            and not pick(a.offline, "offline", False):
+        from . import updater
+
+        updater.refresh_feed_for_scan(lambda msg: print(f"vibeaudit: {msg}", file=sys.stderr))
 
     prof_name = pick(a.profile, "profile", None)
     prof = PROFILES.get(str(prof_name), {}) if prof_name else {}
