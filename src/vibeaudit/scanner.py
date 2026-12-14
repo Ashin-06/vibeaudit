@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store
+from . import claims, correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store
 from .deps import DepScanner
 from . import heuristics as H
 from .files import Project
@@ -456,6 +456,9 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         from . import secretverify
 
         GUARD.run("<project>", "secret verification", secretverify.run, project, findings, notes, opts.log)
+    # docs claims are checked against the final findings, so a suppressed one contradicts nothing
+    findings += finalize(project, claims.findings(project, findings), opts, suppression_log=suppression_log,
+                         missing_reason_log=missing_reason_log, expired_log=expired_log)
     prioritise(findings, all_routes)
     if missing_reason_log:
         notes.append(

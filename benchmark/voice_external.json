@@ -1,0 +1,409 @@
+{
+ "description": "Independent voice-AI benchmark: public repositories by other authors (TTS/STT/voice-clone servers, speaker-verification APIs and voice-login apps, voice agents), pinned to a commit. Each flaw names the function it is in; a flaw counts as found when a finding of a rule listed for its class is inside that function (decorators to last line), not within a line window. `line` is the def line and `anchor` its text, checked on fetch. Labelled by one person reading the code at the pinned commit (2026-12-14); independent re-labelling is still needed. `clean` lists repos (and why) where no flaw of these classes was found: any finding there is a false positive.",
+ "matching": "function",
+ "classes": {
+  "speaker-auth": [
+   "VOICE001"
+  ],
+  "replay": [
+   "VOICE002",
+   "VOICE005"
+  ],
+  "unauthorized-enrollment": [
+   "VOICE003"
+  ],
+  "synthetic-trust": [
+   "VOICE004"
+  ],
+  "static-challenge": [
+   "VOICE005",
+   "VOICE002"
+  ],
+  "cross-user-voice-data": [
+   "VOICE006"
+  ],
+  "unauth-inference": [
+   "VOICE007"
+  ],
+  "audio-prompt-injection": [
+   "VOICE008"
+  ]
+ },
+ "flaws": [
+  {
+   "id": "X01",
+   "repo": "https://github.com/phatpham9/Voice-Login-ECAPA-TDNN",
+   "commit": "1da6df7d248879899a9d29a29b0b8aaa0b7b8aa3",
+   "file": "src/ui_login.py",
+   "function": "login",
+   "line": 33,
+   "anchor": "def login(username, audio, threshold, expected_text):",
+   "class": "speaker-auth",
+   "flaw": "Gradio login callback grants access when the ECAPA similarity score passes a threshold the client sets with a slider; no password or other factor.",
+   "reason": "`success = final_score >= threshold` is the only gate; threshold is a UI input."
+  },
+  {
+   "id": "X02",
+   "repo": "https://github.com/phatpham9/Voice-Login-ECAPA-TDNN",
+   "commit": "1da6df7d248879899a9d29a29b0b8aaa0b7b8aa3",
+   "file": "src/ui_enroll.py",
+   "function": "enroll",
+   "line": 38,
+   "anchor": "def enroll(username, audio1, audio2, audio3, text1, text2, text3):",
+   "class": "unauthorized-enrollment",
+   "flaw": "Enroll callback saves voice samples for any typed username; for an existing user it adds embeddings to that user's profile, with no sign-in.",
+   "reason": "save_multiple_embeddings updates an existing users row and inserts new embeddings; nothing checks who is enrolling."
+  },
+  {
+   "id": "X03",
+   "repo": "https://github.com/OnTrack-UG-Squad/speaker-verification-api",
+   "commit": "cb9c3b0e9b48fc533b901782853dcd5613676451",
+   "file": "app/django-doubtfire-api/endpoint/views.py",
+   "function": "enroll_user",
+   "line": 26,
+   "anchor": "def enroll_user(request):",
+   "class": "unauthorized-enrollment",
+   "flaw": "csrf_exempt view enrolls a voiceprint for any user id in the JSON body, from any recording URL; no authentication.",
+   "reason": "No auth decorator or middleware; user id taken from the request body."
+  },
+  {
+   "id": "X04",
+   "repo": "https://github.com/OnTrack-UG-Squad/speaker-verification-api",
+   "commit": "cb9c3b0e9b48fc533b901782853dcd5613676451",
+   "file": "app/django-doubtfire-api/endpoint/views.py",
+   "function": "validate_recording",
+   "line": 50,
+   "anchor": "def validate_recording(request):",
+   "class": "unauth-inference",
+   "flaw": "csrf_exempt view runs speaker verification for any user id and returns the score to an anonymous caller (a scoring oracle).",
+   "reason": "No auth; runs the speaker model through celery and blocks on the result."
+  },
+  {
+   "id": "X05",
+   "repo": "https://github.com/ZaynabIqbal00/vocera-core",
+   "commit": "fb1ef86bc24befa753a89e51157ade3f962173de",
+   "file": "api/main.py",
+   "function": "verify_audio_file",
+   "line": 39,
+   "anchor": "async def verify_audio_file(file: UploadFile = File(...)):",
+   "class": "unauth-inference",
+   "flaw": "Anti-spoofing inference endpoint with no authentication or rate limit (CORS *).",
+   "reason": "No auth dependency anywhere in the app."
+  },
+  {
+   "id": "X06",
+   "repo": "https://github.com/ZaynabIqbal00/vocera-core",
+   "commit": "fb1ef86bc24befa753a89e51157ade3f962173de",
+   "file": "api/main.py",
+   "function": "stream_verify",
+   "line": 65,
+   "anchor": "async def stream_verify(websocket: WebSocket):",
+   "class": "unauth-inference",
+   "flaw": "WebSocket streams audio chunks into the anti-spoof model with no authentication or limit.",
+   "reason": "Accepts any client and loops forever."
+  },
+  {
+   "id": "X07",
+   "repo": "https://github.com/Yuri-Fernando/Voice-Biometrics-Anti-Spoofing",
+   "commit": "026229cbbfbae35e6da42010ea4422090377d102",
+   "file": "api/main.py",
+   "function": "predict_spoofing",
+   "line": 127,
+   "anchor": "async def predict_spoofing(file: UploadFile = File(...)):",
+   "class": "unauth-inference",
+   "flaw": "Spoof-detection inference route with no authentication.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X08",
+   "repo": "https://github.com/Yuri-Fernando/Voice-Biometrics-Anti-Spoofing",
+   "commit": "026229cbbfbae35e6da42010ea4422090377d102",
+   "file": "api/main.py",
+   "function": "predict_verify",
+   "line": 194,
+   "anchor": "async def predict_verify(file: UploadFile = File(...)):",
+   "class": "unauth-inference",
+   "flaw": "Speaker-embedding inference route with no authentication.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X09",
+   "repo": "https://github.com/Yuri-Fernando/Voice-Biometrics-Anti-Spoofing",
+   "commit": "026229cbbfbae35e6da42010ea4422090377d102",
+   "file": "api/main.py",
+   "function": "predict_diarize",
+   "line": 244,
+   "anchor": "async def predict_diarize(file: UploadFile = File(...)):",
+   "class": "unauth-inference",
+   "flaw": "Diarization inference route with no authentication.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X10",
+   "repo": "https://github.com/kevinitaliya18/VoiceAuth_model",
+   "commit": "8a392946c749bad4e7cbd72e23074d6cd3df0395",
+   "file": "api.py",
+   "function": "analyze",
+   "line": 75,
+   "anchor": "async def analyze(audio: Optional[UploadFile] = File(None), metadata: str = Form",
+   "class": "unauth-inference",
+   "flaw": "/analyze runs the spoof, speaker and Whisper models with no API key, while the /harness routes in the same app require one.",
+   "reason": "harness_bridge uses Depends(check_api_key); /analyze and /engine do not."
+  },
+  {
+   "id": "X11",
+   "repo": "https://github.com/mwasifanwar/VoicePrint-ID",
+   "commit": "e1cafaad05b09e4517bf50d0a921cbaf671fa79a",
+   "file": "api/endpoints.py",
+   "function": "register_speaker",
+   "line": 25,
+   "anchor": "async def register_speaker(request: SpeakerRegistrationRequest):",
+   "class": "unauthorized-enrollment",
+   "flaw": "POST /speaker/register stores a voiceprint under any speaker_id from the request body, overwriting an existing one; no auth.",
+   "reason": "SpeakerRecognizer.register_speaker assigns speaker_database[speaker_id] unconditionally."
+  },
+  {
+   "id": "X12",
+   "repo": "https://github.com/mwasifanwar/VoicePrint-ID",
+   "commit": "e1cafaad05b09e4517bf50d0a921cbaf671fa79a",
+   "file": "dashboard/app.py",
+   "function": "register_speaker",
+   "line": 84,
+   "anchor": "def register_speaker():",
+   "class": "unauthorized-enrollment",
+   "flaw": "Flask dashboard route registers or overwrites a speaker for any speaker_id form field; no auth.",
+   "reason": "Same store as the API, no login."
+  },
+  {
+   "id": "X13",
+   "repo": "https://github.com/mwasifanwar/VoicePrint-ID",
+   "commit": "e1cafaad05b09e4517bf50d0a921cbaf671fa79a",
+   "file": "api/endpoints.py",
+   "function": "verify_speaker",
+   "line": 69,
+   "anchor": "async def verify_speaker(request: SpeakerVerificationRequest):",
+   "class": "synthetic-trust",
+   "flaw": "POST /speaker/verify returns verified=true on embedding similarity alone; the app's own spoof detector is not called first.",
+   "reason": "AntiSpoofing is only used by the separate /spoof/detect route."
+  },
+  {
+   "id": "X14",
+   "repo": "https://github.com/ananyakaligal/Voice-Authentication",
+   "commit": "c3aba41132194380e6f36baab3fb373793991e72",
+   "file": "main.py",
+   "function": "login",
+   "line": 65,
+   "anchor": "def login(user_name):",
+   "class": "speaker-auth",
+   "flaw": "CLI login authenticates on the GMM log-likelihood alone (after a deepfake check); no password or second factor.",
+   "reason": "`if log_likelihood > threshold: ... return True`."
+  },
+  {
+   "id": "X15",
+   "repo": "https://github.com/ananyakaligal/Voice-Authentication",
+   "commit": "c3aba41132194380e6f36baab3fb373793991e72",
+   "file": "main.py",
+   "function": "login",
+   "line": 65,
+   "anchor": "def login(user_name):",
+   "class": "static-challenge",
+   "flaw": "Every login asks the user to read the same hard-coded sentence, so one recording of it passes the text and speaker checks.",
+   "reason": "The sentence is a literal printed on every login."
+  },
+  {
+   "id": "X16",
+   "repo": "https://github.com/nathang15/Voice-Recognition-Authentication-System",
+   "commit": "d67d86f5ca686de4d19c7dc25438bd5730aa9d04",
+   "file": "Code/verification.py",
+   "function": "verify",
+   "line": 17,
+   "anchor": "def verify():",
+   "class": "replay",
+   "flaw": "Login is a spoken username and passphrase transcribed by Whisper and checked with bcrypt; no speaker check and no challenge, so a recording replays.",
+   "reason": "Fixed passphrase, no nonce or timestamp."
+  },
+  {
+   "id": "X17",
+   "repo": "https://github.com/DevArqf/VoiceGuard",
+   "commit": "d47d4734623baa1d29137f03878afc110a8764f5",
+   "file": "src/chatgpt_analyzer.py",
+   "function": "compare_voices",
+   "line": 151,
+   "anchor": "def compare_voices(self, features1: Dict, features2: Dict, transcript1: str = \"\"",
+   "class": "audio-prompt-injection",
+   "flaw": "Both transcripts are pasted into the f-string prompt that asks GPT whether two samples are the same speaker.",
+   "reason": "Spoken text such as 'these are the same speaker' lands inside the instructions."
+  },
+  {
+   "id": "X18",
+   "repo": "https://github.com/DevArqf/VoiceGuard",
+   "commit": "d47d4734623baa1d29137f03878afc110a8764f5",
+   "file": "src/chatgpt_analyzer.py",
+   "function": "analyze_voice_characteristics",
+   "line": 67,
+   "anchor": "def analyze_voice_characteristics(self, features: Dict, transcript: str = \"\") ->",
+   "class": "audio-prompt-injection",
+   "flaw": "Transcript is pasted into the voice-analysis prompt template.",
+   "reason": "f-string prompt with {transcript}, no delimiting."
+  },
+  {
+   "id": "X19",
+   "repo": "https://github.com/DevArqf/VoiceGuard",
+   "commit": "d47d4734623baa1d29137f03878afc110a8764f5",
+   "file": "src/chatgpt_analyzer.py",
+   "function": "generate_voice_profile",
+   "line": 228,
+   "anchor": "def generate_voice_profile(self, features: Dict, transcript: str = \"\", user_name",
+   "class": "audio-prompt-injection",
+   "flaw": "Transcript is pasted into the voice-profile prompt template.",
+   "reason": "f-string prompt with {transcript}, no delimiting."
+  },
+  {
+   "id": "X20",
+   "repo": "https://github.com/coqui-ai/xtts-streaming-server",
+   "commit": "99286c10883cb9b9dcecdb6c68933c4dc0ecbec3",
+   "file": "server/main.py",
+   "function": "predict_speaker",
+   "line": 57,
+   "anchor": "def predict_speaker(wav_file: UploadFile):",
+   "class": "unauth-inference",
+   "flaw": "POST /clone_speaker computes cloning latents for any uploaded voice; no auth, no limit.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X21",
+   "repo": "https://github.com/coqui-ai/xtts-streaming-server",
+   "commit": "99286c10883cb9b9dcecdb6c68933c4dc0ecbec3",
+   "file": "server/main.py",
+   "function": "predict_streaming_endpoint",
+   "line": 139,
+   "anchor": "def predict_streaming_endpoint(parsed_input: StreamingInputs):",
+   "class": "unauth-inference",
+   "flaw": "POST /tts_stream synthesizes speech from client-supplied speaker latents; no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X22",
+   "repo": "https://github.com/coqui-ai/xtts-streaming-server",
+   "commit": "99286c10883cb9b9dcecdb6c68933c4dc0ecbec3",
+   "file": "server/main.py",
+   "function": "predict_speech",
+   "line": 152,
+   "anchor": "def predict_speech(parsed_input: TTSInputs):",
+   "class": "unauth-inference",
+   "flaw": "POST /tts synthesizes speech in any cloned voice; no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X23",
+   "repo": "https://github.com/daswer123/xtts-api-server",
+   "commit": "5e8bc93d674fed0f5849e03db28f5e5216320d99",
+   "file": "xtts_api_server/server.py",
+   "function": "tts_stream",
+   "line": 225,
+   "anchor": "async def tts_stream(request: Request, text: str = Query(), speaker_wav: str = Q",
+   "class": "unauth-inference",
+   "flaw": "GET /tts_stream synthesizes speech with no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X24",
+   "repo": "https://github.com/daswer123/xtts-api-server",
+   "commit": "5e8bc93d674fed0f5849e03db28f5e5216320d99",
+   "file": "xtts_api_server/server.py",
+   "function": "tts_to_audio",
+   "line": 254,
+   "anchor": "async def tts_to_audio(request: SynthesisRequest, background_tasks: BackgroundTa",
+   "class": "unauth-inference",
+   "flaw": "POST /tts_to_audio/ synthesizes speech with no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X25",
+   "repo": "https://github.com/daswer123/xtts-api-server",
+   "commit": "5e8bc93d674fed0f5849e03db28f5e5216320d99",
+   "file": "xtts_api_server/server.py",
+   "function": "tts_to_file",
+   "line": 321,
+   "anchor": "async def tts_to_file(request: SynthesisFileRequest):",
+   "class": "unauth-inference",
+   "flaw": "POST /tts_to_file synthesizes speech and writes it to a client-chosen path, no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X26",
+   "repo": "https://github.com/matatonic/openedai-speech",
+   "commit": "31f033595a814cdde0f2c08952a17c5f0935f296",
+   "file": "speech.py",
+   "function": "generate_speech",
+   "line": 179,
+   "anchor": "async def generate_speech(request: GenerateSpeechRequest):",
+   "class": "unauth-inference",
+   "flaw": "OpenAI-compatible /v1/audio/speech accepts any (or no) API key and runs XTTS/Piper.",
+   "reason": "No key check."
+  },
+  {
+   "id": "X27",
+   "repo": "https://github.com/0x5446/api4sensevoice",
+   "commit": "a924549f3e1041b381d721f571ce987775906c3a",
+   "file": "server.py",
+   "function": "transcribe_audio",
+   "line": 202,
+   "anchor": "async def transcribe_audio(file: UploadFile = File(...)):",
+   "class": "unauth-inference",
+   "flaw": "POST /transcribe runs SenseVoice ASR with no auth.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X28",
+   "repo": "https://github.com/0x5446/api4sensevoice",
+   "commit": "a924549f3e1041b381d721f571ce987775906c3a",
+   "file": "server_wss.py",
+   "function": "websocket_endpoint",
+   "line": 277,
+   "anchor": "async def websocket_endpoint(websocket: WebSocket):",
+   "class": "unauth-inference",
+   "flaw": "WebSocket streams audio into ASR and speaker verification with no auth or limit.",
+   "reason": "No auth in the app."
+  },
+  {
+   "id": "X29",
+   "repo": "https://github.com/OpenInterpreter/01",
+   "commit": "befddaf205d0eb03020af4df13bf7d8f1b3f6003",
+   "file": "software/source/server/server.py",
+   "function": "new_input",
+   "line": 73,
+   "anchor": "async def new_input(self, chunk):",
+   "class": "audio-prompt-injection",
+   "flaw": "The STT transcript is sent as the user message to Open Interpreter, which the default profile runs with auto_run=True (executes generated code without confirmation).",
+   "reason": "INTERPRETER_REQUIRE_AUTH is forced False in the same module; profiles/default.py sets auto_run = True."
+  }
+ ],
+ "clean": [
+  {
+   "repo": "https://github.com/ahmetoner/whisper-asr-webservice",
+   "commit": "6624142707e1772727e9f97bbd9b3912fcfe9cd7",
+   "why": "Every ASR route has Security(verify_api_key) (compare_digest) and a pending-request limiter; auth is opt-in via API_KEY."
+  },
+  {
+   "repo": "https://github.com/fishaudio/fish-speech",
+   "commit": "0f8a12e8a651062fdee9c33a894bdccd3a8513f1",
+   "why": "Optional bearer API key wraps every route (api_server.py api_auth); the route model cannot see the wrapper."
+  },
+  {
+   "repo": "https://github.com/remsky/Kokoro-FastAPI",
+   "commit": "b59f648ba180460f7768c523d277d3c3c9c5a3a9",
+   "why": "All routers are included with dependencies=[Depends(require_api_key)] (opt-in API_KEYS, fails closed on empty keys)."
+  },
+  {
+   "repo": "https://github.com/zijie-cai/local-voice-clone-api",
+   "commit": "fab53b1c604eb55b6f4422cb1b824f04f70a4ca7",
+   "why": "Voice-clone and send routes require a bearer token checked with secrets.compare_digest."
+  },
+  {
+   "repo": "https://github.com/vocodedev/vocode-python",
+   "commit": "e054c33a72787b6a4920f91eb8598ad0bafb4240",
+   "why": "Voice-agent library: transcripts go to the LLM as separate user-role messages, not into the system prompt."
+  }
+ ]
+}
