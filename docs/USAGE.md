@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["231 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["240 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -67,7 +67,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit scan [PATH]` | Audit a project directory or single file (default: the current directory). |
 | `vibeaudit watch [PATH]` | Scan, then re-scan after every change and print the findings that appeared (`+`) or were fixed (`-`); see [Watch mode](#watch-mode). |
 | `vibeaudit review [PATH] --diff REV` | Pull request review comments, with suggested fixes, for the findings on changed lines; `--post` sends them to GitHub, `--max-comments N` caps them (see [Pull request review](#pull-request-review)). |
-| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it, `--prove` adds a regression test that must fail before the fix and pass after it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit claims [PATH]` | Check the security claims in the README, SECURITY.md and docs against the code, tests and findings: supported, unsupported or contradicted (see [Security claims](#security-claims-vibeaudit-claims)). |
 | `vibeaudit studio [PATH]` | A local web UI: routes with auth and write badges, data flows, and the score by domain, category and rule (see [Studio](#studio)). |
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`; the server gets a minimal environment unless `--env NAME` or `--inherit-env` widen it) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
 | `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with each tool's capabilities: what its name, description and parameters declare (shell, file write, network, payment), combined with what its code does when the server's source is local (an entry-point file or source folder in its command). `capability_status` is `capable`, `none found` (code inspected, nothing found) or `unknown` (nothing declared and no code to inspect, which does not mean safe); `needs_review` flags high-impact tools whose code does more than they declare, that declare shell, file write, database or payment with no code to check, or whose name suggests a destructive action while their capabilities are unknown. The lockfile also pins the server's provenance where it can be found: the command, its resolved executable and that file's SHA-256, a SHA-256 of a local entry-point script and of the nearest package lockfile (package-lock.json, pnpm-lock.yaml, uv.lock, poetry.lock and the like), the container image digest, and the environment policy (whether the whole environment is inherited and the names of the variables passed) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. `mcp-pin --check -o LOCKFILE` re-fetches without writing and exits 1 on any drift, like `mcp-diff`. A command read from `--config` or a lockfile is printed first and started only with `--allow-exec` or a `y` typed at a terminal; anywhere else (CI, a pipe) vibeaudit refuses and exits 2, because a cloned repository's `.mcp.json` or lockfile is that repository's code. A command typed on the command line is started without asking. **A pinned manifest proves only that nothing changed since you pinned it, not that the server is benign**: a server can do anything its tool descriptions leave out, and the capability inference is a keyword and pattern check, not a sandbox. |
@@ -366,6 +367,40 @@ files back. Files keep their line endings and byte order mark; files that are no
 mix line endings are left alone, and so is a file that changed on disk after it was read. Running `fix`
 twice changes nothing the second time. Every finding a codemod could not rewrite is listed with the reason.
 
+**Fix and prove (`--prove`).** For the rules below, `--prove` writes a regression test with each fix (pytest for
+Python; jest or vitest for JavaScript and TypeScript, whichever the project's package.json declares and
+`node_modules/.bin` holds) and runs it twice in a temporary directory that holds only the source file and the
+test: on the original code, where it must fail with its own assertion, and on the fixed code, where it must pass.
+Each fix is reported as `proved`, `not-proved` (with the reason) or `no test template`. Without `--apply` the
+tests are printed as new files after the diff; with `--apply`, a fix that is not proved is not written (it shows
+up under "not fixed"), and each proved test is added to `tests/` or `test/` (`__tests__/` first for JavaScript),
+or the project root, unless a file of that name exists. With `--verify`, a fix that verification rolls back takes
+its test with it.
+
+The test reads the fixed file and checks that the flaw is not in it (for Python, with `ast`); it does not import
+or run the code, so it guards against the flaw coming back, not against every way the control can fail. Use
+`vibeaudit regress` for tests that send the attack request to the app. pytest runs with conftest loading turned
+off and an empty config, so the project's conftest files and pytest settings are not loaded; jest and vitest run from the
+project's `node_modules`. Running a test runner can run code the project installed, so `--prove` prints the
+commands and runs them only with `--allow-exec` or a `y` typed at a terminal; anywhere else it exits 2. A project
+whose jest config limits `testMatch` or `roots` may not pick up the added JavaScript test.
+
+```bash
+vibeaudit fix . --prove --allow-exec            # the diff, the tests and a proof status for each fix
+vibeaudit fix . --prove --allow-exec --apply    # write only the proved fixes, with their tests
+```
+
+Rules with a `--prove` test template:
+
+| Rule | Title | Test |
+| --- | --- | --- |
+| AUTH011 | JWT accepted without pinned algorithms | Python (pytest) |
+| BE011 | Debug mode enabled | Python (pytest) |
+| BE012 | Insecure CORS policy | Python (pytest), JavaScript/TypeScript (jest, vitest) |
+| BE013 | TLS certificate verification disabled | Python (pytest), JavaScript/TypeScript (jest, vitest) |
+| BE016 | JWT signature not verified | Python (pytest), JavaScript/TypeScript (jest, vitest) |
+| REL001 | Outbound HTTP request without a timeout | Python (pytest) |
+
 **Patches from a model (optional).** For findings without a codemod (auth checks, transactions, unverified
 tokens), `--llm` asks the provider (see [LLM-assisted checks](#llm-assisted-checks-optional)) for the smallest
 fix and writes it to `--patch` (default `vibeaudit-fix.patch`). It is never applied: a patch that does not
@@ -417,6 +452,38 @@ defined but never referenced. Abstract methods, `Protocol` stubs, user-model met
 auth or permission test file with no negative case (`TQ002`), a security test that asserts only the status code
 (`TQ003`), and a refused write (401/403/404) whose test never reads the data back (`TQ004`). These are the only
 rules reported in test files besides committed credentials; all nine are preview rules.
+
+### Security claims (`vibeaudit claims`)
+
+A README that says "reset links are single-use" or "all endpoints are rate limited" is a promise reviewers and
+users rely on. `vibeaudit claims` reads the README, SECURITY.md (also under `.github/`) and the Markdown, reST
+and text files under `docs/`, finds sentences that make one of the claims below (code blocks, tables and
+negated sentences such as "we do not rate limit" are skipped, and so are sentences that talk about claims, with
+"such as", "for example" or "promise"), and reports each claim as:
+
+- `contradicted`: a finding of one of the claim's rules exists outside tests and examples (also reported by
+  `scan` as `CLM001`, an experimental rule, at the sentence);
+- `supported`: no finding contradicts it, and a test name or assert line, or a code pattern in a source or
+  config file (not Markdown or text), matches it;
+- `unsupported`: nothing in the code or tests backs it.
+
+| Claim | Phrases | Backed by | Contradicted by |
+| --- | --- | --- | --- |
+| single-use | single-use, one-time token/code/link, cannot be reused, replay-protected | a used-token or nonce store, `jti`, `consumed_at`, `GETDEL`; tests about reuse or replay | TRUST005, AUTH013, AUTH026 |
+| tamper-evident | tamper-evident/proof, append-only, immutable log, hash chain | a previous-hash field, HMAC, signatures, Merkle trees; tests about tampering or integrity | DATA027 |
+| never-leaves | data/files/audio never leave or are never sent, never leaves the device or server, stays on your device, no data is sent, fully local | offline flags, blocked sockets; tests about egress or leaks | LLM030, SEC010, LLM018, DATA014, BE017 |
+| encrypted-at-rest | encrypted at rest, at-rest encryption | Fernet, AES-GCM, `createCipheriv`, encrypted fields, KMS or storage encryption settings | CFG016, BE014 |
+| rate-limited | ... are rate limited, rate limits every/all, brute-force protection, ... are throttled | limiter decorators, slowapi, flask-limiter, express-rate-limit; tests about 429 or throttling | AUTH010, AUTH014, LLM004, REL007, REL008 |
+| passwords-hashed | passwords are hashed, hashed with bcrypt/argon2, never store passwords | bcrypt, argon2, scrypt, PBKDF2, `make_password` | BE014 |
+| csrf-protected | CSRF protection/tokens, protected against CSRF | CSRFProtect, csrf tokens, csurf, `SameSite=Strict/Lax` | AUTH009, AUTH012 |
+| tls-verified | encrypted in transit, TLS everywhere, HTTPS only | HSTS, `SECURE_SSL_REDIRECT`, forced HTTPS | BE013 |
+| injection-safe | parameterized queries, prepared statements, safe from SQL injection | parameterized `execute`, `$1` placeholders, ORM filters | BE001, BE010 |
+| auth-required | all endpoints require authentication | `Depends(get_current_user)`, `@login_required`, `IsAuthenticated`, auth middleware | AUTH001, TRUST001, AUTH025, AUTH027 |
+
+The match is lexical: `supported` means something that looks like the control exists, not that it works on
+every path. `--format json` gives the claim, file, line, sentence, status, the backing tests and code
+(`file:line`) and the contradicting findings; `--fail-on contradicted` (or `unsupported`) exits 1. A finding
+that is suppressed, in the baseline or in a test file contradicts nothing.
 
 ## CI and pre-commit
 
@@ -883,6 +950,14 @@ How it reads code:
   consent, audit or token state in a `:memory:` database or an unpruned module or instance dict or set.
   `python tools/voice_recall.py` measures class-correct recall on hand-verified flaws in three voice-security apps
   (benchmark/voice_manifest.json).
+- Voice-AI flaws (experimental, VOICE001-VOICE008), checked per function: a speaker-similarity score that decides a login
+  or approval with no second factor (VOICE001); a voice recording accepted as proof with no nonce, challenge or timestamp
+  (VOICE002); an enroll or voiceprint-update entry point with no auth or owner check (VOICE003); a speaker decision with
+  no liveness or anti-spoof check (VOICE004); a constant challenge or consent phrase (VOICE005); a GET route returning
+  embeddings, voiceprints, transcripts or recordings by id with no owner filter (VOICE006); a TTS, STT or voice-clone
+  route with no auth (VOICE007); a transcript pasted into a prompt template or sent to a code-running agent (VOICE008).
+  A check done in another function, a gateway or a proxy is not seen. `python tools/voice_external.py` scores them on
+  public voice-AI repositories by other authors (benchmark/voice_external.json), matching findings by function.
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL

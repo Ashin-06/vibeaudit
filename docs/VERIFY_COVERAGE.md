@@ -4,7 +4,7 @@ Generated from `src/vibeaudit/verify.py` (CHECKS and PROBES) by `python tools/ge
 
 A rule listed here gets a runtime probe; every other rule gets `not_tested`. A probe ends in `dynamically_confirmed`, `dynamically_refuted` (only for the conditions it lists as tested), or `inconclusive` with the exact missing prerequisite (test users, `--allow-writes`, a route, a local target, a decisive answer).
 
-20 rules have a probe.
+23 rules have a probe.
 
 | Rule | Title | Probe | Conditions tested |
 | --- | --- | --- | --- |
@@ -28,6 +28,9 @@ A rule listed here gets a runtime probe; every other rule gets `not_tested`. A p
 | MCP005 | SSRF through an MCP tool's URL argument | `ssrf` | private address, private host name, redirect |
 | REL007 | Route without the rate limit its sibling routes have | `rate` | burst, sustained |
 | TRUST001 | Sensitive route without the auth check other routes have | `auth` | anonymous, regular user (baseline), admin (baseline) |
+| VOICE003 | Voice enrollment or replacement without auth | `auth` | anonymous, regular user (baseline), admin (baseline) |
+| VOICE006 | Cross-user voice data exposure | `idor` | owner, non-owner, other tenant |
+| VOICE007 | Unauthenticated voice inference endpoint | `auth` | anonymous, regular user (baseline), admin (baseline) |
 
 ## Probes
 
