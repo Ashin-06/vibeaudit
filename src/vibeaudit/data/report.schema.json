@@ -166,6 +166,8 @@
           "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
           "context": { "type": "string", "enum": ["production", "example", "test", "documentation", "generated"] },
           "reachable": { "type": "string", "enum": ["external", "model", "internal", "unknown"] },
+          "dependency_reachability": { "type": "string", "enum": ["reachable", "unreachable", "unknown"] },
+          "secret_validity": { "type": "string", "enum": ["active", "inactive", "unknown"] },
           "gates": { "type": "boolean" },
           "evidence": { "type": ["object", "null"] },
           "fingerprint": { "type": "string" },

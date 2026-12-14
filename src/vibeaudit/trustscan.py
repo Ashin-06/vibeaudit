@@ -34,6 +34,56 @@ def _route_line(project: Project, r: Route, text_line: str) -> int:
     return r.line
 
 
+# ------------------------------------------------------------------ app scope
+# the object a route is registered on: `@app.post`, `@sim_app.get`, `router.post(`, `app.get(`
+APP_CALL = re.compile(r"@[ \t]*(\w+)[ \t]*\.[ \t]*(?:get|post|put|patch|delete|route|api_route|websocket|head|options)\b"
+                      r"|(?<![\w.])(\w+)[ \t]*\.[ \t]*(?:get|post|put|patch|delete|all|route)[ \t]*\(")
+TOP_DEF = re.compile(r"(?:async[ \t]+)?(?:def|function|class)[ \t]+(\w+)")
+SIM_APP = re.compile(r"(?i)(?:^|_)(?:sim|sims|simulation|demo|sandbox|playground|mock|fake)(?:_|$|app)")
+_TOPS: Dict[int, List[str]] = {}
+
+
+def _tops(sf: SourceFile) -> List[str]:
+    """Per line, the top-level function or class it is in ("" at module level), computed once per file."""
+    key = id(sf)
+    if key not in _TOPS:
+        out, cur = [], ""
+        for ln in (sf.text or "").split("\n"):
+            if ln[:1] not in ("", " ", "\t", "#", ")", "]", "}"):
+                m = TOP_DEF.match(ln)
+                cur = m.group(1) if m else ""
+            out.append(cur)
+        if len(_TOPS) > 512:
+            _TOPS.clear()
+        _TOPS[key] = out
+    return _TOPS[key]
+
+
+def app_scope(project: Project, r: Route) -> Tuple[str, str]:
+    """(top-level function, app or router variable) the route is registered in: two apps built in one file
+    (`create_app()` and `create_sim_app()`) are different scopes."""
+    sf = project.get(r.file)
+    if not sf or not sf.text:
+        return "", ""
+    lines = sf.text.split("\n")
+    var = ""
+    for i in range(min(r.line, len(lines)) - 1, max(r.line - 7, -1), -1):
+        m = APP_CALL.search(lines[i])
+        if m:
+            var = m.group(1) or m.group(2)
+            break
+    tops = _tops(sf)
+    if not 0 < r.line <= len(tops) or lines[r.line - 1][:1] not in (" ", "\t"):
+        return "", var  # a module-level handler: its own name is not an app scope
+    return tops[r.line - 1], var
+
+
+def on_sim_app(project: Project, r: Route) -> bool:
+    """The route belongs to a separate simulation or demo app (`create_sim_app()`, `sim_app`), not the production one."""
+    fn, var = app_scope(project, r)
+    return bool(SIM_APP.search(fn) or SIM_APP.search(var))
+
+
 # ------------------------------------------------------------------ TRUST001
 SENSITIVE = re.compile(r"(?i)(?:^|/)(?:consents?|revoke|revocations?|tokens|audit\w*|enroll\w*|keys|api[-_]?keys?"
                        r"|roles?|permissions?|secrets?|credentials?)(?=/|$|[-_.{])")
@@ -47,23 +97,57 @@ STRONG = re.compile(r"(?i)(?:^|/)(?:consents?|revoke|revocations?|enroll\w*|role
                     r"|keys|secrets?|credentials?)(?=/|$|[-_.{])")
 
 
-def inconsistent_auth(project: Project, routes: List[Route], add: Add) -> None:
-    live = [r for r in routes if not (project.get(r.file) and project.get(r.file).is_test)]  # type: ignore[union-attr]
+# shared objects a public route may legitimately write too (a database handle is every route's)
+GENERIC_STATE = re.compile(r"(?i)^(?:db|database|session|conn|connection|cursor|engine|redis|cache|client|mongo|supabase|prisma|store)$")
+
+
+def inconsistent_auth(project: Project, routes: List[Route], add: Add, heavy: Set[Tuple[str, int]]) -> None:
+    from . import heuristics as H
+
+    live = [r for r in routes if not (project.get(r.file) and project.get(r.file).is_test)  # type: ignore[union-attr]
+            and r.lang in ("py", "js") and not on_sim_app(project, r)]
+    scope = {id(r): app_scope(project, r) for r in live}
     authed = [r for r in live if r.has_auth]
+    methods: Dict[str, List[str]] = {}
     for r in live:
-        if r.has_auth or r.lang not in ("py", "js") or OPEN_BY_DESIGN.search(r.path) or ADMIN_PATH.search(r.path):
+        if r.has_auth or OPEN_BY_DESIGN.search(r.path) or ADMIN_PATH.search(r.path):
             continue  # other languages: auth set on route groups and extractors is not modelled well enough yet
-        if not (SENSITIVE if r.mutating else READ_SENSITIVE).search(r.path):
+        # an authenticated route counts unless it is registered on another app built in the same file
+        refs = [a for a in authed if a.file != r.file or scope[id(a)] == scope[id(r)]]
+        if (SENSITIVE if r.mutating else READ_SENSITIVE).search(r.path):
+            if refs:
+                ref = next((a for a in refs if a.file == r.file), refs[0])
+                add(r.file, r.line, "TRUST001",
+                    f"{'/'.join(r.methods)} {r.path} has no auth check, but {ref.path} ({ref.file}) has one: this "
+                    "sensitive route was left out.")
+            elif r.mutating and STRONG.search(r.path) and not authed:
+                add(r.file, r.line, "TRUST001",
+                    f"{'/'.join(r.methods)} {r.path} changes security state (consent, enrollment, keys, roles or revocation) "
+                    "and no route in the app checks who is calling.")
             continue
-        if authed:
-            ref = next((a for a in authed if a.file == r.file), authed[0])
+        if not r.mutating or _is_sim(r) or H.PUBLIC_PATH.search(r.path):
+            continue
+        if not authed and (r.file, r.line) in heavy:
             add(r.file, r.line, "TRUST001",
-                f"{'/'.join(r.methods)} {r.path} has no auth check, but {ref.path} ({ref.file}) has one: this "
-                "sensitive route was left out.")
-        elif r.mutating and STRONG.search(r.path):
-            add(r.file, r.line, "TRUST001",
-                f"{'/'.join(r.methods)} {r.path} changes security state (consent, enrollment, keys, roles or revocation) "
-                "and no route in the app checks who is calling.")
+                f"{'/'.join(r.methods)} {r.path} loads a model on each call and no route in the app checks who is "
+                "calling: anyone can spend the server's compute.")
+            continue
+        same = [a for a in refs if a.file == r.file and scope[id(a)] == scope[id(r)]]
+        if not same or H.MUTATION_EVIDENCE.search(r.body):
+            continue  # direct database writes without auth are AUTH001's
+        sf = project.get(r.file)
+        names = {n.strip() for m in BOUND.finditer(sf.text or "") for n in m.group(1).split(",")} - NOT_STATE if sf else set()
+        if not methods:
+            methods = _method_bodies(project)
+        for n in sorted(names):
+            if GENERIC_STATE.match(n) or not re.search(r"\b" + re.escape(n) + r"\s*\.", r.body):
+                continue
+            if _writes_through(n, r.body, methods) and any(re.search(r"\b" + re.escape(n) + r"\s*\.", a.body) for a in same):
+                ref = next(a for a in same if re.search(r"\b" + re.escape(n) + r"\s*\.", a.body))
+                add(r.file, r.line, "TRUST001",
+                    f"{'/'.join(r.methods)} {r.path} has no auth check but changes `{n}`, which {ref.path} changes only "
+                    "after checking who is calling: the unauthenticated route reaches the same state.")
+                break
 
 
 # ------------------------------------------------------------------ TRUST002
@@ -129,10 +213,11 @@ def sim_routes(project: Project, routes: List[Route], add: Add) -> None:
         def uses(body: str, names: Set[str] = names) -> Set[str]:
             return {n for n in names if re.search(r"\b" + re.escape(n) + r"\s*(?:\.|\[)", body)}
 
-        real_use = set().union(*(uses(r.body) for r in real))
         for r in sims:
-            if _indent(r.body) > base:  # registered under a condition (`if settings.debug:`)
+            if _indent(r.body) > base or on_sim_app(project, r):  # registered under a condition, or on a separate sim app
                 continue
+            here = app_scope(project, r)
+            real_use = set().union(set(), *(uses(x.body) for x in real if app_scope(project, x) == here))
             shared = sorted(n for n in uses(r.body) & real_use if _writes_through(n, r.body, methods))
             if shared:
                 add(r.file, r.line, "TRUST002",
@@ -170,8 +255,8 @@ def _trust_models(project: Project) -> Dict[str, Set[str]]:
 def client_trust_labels(project: Project, routes: List[Route], add: Add) -> None:
     models = _trust_models(project)
     for r in routes:
-        if r.has_auth and ADMIN_GATE.search(r.body):
-            continue  # an admin choosing a role or label is the point of the route
+        if (r.has_auth and ADMIN_GATE.search(r.body)) or on_sim_app(project, r):
+            continue  # an admin choosing a role or label is the point of the route; a sandbox app plays both sides
         # (offset in body, field) of each use of a client-supplied trust field
         uses: List[Tuple[int, str, str]] = []
         sig = ""
@@ -199,8 +284,8 @@ def client_trust_labels(project: Project, routes: List[Route], add: Add) -> None
 
 
 # ------------------------------------------------------------------ TRUST004
-KEY_ENV = r"['\"](\w*(?:SECRET|KEY|SIGN\w*|HMAC|SALT|PEPPER|JWT)\w*)['\"]"
-ENV_READ = re.compile(r"(?i)(?:environ\s*\.\s*get|getenv)\s*\(\s*" + KEY_ENV + r"|process\.env\.(\w*(?:SECRET|KEY|SIGN\w*|HMAC|SALT|PEPPER|JWT)\w*)")
+KEY_ENV = r"['\"](\w*(?:SECRET|KEY|SIGN\w*|HMAC|SALT|PEPPER|JWT|TOKEN)\w*)['\"]"
+ENV_READ = re.compile(r"(?i)(?:environ\s*\.\s*get|getenv)\s*\(\s*" + KEY_ENV + r"|process\.env\.(\w*(?:SECRET|KEY|SIGN\w*|HMAC|SALT|PEPPER|JWT|TOKEN)\w*)")
 RANDOM = re.compile(r"secrets\s*\.\s*token_\w+\s*\(|os\s*\.\s*urandom\s*\(|crypto\s*\.\s*randomBytes\s*\(|Fernet\s*\.\s*generate_key\s*\(")
 PLACEHOLDER = re.compile(r"""(?i)['"](?:ephemeral[\w-]*|change[-_]?me[\w-]*|dev[-_]?secret|insecure[\w-]*|default[-_]?secret|my[-_]?secret|supersecret|secret|your[-_]secret[-_]key)['"]""")
 PERSISTED = re.compile(r"\.write(?:_text)?[ \t]*\(|\bset_key[ \t]*\(|writeFileSync[ \t]*\(")
@@ -209,12 +294,32 @@ ASSIGN_ENV = re.compile(r"(?m)^[ \t]*(\w+)[ \t]*=[ \t]*os\s*\.\s*(?:environ\s*\.
 DEV_GUARD = re.compile(r"(?i)\bif\b[^\n]*(?:debug|testing|test_mode|development)")
 
 
+# a production guard that refuses to start: `if is_prod:` ... names the variables or `:memory:` ... `raise RuntimeError`
+PROD_IF = re.compile(r"(?im)^[ \t]*(?:if|elif)\b[^\n]*prod")
+EXITS = re.compile(r"\braise\b|\bsys\.exit\b|\bSystemExit\b|\bprocess\.exit\b|\bthrow\b")
+UPPER_NAME = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
+
+
+def fail_closed(project: Project) -> Tuple[Set[str], bool]:
+    """Environment variables, and whether `:memory:` stores, that production mode refuses to start without."""
+    envs: Set[str] = set()
+    memory = False
+    for f in _code(project):
+        text = f.text or ""
+        for m in PROD_IF.finditer(text):
+            window = "\n".join(text[m.start():m.start() + 6000].split("\n")[:40])
+            if EXITS.search(window):
+                envs |= set(UPPER_NAME.findall(window))
+                memory = memory or ":memory:" in window
+    return envs, memory
+
+
 def _not_code(line: str) -> bool:
     """A comment, or a pattern that describes the code this module looks for (a scanner scanning itself)."""
     return line.lstrip().startswith(("#", "//")) or "re.compile(" in line
 
 
-def ephemeral_secret(project: Project, add: Add) -> None:
+def ephemeral_secret(project: Project, add: Add, guarded: Set[str]) -> None:
     for f in _code(project):
         text = f.text or ""
         lines = text.split("\n")
@@ -235,7 +340,7 @@ def ephemeral_secret(project: Project, add: Add) -> None:
             if n in seen or DEV_GUARD.search(lines[n - 2] if n > 1 else ""):
                 continue
             seen.add(n)
-            _report(f, n, env, kind, add)
+            _report(f, n, env, kind, add, env in guarded)
         # `env = os.environ.get("X_SECRET")` ... `else: resolved = secrets.token_hex(32)` a few lines later
         for m in ASSIGN_ENV.finditer(text):
             n = f.line_at(m.start())
@@ -243,12 +348,16 @@ def ephemeral_secret(project: Project, add: Add) -> None:
                 if RANDOM.search(lines[k]) and "=" in lines[k] and k + 1 not in seen:
                     seen.add(k + 1)
                     if not PERSISTED.search("\n".join(lines[k + 1:k + 5])):  # a generated key saved for next time is stable
-                        _report(f, k + 1, m.group(2), "random", add)
+                        _report(f, k + 1, m.group(2), "random", add, m.group(2) in guarded)
                     break
 
 
-def _report(f: SourceFile, line: int, env: str, kind: str, add: Add) -> None:
-    if kind == "random":
+def _report(f: SourceFile, line: int, env: str, kind: str, add: Add, guarded: bool = False) -> None:
+    if guarded:
+        add(f, line, "TRUST004",
+            f"Dev-mode fallback: the key from `{env}` becomes a per-process random value when unset, but production "
+            "mode refuses to start without it.", "low")
+    elif kind == "random":
         add(f, line, "TRUST004",
             f"The key from `{env}` falls back to a random value generated per process when the variable is unset: "
             "signatures from one worker fail on another, all are invalid after a restart, and a deployment that forgot "
@@ -270,12 +379,16 @@ JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+
 EXPIRY_LIB = re.compile(r"TTLCache|ExpiringDict|expiringdict|lru-cache|node-cache|redis", re.I)
 
 
-def in_memory_state(project: Project, add: Add) -> None:
+def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
     for f in _code(project):
         text = f.text or ""
         m = next((m for m in MEMORY_DB.finditer(text)
                   if _security_context(text, m.start(), f.rel) and not _not_code(f.line(f.line_at(m.start())))), None)
-        if m:
+        if m and memory_guarded:
+            add(f, f.line_at(m.start()), "TRUST005",
+                "Dev-mode fallback: security state defaults to an in-memory database, but production mode refuses to "
+                "start with `:memory:` stores.", "low")
+        elif m:
             add(f, f.line_at(m.start()), "TRUST005",
                 "Security state (revocations, consents, audit entries or tokens) is kept in an in-memory database: it "
                 "is lost on every restart and each worker has its own copy, so a revocation does not stick.")
@@ -302,9 +415,22 @@ def _security_context(text: str, at: int, rel: str) -> bool:
     return bool(heads and STATE_CTX.search(heads[-1]))
 
 
+def _heavy_routes(project: Project, routes: List[Route]) -> Set[Tuple[str, int]]:
+    """Routes that load a model per request (REL028's analysis), computed only for apps with no auth at all."""
+    from . import logicscan
+
+    py_routes = [r for r in routes if r.lang == "py"]
+    if not py_routes or any(r.has_auth for r in routes):
+        return set()
+    out: Set[Tuple[str, int]] = set()
+    logicscan.model_per_request(logicscan._Py(project), py_routes, lambda rel, line, *a: out.add((rel, line)))
+    return out
+
+
 def run(project: Project, routes: List[Route], add: Add) -> None:
-    inconsistent_auth(project, routes, add)
+    guarded, memory_guarded = fail_closed(project)
+    inconsistent_auth(project, routes, add, _heavy_routes(project, routes))
     sim_routes(project, routes, add)
     client_trust_labels(project, routes, add)
-    ephemeral_secret(project, add)
-    in_memory_state(project, add)
+    ephemeral_secret(project, add, guarded)
+    in_memory_state(project, add, memory_guarded)
