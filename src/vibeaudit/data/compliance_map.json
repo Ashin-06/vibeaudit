@@ -202,6 +202,7 @@
   "QA002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": []},
   "QA003": {"owasp": ["A09:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC7.2"], "hipaa": [], "gdpr": []},
   "QA004": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": []},
+  "CLM001": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": []},
   "CTL001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"]},
   "CTL002": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": [], "gdpr": ["Art. 32"]},
   "CTL003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"]},
