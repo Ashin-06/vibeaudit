@@ -430,7 +430,7 @@ def _heavy_routes(project: Project, routes: List[Route]) -> Set[Tuple[str, int]]
 
 # ------------------------------------------------------------------ REL029
 # a map that tracks clients: a rate limiter, failed-login counter, per-IP or per-key bucket
-PER_CLIENT = re.compile(r"(?i)rate|limit|throttl|hits|attempt|bucket|quota|lockout|fail|_ips?$|^ips?_|by_ip|per_ip|client|visitor")
+PER_CLIENT = re.compile(r"(?i)rate_?limit|limiter|throttl|_hits\b|\.hits\b|attempts|lockout|_ips?\b|\bips?_|by_ip|per_ip|requests_by")
 BOUNDED = re.compile(r"(?i)maxlen|maxsize|max_keys|max_entries|max_size|ttlcache|lrucache|lru_cache|expire|evict|prune|cleanup")
 EVICT = ("pop", "popitem", "clear")
 
@@ -485,8 +485,13 @@ def unbounded_state(project: Project, add: Add) -> None:
                         t = n.targets[0] if isinstance(n, ast.Assign) else n.target
                         if isinstance(t, ast.Attribute) and ast.unparse(t.value) == "self":
                             cands.append((node, "self." + t.attr, node.name + "." + t.attr, n.lineno))
+        seen: Set[Tuple[int, str]] = set()
         for scope, ref, name, decl in cands:
-            if not PER_CLIENT.search(name) or BOUNDED.search(ast.get_source_segment(f.text or "", scope) or f.text or ""):
+            if (id(scope), ref) in seen:
+                continue  # assigned in two places: one finding, at the first
+            seen.add((id(scope), ref))
+            where = name + " " + f.rel.rsplit("/", 1)[-1][:-3]  # `RateLimiter._hits`, or a module named rate_limit.py
+            if not PER_CLIENT.search(where) or BOUNDED.search(ast.get_source_segment(f.text or "", scope) or f.text or ""):
                 continue  # the scope caps or expires its keys
             line, evicts = _growth(scope, ref)
             if line and not evicts:
