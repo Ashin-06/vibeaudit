@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import sys
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -103,6 +104,8 @@ def _run_wave_task(
     routes: Optional[List[Route]] = None,
 ) -> Tuple[str, List[Finding], List[Route], List[str], List[str], List[str]]:
     """Execute one wave task inside a worker process."""
+    warnings.simplefilter("ignore", SyntaxWarning)  # as in scanner.scan: the scanned code's escapes are not ours
+    warnings.filterwarnings("ignore", "invalid escape sequence", DeprecationWarning)
     GUARD.reset(float(worker_opts["file_timeout"]))
     H.CUSTOM.reset(
         list(worker_opts["auth_helpers"]),

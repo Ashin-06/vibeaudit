@@ -412,9 +412,10 @@ class QualityScanner:
             for f in self.p.files:
                 if f.kind != "py" or f.text is None or "class " not in f.text:
                     continue
-                tree = f.cache.get("ast")
-                if tree is None:
-                    continue  # not parsed (syntax error): no base classes to learn from it
+                try:  # parse here when no earlier step has: a parallel worker has not parsed the other files
+                    tree = py_tree(f)
+                except (SyntaxError, ValueError):
+                    continue  # no base classes to learn from a file that does not parse
                 for node in walk(tree):
                     if isinstance(node, ast.ClassDef):
                         self._bases.update(ast.unparse(b).split(".")[-1].split("[")[0] for b in node.bases)

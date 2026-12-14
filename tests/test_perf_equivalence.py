@@ -75,7 +75,7 @@ def test_prefilter_never_rules_out_a_matching_text():
 
     texts = [p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "src" / "vibeaudit").glob("*.py")]
     texts += [p.read_text(encoding="utf-8", errors="replace") for p in FIXTURES.rglob("*") if p.is_file()]
-    texts += ["SECRET_KEY = 'x'", "sk-proj-", "ſecret_key", "KK", "AKIA", "aws_secret_access_key"]
+    texts += ["SECRET_KEY = 'x'", "sk-proj-", "\u017fecret_key", "K\u212a", "AKIA", "aws_secret_access_key"]
     patterns = _package_patterns()
     assert len(patterns) > 300
     checked = 0
@@ -109,8 +109,8 @@ def test_required_literals(pattern, expected):
 def test_case_insensitive_prefilter_leaves_non_ascii_text_to_the_regex():
     rx = re.compile(r"(?i)secret_key")
     lits = guard.required_literals(rx.pattern, rx.flags)
-    assert not guard._absent(lits, "ſecret_key")  # the long s folds to s: only the regex can tell
-    assert rx.search("ſecret_key")
+    assert not guard._absent(lits, "\u017fecret_key")  # the long s folds to s: only the regex can tell
+    assert rx.search("\u017fecret_key")
     assert guard._absent(lits, "nothing here")
 
 
