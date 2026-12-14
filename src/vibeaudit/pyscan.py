@@ -164,6 +164,14 @@ AGENT_LOOP_TEST = re.compile(r"(?i)tool_?calls?|tool_?use|stop_?reason|finish_?r
                              r"|\b(?:not\s+)?(?:done|finished|is_done|is_finished|complete|completed)\b")
 
 
+AUTH_DEP_NAME = re.compile(r"(?i)user|auth|token|verify|current|admin|security|api_?key|principal")
+
+
+def auth_deps(src: str) -> bool:
+    """A FastAPI `dependencies=[...]` list that checks the caller."""
+    return bool(src) and bool(AUTH_DEP_NAME.search(src) or H.AUTH_EVIDENCE.search(src) or H.CUSTOM.is_auth(src))
+
+
 def dotted(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -785,12 +793,8 @@ class PyScanner:
                     d = dotted(node.func)
                     kws = {k.arg: k.value for k in node.keywords if k.arg}
                     deps = kws.get("dependencies")
-                    if deps is not None and re.search(r"(?i)user|auth|token|verify|current|admin|security|api_?key",
-                                                      ast.unparse(deps)):
-                        if d.endswith("APIRouter"):
-                            self.file_auth.add(sf.rel)
-                        elif d.endswith(("FastAPI", "include_router")):
-                            self.global_auth = True
+                    if deps is not None and auth_deps(ast.unparse(deps)) and d.endswith("FastAPI"):
+                        self.global_auth = True  # router-level dependencies are scoped in resolve_prefixes
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     # Flask's before_request, or a FastAPI / Starlette `@app.middleware("http")` that authenticates
                     if any(last_name(d.func if isinstance(d, ast.Call) else d) in ("before_request", "middleware")
@@ -898,17 +902,24 @@ class PyScanner:
         and `prefix_resolved`; when a prefix is not a string literal, or a router is mounted twice or not at all,
         the route keeps its own path and stays unresolved."""
         own: Dict[Tuple[str, str], Tuple[Optional[str], bool]] = {}  # router -> (own prefix, is a Flask blueprint)
-        mounts: Dict[Tuple[str, str], List[Tuple[Optional[Tuple[str, str]], Optional[str]]]] = {}
+        own_deps: Dict[Tuple[str, str], str] = {}  # router -> source of its `dependencies=[...]`
+        mounts: Dict[Tuple[str, str], List[Tuple[Optional[Tuple[str, str]], Optional[str], str]]] = {}
+        unresolved_auth = False
         apps: Set[Tuple[str, str]] = set()
         for sf, tree in self.trees:
             for node in ast.walk(tree):
-                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
-                        and isinstance(node.value, ast.Call):
-                    kind = last_name(node.value.func)
-                    kws = {k.arg: k.value for k in node.value.keywords if k.arg}
-                    var = node.targets[0].id
+                if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    continue
+                target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if len(node.targets) == 1 else None
+                if isinstance(target, ast.Name) and isinstance(node.value, ast.Call):
+                    call = node.value
+                    kind = last_name(call.func)
+                    kws = {k.arg: k.value for k in call.keywords if k.arg}
+                    var = target.id
                     if kind == "APIRouter":
                         own[(sf.rel, var)] = (const_str(kws["prefix"]) if "prefix" in kws else "", False)
+                        if "dependencies" in kws:
+                            own_deps[(sf.rel, var)] = ast.unparse(kws["dependencies"])
                     elif kind == "Blueprint":
                         own[(sf.rel, var)] = (const_str(kws["url_prefix"]) if "url_prefix" in kws else "", True)
                     elif kind in ("FastAPI", "Flask", "APIFlask", "Quart"):
@@ -921,18 +932,21 @@ class PyScanner:
                 kws = {k.arg: k.value for k in node.keywords if k.arg}
                 key = "prefix" if node.func.attr == "include_router" else "url_prefix"
                 prefix = const_str(kws[key]) if key in kws else ""
+                deps = ast.unparse(kws["dependencies"]) if "dependencies" in kws else ""
                 child = self._router_ref(sf.rel, node.args[0], own)
                 parent_obj = node.func.value.id if isinstance(node.func.value, ast.Name) else None
                 parent = (sf.rel, parent_obj) if parent_obj and (sf.rel, parent_obj) in own else None
                 if child is not None:
-                    mounts.setdefault(child, []).append((parent, prefix))
+                    mounts.setdefault(child, []).append((parent, prefix, deps))
+                elif auth_deps(deps):
+                    unresolved_auth = True  # an auth dependency on a router we cannot follow: trust it everywhere
 
         def full(router: Tuple[str, str], depth: int = 0) -> Optional[str]:
             prefix, blueprint = own[router]
             found = mounts.get(router, [])
             if prefix is None or len(found) != 1 or depth > 8:
                 return None
-            parent, mount = found[0]
+            parent, mount, _ = found[0]
             if mount is None:
                 return None
             base = "" if parent is None else full(parent, depth + 1)
@@ -942,10 +956,27 @@ class PyScanner:
                 return join_path(base, mount or prefix)
             return join_path(join_path(base, mount), prefix)
 
+        def deps_of(router: Tuple[str, str], depth: int = 0) -> List[str]:
+            """Dependencies every request to the router passes: its own, plus those of each mount when every mount
+            (and the router it is mounted on) carries one. A router mounted once with and once without gets none."""
+            out = [own_deps[router]] if router in own_deps else []
+            found = mounts.get(router, [])
+            if found and depth <= 8:
+                per = [([d] if d else []) + (deps_of(p, depth + 1) if p else []) for p, _, d in found]
+                if all(any(auth_deps(x) for x in m) for m in per):
+                    out += [x for m in per for x in m]
+            return out
+
         for r in self.routes:
             m = re.match(r"\s*@\s*([A-Za-z_]\w*)\s*\.", r.body)
             obj = m.group(1) if m else None
+            if unresolved_auth:
+                r.has_auth = True
             if obj is not None and (r.file, obj) in own:
+                router_deps = deps_of((r.file, obj))
+                if router_deps:  # the route carries its router's dependencies, as if declared on the route
+                    r.body += "\n# router dependencies: " + "; ".join(dict.fromkeys(router_deps))
+                    r.has_auth = r.has_auth or any(auth_deps(x) for x in router_deps)
                 prefix = full((r.file, obj))
                 if prefix is not None:
                     r.path = join_path(prefix, r.path)
@@ -1824,11 +1855,14 @@ class PyScanner:
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
         # Django QuerySet.extra(where=[...], select={...}) and RawSQL(): the strings are SQL
         if (is_attr and name == "extra") or (name == "RawSQL" and arg0 is not None):
-            for q_node in ([arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]):
+            q_nodes: List[Optional[ast.AST]] = [arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]
+            for q_node in q_nodes:
                 if q_node is None:
                     continue
                 q_src = self.resolve(q_node, ctx)
-                parts = q_src.elts if isinstance(q_src, (ast.List, ast.Tuple)) else q_src.values if isinstance(q_src, ast.Dict) else [q_src]
+                parts: List[Optional[ast.AST]] = list(q_src.elts if isinstance(q_src, (ast.List, ast.Tuple))
+                                                      else q_src.values if isinstance(q_src, ast.Dict) else [q_src]  # type: ignore[list-item,unused-ignore]
+                                                      )
                 if any(is_formatted(self.resolve(x, ctx)) for x in parts if x is not None):
                     t_x = self.taint(q_node, ctx, sink="sql")
                     if t_x:

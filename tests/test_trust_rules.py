@@ -306,7 +306,7 @@ def test_voice_recall_live():
     if not res["scored"]:
         pytest.skip("voice repos unreachable: " + "; ".join(res["problems"]))
     assert not [p for p in res["problems"] if "no longer reads" in p]
-    assert res["found"] >= 20, res["flaws"]  # VS-09 (unbounded per-key map) has no rule
+    assert res["found"] >= 21, res["flaws"]
     assert res["fixed_fp"] == [], res["fixed_fp"]  # the v5.8.0 releases fixed these: their classes stay quiet
 
 
@@ -434,3 +434,46 @@ def test_voice_fixed_commit_gate():
     hits = voice_recall.fixed_hits(m, {vs["repo"]: [F("TRUST002", vs["file"], 1), F("TRUST002", vs["file"], 2, "low"),
                                                     F("TRUST002", "other.py", 3)]})
     assert hits and {h["line"] for h in hits} == {1} and "VS-01" in {h["id"] for h in hits}
+
+
+# ------------------------------------------------------------------ REL029
+LIMITER = '''import threading
+import time
+from collections import deque
+
+
+class RateLimiter:
+    def __init__(self, max_requests=60, window=60.0):
+        self.max_requests, self.window = max_requests, window
+        self._lock = threading.Lock()
+        self._hits = {}
+
+    def check(self, key):
+        now = time.time()
+        with self._lock:
+            dq = self._hits.setdefault(key, deque())
+            while dq and dq[0] < now - self.window:
+                dq.popleft()
+            if len(dq) >= self.max_requests:
+                raise RuntimeError("rate limited")
+            dq.append(now)
+'''
+
+FAILED_LOGINS = '''failed_attempts = {}
+
+
+def note_failure(ip):
+    failed_attempts[ip] = failed_attempts.get(ip, 0) + 1
+'''
+
+
+def test_rel029_per_client_map_that_only_grows(tmp_path):
+    assert found(tmp_path, {"app/limits.py": LIMITER, "app/auth.py": FAILED_LOGINS}, ("REL029",)) == [
+        ("app/auth.py", 1, "REL029"), ("app/limits.py", 10, "REL029")]
+
+
+def test_rel029_fixed_evicts_or_caps(tmp_path):
+    capped = LIMITER.replace("            dq = self._hits.setdefault", "            if len(self._hits) > 10000:\n"
+                             "                self._hits.clear()\n            dq = self._hits.setdefault")
+    pruned = FAILED_LOGINS + "\n\ndef note_success(ip):\n    failed_attempts.pop(ip, None)\n"
+    assert found(tmp_path, {"app/limits.py": capped, "app/auth.py": pruned}, ("REL029",)) == []

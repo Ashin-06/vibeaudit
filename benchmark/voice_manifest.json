@@ -37,7 +37,9 @@
   "model-in-handler": [
    "REL028"
   ],
-  "unbounded-state": [],
+  "unbounded-state": [
+   "REL029"
+  ],
   "secret-in-response": [
    "DATA025"
   ]
@@ -154,8 +156,8 @@
    "anchor": "class RateLimiter:",
    "class": "unbounded-state",
    "flaw": "The in-process rate limiter keeps a deque per client key and never evicts keys, so the map grows with every new client address.",
-   "expected_rule": null,
-   "note": "Re-anchored per the external review (previously the issued-token dict at policy/engine.py:120). The class was in-memory-security-state, which is wrong: v5.8.0 keeps the limiter in memory and fixes only the growth (max_keys). No rule models per-key map growth, so this stays a known miss rather than a rule fitted to one repo."
+   "expected_rule": "REL029",
+   "note": "Re-anchored per the external review (previously the issued-token dict at policy/engine.py:120). The class was in-memory-security-state, which is wrong: v5.8.0 keeps the limiter in memory and fixes only the growth (max_keys). REL029 (per-client map that only grows) reports it; v5.8.0 caps the map with max_keys and stays quiet."
   },
   {
    "id": "VS-10",
