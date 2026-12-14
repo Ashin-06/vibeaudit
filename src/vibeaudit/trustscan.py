@@ -258,7 +258,8 @@ def sim_routes(project: Project, routes: List[Route], add: Add) -> None:
                 continue
             here = app_scope(project, r)
             real_use = set().union(set(), *(uses(x.body) for x in real if app_scope(project, x) == here))
-            shared = sorted(n for n in uses(r.body) & real_use if _writes_through(n, r.body, methods))
+            own = {n for n in names if re.search(r"(?m)^[ \t]+" + re.escape(n) + r"[ \t]*(?::[^=\n]+)?=(?!=)", r.body)}
+            shared = sorted(n for n in (uses(r.body) - own) & real_use if _writes_through(n, r.body, methods))
             if shared:
                 add(r.file, r.line, "TRUST002",
                     f"{'/'.join(r.methods)} {r.path} is a simulation/demo route on the production app and uses "
@@ -417,16 +418,19 @@ def _report(f: SourceFile, line: int, env: str, kind: str, add: Add, guarded: bo
 # ------------------------------------------------------------------ TRUST005
 STATE_CTX = re.compile(r"(?i)revok|revocation|consent|audit|ledger|token|nonce|challenge|replay|blocklist|denylist|quota|custody")
 MEMORY_DB = re.compile(r"""['"]:memory:['"]""")
-STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|otp"
+STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|(?<![A-Za-z])otp|(?-i:Otp)"
               r"|(?:issued|consumed|used|valid|active|refresh|reset|auth|access|api)_?tokens?)\w*")
 STATE_DEF = re.compile(r"(?mi)^[ \t]*((?:self[ \t]*\.[ \t]*)?" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
                        r"(?:\{[ \t]*\}|dict[ \t]*\([ \t]*\)|set[ \t]*\([ \t]*\)|(?:collections[ \t]*\.[ \t]*)?defaultdict[ \t]*\(|new[ \t]+(?:Map|Set)[ \t]*\()")
-JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*(?:\{[ \t]*\}|new[ \t]+(?:Map|Set)[ \t]*\()")
+JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
+                          r"(?:\{[ \t]*\}|new[ \t]+(?:Map|Set)[ \t]*(?:<[^>\n]*>)?[ \t]*\([ \t]*\))")  # empty: filled at run time
 EXPIRY_LIB = re.compile(r"TTLCache|ExpiringDict|expiringdict|lru-cache|node-cache|redis", re.I)
 
 
 def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
     for f in _code(project):
+        if f.is_client:
+            continue  # browser code: its state lives in one user's page, not in a server process
         text = f.text or ""
         m = next((m for m in MEMORY_DB.finditer(text)
                   if _security_context(text, m.start(), f.rel) and not _not_code(f.line(f.line_at(m.start())))), None)
@@ -444,9 +448,13 @@ def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
             name = d.group(1).split(".")[-1].strip()
             if f.kind == "py" and "." not in d.group(1) and _in_function(text, d.start(1)):
                 continue  # a local variable: built and dropped on each call
+            if f.kind != "py" and d.group(0)[:1] in " \t":
+                continue  # an indented const/let/var lives in a function or block, not in the module
             pruned = re.search(r"\b" + re.escape(name) + r"\s*\.\s*(?:pop|popitem|clear|discard|remove|delete)\s*\(|\bdel\s+[\w.]*\b"
                                + re.escape(name) + r"\s*\[|\b" + re.escape(name) + r"\s*=\s*\{[^}\n]*\bfor\b", text)
-            if pruned:
+            # assigned again after its definition (`lastNonces = new Map()` on each render): it is replaced, not grown
+            reset = re.search(r"(?m)^[ \t]*(?:self[ \t]*\.[ \t]*)?" + re.escape(name) + r"[ \t]*=(?!=)", text[d.end():])
+            if pruned or reset:
                 continue
             add(f, f.line_at(d.start(1)), "TRUST005",
                 f"`{name}` keeps security state in process memory with no expiry: it grows without bound, is forgotten on "
@@ -461,7 +469,7 @@ def _in_function(text: str, at: int) -> bool:
         if indent == 0:
             return False
         stripped = line.lstrip()
-        if stripped and not stripped.startswith("#") and len(line) - len(stripped) < indent:
+        if stripped and not stripped.startswith(("#", ")", "]")) and len(line) - len(stripped) < indent:
             if stripped.startswith(("def ", "async def ")):
                 return True
             if stripped.startswith("class "):

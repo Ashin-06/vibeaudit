@@ -177,6 +177,9 @@ def test_trust002_fixed(tmp_path):
     gated = SIM.replace('@app.post("/api/sim/challenge")\ndef sim_challenge():\n    return',
                         'if settings.debug:\n    @app.post("/api/sim/challenge")\n    def sim_challenge():\n        return')
     assert found(tmp_path / "b", {"app/main.py": gated, "app/guard.py": GUARD}) == []
+    # the test route builds its own `guard` (potato's webhook test sends through a local emitter)
+    local = SIM.replace("def sim_challenge():\n    return guard.", "def sim_challenge():\n    guard = get_guard()\n    return guard.")
+    assert found(tmp_path / "c", {"app/main.py": local, "app/guard.py": GUARD}) == []
     # a demo route that only reads a stateless analyzer is not flagged
     stateless = SIM.replace("guard.issue_challenge().model_dump()", "guard.public(None)")
     assert found(tmp_path / "c", {"app/main.py": stateless, "app/guard.py": GUARD}) == []
@@ -305,6 +308,21 @@ def test_trust005_local_variable_is_not_process_state(tmp_path):
             return deny_list
 '''
     assert found(tmp_path, {"app/perms.py": local}) == [("app/perms.py", 2, "TRUST005")]
+
+
+def test_trust005_not_security_state(tmp_path):
+    files = {
+        # `otp` inside another word (kicad-mcp-pro footprints, unleash timelineDotProps)
+        "app/board.py": "footprints = {}\n\ndef add(ref, fp):\n    footprints[ref] = fp\n",
+        # a fixed denylist, not state filled at run time (ruflo)
+        "app/validate.ts": 'export const DENYLISTED_ENV_NAMES = new Set(["PATH", "HOME"]);\n',
+        # replaced on every render, not grown (prompty)
+        "app/render.ts": "let lastNonces = new Map();\nexport function render(n) {\n  lastNonces = n;\n}\n",
+        # locals of a function with a multi-line signature, and of a JS function (prompty, pretix)
+        "app/prep.py": "def prepare(\n    agent,\n) -> dict:\n    nonces: dict[str, str] = {}\n    return nonces\n",
+        "app/prep.ts": "export function prep() {\n  const nonces = new Map();\n  var consent = {};\n  return nonces;\n}\n",
+    }
+    assert found(tmp_path, files) == []
 
 
 def test_trust005_fixed(tmp_path):
