@@ -109,17 +109,21 @@ Cause codes:
 ## What changed in the engine
 
 Fixed generically, not per advisory:
-- **PHP sources from project helpers.** A project function that returns request data (it reads a superglobal or calls
-  another such helper, to a fixpoint, and its return is not a sanitizer, cast or yes/no test) becomes a source:
-  `post('id')`, `filter('op')`, `Filter::getValue(...)`.
-- **PHP loop propagation.** `foreach ($rows as $k => $row)` carries the taint of `$rows` to `$k` and `$row`.
+- **PHP sources from project helpers.** A global project function that returns request data (it reads a superglobal or
+  calls another such helper, to a fixpoint, and its return is not a sanitizer, cast or yes/no test) becomes a source at
+  its call sites: `post('id')`, `filter('op')`. Methods are followed inside the fixpoint (`Filter::getValue`) but only
+  through `self::`, `static::` or their own class, and never become sources themselves (a method named `get` would make
+  every `Arr::get(` request data).
+- **PHP loop propagation.** `foreach ($rows as $row)` gives `$row` the taint of `$rows` when `$rows` is request data or a
+  plain transform of it (`json_decode`, `explode`); rows a model method returned and list keys stay clean.
 - **PHP SQL sinks.** `$dbo`, `DB()`/`db()` handles, and fetch-style wrapper methods (`fetch_row`, `fetchAll`,
   `get_results`, `getRow`, ...) on database receivers.
 - **PHP validation.** A value checked by `preg_match` in the same function counts as validated (precision; this is
   what the openstamanager fix does).
 - **Python SQL sinks.** Raw-query entry points (`exec_driver_sql`, `execute_sql`, `run_sql`, `fetchrow`, `fetchval`,
   `mogrify`, ...) always, and `query`/`query_ex`/`fetch`/`sql` on receivers named like a database handle (never on an
-  index or LLM receiver). A whole query screened by a pattern or keyword check that returns first is not reported.
+  index or LLM receiver). Only tainted flows are reported there (a formatted table name is not), and a whole query
+  screened by a pattern or keyword check that returns first is not reported.
 - **Go query builders.** `Select`/`Column`/`OrderBy`/`GroupBy`/`Expr` given `fmt.Sprintf` with a value placeholder
   inside SQL quotes (`'%s'`) is GO004.
 
