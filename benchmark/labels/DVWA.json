@@ -1153,6 +1153,13 @@
    "fingerprint": "34ad221e84fcb021a9015b9955243c1a",
    "verdict": "tp",
    "reason": "A request value ($_POST / request header) is concatenated into $page['body'] unescaped (reflected XSS / HTML injection)."
+  },
+  {
+   "rule": "BE001",
+   "file": "vulnerabilities/authbypass/change_user_details.php",
+   "line": 48,
+   "verdict": "tp",
+   "reason": "JSON body fields concatenated into an UPDATE run by mysqli_query (the lab's intended SQL injection)."
   }
  ]
 }

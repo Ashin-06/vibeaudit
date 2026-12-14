@@ -161,8 +161,11 @@ def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
 SINKS = [
     (re.compile(r"\bDB\s*::\s*(?:select|selectOne|statement|insert|update|delete|unprepared|raw|cursor|scalar)\s*\("
                 r"|->\s*(?:whereRaw|orWhereRaw|selectRaw|orderByRaw|havingRaw|groupByRaw|fromRaw|executeQuery|executeStatement|createQuery|createNativeQuery)\s*\("
-                r"|(?:\$\w*(?:pdo|db|dbh|conn|connection|mysqli|link|database|wpdb)|\$(?:GLOBALS\s*\[[^\]]{1,40}\])\w*|->\s*(?:db|pdo|conn|connection|database)\w*"
-                r"|\bDB\s*::\s*connection\s*\([^()]*\))\s*->\s*(?:query|exec|prepare|multi_query|real_query)\s*\("
+                r"|(?:\$\w*(?:pdo|db|dbh|dbo|conn|connection|mysqli|link|database|wpdb)|\$(?:GLOBALS\s*\[[^\]]{1,40}\])\w*|->\s*(?:db|dbo|pdo|conn|connection|database)\w*"
+                r"|\bDB\s*::\s*connection\s*\([^()]*\)|\b(?:DB|db)\s*\(\s*\))\s*->\s*(?:query|exec|prepare|multi_query|real_query|sql_query|query_first"
+                # fetch-style helpers of DB wrappers (`DB()->fetch_row($sql)`, `$wpdb->get_results($sql)`, `$dbo->fetchArray($q)`)
+                r"|fetch_?(?:row|rowset|all|one|array|assoc|column|col|first)|fetch(?:Row|All|One|Array|Assoc|Column|First|Value)"
+                r"|get_?(?:results|row|var|col|all|one)|get(?:Results|Row|Var|Col|All|One))\s*\("
                 r"|\b(?:mysql_query|pg_query|sqlite_query|mysqli_multi_query)\s*\("),
      "BE001", "a SQL query", "high", 0),
     (re.compile(r"\b(?:mysqli_query|mysqli_prepare|mysqli_real_query)\s*\("), "BE001", "a SQL query", "high", 1),
@@ -308,6 +311,7 @@ class PhpScanner:
         self.included: Dict[str, Tuple[str, str]] = {}  # route file -> (prefix, middleware) of the group that requires it
         self.safe_methods: Set[str] = set()  # PHP methods/functions that escape or render fixed views before returning HTML
         self._safe_methods_indexed: bool = False
+        self.src: "re.Pattern[str]" = SOURCE  # SOURCE plus the project's own request-reading helpers (_source_helpers)
 
     def add(self, sf: SourceFile, off: int, rule: str, msg: str, sev: str = "") -> None:
         line = sf.line_at(off)
@@ -328,6 +332,7 @@ class PhpScanner:
         self._security_yaml()
         for sf in self.files:
             GUARD.run(sf.rel, "PHP lexing", self._load, sf)
+        GUARD.run("<project>", "PHP request helpers", self._source_helpers)
         for sf in self.files:
             GUARD.run(sf.rel, "Laravel middleware groups", self._middleware_groups, sf)
         for sf in self.files:
@@ -367,6 +372,40 @@ class PhpScanner:
             end = match_close(bare, m.end() - 1)
             if end > 0:
                 self.classes.setdefault(m.group(1), (sf, m.start(), end + 1))
+
+    def _source_helpers(self) -> None:
+        """Project functions that return request data are sources too: `function post($k) { return Filter::getValue($k,
+        'post'); }` over a class whose methods read `$_POST`. A function counts when it returns something that is not a
+        sanitizer, a cast or a yes/no test, and its body reads a source or calls another such helper (to a fixpoint).
+        Methods are followed only through `self::`, `static::` or their own class name; only global functions become
+        sources at call sites (a method named `get` must not make every `Arr::get(` request data)."""
+        defs: List[Tuple[str, Optional[str], str, str]] = []  # (name, class or None, body code, body bare)
+        for name, lst in self.funcs.items():
+            for f, a, _po, pc, b in lst:
+                v = f.cache.get("php_views")
+                if v is None or name.startswith("__"):
+                    continue
+                cls = next((c for c, (cf, ca, cb) in self.classes.items() if cf is f and ca < a < cb), None)
+                defs.append((name, cls, v.code[pc:b], v.bare[pc:b]))
+        found: Set[Tuple[str, Optional[str]]] = set()
+        for _ in range(4):
+            calls = [re.compile(r"(?<![\w$>:\\])%s\s*\(" % re.escape(n)) if c is None else
+                     re.compile(r"(?:\bself|\bstatic|\b%s)\s*::\s*%s\s*\(" % (re.escape(c), re.escape(n))) for n, c in found]
+            grew = False
+            for name, cls, code, bare in defs:
+                if (name, cls) in found:
+                    continue
+                rets = [code[m.end():bare.find(";", m.end())] for m in finditer(r"\breturn\b", bare) if bare.find(";", m.end()) > 0]
+                rets = [r for r in rets if r.strip() and not _clean(r) and not SANITIZED.match(r)
+                        and not re.match(r"\s*(?:!|\(\s*(?:bool|int|float)\s*\)|(?:isset|empty|is_\w+|in_array|array_key_exists|count|strlen)\s*\(|(?:true|false|null)\b)", r, re.I)]
+                if rets and (SOURCE.search(code) or any(c.search(bare) for c in calls)):
+                    found.add((name, cls))
+                    grew = True
+            if not grew:
+                break
+        names = sorted({n for n, c in found if c is None})
+        if names:
+            self.src = re.compile(SOURCE.pattern + r"|(?<![\w$>:\\])(?:%s)\s*\(" % "|".join(map(re.escape, names)))
 
     def _method(self, cls: str, name: str) -> Optional[Tuple[SourceFile, int, int, int, int]]:
         c = self.classes.get(cls.rsplit("\\", 1)[-1])
@@ -717,8 +756,8 @@ class PhpScanner:
                     top_b[k] = " "
         tc, tb = "".join(top_c), "".join(top_b)
         seeded = self._included_top_taint(sf, tb)
-        if seeded or SOURCE.search(tc):
-            self._function(sf, tc, tb, 0, len(tc), set(seeded) if SOURCE.search(tc) else set(), include_only=seeded if not SOURCE.search(tc) else set())
+        if seeded or self.src.search(tc):
+            self._function(sf, tc, tb, 0, len(tc), set(seeded) if self.src.search(tc) else set(), include_only=seeded if not self.src.search(tc) else set())
         elif re.search(r"\b(?:setcookie|md5|sha1)\s*\(", tb):
             self._weak_crypto_and_cookies(sf, tc, tb, 0)
         self._plain_login_throttle(sf, code)
@@ -787,12 +826,12 @@ class PhpScanner:
             if other is sf or not other.rel.startswith(prefix):
                 continue
             ov = other.cache.get("php_views")
-            if ov is None or not SOURCE.search(ov.code):
+            if ov is None or not self.src.search(ov.code):
                 continue
             for m in finditer(ASSIGN, ov.bare):
                 end = ov.bare.find(";", m.end())
                 rhs = ov.code[m.end():end if end > 0 else len(ov.code)]
-                if SOURCE.search(rhs) and not _clean(rhs):
+                if self.src.search(rhs) and not _clean(rhs):
                     tainted.add(m.group(1))
         return tainted
 
@@ -860,8 +899,22 @@ class PhpScanner:
             end = body_b.find(";", m.end())
             rhs = body_c[m.end():end if end > 0 else len(body_c)]
             assigned.setdefault(m.group(1), []).append(rhs)
+        # `foreach (json_decode($raw) as $row)`: the loop value carries the request data it iterates. Only for request
+        # data or a plain transform of it; rows a model method returns (`$link->duplicates()`) are stored data, and a
+        # list's keys are its indexes
+        method_call = re.compile(r"->\s*\w+\s*\(")
+        for m in finditer(r"\bforeach\s*\(", body_b):
+            close = match_close(body_b, m.end() - 1)
+            fm = re.fullmatch(r"\s*([\s\S]{1,300}?)\s+as\s+(?:\$\w+\s*=>\s*)?&?\s*(\$\w+)\s*", body_c[m.end():close]) if close > 0 else None
+            if not fm:
+                continue
+            it = fm.group(1).strip()
+            plain = self.src.search(it) or (re.fullmatch(r"\$\w+", it) and assigned.get(it)
+                                            and not any(method_call.search(r) and not self.src.search(r) for r in assigned[it]))
+            if plain:
+                assigned.setdefault(fm.group(2), []).append(it)
         for name, rhss in assigned.items():
-            if any(SOURCE.search(r) and not _clean(r) for r in rhss):
+            if any(self.src.search(r) and not _clean(r) for r in rhss):
                 tainted.add(name)
         for _ in range(4):
             grew = False
@@ -873,6 +926,8 @@ class PhpScanner:
                 break
         # a name passed through a sanitizer in place (`$id = intval($id);`) is clean from then on
         cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
+        # a value tested against a pattern (`if (!preg_match('/^[a-z_]+$/', $col)) exit;`) is treated as validated
+        cleaned |= set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
         live_early = tainted - cleaned
         if self.via is None:
             for m in finditer(ASSIGN, body_b):
@@ -882,7 +937,7 @@ class PhpScanner:
                     end = body_b.find(";", m.end())
                     rhs = body_c[m.end():end if end > 0 else m.end() + 300]
                     if re.match(r"\$page\s*\[\s*['\"]body['\"]\s*\]", body_c[m.start():m.end()], re.I) and len(rhs) <= 300 \
-                            and SOURCE.search(rhs) and not SANITIZERS.search(rhs):
+                            and self.src.search(rhs) and not SANITIZERS.search(rhs):
                         self.add(sf, pc + m.start(), "FE001",
                                  "Request data is written into the page body without escaping (XSS).", "high")
                     continue
@@ -891,7 +946,7 @@ class PhpScanner:
                     end = body_b.find(";", m.end())
                     rhs = body_c[m.end():end if end > 0 else m.end() + 300]
                     if len(rhs) <= 300 and re.search(r"<[a-z][a-z0-9]*[\s>]", rhs, re.I) \
-                            and (_mentions(rhs, live_early) or SOURCE.search(rhs)) \
+                            and (_mentions(rhs, live_early) or self.src.search(rhs)) \
                             and not SANITIZERS.search(rhs) and not re.search(r"\b(?:Str::markdown|Markdown)\b", rhs, re.I):
                         self.add(sf, pc + m.start(), "FE001",
                                  "Request data is interpolated into an HTML output buffer without escaping (XSS).", "high")
@@ -901,7 +956,7 @@ class PhpScanner:
                 if rule == "FE001":
                     end = body_b.find(";", m.end())
                     arg = body_c[m.end():end if end > 0 else m.end() + 300]
-                    if (_mentions(arg, tainted - cleaned) or SOURCE.search(arg)) and not SANITIZERS.search(arg):
+                    if (_mentions(arg, tainted - cleaned) or self.src.search(arg)) and not SANITIZERS.search(arg):
                         self.add(sf, pc + m.start(), rule, f"Request data is written into {what} without escaping (XSS).", sev)
                     continue
                 if body_b[m.end() - 1] != "(":
@@ -931,12 +986,12 @@ class PhpScanner:
                     # `redirect($book->getUrl())`: a model built from the request, but the URL or path the server derives
                     # from it is not request data
                     arg = re.sub(r"\$(?!request\b)\w+(?:\s*->\s*\w+(?:\s*\([^()]*\))?)+", "", arg)
-                hit = (_mentions(arg, live) or bool(SOURCE.search(arg))) and not SANITIZED.match(arg)
+                hit = (_mentions(arg, live) or bool(self.src.search(arg))) and not SANITIZED.match(arg)
                 if rule == "BE001" and hit and not re.search(r"\$\w|\.\s*\$|\{\$", arg):
                     hit = False
                 if rule == "BE006" and hit and re.search(r"\bbasename\s*\(", arg):
                     hit = False
-                if rule == "BE006" and hit and _mentions(arg, live) and not SOURCE.search(arg) \
+                if rule == "BE006" and hit and _mentions(arg, live) and not self.src.search(arg) \
                         and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
                     hit = False  # `$p = realpath(...)` then `strpos($p, $base . DIRECTORY_SEPARATOR) !== 0` exits
                 if rule == "BE008" and hit and (LOCAL_TARGET.match(arg) or (re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
@@ -958,8 +1013,8 @@ class PhpScanner:
                                                          "avoid the shell.", "medium")
 
         live_names = tainted - cleaned
-        if live_names or SOURCE.search(body_c):
-            self.follower.note(sf, body_c, body_b, pc, lambda x: (_mentions(x, live_names) or bool(SOURCE.search(x)))
+        if live_names or self.src.search(body_c):
+            self.follower.note(sf, body_c, body_b, pc, lambda x: (_mentions(x, live_names) or bool(self.src.search(x)))
                                and not SANITIZED.match(x), self.depth, self.via)
 
     @staticmethod

@@ -2281,6 +2281,13 @@
    "fingerprint": "892da3b74ebc8d90d9376f996703460b",
    "verdict": "fp",
    "reason": "the identifier is a constant, a config value, sanitized, or an integer; data values are passed as $params"
+  },
+  {
+   "rule": "LLM002",
+   "file": "flexible-graphrag/cocoindex_integration/surreal_chain.py",
+   "line": 98,
+   "verdict": "tp",
+   "reason": "SurrealQL written by the model from the user's question is executed by conn.query in _safe_query."
   }
  ]
 }
