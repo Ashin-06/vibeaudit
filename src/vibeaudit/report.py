@@ -403,6 +403,8 @@ def render_sarif(res: Result) -> str:
                            "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
                            "reachable": getattr(f, "reachable", "unknown") or "unknown",
+                           **({"dependency_reachability": f.dependency_reachability} if f.dependency_reachability else {}),
+                           **({"secret_validity": f.secret_validity} if f.secret_validity else {}),
                            **({"gates": f.gates} if getattr(f, "gates", None) is not None else {}),
                            "security-severity": SECURITY_SEVERITY[f.severity],
                            "category": f.category, "source": f.source,

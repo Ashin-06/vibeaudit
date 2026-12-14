@@ -622,10 +622,10 @@ class DepScanner:
         self.offline = offline
         self.notes: List[str] = []
 
-    def add(self, dep: Dep, rule: str, msg: str, sev: str = "", confidence: str = "") -> None:
+    def add(self, dep: Dep, rule: str, msg: str, sev: str = "", confidence: str = "", reach: str = "") -> None:
         sf = self.p.get(dep.file)
         self.emit(Finding(rule, dep.file, dep.line, msg, sev, sf.line(dep.line).strip() if sf else "",
-                          confidence=confidence or "high"))
+                          confidence=confidence or "high", dependency_reachability=reach))
 
     def run(self) -> None:
         try:
@@ -720,6 +720,7 @@ class DepScanner:
 
     def _report_vulns(self, deps: List[Dep], vulns: Dict[Tuple[str, str, str], List[dict]], transitive: bool = False) -> None:
         reported = set()
+        index = ImportIndex(self.p) if any(k in vulns for k in ((d.ecosystem, d.name, d.version or "") for d in deps)) else None
         for d in deps:
             key = (d.ecosystem, d.name, d.version or "")
             if key not in vulns or (d.file, key) in reported:
@@ -732,15 +733,147 @@ class DepScanner:
                 sev = s if ["critical", "high", "medium", "low"].index(s) < ["critical", "high", "medium", "low"].index(sev) else sev
             ids = ", ".join(sorted(v.get("id", "?") for v in items)[:6]) + (" ..." if len(items) > 6 else "")
             fix = _upgrade_target(items, d)
+            reach, why = index.reachability(d, items, transitive) if index else ("unknown", "")
+            note = f" Reachability: {reach}{f' ({why})' if why else ''}."
             if transitive:
                 fix = f" Version {fix} fixes them." if fix else ""
                 self.add(d, "DEP009", f"{d.name} {d.version}, installed as a dependency of another package, has {len(items)} "
                                       f"known {_vulns(len(items))} ({ids}).{fix} Update the package that pulls it in, or pin "
                                       "a fixed version with an override (npm `overrides`, pnpm/yarn `resolutions`, a "
-                                      "constraint for Python).", sev)
+                                      "constraint for Python)." + note, sev, reach=reach)
                 continue
             fix = f" Upgrade to at least {fix}." if fix else ""
-            self.add(d, "DEP004", f"{d.name} {d.version} has {len(items)} known {_vulns(len(items))} ({ids}).{fix}", sev)
+            self.add(d, "DEP004", f"{d.name} {d.version} has {len(items)} known {_vulns(len(items))} ({ids}).{fix}{note}",
+                     sev, reach=reach)
+
+
+# ------------------------------------------------------------------ reachability of vulnerable dependencies
+# Module level: does non-test project code import the package? Symbol level, where the advisory names the affected
+# functions (Go vulndb `imports[].symbols`, RustSec `affects.functions`, `affected_functions`): does the code that
+# imports it mention one of them? Unreachable is a lower-priority label, never a suppression.
+# Limitation: textual import and symbol matching, no call graph; a package loaded only through a framework, plugin
+# entry point or CLI reads as unreachable. Upgrade path: resolve calls with the interprocedural engine.
+_IMPORT_RX = {
+    "PyPI": re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)|import[ \t]+([A-Za-z_][\w. \t,]*))", re.M),
+    "npm": re.compile(r"""(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s+)['"]([^'"./][^'"]*)['"]""", re.M),
+    "Go": re.compile(r'"([\w.~-]+(?:/[\w.~-]+)+)"'),
+    "crates.io": re.compile(r"\b(?:use|extern\s+crate)\s+([a-z_]\w*)|\b([a-z_]\w*)::"),
+    "Pub": re.compile(r"package:([a-z_]\w*)/"),
+    "RubyGems": re.compile(r"""\brequire\s*\(?\s*['"]([\w./-]+)['"]"""),
+}
+_SOURCE_EXT = {"PyPI": (".py",), "npm": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"),
+               "Go": (".go",), "crates.io": (".rs",), "Pub": (".dart",), "RubyGems": (".rb",)}
+
+
+def _module_keys(ecosystem: str, m: "re.Match[str]") -> List[str]:
+    if ecosystem == "PyPI":
+        if m.group(1):
+            return [m.group(1)]
+        return [part.split()[0].split(".")[0] for part in m.group(2).split(",") if part.strip()]
+    raw = next(g for g in m.groups() if g)
+    if ecosystem == "npm":
+        parts = raw.split("/")
+        return ["/".join(parts[:2]) if raw.startswith("@") else parts[0]]
+    if ecosystem == "RubyGems":
+        return [raw, raw.split("/")[0]]
+    return [raw]
+
+
+class ImportIndex:
+    """Which project files import which modules, per ecosystem, read once per scan."""
+
+    def __init__(self, project: Project):
+        self.p = project
+        self._by_eco: Dict[str, Dict[str, Set[str]]] = {}
+
+    def modules(self, ecosystem: str) -> Optional[Dict[str, Set[str]]]:
+        """module key -> non-test files importing it; None when vibeaudit cannot read that ecosystem's imports."""
+        if ecosystem not in _IMPORT_RX:
+            return None
+        if ecosystem not in self._by_eco:
+            found: Dict[str, Set[str]] = {}
+            for sf in self.p.files:
+                if sf.is_test or not sf.rel.lower().endswith(_SOURCE_EXT[ecosystem]) or not sf.text:
+                    continue
+                for m in _IMPORT_RX[ecosystem].finditer(sf.text):
+                    for key in _module_keys(ecosystem, m):
+                        found.setdefault(key, set()).add(sf.rel)
+            self._by_eco[ecosystem] = found
+        return self._by_eco[ecosystem]
+
+    def importers(self, d: Dep) -> Optional[Set[str]]:
+        mods = self.modules(d.ecosystem)
+        if mods is None:
+            return None
+        out: Set[str] = set()
+        for key, files in mods.items():
+            if _imports_package(d.ecosystem, key, d.name):
+                out |= files
+        return out
+
+    def reachability(self, d: Dep, advisories: List[dict], transitive: bool = False) -> Tuple[str, str]:
+        files = self.importers(d)
+        if files is None:
+            return "unknown", f"vibeaudit does not read {d.ecosystem} imports"
+        if not files:
+            if transitive:
+                return "unknown", "no project code imports it directly; it may run through the package that pulls it in"
+            return "unreachable", ("no project code imports it; it may still load through a framework, plugin or CLI, "
+                                   "so it stays reported")
+        symbols = [_affected_symbols(v, d.name) for v in advisories]
+        if any(not s for s in symbols):  # an advisory without symbols: module level is the best we can say
+            return "reachable", f"imported by {_first(files)}"
+        texts = {f: (self.p.get(f).text or "") for f in files}  # type: ignore[union-attr]
+        for names in symbols:
+            for sym in sorted(names):
+                for f, text in sorted(texts.items()):
+                    if re.search(rf"\b{re.escape(sym)}\b", text):
+                        return "reachable", f"{f} references the affected `{sym}`"
+        listed = sorted({s for names in symbols for s in names})
+        return "unreachable", (f"imported by {_first(files)}, but no reference to the affected "
+                               f"{', '.join(f'`{s}`' for s in listed[:5])}")
+
+
+def _first(files: Set[str]) -> str:
+    first = sorted(files)[0]
+    return first + (f" and {len(files) - 1} more" if len(files) > 1 else "")
+
+
+def _imports_package(ecosystem: str, key: str, name: str) -> bool:
+    if ecosystem == "PyPI":
+        from .qualityscan import IMPORT_TO_DIST
+        dist = pep503(name)
+        if dist in {pep503(key), pep503("python-" + key), pep503(key + "-python"), pep503("py" + key)}:
+            return True
+        return any(dist == pep503(c) or (c.endswith("*") and dist.startswith(pep503(c[:-1])))
+                   for c in IMPORT_TO_DIST.get(key, ()))
+    if ecosystem == "Go":
+        return key == name or key.startswith(name + "/")
+    if ecosystem == "crates.io":
+        return key == name.replace("-", "_")
+    if ecosystem == "RubyGems":
+        return key in (name, name.replace("-", "/"))
+    return key == name
+
+
+def _affected_symbols(vuln: dict, name: str) -> Set[str]:
+    """Function or method names the advisory says are vulnerable; empty when it names none."""
+    out: Set[str] = set()
+    for aff in vuln.get("affected", []) or []:
+        pkg = _dict(aff.get("package"))
+        if pkg.get("name") and pkg.get("name") != name:
+            continue
+        spec = _dict(aff.get("ecosystem_specific"))
+        raw: List[str] = []
+        for imp in spec.get("imports", []) or []:
+            raw += [str(s) for s in (_dict(imp).get("symbols") or [])]
+        raw += [str(s) for s in (_dict(spec.get("affects")).get("functions") or [])]
+        raw += [str(s) for s in (spec.get("affected_functions") or [])]
+        for s in raw:
+            last = re.split(r"::|\.", s)[-1]
+            if re.fullmatch(r"[A-Za-z_]\w*", last):
+                out.add(last)
+    return out
 
 
 def _vulns(n: int) -> str:

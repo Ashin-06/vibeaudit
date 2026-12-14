@@ -49,7 +49,7 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
         "cwe": f.cwe, "owasp": f.owasp, "fingerprint": f.fingerprint,
         "preview": f.preview, "gates_in_preview": f.gates_in_preview,
         "llm_verdict": f.llm_verdict, "llm_reason": f.llm_reason,
-        "reachable": f.reachable, "evidence": f.evidence,
+        "reachable": f.reachable, "evidence": f.evidence, "dependency_reachability": f.dependency_reachability,
     }
 
 
@@ -74,6 +74,8 @@ def _finding_from_cache(d: Dict[str, Any]) -> Finding:
         # never `confirmed`: only a probe in this run confirms a finding dynamically
         reachable=str(d.get("reachable", "unknown")),
         evidence=d.get("evidence") if isinstance(d.get("evidence"), dict) else None,
+        dependency_reachability=str(d.get("dependency_reachability")) if d.get("dependency_reachability") in (
+            "reachable", "unreachable", "unknown") else "",
     )
 
 

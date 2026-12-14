@@ -16,7 +16,8 @@ from . import __version__
 from .model import SEVERITIES, Finding
 from .rules import RULES
 
-FRAMEWORKS = ("owasp", "owasp-llm", "eu-ai-act", "soc2", "hipaa", "gdpr")
+FRAMEWORKS = ("owasp", "owasp-llm", "eu-ai-act", "soc2", "hipaa", "gdpr", "dpdp", "cert-in", "rbi", "sebi-cscrf")
+INDIA = ("dpdp", "cert-in", "rbi", "sebi-cscrf")  # indicative: data["frameworks"][fw]["indicative"]
 EVIDENCE_SHOWN = 10  # per control; the rest are counted and listed further down the page
 _MAP: List[dict] = []
 
@@ -96,6 +97,10 @@ def render(res, framework: str) -> str:
         f"<div class=\"muted\">{e(res.root)} - {res.meta.get('files_scanned', 0)} files - vibeaudit {e(__version__)} - {when}</div>",
         f"<p class=\"aid\"><b>Not a certification or legal advice.</b> {e(data['disclaimer'])}</p>",
     ]
+    if fw.get("indicative"):
+        out.append(f"<p class=\"aid\"><b>Indicative mapping.</b> Each control cites {e(fw['version'])}. Whether it "
+                   "applies to you depends on your sector, role and the current text of the law or direction; take "
+                   "advice from a qualified professional before relying on it.</p>")
     if res.meta.get("offline"):
         out.append("<p class=\"muted\">Scanned with --offline: registry and vulnerability checks used only the data "
                    "shipped with vibeaudit or an imported bundle.</p>")

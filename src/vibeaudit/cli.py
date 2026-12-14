@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("scan", help="scan a project directory")
     s.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
     s.add_argument("-r", "--report", action="append", default=[], metavar="FORMAT[:PATH]",
-                   help="write a report: json, sarif, md, html, txt, docx (Word), pdf, prompt (a fix brief for AI assistants), badge (SVG), junit (test report XML), codeclimate (GitLab Code Quality), aibom (CycloneDX 1.6 AI-BOM JSON) or compliance:FRAMEWORK (an HTML compliance aid for owasp, owasp-llm, eu-ai-act, soc2, hipaa or gdpr; not a certification), optionally with a path ('-' for stdout). Repeatable.")
+                   help="write a report: json, sarif, md, html, txt, docx (Word), pdf, prompt (a fix brief for AI assistants), badge (SVG), junit (test report XML), codeclimate (GitLab Code Quality), aibom (CycloneDX 1.6 AI-BOM JSON) or compliance:FRAMEWORK (an HTML compliance aid for owasp, owasp-llm, eu-ai-act, soc2, hipaa, gdpr, or indicatively for India dpdp, cert-in, rbi or sebi-cscrf; not a certification or legal advice), optionally with a path ('-' for stdout). Repeatable.")
     s.add_argument("--fail-on", default=None, choices=SEVERITIES[:4] + ["none"],
                    help="exit with code 1 if any finding is at least this severe (default: high)")
     s.add_argument("--min-severity", default=None, choices=SEVERITIES, help="hide findings below this severity (default: low)")
@@ -105,6 +105,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "toward --fail-on and the score; by default they count")
     s.add_argument("--history", action="store_true", default=False,
                    help="also scan recent git commit history for high-confidence leaked provider keys and private keys")
+    s.add_argument("--verify-secrets", action="store_true", default=False,
+                   help="opt in: send each committed GitHub, OpenAI, Stripe, Slack or AWS key to that provider's own API "
+                        "(one read-only identity call each, rate-limited) and report active, inactive or unknown with "
+                        "rotation steps. Off by default; command line only; skipped with --offline")
     s.add_argument("--history-commits", type=int, default=200, metavar="N",
                    help="maximum commits to inspect when --history is set (default: 200)")
     s.add_argument("--require-ignore-reason", action="store_true", default=None,
@@ -325,6 +329,30 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("rules", help="list every rule")
     r.add_argument("--format", choices=["text", "json", "md"], default="text")
     r.add_argument("--json", action="store_true", help="shorthand for --format json")
+
+    at = sub.add_parser("attest", help="write an in-toto attestation (SLSA-style predicate) of a JSON scan report: commit, "
+                        "vibeaudit version, data bundle hash, policy and pass/fail; `attest verify FILE` checks one")
+    atsub = at.add_subparsers(dest="attest_cmd", required=True)
+    atc = atsub.add_parser("create", help="(default) attest a report written by `vibeaudit scan --report json:FILE`")
+    atc.add_argument("report", help="the JSON report")
+    atc.add_argument("-o", "--output", default="vibeaudit.intoto.json", help="where to write the DSSE envelope ('-' for stdout)")
+    atc.add_argument("--repo", default=".", help="the git checkout that was scanned (default: .)")
+    atc.add_argument("--fail-on", default="high", choices=SEVERITIES[:4] + ["none"],
+                     help="the policy: FAILED when a gating finding is at least this severe (default high)")
+    atc.add_argument("--sign", choices=["ssh", "sigstore"], default=None,
+                     help="ssh: `ssh-keygen -Y sign` with --key; sigstore: `cosign sign-blob` (keyless, or --key). "
+                          "Default: VIBEAUDIT_ATTEST_SIGN, else unsigned")
+    atc.add_argument("--key", default=None, help="SSH private key, or a cosign key (default: VIBEAUDIT_ATTEST_KEY)")
+    atv = atsub.add_parser("verify", help="check an attestation's structure and signature and print its result")
+    atv.add_argument("attestation")
+    atv.add_argument("--allowed-signers", help="ssh-keygen allowed_signers file (SSH signatures)")
+    atv.add_argument("--identity", help="the signer principal in --allowed-signers (SSH signatures)")
+    atv.add_argument("--cert-identity", help="expected sigstore certificate identity (keyless signatures)")
+    atv.add_argument("--cert-oidc-issuer", help="expected sigstore OIDC issuer (keyless signatures)")
+    atv.add_argument("--key", help="cosign public key (cosign key signatures)")
+    atv.add_argument("--allow-unsigned", action="store_true", help="read an unsigned attestation (authenticity not checked)")
+    atv.add_argument("--commit", help="fail unless the attestation covers this commit")
+    atv.add_argument("--require-pass", action="store_true", help="exit 1 when the attested result is FAILED")
 
     dr = sub.add_parser("doctor", help="show vibeaudit health: version, rules, signed threat feed, offline OSV indexes and external scanners")
     dr.add_argument("--format", choices=["text", "json"], default="text")
@@ -586,6 +614,43 @@ def cmd_regress(a: argparse.Namespace) -> int:
             print(f"wrote {dest}")
         else:
             print(f"# ---- {name}\n{text}")
+    return 0
+
+
+def cmd_attest(a: argparse.Namespace) -> int:
+    from . import attest
+
+    try:
+        if a.attest_cmd == "verify":
+            env = json.loads(Path(a.attestation).read_text(encoding="utf-8"))
+            stmt, checked = attest.verify(env, a.allowed_signers, a.identity, a.cert_identity, a.cert_oidc_issuer,
+                                          a.key, a.allow_unsigned)
+            pred = stmt["predicate"]
+            commit = pred.get("commit", {}).get("sha", "")
+            if a.commit and not commit.startswith(a.commit):
+                raise attest.AttestError(f"the attestation covers commit {commit}, not {a.commit}")
+            for line in checked:
+                print(f"verified: {line}")
+            print(f"{pred['verificationResult']}: {pred.get('resourceUri', '')} scanned by vibeaudit "
+                  f"{pred.get('verifier', {}).get('version', {}).get('vibeaudit', '?')} with fail_on="
+                  f"{pred.get('policy', {}).get('content', {}).get('fail_on', '?')} "
+                  f"(data bundle {str(pred.get('dataBundle', {}).get('sha256', ''))[:16]}...)")
+            return 1 if a.require_pass and pred["verificationResult"] != "PASSED" else 0
+        stmt = attest.statement(Path(a.report), Path(a.repo), a.fail_on)
+        sign = a.sign or os.environ.get("VIBEAUDIT_ATTEST_SIGN") or None
+        env = attest.envelope(stmt, sign, a.key or os.environ.get("VIBEAUDIT_ATTEST_KEY") or None)
+    except (OSError, ValueError, attest.AttestError) as e:
+        print(f"vibeaudit: attest: {e}", file=sys.stderr)
+        return 2
+    text = json.dumps(env, indent=2) + "\n"
+    if a.output == "-":
+        sys.stdout.write(text)
+    else:
+        Path(a.output).write_text(text, encoding="utf-8")
+    result = stmt["predicate"]["verificationResult"]
+    print(f"vibeaudit: wrote {a.output if a.output != '-' else 'attestation'}: {result} at "
+          f"{stmt['predicate']['commit']['sha'][:12]}" + ("" if env["signatures"] else
+          " (UNSIGNED: pass --sign ssh --key KEY or --sign sigstore to sign it)"), file=sys.stderr)
     return 0
 
 
@@ -1172,6 +1237,10 @@ def cmd_scan(a: argparse.Namespace) -> int:
         print("vibeaudit: --jobs must be a non-negative integer", file=sys.stderr)
         return 2
     cfg_disabled = sorted({x.strip() for d in cfg.get("disable", []) for x in str(d).split(",") if x.strip()}) if cfg_path else []
+    if a.verify_secrets:
+        from .secretverify import WARNING
+
+        print(f"vibeaudit: warning: {WARNING}", file=sys.stderr)
     opts = Options(offline=bool(pick(a.offline, "offline", False)), excludes=list(a.exclude) + list(cfg.get("exclude", [])),
                    disabled=disabled, min_severity=pick_prof(a.min_severity, "min_severity", "low"),
                    external=pick(a.external, "external", "auto"), baseline=baseline,
@@ -1186,6 +1255,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
                    cache=not a.no_cache, include_preview=bool(pick_prof(a.include_preview, "include_preview", False)),
                    gate_severe_preview=False if a.no_gate_severe_preview else bool(cfg.get("gate_severe_preview", True)),
                    history=bool(a.history), history_commits=max(1, int(a.history_commits)),
+                   verify_secrets=bool(a.verify_secrets),
                    no_config=bool(a.no_config),
                    score_model=str(pick(a.score_model, "score_model", "diminishing-v2")),
                    jobs=jobs_raw,
@@ -1304,7 +1374,12 @@ def cmd_scan(a: argparse.Namespace) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     _reconfigure_streams()
     parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["attest"] and len(argv) > 1 and argv[1] not in ("create", "verify", "-h", "--help"):
+        argv.insert(1, "create")  # `vibeaudit attest report.json` means create
     a = parser.parse_args(argv)
+    if a.command == "attest":
+        return cmd_attest(a)
     if a.command == "rules":
         return cmd_rules("json" if getattr(a, "json", False) else a.format)
     if a.command == "explain":
