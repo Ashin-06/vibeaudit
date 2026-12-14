@@ -2,6 +2,7 @@
 
     python tools/advisories.py harvest          # build benchmark/advisories.json (split and scope fixed here)
     python tools/advisories.py run [--split S]  # fetch each vulnerable commit, scan it, report recall
+    python tools/advisories.py tuned3           # benchmark/tuned3.json: vulnerable commit fires, fix commit stays quiet
 
 harvest takes reviewed advisories whose references include a fix commit, pins the fix's parent (the vulnerable
 commit) and records the lines the fix removed or changed in each source file. Before anything is scanned it fixes
@@ -240,6 +241,64 @@ def run(split: str = "") -> None:
     (CACHE / "misses.json").write_text(json.dumps(misses, indent=1), encoding="utf-8")
 
 
+def _changed_new_lines(old: Path, new: Path) -> list:
+    """Lines of the fixed file that the fix added or changed (new-side line numbers of `git diff`)."""
+    patch = subprocess.run(["git", "diff", "--no-index", "-U0", str(old), str(new)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace").stdout
+    out, line = [], 0
+    for ln in patch.split("\n"):
+        h = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", ln)
+        if h:
+            line = int(h.group(1))
+        elif ln.startswith("+") and not ln.startswith("+++"):
+            out.append(line)
+            line += 1
+        elif ln.startswith("-") and not ln.startswith("---"):
+            if not out or out[-1] != line:
+                out.append(line)
+        elif ln.startswith(" "):
+            line += 1
+    return out
+
+
+def tuned3() -> None:
+    """benchmark/tuned3.json: the vulnerable commit must fire (a class rule within 3 lines of the fixed lines) and the
+    fix commit must stay quiet (no class rule within 3 lines of the lines the fix changed). Prints per class and language."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from vibeaudit.scanner import Options, scan
+
+    def found(case, commit):
+        root = checkout(dict(case, commit=commit))
+        res = scan(str(root), Options(offline=True, external="none", include_preview=True, min_severity="low", cache=False,
+                                      feedback=False))
+        return root, [(f.rule_id, f.file, f.line) for f in res.findings if f.file == case["file"] and f.rule_id in case["rules"]]
+
+    tally = {}
+    for c in json.loads((ROOT / "benchmark" / "tuned3.json").read_text(encoding="utf-8"))["cases"]:
+        try:
+            vroot, vf = found(c, c["commit"])
+            froot, ff = found(c, c["fix"])
+        except Exception as e:  # noqa: BLE001  an unreachable commit counts as not run
+            print("skip", c["advisory"], e.__class__.__name__)
+            continue
+        lo, hi = c["lines"]
+        fired = any(lo - 3 <= ln <= hi + 3 for _r, _f, ln in vf)
+        fixed = _changed_new_lines(vroot / c["file"], froot / c["file"]) or [lo]
+        quiet = not any(min(fixed) - 3 <= ln <= max(fixed) + 3 for _r, _f, ln in ff)
+        lang = {".py": "python", ".go": "go", ".php": "php"}.get(os.path.splitext(c["file"])[1], "javascript")
+        for key in (c["class"], lang, "all"):
+            t = tally.setdefault(key, [0, 0, 0])
+            t[0] += fired
+            t[1] += fired and quiet
+            t[2] += 1
+        print("fires" if fired else "miss ", "quiet" if quiet else "noisy", c["advisory"], c["class"], c["repo"], c["file"], flush=True)
+    for key, (fi, ok, n) in sorted(tally.items()):
+        print(f"{key:12} vulnerable fires {fi}/{n}, and fix quiet {ok}/{n}")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
-    (harvest_apps() if sys.argv[2:3] == ["apps"] else harvest()) if cmd == "harvest" else run(sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == "--split" else "")
+    if cmd == "tuned3":
+        tuned3()
+    else:
+        (harvest_apps() if sys.argv[2:3] == ["apps"] else harvest()) if cmd == "harvest" else run(sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == "--split" else "")

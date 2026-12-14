@@ -171,6 +171,18 @@ heldout4 is **sealed, and must never be used for tuning**:
 - Its numbers are reported in the pull request or release that measures it, not committed.
 - When work is tuned on it, it stops being sealed, joins the development sets, and a new sealed set replaces it.
 
+## Tuning set, traversal, SSRF and injection half: tuned3 (2026-12-09)
+
+[tuned3.json](tuned3.json) holds 20 reviewed GitHub advisories published in 2025 and 2026 (path traversal, SSRF, and
+SQL and command injection) in Python, Go and PHP applications. None appears in
+advisories.json, corpus.json, recall.json (tuned2, heldout2, heldout3) or heldout4, checked by advisory id and by
+repository. They were chosen by a fixed filter before any scan: the fix touches at most 3 application source files,
+and the changed hunk in the target file spans at most 40 lines and contains a sink of the class. Each case pins the
+vulnerable commit (the fix's parent) and the fix itself, and scores both: the vulnerable commit must have a finding of
+the class's rules within 3 lines of the fixed lines, and the fixed commit must have none within 3 lines of the lines
+the fix changed. `python tools/advisories.py tuned3` runs it. It is a tuning set: its misses may be studied. The authorization half of tuned3 (19 locations) lives in recall.json
+with `split: tuned3`.
+
 ## Pre-fix commits and training apps (0.8.0)
 
 Real vulnerabilities are rare in the original corpus, so 13 repositories were added in 0.8.0:

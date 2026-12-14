@@ -45,7 +45,11 @@ USER_ATTRS = {
     "query_params", "path_params", "body", "stream", "POST", "GET", "FILES", "COOKIES", "META", "query_string",
     # the URL and Host header are attacker-chosen too (`'%s' % request.url` in an error page is a classic SSTI)
     "url", "base_url", "url_root", "host_url", "host", "full_path", "path", "referrer",
+    # Flask URL variables, aiohttp path and query (`request.rel_url.query`), Starlette / Django REST query
+    "view_args", "match_info", "rel_url", "query", "raw_path",
 }
+# Django class-based views and DRF views: `self.kwargs` holds the URL captures, `self.request` the request
+DJANGO_VIEW_BASE = re.compile(r"(?:^|\.)\w*(?:View|ViewSet|APIView|Mixin)$")
 UNIVERSAL_SANITIZERS = {
     "int", "float", "bool", "len", "abs", "round", "UUID", "uuid4",
     "hexdigest", "isdigit", "isalnum", "count",
@@ -479,6 +483,15 @@ def _path_guarded(test: ast.AST, assigned: Optional[Dict[str, ast.AST]] = None,
                     and len(d.operand.args) == 1 and not d.operand.keywords:
                 if _is_resolved_path(fn.value, loc, mod) and _is_resolved_path(d.operand.args[0], loc, mod):
                     contained.add(fn.value.id)
+            # `not full.startswith(os.path.realpath(base) + os.sep)`: a prefix check is sound only with the separator
+            # appended (`/srv/files2` starts with `/srv/files`), and only on two canonical paths
+            elif isinstance(fn, ast.Attribute) and fn.attr == "startswith" and len(d.operand.args) == 1:
+                name = _unwrap_str_name(fn.value)
+                prefix = d.operand.args[0]
+                if name and isinstance(prefix, ast.BinOp) and isinstance(prefix.op, ast.Add) \
+                        and (ast.unparse(prefix.right) in ("os.sep", "os.path.sep", "'/'", '"/"', "'\\\\'"))\
+                        and _is_resolved_path(ast.Name(id=name), loc, mod) and _is_resolved_path(prefix.left, loc, mod):
+                    contained.add(name)
         else:
             contained |= _commonpath_guarded(d, loc, mod)
     return contained
@@ -666,6 +679,7 @@ class PyScanner:
         self.reported: Set[tuple] = set()
         self.tool_methods: Set[int] = set()
         self.http_methods: Set[int] = set()  # do_GET / do_POST of http.server request handlers
+        self.view_methods: Set[int] = set()  # methods of Django class-based views (get, post, dispatch, ...)
         self._idents: Dict[str, Tuple[Set[str], List[Tuple[int, int, str]]]] = {}
         self.auth_aliases: Set[str] = set()
         self.tool_lambda_nodes: Set[int] = set()
@@ -1108,6 +1122,10 @@ class PyScanner:
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("do_"):
                         self.http_methods.add(id(item))
+            if isinstance(node, ast.ClassDef) and any(DJANGO_VIEW_BASE.search(dotted(b)) for b in node.bases):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
+                        self.view_methods.add(id(item))
         self.walk_block(tree.body, ctx)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1155,6 +1173,20 @@ class PyScanner:
                 ctx.env[a.arg] = {"tool": fn.lineno}
             elif job and a.arg not in ("bind",):
                 ctx.env[a.arg] = {"user": fn.lineno}  # queue payloads are enqueued from request data
+        # Django: a view's parameters after `request` are URL captures (`path('f/<name>/', views.download)`);
+        # a function view is recognised by its first parameter, a class-based view by its base class
+        names_list = [a.arg for a in params]
+        django_view = not route and not tool and (id(fn) in self.view_methods or (
+            names_list[:1] == ["request"] and re.search(r"(?:^|/)views?(?:/|\.py$)", self.sf.rel or "") is not None))
+        if django_view:
+            skip = 2 if names_list[:1] in (["self"], ["cls"]) else 1
+            for a in params[skip:]:
+                if a.arg not in ctx.env:
+                    ctx.env[a.arg] = {"user": fn.lineno}
+                    # a path segment the router captured cannot turn a redirect into another site
+                    ctx.sanitized[a.arg] = {"redirect"}
+            if id(fn) in self.view_methods:
+                ctx.env["self.kwargs"] = {"user": fn.lineno}
         if id(fn) in self.http_methods:  # http.server: the request line, headers and body are the client's
             for attr in ("path", "headers", "rfile", "requestline"):
                 ctx.env["self." + attr] = {"user": fn.lineno}
@@ -1247,6 +1279,9 @@ class PyScanner:
                 return {}
             if isinstance(node.value, ast.Name) and node.value.id in ("request", "req") and node.attr in USER_ATTRS:
                 return {"user": node.lineno}
+            if node.attr in USER_ATTRS and isinstance(node.value, ast.Attribute) and node.value.attr == "request" \
+                    and isinstance(node.value.value, ast.Name) and node.value.value.id == "self" and "self.kwargs" in ctx.env:
+                return {"user": node.lineno}  # self.request.GET in a class-based view
             if isinstance(node.value, ast.Name) and node.value.id == "self" and "self." + node.attr in ctx.env:
                 return dict(ctx.env["self." + node.attr])
             return self.taint(node.value, ctx, sink=sink)
@@ -1748,8 +1783,20 @@ class PyScanner:
                     pass  # for table in ['alerts', 'users']: execute('DROP TABLE %s' % table): fixed names
                 elif formatted and not self.sf.is_one_off:  # a migration formats in its own constant identifiers
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
+        # Django QuerySet.extra(where=[...], select={...}) and RawSQL(): the strings are SQL
+        if (is_attr and name == "extra") or (name == "RawSQL" and arg0 is not None):
+            for q_node in ([arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]):
+                if q_node is None:
+                    continue
+                q_src = self.resolve(q_node, ctx)
+                parts = q_src.elts if isinstance(q_src, (ast.List, ast.Tuple)) else q_src.values if isinstance(q_src, ast.Dict) else [q_src]
+                if any(is_formatted(self.resolve(x, ctx)) for x in parts if x is not None):
+                    t_x = self.taint(q_node, ctx, sink="sql")
+                    if t_x:
+                        self.sink(call, t_x, "BE001", "SQL in a Django extra() / RawSQL() clause", "high", True)
+                        break
         # shell
-        elif cd in ("os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput") or cd.endswith("create_subprocess_shell"):
+        if cd in ("os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput") or cd.endswith("create_subprocess_shell"):
             if arg0 is not None and const_str(arg0) is None:
                 t_sh = self.taint(arg0, ctx, sink="shell")
                 if not self.sink(call, t_sh, "BE002", "a shell command", "critical", True):
@@ -1815,6 +1862,14 @@ class PyScanner:
                     or (isinstance(recv, ast.Name) and bool(PATH_VAR_NAME.match(recv.id)))
                 if is_path_obj or name != "open":
                     self.sink(call, t_recv, "BE006", "a file system path", "high", False)
+        # archive extraction: tar members named `../x` or absolute paths land outside the target directory
+        elif (is_attr and name == "extractall" and "filter" not in kws) or cd == "shutil.unpack_archive":
+            src_node = arg0 if cd == "shutil.unpack_archive" else call.func.value  # type: ignore[attr-defined]
+            archive = self.resolve(src_node, ctx) if src_node is not None else None
+            is_zip = isinstance(archive, ast.Call) and last_name(archive.func) == "ZipFile"
+            if src_node is not None and not is_zip and "filter" not in kws:  # zipfile strips `..` and drive letters itself
+                self.sink(call, {k: v for k, v in self.taint(src_node, ctx, sink="").items() if k in ("user", "tool")},
+                          "BE006", "an archive extracted without a member filter (tar slip)", "high", False)
         # outbound HTTP
         elif (root_name(call.func) in (("requests", "httpx", "urllib3", "aiohttp") + tuple(ctx.http_clients))
               and name in ("get", "post", "put", "patch", "delete", "head", "request", "urlopen", "stream")) or d.endswith("urlopen"):
@@ -1829,9 +1884,11 @@ class PyScanner:
             if isinstance(kw_v := kws.get("verify"), ast.Constant) and kw_v.value is False:
                 self.add("BE013", call, "TLS certificate verification disabled (verify=False).")
         # templates / html / redirects
-        elif name == "render_template_string" and arg0 is not None:
+        elif (name == "render_template_string" or (is_attr and name == "from_string")
+              or cd in ("jinja2.Template", "mako.template.Template", "django.template.Template")) and arg0 is not None:
             t_html = self.taint(arg0, ctx, sink="html")
-            if not self.sink(call, t_html, "BE007", "render_template_string()", "high", False) and is_formatted(arg0):
+            if not self.sink(call, t_html, "BE007", f"{name}() (the string is compiled as a template)", "high", False) \
+                    and name == "render_template_string" and is_formatted(arg0):
                 self.add("BE007", call, "Template string built with formatting; user data in it becomes template code.", "medium")
         elif name in ("Markup", "mark_safe", "HTMLResponse") and (arg0 is not None or "content" in kws):
             value = arg0 if arg0 is not None else kws.get("content")
@@ -1926,8 +1983,15 @@ class PyScanner:
     def _allowlisted(test: ast.AST) -> List[str]:
         """Names checked against a fixed collection: `x in ALLOWED` or `x not in ALLOWED`."""
         if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.In, ast.NotIn)) \
-                and isinstance(test.left, ast.Name) and not isinstance(test.comparators[0], ast.Constant):
-            return [test.left.id]
+                and not isinstance(test.comparators[0], ast.Constant):
+            if isinstance(test.left, ast.Name):
+                return [test.left.id]
+            # `urlparse(url).hostname not in ALLOWED_HOSTS`: the URL's host is allow-listed, so the URL is too
+            left = test.left
+            if isinstance(left, ast.Attribute) and left.attr in ("hostname", "netloc", "host") and isinstance(left.value, ast.Call) \
+                    and last_name(left.value.func) in ("urlparse", "urlsplit", "URL") and left.value.args \
+                    and isinstance(left.value.args[0], ast.Name):
+                return [left.value.args[0].id]
         return []
 
     def _rendered(self, node: Optional[ast.AST], ctx: Ctx) -> bool:

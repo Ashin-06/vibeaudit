@@ -132,7 +132,14 @@ INCLUDE = re.compile(r"\b(?:require|include)(?:_once)?\s*\(?\s*(?:__DIR__\s*\.\s
 SOURCE = re.compile(
     r"""\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|\$_SERVER\s*\[\s*['"](?:HTTP_\w+|QUERY_STRING|REQUEST_URI|PHP_SELF|PATH_INFO)['"]"""
     r"""|\$request\s*->\s*(?:input|get|query|post|all|json|route|header|cookie|file|string|str|integer|boolean|only|except|validated|safe|getContent|toArray)\s*\("""
-    r"""|\$request\s*->\s*(?:query|request|attributes|headers|cookies|files)\s*->\s*(?:get|all)\s*\("""
+    r"""|\$\w{0,12}req\w{0,12}\s*->\s*(?:query|request|attributes|headers|cookies|files)\s*->\s*(?:get|all)\s*\("""
+    # the request() helper (`request()->input('x')`), PSR-7 / Slim requests and Symfony `$req->getContent()`
+    r"""|\brequest\s*\(\s*\)\s*->\s*(?:input|get|query|post|all|json|route|header|cookie|file|string|str|only|except)\s*\("""
+    r"""|\$\w{0,12}req\w{0,12}\s*->\s*(?:getQueryParams|getParsedBody|getUploadedFiles|getQueryParam|getParsedBodyParam|getParam"""
+    r"""|getContent|toArray|getPayload)\s*\("""
+    # Yii and Craft: `$this->request->getParam('sort')`, `Yii::$app->request->get('q')`, `Craft::$app->getRequest()->getBodyParam(...)`
+    r"""|(?:\$this\s*->\s*request|::\s*\$app\s*->\s*(?:request|getRequest\s*\(\s*\)))\s*->\s*(?:getParam|getBodyParam|getQueryParam"""
+    r"""|getRequiredParam|getRequiredBodyParam|getRequiredQueryParam|getBodyParams|getQueryParams|get|post|getRawBody)\s*\("""
     r"""|\brequest\s*\(\s*['"]|\bRequest\s*::\s*(?:input|get|query|all)\s*\(|\bInput\s*::\s*(?:get|all)\s*\("""
     r"""|\$request\s*->\s*(?!(?:user|session|route|ip|method|path|url|fullUrl|is|has|filled|missing|wantsJson|expectsJson|ajax"""
     r"""|headers|cookies|files|attributes|query|request|server|validate|merge|replace|setUserResolver|getMethod|isMethod)\b)[a-z_]\w*\b(?!\s*\()""")
@@ -141,6 +148,16 @@ SANITIZERS = re.compile(
     r"""(?i)\b(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr|strip_tags|intval|floatval|abs|count|md5|sha1|hash"""
     r"""|password_hash|basename|is_numeric|ctype_digit|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
     r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean)\s*\(|\(\s*int\s*\)""")
+def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
+    """`$p = realpath(...)` and, before the sink, a prefix check of `$p` against a base with the separator appended
+    (`strpos($p, $base . DIRECTORY_SEPARATOR) !== 0`, `!str_starts_with($p, $root . '/')`)."""
+    rhss = assigned.get(name, [])
+    if not rhss or not all(re.match(r"\s*realpath\s*\(", r) for r in rhss):
+        return False
+    n = re.escape(name)
+    return bool(re.search(r"\b(?:strpos|str_starts_with)\s*\(\s*%s\s*,[^;)]{0,120}?\.\s*(?:DIRECTORY_SEPARATOR|['\"]/['\"])\s*\)" % n, before))
+
+
 SINKS = [
     (re.compile(r"\bDB\s*::\s*(?:select|selectOne|statement|insert|update|delete|unprepared|raw|cursor|scalar)\s*\("
                 r"|->\s*(?:whereRaw|orWhereRaw|selectRaw|orderByRaw|havingRaw|groupByRaw|fromRaw|executeQuery|executeStatement|createQuery|createNativeQuery)\s*\("
@@ -149,9 +166,18 @@ SINKS = [
                 r"|\b(?:mysql_query|pg_query|sqlite_query|mysqli_multi_query)\s*\("),
      "BE001", "a SQL query", "high", 0),
     (re.compile(r"\b(?:mysqli_query|mysqli_prepare|mysqli_real_query)\s*\("), "BE001", "a SQL query", "high", 1),
+    # query-builder clauses given SQL text built by concatenation: `->addOrderBy($field . ' ' . $dir)`, `->where("id = " . $id)`
+    # (array and column-plus-value forms are bound parameters and stay quiet)
+    (re.compile(r"->\s*(?:addOrderBy|orderBy|andWhere|orWhere|where|having|andHaving|groupBy|addGroupBy)\s*\("
+                r"(?=\s*(?:\$\w+\s*\.|['\"][^'\"\n]{0,200}['\"]\s*\.\s*\$))"),
+     "BE001", "a SQL clause", "high", 0),
+    # Laravel translation loader: `$this->loader->load($locale, $group)` reads lang/<locale>/<group>.php
+    (re.compile(r"\b\w*(?:loader|Loader)\s*->\s*load\s*\("), "BE006", "a translation file path", "high", 0),
     (re.compile(r"(?<![>:$\\])\b(?:shell_exec|exec|system|passthru|popen|proc_open|pcntl_exec)\s*\("), "BE002", "a shell command", "critical", 0),
     (re.compile(r"(?<![>:$\\])\b(?:eval|create_function)\s*\("), "BE003", "eval()", "critical", 0),
     (re.compile(r"(?<![>:$\\])\bunserialize\s*\("), "BE004", "unserialize()", "high", 0),
+    # Twig `createTemplate($src)`, Laravel `Blade::render($src)`: request text in the source is template code (SSTI)
+    (re.compile(r"->\s*createTemplate\s*\(|\bBlade\s*::\s*(?:render|compileString)\s*\("), "BE007", "a template the server compiles", "high", 0),
     (re.compile(r"\bHttp\s*::\s*(?:\w+\([^()]*\)\s*->\s*)*(?:get|post|put|patch|delete|head)\s*\(|\bcurl_init\s*\("),
      "BE005", "an outbound HTTP request URL", "high", 0),
     # Symfony HttpClient / Guzzle `->request('GET', $url)`; Symfony Filesystem `->copy($url, $tmp)` fetches URLs (bolt)
@@ -894,6 +920,8 @@ class PhpScanner:
                 arg = argv[argi]
                 if rule == "BE001" and "->" in m.group(0) and not re.search(r"['\"]|\$", arg):
                     continue
+                if what == "a SQL clause" and not re.search(r"""['"][^'"\n]*[\s=<>(][^'"\n]*['"]""", arg):
+                    continue  # `orderBy('assets.' . $sort)`: a column name the builder quotes, not SQL text
                 live = tainted - cleaned
                 if rule == "BE006" and include_only:
                     live = live | include_only
@@ -908,10 +936,18 @@ class PhpScanner:
                     hit = False
                 if rule == "BE006" and hit and re.search(r"\bbasename\s*\(", arg):
                     hit = False
+                if rule == "BE006" and hit and _mentions(arg, live) and not SOURCE.search(arg) \
+                        and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
+                    hit = False  # `$p = realpath(...)` then `strpos($p, $base . DIRECTORY_SEPARATOR) !== 0` exits
                 if rule == "BE008" and hit and (LOCAL_TARGET.match(arg) or (re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
                                                 and all(LOCAL_TARGET.match(r) for r in assigned[arg.strip()]))):
                     hit = False
-                if hit:
+                if hit and rule == "BE006" and re.match(r"\s*(?:file_get_contents|fopen|file|copy)\s*\(", body_b[m.start():m.end()]) \
+                        and re.search(r"(?i)url|uri\b|link|endpoint|webhook|callback|href", arg):
+                    # PHP stream wrappers fetch `http://` and `ftp://` names: a URL here is a server-side request
+                    self.add(sf, pc + m.start(), "BE005", "Request data is fetched as a URL (file_get_contents follows "
+                                                          "http:// and other stream wrappers).", "high")
+                elif hit:
                     self.add(sf, pc + m.start(), rule, f"Request data flows into {what}.", sev)
                 elif rule == "BE001" and self._interpolated_sql(arg, assigned, cleaned, sf.rel):
                     self.add(sf, pc + m.start(), "BE001", "SQL query built by interpolating or concatenating a variable; use "
