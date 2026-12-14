@@ -35,7 +35,9 @@ def test_vibeaudit_recall_is_one_stored_copy_in_every_table():
     # the comparison tables used to fall back to the first run while the newer-set section showed the current
     # numbers; now both read benchmark/recall_now.json, written by the same report
     now = bench_report.recall_now()
-    assert set(now) == {"original", *bench_report.NEW_SPLITS}
+    assert set(now) == {"original", *bench_report.NEW_SPLITS, "tuned3"}
+    t3 = now["tuned3"]
+    assert f"({t3['matching_rule']}/{t3['locations']}) |" in DOC  # the tuned3 row, also the release-gate baseline
     for split in bench_report.NEW_SPLITS:
         n = now[split]
         assert f"| {split} | {n['locations']} |" in DOC

@@ -590,6 +590,21 @@
    "seeded_recall": 1.0,
    "by_repo": {}
   },
+  "AUTH027": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "AUTH028": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
+  "AUTH029": {
+   "precision": null,
+   "seeded_recall": 1.0,
+   "by_repo": {}
+  },
   "BE001": {
    "precision": 0.913,
    "seeded_recall": 1.0,
@@ -3618,6 +3633,11 @@
   "MCP006": {
    "precision": null,
    "seeded_recall": null,
+   "by_repo": {}
+  },
+  "MCP007": {
+   "precision": null,
+   "seeded_recall": 1.0,
    "by_repo": {}
   },
   "QA001": {
