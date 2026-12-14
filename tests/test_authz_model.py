@@ -162,3 +162,18 @@ def test_near_misses_from_real_code_stay_quiet(tmp_path):
         "    post.assert_is_visible_to(request.user)\n    return post.html\n\n\n"
         "def notify(request):\n    return Item.objects.filter_access(request.user).get(pk=request.GET['c'])\n")
     assert [(f.file, f.line, f.rule_id) for f in _scan(tmp_path).findings if f.rule_id in NEW] == []
+
+
+def test_named_guards_count_as_auth_in_the_route_model(tmp_path):
+    (tmp_path / "api.py").write_text(
+        "from fastapi import APIRouter, Depends\nrouter = APIRouter()\n\n\n"
+        "@router.post('/a')\ndef a(member=Depends(require_member)):\n    return 1\n\n\n"
+        "@router.post('/b')\ndef b(x=Depends(validate_payload)):\n    return 1\n")
+    (tmp_path / "package.json").write_text('{"dependencies": {"express": "^4"}}')
+    (tmp_path / "server.js").write_text(
+        "const express = require('express');\nconst app = express();\n"
+        "app.post('/c', [validatedRequest, flexUserRoleValid], (req, res) => res.end());\n"
+        "app.post('/d', requireWorkspace, (req, res) => res.end());\n"
+        "app.post('/e', express.json(), (req, res) => res.end());\napp.listen(3000);\n")
+    got = {r.path: r.has_auth for r in _scan(tmp_path).routes}
+    assert got == {"/a": True, "/b": False, "/c": True, "/d": True, "/e": False}

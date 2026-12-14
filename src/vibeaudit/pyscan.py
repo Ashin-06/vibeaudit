@@ -1304,7 +1304,8 @@ class PyScanner:
         if self.global_roles:
             body += "\n# role checked by the global auth middleware"  # the route body carries its middleware's checks
         calls_llm = any(isinstance(n, ast.Call) and is_llm_call(n, self.llm_funcs) for n in walk_shallow(fn))
-        auth = bool(H.AUTH_EVIDENCE.search(body)) or self.global_auth or self.sf.rel in self.file_auth or H.CUSTOM.is_auth(body)
+        auth = bool(H.AUTH_EVIDENCE.search(body) or H.NAMED_GUARD_DEP.search(body)) or self.global_auth \
+            or self.sf.rel in self.file_auth or H.CUSTOM.is_auth(body)
         for a in fn.args.args + fn.args.kwonlyargs:  # type: ignore[attr-defined]
             ann = ast.unparse(a.annotation) if a.annotation is not None else ""
             if ann and (ann.split("[")[0].split(".")[-1] in self.auth_aliases or AUTH_ANNOTATION.search(ann)):
