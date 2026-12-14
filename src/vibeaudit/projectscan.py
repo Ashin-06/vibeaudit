@@ -193,9 +193,15 @@ def _repo_has_tests(git_root: Path) -> bool:
     return False
 
 
+# the slowest project-wide checks: a parallel scan runs them in a worker of their own (parts="api")
+SPLIT_OFF = (ctlscan, logicscan, authflow)
+
+
 class ProjectScanner:
-    def __init__(self, project: Project, emit: Emit, routes: List[Route]):
+    def __init__(self, project: Project, emit: Emit, routes: List[Route], parts: str = "all"):
+        """`parts`: "all"; or, for two parallel workers, "main" (everything but SPLIT_OFF) and "api" (SPLIT_OFF)."""
         self.p = project
+        self.parts = parts
         self.emit = emit
         self.routes = routes
         # project-wide evidence is searched file by file (code with comments blanked, plus the manifests), and
@@ -239,6 +245,9 @@ class ProjectScanner:
         self.emit(Finding(rule, rel, line, msg, sev, snippet[:200]))
 
     def run(self) -> None:
+        if self.parts == "api":
+            GUARD.run("<project>", "api checks", self.api_checks)
+            return
         for sf in self.p.files:
             if sf.text is not None:
                 GUARD.run(sf.rel, "configuration checks", self._file, sf)
@@ -627,21 +636,26 @@ class ProjectScanner:
 
     # -------------------------------------------------------------- routes
     def api_checks(self) -> None:
-        apiscan.run(self.p, self.routes, self.any_code(apiscan.CSRF_EVIDENCE), self.add)
-        agentscan.run(self.p, self.routes, self.add)
-        mcpscan.run(self.p, self.add)
-        memoryscan.run(self.p, self.routes, self.add)
-        promptscan.run(self.p, self.routes, self.add)
-        accessscan.run(self.p, self.routes, self.add)
-        opsscan.run(self.p, self.add)
-        storagescan.run(self.p, self.add)
-        slopscan.run(self.p, self.add)
-        reviewgaps.run(self.p, self.routes, self.add)
-        logicscan.run(self.p, self.routes, self.add)
-        ctlscan.run(self.p, self.add)
-        trustscan.run(self.p, self.routes, self.add)
-        voicescan.run(self.p, self.routes, self.add)
-        authflow.run(self.p, self.routes, self.add)
+        checks = [
+            (apiscan, lambda: apiscan.run(self.p, self.routes, self.any_code(apiscan.CSRF_EVIDENCE), self.add)),
+            (agentscan, lambda: agentscan.run(self.p, self.routes, self.add)),
+            (mcpscan, lambda: mcpscan.run(self.p, self.add)),
+            (memoryscan, lambda: memoryscan.run(self.p, self.routes, self.add)),
+            (promptscan, lambda: promptscan.run(self.p, self.routes, self.add)),
+            (accessscan, lambda: accessscan.run(self.p, self.routes, self.add)),
+            (opsscan, lambda: opsscan.run(self.p, self.add)),
+            (storagescan, lambda: storagescan.run(self.p, self.add)),
+            (slopscan, lambda: slopscan.run(self.p, self.add)),
+            (reviewgaps, lambda: reviewgaps.run(self.p, self.routes, self.add)),
+            (logicscan, lambda: logicscan.run(self.p, self.routes, self.add)),
+            (ctlscan, lambda: ctlscan.run(self.p, self.add)),
+            (trustscan, lambda: trustscan.run(self.p, self.routes, self.add)),
+            (voicescan, lambda: voicescan.run(self.p, self.routes, self.add)),
+            (authflow, lambda: authflow.run(self.p, self.routes, self.add)),
+        ]
+        for module, check in checks:
+            if self.parts == "all" or (module in SPLIT_OFF) == (self.parts == "api"):
+                check()
 
     def route_checks(self) -> None:
         rate_limited = self.any_code(H.RATE_LIMIT_EVIDENCE)

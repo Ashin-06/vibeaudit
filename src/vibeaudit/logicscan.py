@@ -19,7 +19,7 @@ from collections import defaultdict
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from . import heuristics as H
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .model import Route
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, severity="")
@@ -71,18 +71,18 @@ class _Py:
             if f.kind != "py" or f.is_test or not f.text:
                 continue
             try:
-                tree = ast.parse(f.text)
+                tree = py_tree(f)
             except (SyntaxError, ValueError, RecursionError):
                 continue
             self.files[f.rel], self.trees[f.rel] = f, tree
-            for n in ast.walk(tree):
+            for n in walk(tree):
                 if isinstance(n, FN):
                     self.funcs[n.name].append((f.rel, n))
                 elif isinstance(n, ast.ClassDef):
                     self.classes[n.name].append((f.rel, n))
                     self.owner.update((id(m), n.name) for m in n.body if isinstance(m, FN))
         for rel, tree in self.trees.items():
-            for n in ast.walk(tree):
+            for n in walk(tree):
                 if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and _call_name(n.value) in self.classes:
                     for t in n.targets:
                         if isinstance(t, (ast.Name, ast.Attribute)):
@@ -95,7 +95,7 @@ class _Py:
         tree = self.trees.get(r.file)
         if tree is None:
             return None
-        for n in ast.walk(tree):
+        for n in walk(tree):
             if isinstance(n, FN) and min([d.lineno for d in n.decorator_list] + [n.lineno]) <= r.line <= n.lineno:
                 return n
         return None

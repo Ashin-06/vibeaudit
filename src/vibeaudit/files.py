@@ -1,12 +1,15 @@
 """Find the files to scan and give the checks cheap, cached access to them."""
 from __future__ import annotations
 
+import ast
 import bisect
 import fnmatch
 import os
 import re
 import stat
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from .store import loads_json
@@ -196,6 +199,49 @@ def has(sf: "SourceFile", rx: "re.Pattern[str]", text: Optional[str] = None) -> 
         hit = sf.cache[key] = bool(rx.search(sf.text or "" if text is None else text))
     return bool(hit)
 
+
+
+def py_tree(sf: "SourceFile") -> ast.Module:
+    """The file's Python AST, parsed once and shared by every analyzer (read-only: never mutate it). Raises what
+    ast.parse raises; a file that is not valid Python is remembered as unparsed (coverage.unknown_surface)."""
+    tree = sf.cache.get("ast")
+    if isinstance(tree, ast.Module):
+        return tree
+    try:
+        tree = ast.parse(sf.text or "", filename=sf.rel)
+    except (SyntaxError, ValueError):
+        sf.cache["unparsed"] = True
+        raise
+    sf.cache["ast"] = tree
+    return tree
+
+
+def walk(node: ast.AST) -> Iterable[ast.AST]:
+    """ast.walk, with the nodes of a whole module listed once and reused (each analyzer walks every module)."""
+    if not isinstance(node, ast.Module):
+        return ast.walk(node)
+    nodes = node.__dict__.get("_va_nodes")
+    if nodes is None:
+        nodes = node._va_nodes = list(ast.walk(node))  # type: ignore[attr-defined]
+    return iter(nodes)
+
+
+@lru_cache(maxsize=8)
+def _source_lines(text: str) -> Tuple[str, ...]:
+    return tuple(ast._splitlines_no_ff(text))  # type: ignore[attr-defined]
+
+
+def source_segment(text: str, node: ast.AST) -> Optional[str]:
+    """ast.get_source_segment without splitting the whole file again for every node."""
+    end_lineno, end_col = getattr(node, "end_lineno", None), getattr(node, "end_col_offset", None)
+    if end_lineno is None or end_col is None or not hasattr(node, "lineno"):
+        return None
+    lines, first = _source_lines(text), node.lineno - 1
+    col = node.col_offset  # type: ignore[attr-defined]
+    if end_lineno - 1 == first:
+        return lines[first].encode()[col:end_col].decode()
+    return "".join([lines[first].encode()[col:].decode(), *lines[first + 1:end_lineno - 1],
+                    lines[end_lineno - 1].encode()[:end_col].decode()])
 
 DEV_SETTINGS_RE = re.compile(r"(?:^|/)(?:settings/(?:dev|development|local|test|testing)|settings_(?:dev|local|test))\.py$")
 
@@ -414,6 +460,15 @@ class Project:
         self._pkg_cache: Dict[str, Optional[dict]] = {}
         self._venv_cache: Dict[str, bool] = {}
         self._discover()
+
+    def preload(self, workers: int = 8) -> None:
+        """Read every file's text on a few threads before the analyzers start. Opening a file costs milliseconds
+        on Windows (antivirus hooks) and file reads release the GIL; the text is cached on the SourceFile."""
+        if len(self.files) < 64:
+            return
+        with ThreadPoolExecutor(workers) as pool:
+            for _ in pool.map(lambda sf: sf.text, self.files):
+                pass
 
     def refresh(self) -> Set[str]:
         """Look at the files again and keep every file whose size and modification time are unchanged, with

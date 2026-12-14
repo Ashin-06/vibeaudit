@@ -17,7 +17,7 @@ import re
 from typing import Callable, Iterator, List, Optional, Tuple
 
 from .agentmap import _close
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, source_segment, walk
 from .guard import GUARD
 
 Add = Callable[..., None]
@@ -108,11 +108,11 @@ def _calls_check(node: ast.AST) -> Optional[ast.Call]:
 
 def _py_controls(sf: SourceFile, corpus: str, add: Add) -> None:
     try:
-        tree = ast.parse(sf.text or "")
+        tree = py_tree(sf)
     except (SyntaxError, ValueError):
         return
-    parents = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
-    for node in ast.walk(tree):
+    parents = {c: p for p in walk(tree) for c in ast.iter_child_nodes(p)}
+    for node in walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _py_function(sf, node, parents.get(node), corpus, add)
         elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant) and not node.test.value:
@@ -267,12 +267,12 @@ def _tests(sf: SourceFile) -> Iterator[Tuple[str, int, str, List[str], int]]:
     text = sf.text or ""
     if sf.kind == "py":
         try:
-            tree = ast.parse(text)
+            tree = py_tree(sf)
         except (SyntaxError, ValueError):
             return
-        for fn in ast.walk(tree):
+        for fn in walk(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test"):
-                body = ast.get_source_segment(text, fn) or ""
+                body = source_segment(text, fn) or ""
                 asserts = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Assert) or isinstance(n, ast.Call)
                            and isinstance(n.func, ast.Attribute) and n.func.attr.startswith("assert")]
                 yield fn.name, fn.lineno, body, asserts, len(CLIENT_CALL.findall(body))

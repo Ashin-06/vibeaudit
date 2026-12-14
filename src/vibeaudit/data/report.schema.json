@@ -118,7 +118,7 @@
                 "required": ["file", "reason"],
                 "properties": {
                   "file": { "type": "string" },
-                  "reason": { "type": "string", "enum": ["parse_error", "no_analyzer", "size_limit", "read_error"] }
+                  "reason": { "type": "string", "enum": ["parse_error", "no_analyzer", "size_limit", "read_error", "timed_out"] }
                 }
               }
             }

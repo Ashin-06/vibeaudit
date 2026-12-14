@@ -13,7 +13,7 @@ import ast
 import re
 from typing import Callable, Dict, List, Set, Tuple
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, source_segment
 from .model import Route
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, severity="")
@@ -467,12 +467,10 @@ def unbounded_state(project: Project, add: Add) -> None:
     for f in _code(project):
         if not f.rel.endswith(".py") or not PER_CLIENT.search(f.text or ""):
             continue
-        tree = f.cache.get("ast")
-        if not isinstance(tree, ast.Module):
-            try:
-                tree = ast.parse(f.text or "")
-            except (SyntaxError, ValueError):
-                continue
+        try:
+            tree = py_tree(f)
+        except (SyntaxError, ValueError):
+            continue
         cands: List[Tuple[ast.AST, str, str, int]] = []  # (scope, reference, name, line of the empty map)
         for node in tree.body:
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and _empty_map(node.value):
@@ -491,7 +489,7 @@ def unbounded_state(project: Project, add: Add) -> None:
                 continue  # assigned in two places: one finding, at the first
             seen.add((id(scope), ref))
             where = name + " " + f.rel.rsplit("/", 1)[-1][:-3]  # `RateLimiter._hits`, or a module named rate_limit.py
-            if not PER_CLIENT.search(where) or BOUNDED.search(ast.get_source_segment(f.text or "", scope) or f.text or ""):
+            if not PER_CLIENT.search(where) or BOUNDED.search(source_segment(f.text or "", scope) or f.text or ""):
                 continue  # the scope caps or expires its keys
             line, evicts = _growth(scope, ref)
             if line and not evicts:
