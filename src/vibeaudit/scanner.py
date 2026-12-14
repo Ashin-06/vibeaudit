@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import claims, correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store
+from . import claims, correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store, tracing
 from .deps import DepScanner
 from . import heuristics as H
 from .files import Project
@@ -744,6 +744,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     stubs = {(f.file, f.line) for f in out if f.rule_id == "AUTH008"}
     out = [f for f in out if not (f.rule_id.startswith("CTL") and (f.file, f.line) in stubs)]
     out = merge_same_sink(out)
+    tracing.add_traces(project, out)
     out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
     return out
 
@@ -768,7 +769,8 @@ def merge_same_sink(findings: List[Finding]) -> List[Finding]:
         # copied, not changed in place: the scan cache and vibeaudit watch hold the same evidence dicts
         new = f.evidence or {}
         ev = {**kept.evidence, "merged": [*kept.evidence.get("merged", []),
-                                          {"source": new.get("source"), "flow": new.get("flow", [])}]}
+                                          {"source": new.get("source"), "flow": new.get("flow", []),
+                                           **({"steps": new["steps"]} if new.get("steps") else {})}]}
         if f.reachable == "external" or (f.reachable == "model" and kept.reachable != "external"):
             kept.reachable = ev["reachability"] = f.reachable
         kept.evidence = ev

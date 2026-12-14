@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from vibeaudit.model import trace_lines  # noqa: E402
 from vibeaudit.rules import RULES  # noqa: E402
 from vibeaudit.scanner import Options, scan  # noqa: E402
 
@@ -125,8 +126,10 @@ def scan_repo(repo: dict) -> List[dict]:
     res = scan(str(checkout_path(repo)), Options(offline=True, external="none", feedback=False, cache=False,
                                                   min_severity="low", include_preview=True))
     out = [{"rule": f.rule_id, "file": f.file, "line": f.line, "fingerprint": f.fingerprint, "severity": f.severity,
-            "message": f.message, "preview": bool(f.preview)} for f in res.findings if f.rule_id not in NETWORK_RULES]
+            "message": f.message, "preview": bool(f.preview), "trace": trace_lines(f.evidence)}
+           for f in res.findings if f.rule_id not in NETWORK_RULES]
     return sorted(out, key=lambda x: (x["file"], x["line"], x["rule"]))
+
 
 
 def load_labels(name: str) -> List[dict]:

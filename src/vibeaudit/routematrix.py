@@ -2,6 +2,8 @@
 
 For every route found by the framework scanners: the auth guard, rate limit, input validation and owner check
 visible in its code, and the anomalies, chiefly a guard that most routes of the same file have and this one lacks.
+With a project, each row also carries `authz` (authzmodel.py): the records the route loads or changes by a request id,
+with their scope, and the role and ownership checks that guard them.
 It reports what the code shows and finds nothing new: the detection rules (AUTH*, REL007, ...) still decide findings.
 
 Each control is in one of four states (or n/a where it does not apply), never a bare yes or no:
@@ -419,6 +421,12 @@ def build(routes: List[Route], project: Optional[Project] = None, public_paths=(
     index, mw = helper_index(project), next_middleware(project)
     rows = [row(r, every, r.file in routers, public_paths, index, mw) for r in sorted(routes, key=lambda r: (r.file, r.line))]
     anomalies(rows)
+    if project is not None:  # the authorization model: resources each route touches and the checks that guard them
+        from . import authzmodel
+
+        model = {(h.file, h.line): h.to_dict() for h in authzmodel.handlers(project, routes) if h.route is not None}
+        for d in rows:
+            d["authz"] = model.get((d["file"], d["line"]), {"resources": [], "roles": [], "owner_checks": []})
     return rows
 
 

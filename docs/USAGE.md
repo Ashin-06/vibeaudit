@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["240 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["243 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -246,7 +246,15 @@ LLM002, LLM005 and LLM019 (source kind only, `line` 0, no call steps yet).
 - `merged`: present when several flows reach the same sink for the same rule; the finding is reported once
   with the other sources listed here and the widest reachability.
 
-JSON and SARIF reports carry it (SARIF as `codeFlows`: source, calls, sink), the Markdown and HTML reports and
+- `steps`: the propagation between source and sink, in order: each assignment, container add, loop and call the
+  value went through (`{"file", "line", "note"}`). Python records them in its taint engine; for the regex engines
+  (JavaScript and TypeScript, Go, PHP and the rest) a backward slice over the assignments of the enclosing function
+  fills them, and fills the source line when the scanner left it at 0. Injection-shaped findings without evidence
+  (Go and PHP SQL, command, path, SSRF and similar rules) get the same evidence when the slice finds a step.
+
+Each such finding also carries `trace` in JSON: the whole flow as `{"kind": "source" | "step" | "sink", "file",
+"line", "note"}` in order. SARIF carries the same trace as `codeFlows` (one `threadFlowLocation` per step, its
+`kinds` saying source, step or sink), the HTML report lists it under each finding, the Markdown report and
 `vibeaudit explain` show it as one `source -> sink` line, and attack paths use a traced flow from model output
 to a sink in preference to pairing two unrelated findings.
 

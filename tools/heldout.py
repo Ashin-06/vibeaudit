@@ -38,7 +38,7 @@ def locations(split: str) -> List[dict]:
 
 
 def measure(split: str, tools: List[str], scanners: Dict[str, Callable[[dict], List[dict]]]) -> dict:
-    """Per class: {tool: [found, locations]}; for vibeaudit also `vibeaudit_rule` (a matching rule within 3 lines)."""
+    """Per class: {tool: [found, locations]}; for vibeaudit also `vibeaudit_rule` (a matching rule within 3 lines) and `vibeaudit_trace` (trace-hit)."""
     gt = locations(split)
     repos = {r["name"]: r for r in B.all_repos() if r.get("split") == split}
     found: Dict[str, Dict[str, List[dict]]] = {t: {} for t in tools}
@@ -61,6 +61,9 @@ def measure(split: str, tools: List[str], scanners: Dict[str, Callable[[dict], L
                 row.setdefault("vibeaudit_rule", [0, 0])
                 row["vibeaudit_rule"][0] += any(f["rule"] in g["rules"] for f in near)
                 row["vibeaudit_rule"][1] += 1
+                row.setdefault("vibeaudit_trace", [0, 0])
+                row["vibeaudit_trace"][0] += bench_report.trace_hit(found[t][g["repo"]], g, SLACK)
+                row["vibeaudit_trace"][1] += 1
     total = {k: [sum(r[k][0] for r in by_class.values() if k in r), sum(r[k][1] for r in by_class.values() if k in r)]
              for k in sorted({k for r in by_class.values() for k in r})}
     return {"split": split, "locations": len(gt), "repositories": len(repos), "by_class": dict(sorted(by_class.items())),

@@ -1392,6 +1392,27 @@ _R = [
          "Add the same auth middleware or access check the sibling routes use; in raw routes, reject the request "
          "unless a credential is configured and matches.",
          "CWE-306", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH030", "Record reached by id without the owner scope its sibling handlers use", "auth", "high",
+         "A handler reads or changes a record by an id from the request with no owner or tenant condition and no "
+         "check after the load, while sibling handlers on the same model do scope it to the caller (for a read, a "
+         "sibling read; for a write or delete, any sibling). The inconsistency is the signal: the model is owned, and "
+         "this handler forgot. Any caller who knows or guesses an id reaches another user's record.",
+         "Scope the query the way the sibling handler does (`filter(id=pk, owner=request.user)`, "
+         "`where: { id, userId: user.id }`), or compare the loaded record's owner with the caller before using it.",
+         "CWE-639", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH031", "Ownership checked on one record, another record changed", "auth", "high",
+         "A handler checks that the caller owns or may use one record (a board, project, folder), then changes or "
+         "deletes a record of another model loaded by a different request id, without tying that record to the "
+         "checked one. A caller who owns any parent record changes another user's child record by its id.",
+         "Load the changed record through the checked one (`filter(id=card_id, board=board)`, "
+         "`where: { id, boardId: board.id }`) or check its own owner before changing it.",
+         "CWE-863", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("AUTH032", "Delete handler without the role check its sibling actions have", "auth", "high",
+         "A handler deletes a record with no role or permission check, while most sibling handlers that change the "
+         "same model (at least two) require one (an admin dependency, `@permission_required`, `requireRole`). Any "
+         "signed-in caller can do the most destructive action the others restrict.",
+         "Add the same role or permission check the sibling actions use to the delete handler.",
+         "CWE-285", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
     Rule("AUTH026", "Short random id used as a capability", "auth", "medium",
          "A random value under 64 bits (uuid4().hex[:8], token_hex(4), randomBytes(4)) names a token, challenge, "
          "consent or record that a request looks up. At 32 to 40 bits a client can enumerate live ids.",
