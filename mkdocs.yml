@@ -13,6 +13,7 @@ nav:
   - Home: index.md
   - Usage: USAGE.md
   - MCP setup: MCP.md
+  - Attestations: ATTESTATION.md
   - Rules: RULES.md
   - Coverage: COVERAGE.md
   - Limitations: LIMITATIONS.md
@@ -20,6 +21,7 @@ nav:
   - Privacy: PRIVACY.md
   - Accuracy:
       - Benchmark: BENCHMARK.md
+      - Leaderboard: LEADERBOARD.md
       - Labelling: LABELLING.md
       - Probe evaluation: PROBE_EVAL.md
       - Verify coverage: VERIFY_COVERAGE.md

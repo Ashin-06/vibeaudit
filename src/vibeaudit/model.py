@@ -82,6 +82,10 @@ class Finding:
     confidence: str = "high"  # high | medium | low
     context: str = "production"  # production | example | test | documentation | generated
     reachable: str = "unknown"  # external | model | internal | unknown
+    # vulnerable dependencies (DEP004/DEP009): reachable | unreachable | unknown, from the project's imports and the
+    # advisory's affected symbols. Unreachable lowers the priority; it never hides the finding.
+    dependency_reachability: str = ""
+    secret_validity: str = ""  # committed secrets under --verify-secrets: active | inactive | unknown
     gates: Optional[bool] = None
     evidence: Optional[dict] = None
     # `vibeaudit verify`: {"status": not_tested | dynamically_confirmed | dynamically_refuted | inconclusive,
@@ -144,6 +148,8 @@ class Finding:
             "verification_status": self.verification_status,
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
+            **({"dependency_reachability": self.dependency_reachability} if self.dependency_reachability else {}),
+            **({"secret_validity": self.secret_validity} if self.secret_validity else {}),
             "priority": self.priority or "P2",
             **({"memory": self.memory} if self.memory else {}),
             "fingerprint": self.fingerprint,

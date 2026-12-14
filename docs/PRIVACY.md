@@ -25,6 +25,12 @@ When scanning without `--offline`:
   - Pub (`https://pub.dev/api/packages/<name>`) and RubyGems (`https://rubygems.org/api/v1/gems/<name>.json`)
   - OSV batch query API (`https://api.osv.dev/v1/querybatch`)
 
+## 3a. Optional live secret verification (`--verify-secrets`)
+
+- Off by default, and only from the command line: a repository's `.vibeaudit.toml` cannot turn it on, and `--offline` skips it.
+- **Sent**: each committed GitHub, OpenAI, Stripe, Slack or AWS key that a SEC001 finding reports, in the `Authorization` header (AWS: a SigV4 signature, never the secret key itself) of one read-only identity call to that provider's own API: `api.github.com/user`, `api.openai.com/v1/models`, `api.stripe.com/v1/account`, `slack.com/api/auth.test`, `sts.amazonaws.com` `GetCallerIdentity`.
+- **Never**: sent to any other host (redirects are refused), written to logs, reports or caches (the report records only `active`, `inactive` or `unknown`), or sent twice in one scan. At most 20 calls per scan, at least one second apart.
+
 ## 4. Optional LLM triage, review, and patch generation (`--llm`, `--llm-review`)
 
 - `vibeaudit` never contacts an LLM provider unless you explicitly pass `--llm PROVIDER` (supported: `gemini`, `openai`, `openrouter`, `anthropic`) along with your own API key environment variable.
