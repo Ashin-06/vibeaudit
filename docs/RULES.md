@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-231 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+239 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules have legacy evidence.
 
-136 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+144 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1084,6 +1084,12 @@ References: CWE-200, A02:2021
 | [TRUST002](#trust002) | high | experimental | unmeasured | Simulation or demo route on the production app |
 | [TRUST003](#trust003) | high | experimental | unmeasured | Client-controlled trust label decides policy |
 | [TRUST005](#trust005) | medium | experimental | unmeasured | Security state kept only in memory |
+| [VOICE001](#voice001) | high | experimental | unmeasured | Speaker match used as authentication |
+| [VOICE002](#voice002) | high | experimental | unmeasured | Replayable voice authentication |
+| [VOICE003](#voice003) | high | experimental | unmeasured | Voice enrollment or replacement without auth |
+| [VOICE004](#voice004) | high | experimental | unmeasured | Synthetic speech treated as a verified human |
+| [VOICE005](#voice005) | medium | experimental | unmeasured | Static consent or challenge phrase |
+| [VOICE007](#voice007) | medium | experimental | unmeasured | Unauthenticated voice inference endpoint |
 
 ### AUTH001
 
@@ -1662,6 +1668,90 @@ How to fix: Keep security state in a durable shared store (a database file or se
 
 References: CWE-613, A07:2021
 
+### VOICE001
+
+**Speaker match used as authentication** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A speaker-verification score (voiceprint similarity) decides a login or a high-risk action and nothing else is checked. A voice is not a secret: a recording from a call or video, or a cloned voice, gets in. Static analysis sees one function: a second factor checked by the caller, or a step-up flow elsewhere, is not seen.
+
+How to fix: Use the voice match only as one signal: require a second factor (password, OTP, passkey) for login and step-up for high-risk actions, and add liveness detection.
+
+References: CWE-308, A07:2021
+
+### VOICE002
+
+**Replayable voice authentication** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A voice recording is accepted as proof of identity with no nonce, random challenge phrase or timestamp bound to it, so a captured recording logs in again. Static analysis cannot tell whether a challenge is issued and checked in another function or service; it only sees that this one has none.
+
+How to fix: Issue a random, single-use challenge phrase with a short expiry, check the transcript against it on the server, and delete it after one try.
+
+References: CWE-294, A07:2021
+
+### VOICE003
+
+**Voice enrollment or replacement without auth** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An entry point enrolls or updates a voiceprint for whichever user id the caller sends, with no auth or owner check. Anyone can enroll as someone else, or overwrite a victim's voiceprint and then pass voice verification as them. A check done by a gateway or a UI framework outside the code is not seen.
+
+How to fix: Enroll only for the signed-in user (take the id from the session, not the request), and require a fresh login or second factor before replacing an existing voiceprint.
+
+References: CWE-862, A01:2021
+
+### VOICE004
+
+**Synthetic speech treated as a verified human** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A speaker-verification decision is made with no liveness or anti-spoofing check in the same function, so TTS or voice-cloned audio that matches the voiceprint passes as the person. Static analysis cannot see a spoof check done upstream (by a gateway or the caller), so confirm the flow before acting.
+
+How to fix: Run an anti-spoofing / liveness model (AASIST, RawNet2 or a vendor liveness API) before the speaker match, and reject or step up on a spoof score.
+
+References: CWE-290, A07:2021
+
+### VOICE005
+
+**Static consent or challenge phrase** (medium, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: The consent statement or challenge phrase a user must say is a constant (or the user is asked to read the same sentence every time). One recording of it answers every later challenge, and consent recorded once can be replayed for another purpose. Whether a stored challenge is reused across sessions is not decided here.
+
+How to fix: Generate the phrase per request (random words or digits plus the purpose and a timestamp), store it with an expiry, and bind the consent record to that phrase.
+
+References: CWE-323, A07:2021
+
+### VOICE007
+
+**Unauthenticated voice inference endpoint** (medium, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A TTS, STT or voice-cloning route has no authentication. Anyone can clone voices with it, transcribe audio on your GPU or send enough requests to take it down. A reverse proxy or network policy in front of the service is not visible to static analysis; `vibeaudit verify` can check the live endpoint.
+
+How to fix: Require an API key or session on every inference route, add a rate limit and a cap on concurrent jobs and input length, and keep the server on localhost unless it must be public.
+
+References: CWE-306, A01:2021
+
 ## Configuration and deployment
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
@@ -2069,6 +2159,7 @@ References: CWE-215, A05:2021
 | [LLM034](#llm034) | high | experimental | unmeasured | Agent memory shared across users |
 | [LLM035](#llm035) | medium | experimental | unmeasured | Untrusted content written to persistent agent memory |
 | [LLM036](#llm036) | high | experimental | unmeasured | Agent memory retrieved without user isolation |
+| [VOICE008](#voice008) | high | experimental | unmeasured | Audio prompt injection |
 
 ### LLM001
 
@@ -2594,6 +2685,20 @@ How to fix: Derive the memory namespace, user_id or session_id from the session 
 
 References: CWE-639, LLM08:2025
 
+### VOICE008
+
+**Audio prompt injection** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A speech transcript is pasted into an LLM prompt template, or fed straight to an agent that runs code or tools. Anyone who can be heard (a caller, a played recording, a video in the background) can say instructions the model follows. Separation done by a helper the transcript passes through is not seen.
+
+How to fix: Pass transcripts as a separate user message, wrapped and labelled as untrusted data; never put them in the system prompt; and require confirmation before a voice-triggered tool call with side effects.
+
+References: CWE-77, A03:2021
+
 ## MCP servers and clients
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
@@ -3034,6 +3139,7 @@ How to fix: Check the issue by hand before acting on it; suppress or disable AI0
 | [DATA025](#data025) | high | experimental | unmeasured | Route returns a secret or expected value |
 | [DATA026](#data026) | medium | experimental | unmeasured | Health endpoint lists users or ids |
 | [DATA027](#data027) | medium | experimental | unmeasured | Evidence hash computed over decoded data |
+| [VOICE006](#voice006) | high | experimental | unmeasured | Cross-user voice data exposure |
 
 ### DATA001
 
@@ -3350,6 +3456,20 @@ Why it matters: A custody, audit or evidence record hashes the decoded samples o
 How to fix: Hash the original upload bytes and store that digest; hash decoded data only as an extra, labelled field.
 
 References: CWE-345, A08:2021
+
+### VOICE006
+
+**Cross-user voice data exposure** (high, experimental)
+
+Experimental: New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A route returns embeddings, voiceprints, transcripts or recordings for an id taken from the request, with no owner or tenant filter. Voice data is biometric: a leaked embedding can be replayed against weak verifiers, and transcripts hold what people said. A filter applied inside a helper is not seen.
+
+How to fix: Filter every voice-data query by the signed-in user or tenant, return 404 for other users' ids, and never return raw embeddings to clients.
+
+References: CWE-639, A01:2021
 
 ## Reliability and performance
 

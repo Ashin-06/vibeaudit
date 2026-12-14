@@ -63,6 +63,7 @@ NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, n
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
 NEW_TRUST = "New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos."
+NEW_VOICE = "New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled."
 NEW_LOGIC = "New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos."
 NEW_REVIEW = "New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
@@ -1294,6 +1295,59 @@ _R = [
          "the store grows without bound.",
          "Keep security state in a durable shared store (a database file or server, Redis with a TTL) and prune "
          "expired entries.", "CWE-613", "A07:2021", preview=True, preview_reason=NEW_TRUST),
+    Rule("VOICE001", "Speaker match used as authentication", "auth", "high",
+         "A speaker-verification score (voiceprint similarity) decides a login or a high-risk action and nothing else "
+         "is checked. A voice is not a secret: a recording from a call or video, or a cloned voice, gets in. Static "
+         "analysis sees one function: a second factor checked by the caller, or a step-up flow elsewhere, is not seen.",
+         "Use the voice match only as one signal: require a second factor (password, OTP, passkey) for login and "
+         "step-up for high-risk actions, and add liveness detection.", "CWE-308", "A07:2021",
+         preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE002", "Replayable voice authentication", "auth", "high",
+         "A voice recording is accepted as proof of identity with no nonce, random challenge phrase or timestamp bound "
+         "to it, so a captured recording logs in again. Static analysis cannot tell whether a challenge is issued and "
+         "checked in another function or service; it only sees that this one has none.",
+         "Issue a random, single-use challenge phrase with a short expiry, check the transcript against it on the "
+         "server, and delete it after one try.", "CWE-294", "A07:2021", preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE003", "Voice enrollment or replacement without auth", "auth", "high",
+         "An entry point enrolls or updates a voiceprint for whichever user id the caller sends, with no auth or owner "
+         "check. Anyone can enroll as someone else, or overwrite a victim's voiceprint and then pass voice "
+         "verification as them. A check done by a gateway or a UI framework outside the code is not seen.",
+         "Enroll only for the signed-in user (take the id from the session, not the request), and require a fresh "
+         "login or second factor before replacing an existing voiceprint.", "CWE-862", "A01:2021",
+         preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE004", "Synthetic speech treated as a verified human", "auth", "high",
+         "A speaker-verification decision is made with no liveness or anti-spoofing check in the same function, so "
+         "TTS or voice-cloned audio that matches the voiceprint passes as the person. Static analysis cannot see a "
+         "spoof check done upstream (by a gateway or the caller), so confirm the flow before acting.",
+         "Run an anti-spoofing / liveness model (AASIST, RawNet2 or a vendor liveness API) before the speaker match, "
+         "and reject or step up on a spoof score.", "CWE-290", "A07:2021", preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE005", "Static consent or challenge phrase", "auth", "medium",
+         "The consent statement or challenge phrase a user must say is a constant (or the user is asked to read the "
+         "same sentence every time). One recording of it answers every later challenge, and consent recorded once can "
+         "be replayed for another purpose. Whether a stored challenge is reused across sessions is not decided here.",
+         "Generate the phrase per request (random words or digits plus the purpose and a timestamp), store it with an "
+         "expiry, and bind the consent record to that phrase.", "CWE-323", "A07:2021",
+         preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE006", "Cross-user voice data exposure", "data", "high",
+         "A route returns embeddings, voiceprints, transcripts or recordings for an id taken from the request, with "
+         "no owner or tenant filter. Voice data is biometric: a leaked embedding can be replayed against weak "
+         "verifiers, and transcripts hold what people said. A filter applied inside a helper is not seen.",
+         "Filter every voice-data query by the signed-in user or tenant, return 404 for other users' ids, and never "
+         "return raw embeddings to clients.", "CWE-639", "A01:2021", preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE007", "Unauthenticated voice inference endpoint", "auth", "medium",
+         "A TTS, STT or voice-cloning route has no authentication. Anyone can clone voices with it, transcribe audio "
+         "on your GPU or send enough requests to take it down. A reverse proxy or network policy in front of the "
+         "service is not visible to static analysis; `vibeaudit verify` can check the live endpoint.",
+         "Require an API key or session on every inference route, add a rate limit and a cap on concurrent jobs and "
+         "input length, and keep the server on localhost unless it must be public.", "CWE-306", "A01:2021",
+         preview=True, preview_reason=NEW_VOICE),
+    Rule("VOICE008", "Audio prompt injection", "llm", "high",
+         "A speech transcript is pasted into an LLM prompt template, or fed straight to an agent that runs code or "
+         "tools. Anyone who can be heard (a caller, a played recording, a video in the background) can say "
+         "instructions the model follows. Separation done by a helper the transcript passes through is not seen.",
+         "Pass transcripts as a separate user message, wrapped and labelled as untrusted data; never put them in the "
+         "system prompt; and require confirmation before a voice-triggered tool call with side effects.",
+         "CWE-77", "A03:2021", preview=True, preview_reason=NEW_VOICE),
     Rule("DATA025", "Route returns a secret or expected value", "data", "high",
          "A response includes a field named expected_*, secret, signature, hmac, embedding or voiceprint, directly or "
          "through a returned model. A client then reads the answer to a challenge, the signature it should not be able "

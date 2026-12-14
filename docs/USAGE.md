@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["231 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["239 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -950,6 +950,14 @@ How it reads code:
   consent, audit or token state in a `:memory:` database or an unpruned module or instance dict or set.
   `python tools/voice_recall.py` measures class-correct recall on hand-verified flaws in three voice-security apps
   (benchmark/voice_manifest.json).
+- Voice-AI flaws (experimental, VOICE001-VOICE008), checked per function: a speaker-similarity score that decides a login
+  or approval with no second factor (VOICE001); a voice recording accepted as proof with no nonce, challenge or timestamp
+  (VOICE002); an enroll or voiceprint-update entry point with no auth or owner check (VOICE003); a speaker decision with
+  no liveness or anti-spoof check (VOICE004); a constant challenge or consent phrase (VOICE005); a GET route returning
+  embeddings, voiceprints, transcripts or recordings by id with no owner filter (VOICE006); a TTS, STT or voice-clone
+  route with no auth (VOICE007); a transcript pasted into a prompt template or sent to a code-running agent (VOICE008).
+  A check done in another function, a gateway or a proxy is not seen. `python tools/voice_external.py` scores them on
+  public voice-AI repositories by other authors (benchmark/voice_external.json), matching findings by function.
 - MCP servers and client configs (MCP001-MCP006, preview), after the MCP security best practices: a server that
   forwards the client's bearer token to another API (token passthrough, MCP001); a client config (`.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) that installs a server from a git ref or URL
