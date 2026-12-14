@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-14
+
 ### Added
 - Voice-AI rules (experimental, `src/vibeaudit/voicescan.py`): VOICE001 speaker match used as authentication with no other factor, VOICE002 replayable voice authentication (no nonce, challenge or timestamp), VOICE003 voice enrollment or replacement without auth, VOICE004 speaker decision with no liveness or anti-spoof check, VOICE005 static consent or challenge phrase, VOICE006 voice data (embeddings, voiceprints, transcripts, recordings) returned by id without an owner filter, VOICE007 unauthenticated TTS, STT or voice-clone endpoint, VOICE008 transcript pasted into an LLM prompt or fed to a code-running agent. `vibeaudit verify` probes VOICE003 and VOICE007 (auth) and VOICE006 (IDOR). `benchmark/voice_external.json` labels 29 flaws by function in 19 public voice-AI repositories by other authors (5 of them clean), scored by `python tools/voice_external.py` with function-level matching instead of a line window.
 - `vibeaudit fix --prove`: a regression test with each deterministic fix (pytest, or jest or vitest for JavaScript and TypeScript), run in a temporary directory on the original code, where it must fail, and on the fixed code, where it must pass. Each fix is reported as proved, not-proved or no test template; with `--apply`, unproved fixes are not written and proved tests are added. Running the test runner needs `--allow-exec` or a yes at the prompt. Templates cover REL001, BE011, BE012, BE013, BE016 and AUTH011 (list in docs/USAGE.md).
