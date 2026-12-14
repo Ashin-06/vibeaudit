@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Pattern, Tuple, cast
 
 from . import heuristics as H
 from .guard import GUARD, finditer
-from .files import ENV_EXAMPLE_RE, Project, SourceFile, production_overrides
+from .files import ENV_EXAMPLE_RE, Project, SourceFile, production_overrides, py_tree, walk
 from .lexer import blank_html_code_blocks, js_views, py_views
 from .model import Finding
 from .store import loads_json
@@ -18,14 +18,12 @@ Emit = Callable[[Finding], None]
 
 def _blank_docstrings(sf: SourceFile, code: str) -> str:
     """`code` with module, class and function docstrings replaced by spaces (offsets and newlines kept)."""
-    tree = sf.cache.get("ast")
-    if not isinstance(tree, ast.AST):
-        try:
-            tree = ast.parse(sf.text or "")
-        except (SyntaxError, ValueError, RecursionError):
-            return code
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
     lines = code.split("\n")
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):

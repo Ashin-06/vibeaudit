@@ -13,8 +13,9 @@ import ast
 import re
 from typing import Callable, Dict, List, Set, Tuple
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, source_segment
 from .model import Route
+from .routematrix import MATCHER, middleware_covers
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, severity="")
 
@@ -98,6 +99,41 @@ STRONG = re.compile(r"(?i)(?:^|/)(?:consents?|revoke|revocations?|enroll\w*|role
                     r"|keys|secrets?|credentials?)(?=/|$|[-_.{])")
 
 
+# a guard the route model does not classify as auth: a FastAPI dependency named like a check, an Express
+# middleware list before the handler (`[validatedRequest, isSingleUserMode]`); the route is not "left out"
+UNMODELLED_GUARD = re.compile(r"\bDepends\(\s*(?:require|verify|ensure|check|get_current|current|validate|authori[sz]e"
+                              r"|authenticate)_?\w*")
+EXPRESS_GUARD = re.compile(r"^[ \t]*\[[^\]\n]*\b(?:valid\w*|require\w*|ensure\w*|verify\w*|protect\w*|guard\w*"
+                           r"|authenticate\w*|authori[sz]e\w*|is[A-Z]\w*)\b", re.M)
+# Next.js runs middleware.ts (proxy.ts from Next 16) before every route its matcher covers
+NEXT_GATE = re.compile(r"(?:^|/)(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$")
+
+
+def _guarded_elsewhere(project: Project, r: Route, gates: List[List[Tuple[str, object]]]) -> bool:
+    if r.lang == "py":
+        return bool(UNMODELLED_GUARD.search(r.body))
+    head = "\n".join(r.body.split("\n")[:3])
+    return bool(EXPRESS_GUARD.search(head)) or (r.framework == "next-app" and any(middleware_covers(g, r.path) for g in gates))
+
+
+def _next_gates(project: Project) -> List[List[Tuple[str, object]]]:
+    """The matchers of each Next.js middleware or proxy file: [("all", None)] without a matcher."""
+    out: List[List[Tuple[str, object]]] = []
+    for f in project.files:
+        if f.kind != "js" or f.is_test or not f.text or not NEXT_GATE.search(f.rel):
+            continue
+        mm = MATCHER.search(f.text)
+        gate: List[Tuple[str, object]] = []
+        for spec in re.findall(r"""['"`]([^'"`\n]+)['"`]""", mm.group(1)) if mm else []:
+            neg = re.search(r"\(\?!([^)\n]{0,200})\)", spec)
+            if neg:
+                gate.append(("except", [x.strip().lstrip("/").replace(".*", "").rstrip("/") for x in neg.group(1).split("|")]))
+            else:
+                gate.append(("prefix", re.sub(r"/:\w+[*+?]?$|/\(\.\*\)$|/\*$", "", spec) or "/"))
+        out.append(gate or [("all", None)])
+    return out
+
+
 # shared objects a public route may legitimately write too (a database handle is every route's)
 GENERIC_STATE = re.compile(r"(?i)^(?:db|database|session|conn|connection|cursor|engine|redis|cache|client|mongo|supabase|prisma|store)$")
 
@@ -110,9 +146,12 @@ def inconsistent_auth(project: Project, routes: List[Route], add: Add, heavy: Se
     scope = {id(r): app_scope(project, r) for r in live}
     authed = [r for r in live if r.has_auth]
     methods: Dict[str, List[str]] = {}
+    gates = _next_gates(project)
     for r in live:
         if r.has_auth or OPEN_BY_DESIGN.search(r.path) or ADMIN_PATH.search(r.path):
             continue  # other languages: auth set on route groups and extractors is not modelled well enough yet
+        if _guarded_elsewhere(project, r, gates):
+            continue
         # an authenticated route counts unless it is registered on another app built in the same file
         refs = [a for a in authed if a.file != r.file or scope[id(a)] == scope[id(r)]]
         if (SENSITIVE if r.mutating else READ_SENSITIVE).search(r.path):
@@ -219,7 +258,8 @@ def sim_routes(project: Project, routes: List[Route], add: Add) -> None:
                 continue
             here = app_scope(project, r)
             real_use = set().union(set(), *(uses(x.body) for x in real if app_scope(project, x) == here))
-            shared = sorted(n for n in uses(r.body) & real_use if _writes_through(n, r.body, methods))
+            own = {n for n in names if re.search(r"(?m)^[ \t]+" + re.escape(n) + r"[ \t]*(?::[^=\n]+)?=(?!=)", r.body)}
+            shared = sorted(n for n in (uses(r.body) - own) & real_use if _writes_through(n, r.body, methods))
             if shared:
                 add(r.file, r.line, "TRUST002",
                     f"{'/'.join(r.methods)} {r.path} is a simulation/demo route on the production app and uses "
@@ -293,6 +333,9 @@ PERSISTED = re.compile(r"\.write(?:_text)?[ \t]*\(|\bset_key[ \t]*\(|writeFileSy
 OR_LITERAL = re.compile(r"^[^\n)]*\)[ \t]*\)?[ \t]*or[ \t]*" + PLACEHOLDER.pattern[4:], re.I)
 ASSIGN_ENV = re.compile(r"(?m)^[ \t]*(\w+)[ \t]*=[ \t]*os\s*\.\s*(?:environ\s*\.\s*get|getenv)\s*\(\s*" + KEY_ENV)
 DEV_GUARD = re.compile(r"(?i)\bif\b[^\n]*(?:debug|testing|test_mode|development)")
+# an API or auth token (no signing secret in its name) that the server prints or logs when it generates one
+ANNOUNCED_TOKEN = re.compile(r"(?i)^(?!\w*(?:SECRET|SIGN|HMAC|SALT|PEPPER|JWT|_KEY))\w*TOKEN\w*$")
+ANNOUNCED = re.compile(r"\bprint\s*\(|\blog(?:ger|ging)?\s*\.\s*(?:warning|warn|info)\s*\(")
 
 
 # a production guard that refuses to start: `if is_prod:` ... names the variables or `:memory:` ... `raise RuntimeError`
@@ -348,6 +391,9 @@ def ephemeral_secret(project: Project, add: Add, guarded: Set[str]) -> None:
             for k in range(n, min(n + 12, len(lines))):
                 if RANDOM.search(lines[k]) and "=" in lines[k] and k + 1 not in seen:
                     seen.add(k + 1)
+                    after = "\n".join(lines[k + 1:k + 8])
+                    if ANNOUNCED_TOKEN.search(m.group(2)) and ANNOUNCED.search(after):
+                        break  # an access token generated at startup and shown to the operator: a fail-closed default
                     if not PERSISTED.search("\n".join(lines[k + 1:k + 5])):  # a generated key saved for next time is stable
                         _report(f, k + 1, m.group(2), "random", add, m.group(2) in guarded)
                     break
@@ -372,16 +418,19 @@ def _report(f: SourceFile, line: int, env: str, kind: str, add: Add, guarded: bo
 # ------------------------------------------------------------------ TRUST005
 STATE_CTX = re.compile(r"(?i)revok|revocation|consent|audit|ledger|token|nonce|challenge|replay|blocklist|denylist|quota|custody")
 MEMORY_DB = re.compile(r"""['"]:memory:['"]""")
-STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|otp"
+STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|(?<![A-Za-z])otp|(?-i:Otp)"
               r"|(?:issued|consumed|used|valid|active|refresh|reset|auth|access|api)_?tokens?)\w*")
 STATE_DEF = re.compile(r"(?mi)^[ \t]*((?:self[ \t]*\.[ \t]*)?" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
                        r"(?:\{[ \t]*\}|dict[ \t]*\([ \t]*\)|set[ \t]*\([ \t]*\)|(?:collections[ \t]*\.[ \t]*)?defaultdict[ \t]*\(|new[ \t]+(?:Map|Set)[ \t]*\()")
-JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*(?:\{[ \t]*\}|new[ \t]+(?:Map|Set)[ \t]*\()")
+JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
+                          r"(?:\{[ \t]*\}|new[ \t]+(?:Map|Set)[ \t]*(?:<[^>\n]*>)?[ \t]*\([ \t]*\))")  # empty: filled at run time
 EXPIRY_LIB = re.compile(r"TTLCache|ExpiringDict|expiringdict|lru-cache|node-cache|redis", re.I)
 
 
 def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
     for f in _code(project):
+        if f.is_client:
+            continue  # browser code: its state lives in one user's page, not in a server process
         text = f.text or ""
         m = next((m for m in MEMORY_DB.finditer(text)
                   if _security_context(text, m.start(), f.rel) and not _not_code(f.line(f.line_at(m.start())))), None)
@@ -397,13 +446,36 @@ def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
             continue
         for d in (STATE_DEF if f.kind == "py" else JS_STATE_DEF).finditer(text):
             name = d.group(1).split(".")[-1].strip()
+            if f.kind == "py" and "." not in d.group(1) and _in_function(text, d.start(1)):
+                continue  # a local variable: built and dropped on each call
+            if f.kind != "py" and d.group(0)[:1] in " \t":
+                continue  # an indented const/let/var lives in a function or block, not in the module
             pruned = re.search(r"\b" + re.escape(name) + r"\s*\.\s*(?:pop|popitem|clear|discard|remove|delete)\s*\(|\bdel\s+[\w.]*\b"
                                + re.escape(name) + r"\s*\[|\b" + re.escape(name) + r"\s*=\s*\{[^}\n]*\bfor\b", text)
-            if pruned:
+            # assigned again after its definition (`lastNonces = new Map()` on each render): it is replaced, not grown
+            reset = re.search(r"(?m)^[ \t]*(?:self[ \t]*\.[ \t]*)?" + re.escape(name) + r"[ \t]*=(?!=)", text[d.end():])
+            if pruned or reset:
                 continue
             add(f, f.line_at(d.start(1)), "TRUST005",
                 f"`{name}` keeps security state in process memory with no expiry: it grows without bound, is forgotten on "
                 "restart and is not shared between workers, so a revoked or used token can be accepted again.")
+
+
+def _in_function(text: str, at: int) -> bool:
+    """The Python line at offset `at` is inside a def (climbing out through if/for/with blocks; a class body is not)."""
+    line_start = text.rfind("\n", 0, at) + 1
+    indent = at - line_start
+    for line in reversed(text[:line_start].split("\n")):
+        if indent == 0:
+            return False
+        stripped = line.lstrip()
+        if stripped and not stripped.startswith(("#", ")", "]")) and len(line) - len(stripped) < indent:
+            if stripped.startswith(("def ", "async def ")):
+                return True
+            if stripped.startswith("class "):
+                return False
+            indent = len(line) - len(stripped)
+    return False
 
 
 def _security_context(text: str, at: int, rel: str) -> bool:
@@ -467,12 +539,10 @@ def unbounded_state(project: Project, add: Add) -> None:
     for f in _code(project):
         if not f.rel.endswith(".py") or not PER_CLIENT.search(f.text or ""):
             continue
-        tree = f.cache.get("ast")
-        if not isinstance(tree, ast.Module):
-            try:
-                tree = ast.parse(f.text or "")
-            except (SyntaxError, ValueError):
-                continue
+        try:
+            tree = py_tree(f)
+        except (SyntaxError, ValueError):
+            continue
         cands: List[Tuple[ast.AST, str, str, int]] = []  # (scope, reference, name, line of the empty map)
         for node in tree.body:
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and _empty_map(node.value):
@@ -491,7 +561,7 @@ def unbounded_state(project: Project, add: Add) -> None:
                 continue  # assigned in two places: one finding, at the first
             seen.add((id(scope), ref))
             where = name + " " + f.rel.rsplit("/", 1)[-1][:-3]  # `RateLimiter._hits`, or a module named rate_limit.py
-            if not PER_CLIENT.search(where) or BOUNDED.search(ast.get_source_segment(f.text or "", scope) or f.text or ""):
+            if not PER_CLIENT.search(where) or BOUNDED.search(source_segment(f.text or "", scope) or f.text or ""):
                 continue  # the scope caps or expires its keys
             line, evicts = _growth(scope, ref)
             if line and not evicts:

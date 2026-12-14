@@ -11,7 +11,7 @@ import posixpath
 import re
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .guard import GUARD, finditer
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, severity="")
@@ -124,7 +124,7 @@ def _py_mock_fallback(sf: SourceFile, add: Add) -> None:
     if tree is None:
         return
     lines: Set[int] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.ExceptHandler):
             if _catches_import_error(node):
                 continue  # a stand-in for an optional module, not data
@@ -162,11 +162,8 @@ def _mock_name(node: ast.AST) -> str:
 
 
 def _py_tree(sf: SourceFile) -> Optional[ast.Module]:
-    tree = sf.cache.get("ast")
-    if tree is not None:
-        return tree
     try:
-        return ast.parse(sf.text or "")
+        return py_tree(sf)
     except (SyntaxError, ValueError):
         return None
 

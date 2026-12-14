@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import sys
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -41,7 +42,7 @@ from .lexer import js_views, py_views
 PARALLEL_MIN_FILES = 64
 MAX_WORKERS = 4
 WAVE1_TASKS = ("js", "py_jvm", "other_langs", "secrets")
-WAVE2_TASKS = ("project", "quality_ui", "data_rel_ai_contracts")
+WAVE2_TASKS = ("project", "project_api", "quality_ui", "data_rel_ai_contracts")
 
 
 def _prime_file_state(project: Project) -> None:
@@ -72,6 +73,7 @@ class ParallelOutcome:
     skipped: List[str] = field(default_factory=list)
     internal_errors: List[str] = field(default_factory=list)
     fallback_reason: Optional[str] = None
+    generated: List[str] = field(default_factory=list)  # files read as generated bundles (secrets only)
     failed_task: Optional[str] = None
     error: Optional[str] = None
 
@@ -100,8 +102,10 @@ def _run_wave_task(
     root_str: str,
     worker_opts: Dict[str, Any],
     routes: Optional[List[Route]] = None,
-) -> Tuple[str, List[Finding], List[Route], List[str], List[str]]:
+) -> Tuple[str, List[Finding], List[Route], List[str], List[str], List[str]]:
     """Execute one wave task inside a worker process."""
+    warnings.simplefilter("ignore", SyntaxWarning)  # as in scanner.scan: the scanned code's escapes are not ours
+    warnings.filterwarnings("ignore", "invalid escape sequence", DeprecationWarning)
     GUARD.reset(float(worker_opts["file_timeout"]))
     H.CUSTOM.reset(
         list(worker_opts["auth_helpers"]),
@@ -118,6 +122,8 @@ def _run_wave_task(
             prediscovered=worker_opts.get("prediscovered"),
             ignore_file=bool(worker_opts.get("ignore_file", True)),
         )
+        GUARD.scale_to(len(project.files))
+        project.preload()
         raw: List[Finding] = []
         emit = raw.append
         found_routes: List[Route] = []
@@ -143,7 +149,9 @@ def _run_wave_task(
         elif task_name == "secrets":
             SecretScanner(project, emit).run()
         elif task_name == "project":
-            ProjectScanner(project, emit, routes or []).run()
+            ProjectScanner(project, emit, routes or [], parts="main").run()
+        elif task_name == "project_api":
+            ProjectScanner(project, emit, routes or [], parts="api").run()
         elif task_name == "quality_ui":
             QualityScanner(project, emit).run()
             UiScanner(project, emit).run()
@@ -153,7 +161,9 @@ def _run_wave_task(
             ReliabilityScanner(project, emit, all_routes).run()
             AiScanner(project, emit, all_routes).run()
             ContractScanner(project, emit, all_routes).run()
-        return task_name, raw, found_routes, list(GUARD.skipped), list(GUARD.internal_errors)
+        # the secrets task reads every file, so it knows which ones are generated bundles (checked for secrets only)
+        generated = [sf.rel for sf in project.files if sf.skip_reason == "generated_bundle"] if task_name == "secrets" else []
+        return task_name, raw, found_routes, list(GUARD.skipped), list(GUARD.internal_errors), generated
     finally:
         store.ENABLED = previous_cache
 
@@ -187,12 +197,13 @@ def run_parallel(
     raw: List[Finding] = []
     all_routes: List[Route] = []
     skipped: List[str] = []
+    generated: List[str] = []
     internal_errors: List[str] = []
 
     def _collect_wave(
         futs: Dict[str, concurrent.futures.Future],
-    ) -> Tuple[Optional[Dict[str, Tuple[str, List[Finding], List[Route], List[str], List[str]]]], Optional[Tuple[str, Exception]]]:
-        results: Dict[str, Tuple[str, List[Finding], List[Route], List[str], List[str]]] = {}
+    ) -> Tuple[Optional[Dict[str, Tuple[str, List[Finding], List[Route], List[str], List[str], List[str]]]], Optional[Tuple[str, Exception]]]:
+        results: Dict[str, Tuple[str, List[Finding], List[Route], List[str], List[str], List[str]]] = {}
         for name, fut in futs.items():
             try:
                 results[name] = fut.result()
@@ -218,7 +229,8 @@ def run_parallel(
                     error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {exc}); fell back to sequential execution",
                 )
             for name in WAVE1_TASKS:
-                _t, w_raw, w_routes, w_skip, w_err = wave1_results[name]
+                _t, w_raw, w_routes, w_skip, w_err, w_gen = wave1_results[name]
+                generated.extend(w_gen)
                 raw.extend(w_raw)
                 all_routes.extend(w_routes)
                 skipped.extend(w_skip)
@@ -238,7 +250,7 @@ def run_parallel(
                     error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {exc}); fell back to sequential execution",
                 )
             for name in WAVE2_TASKS:
-                _t, w_raw, _w_routes, w_skip, w_err = wave2_results[name]
+                _t, w_raw, _w_routes, w_skip, w_err, _w_gen = wave2_results[name]
                 raw.extend(w_raw)
                 skipped.extend(w_skip)
                 internal_errors.extend(w_err)
@@ -250,6 +262,7 @@ def run_parallel(
         )
     return ParallelOutcome(
         ok=True,
+        generated=generated,
         findings=raw,
         routes=all_routes,
         skipped=skipped,

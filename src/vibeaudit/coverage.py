@@ -80,12 +80,20 @@ NO_ANALYZER_EXTS = frozenset((
 UNKNOWN_LISTED = 200  # the list is capped, the count is not
 
 
-def unknown_surface(project: Project, timed_out: bool = False) -> Dict[str, Any]:
-    """Files the scanner could not read, parse or understand: counted and listed, never skipped silently."""
+def unknown_surface(project: Project, timed_out: bool = False, guard_skipped: Any = ()) -> Dict[str, Any]:
+    """Files the scanner could not read, parse or understand, or whose checks ran out of their time budget:
+    counted and listed, never skipped silently."""
+    over_budget = set()
+    for entry in guard_skipped:
+        rel, _sep, rest = str(entry).partition(": ")
+        if "took longer than" in rest:
+            over_budget.add(rel)
     files: List[Dict[str, str]] = []
     for sf in project.files:
-        reason = ""
-        if sf.skip_reason in ("size_limit", "read_error"):
+        reason = "timed_out" if sf.rel in over_budget else ""
+        if reason:
+            pass
+        elif sf.skip_reason in ("size_limit", "read_error"):
             reason = sf.skip_reason
         elif _ext(sf.rel) in NO_ANALYZER_EXTS:
             reason = "no_analyzer"
@@ -235,5 +243,5 @@ def build(
         "incomplete_reasons": incomplete_reasons,
         "scanners": scanners,
         "external": ext_map,
-        "unknown_surface": unknown_surface(project, scan_timed_out),
+        "unknown_surface": unknown_surface(project, scan_timed_out, guard_skipped),
     }

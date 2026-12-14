@@ -6,7 +6,7 @@ import ast
 import re
 from typing import Callable, List
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .guard import GUARD, finditer
 from .model import Finding, Route
 
@@ -52,15 +52,13 @@ class ReliabilityScanner:
 
     # ------------------------------------------------------------- python
     def _python(self, sf: SourceFile) -> None:
-        tree = sf.cache.get("ast")
-        if tree is None:
-            try:
-                tree = ast.parse(sf.text or "")
-            except (SyntaxError, ValueError, RecursionError):
-                return
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError, RecursionError):
+            return
         from .pyscan import dotted, walk_shallow
 
-        for node in ast.walk(tree):
+        for node in walk(tree):
             GUARD.tick()
             if isinstance(node, ast.Call):
                 d = dotted(node.func)

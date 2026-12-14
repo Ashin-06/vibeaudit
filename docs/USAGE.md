@@ -128,7 +128,7 @@ Every command has `--help`.
 | `--allow-empty` | Exit 0 even when 0 files are scanned instead of failing with an empty-scan error. |
 | `--score-model MODEL` | Scoring formula: `diminishing-v2` (default, size-normalized) or `linear-v1` (legacy `100 - penalty`). |
 | `--profile NAME` | Preset profile: `vibe-web` (default web/app balance), `security` (vulnerabilities/secrets/auth/deps/AI only), `ai-agent` (focuses on security/AI/backend, disables `ui`/`quality`), `production-quality` (reliability, data, quality, UI), or `strict-ci` (fails on `medium`, includes preview rules, fails on partial coverage). |
-| `-j`, `--jobs N` | Parallel worker processes for large repos (default: `1`; `0` auto-selects up to 4 cores). |
+| `-j`, `--jobs N` | Parallel worker processes for repos of 64 files or more (default: `0`, auto-selects up to 4 cores; `1` runs in one process). |
 | `--no-cache` | Do not read or write cached scan results, registry, vulnerability and LLM answers for this scan. |
 | `-q`, `--quiet` / `--no-color` | Print only the summary / plain text. |
 

@@ -26,7 +26,7 @@ from test_performance import _build  # noqa: E402
 from vibeaudit.scanner import Options, scan  # noqa: E402
 
 FILES = 4000
-MEASURED_SECONDS = 17.5  # cold scan of FILES files on ubuntu-latest, Python 3.12, cache off (2026-12-14)
+MEASURED_SECONDS = 10.5  # cold scan of FILES files on ubuntu-latest, Python 3.12, cache off (2026-12-14, was 17.5 before #203)
 MARGIN = 2.0  # runner noise; a scan twice as slow fails
 BUDGET_SECONDS = MEASURED_SECONDS * MARGIN
 

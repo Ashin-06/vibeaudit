@@ -54,8 +54,8 @@ def _unknown_surface(res: "Result") -> str:
     if not u.get("count"):
         return ""
     shown = ", ".join(x["file"] for x in u["files"][:5]) + (", ..." if u["count"] > 5 else "")
-    return (f"Unknown surface: {u['count']} files were not analyzed (unparsable, unreadable, too large or in a "
-            f"language with no analyzer; secrets are still checked): {shown}")
+    return (f"Unknown surface: {u['count']} files were not analyzed (unparsable, unreadable, too large, timed out or "
+            f"in a language with no analyzer; secrets are still checked): {shown}")
 
 
 def _diminishing_score(penalty: int, files: int) -> int:

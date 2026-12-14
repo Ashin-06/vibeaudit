@@ -7,7 +7,7 @@ import ast
 import re
 from typing import Callable, Dict, List, Set
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .guard import GUARD, finditer
 from .lexer import match_close
 from .model import Finding, Route
@@ -113,19 +113,17 @@ class DataScanner:
 
     # ------------------------------------------------------------- python
     def _python(self, sf: SourceFile, serverless: bool) -> None:
-        tree = sf.cache.get("ast")
-        if tree is None:
-            try:
-                tree = ast.parse(sf.text or "")
-            except (SyntaxError, ValueError, RecursionError):
-                return
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError, RecursionError):
+            return
         from .pyscan import dotted
 
         parents_memo: List[Dict[int, ast.AST]] = []
 
         def parents() -> Dict[int, ast.AST]:  # built on first use: only datetime.now() checks need it
             if not parents_memo:
-                parents_memo.append({id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)})
+                parents_memo.append({id(child): parent for parent in walk(tree) for child in ast.iter_child_nodes(parent)})
             return parents_memo[0]
 
         # `import datetime as dt`, `from datetime import datetime as DT`: resolve the first name of a call.
@@ -148,7 +146,7 @@ class DataScanner:
             head, _, rest = d.partition(".")
             return aliases.get(head, head) + ("." + rest if rest else "")
 
-        for node in ast.walk(tree):
+        for node in walk(tree):
             GUARD.tick()
             # range(start, stop, step) walks a list in chunks: one batched query per chunk is the fix, not N+1
             chunked = isinstance(getattr(node, "iter", None), ast.Call) and dotted(node.iter.func) == "range" and len(node.iter.args) == 3  # type: ignore[attr-defined]

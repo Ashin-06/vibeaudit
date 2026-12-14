@@ -30,6 +30,9 @@ def _make_poly_repo(root: Path, count_per_kind: int = 25) -> None:
         "app.post('/echo', (req, res) => { res.send(req.query.msg); });\n"
     )
     (root / "Dockerfile").write_text("FROM python:3.12\nCOPY . /app\n")
+    # a base class whose subclass lives in another file: QA005 must see the subclass in a worker too
+    (root / "store.py").write_text("class Store:\n    def save(self, x):\n        raise NotImplementedError\n")
+    (root / "zsql.py").write_text("from store import Store\n\nclass SqlStore(Store):\n    def save(self, x):\n        return x\n")
     for i in range(count_per_kind):
         sub = root / f"pkg_{i % 5}"
         sub.mkdir(exist_ok=True)
@@ -55,6 +58,7 @@ def test_parallel_scan_matches_sequential_exactly(tmp_path):
         return sorted((f.rule_id, f.file, f.line, f.severity, f.fingerprint) for f in res.findings)
 
     assert sig(par) == sig(seq)
+    assert not [f for f in par.findings if f.rule_id == "QA005" and f.file == "store.py"]
     assert sorted((r.file, r.line, r.path, r.has_auth) for r in par.routes) == \
         sorted((r.file, r.line, r.path, r.has_auth) for r in seq.routes)
     assert par.score == seq.score
