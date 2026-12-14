@@ -9,7 +9,7 @@ import re
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .deps import collect, pep503
-from .files import VALUES, Project, SourceFile, depend, probe, untracked
+from .files import VALUES, Project, SourceFile, depend, probe, untracked, py_tree, walk
 from .guard import GUARD, finditer
 from .model import Finding
 from .stdlib import NODE_BUILTINS, PYTHON_STDLIB
@@ -290,18 +290,15 @@ class QualityScanner:
 
     # ------------------------------------------------------------- python
     def _python(self, sf: SourceFile) -> None:
-        tree = sf.cache.get("ast")
-        if tree is None:
-            try:
-                tree = ast.parse(sf.text or "")
-            except (SyntaxError, ValueError, RecursionError):
-                return
-            sf.cache["ast"] = tree
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError, RecursionError):
+            return
         if not isinstance(tree, ast.Module):
             return
         guarded = self._optional_import_nodes(tree)
         reported = self.reported_py  # one finding per undeclared package per project, not one per file
-        for node in ast.walk(tree):
+        for node in walk(tree):
             GUARD.tick()
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._python_stub(sf, node, tree)
@@ -320,7 +317,7 @@ class QualityScanner:
         """Imports inside `try: ... except ImportError`, `if TYPE_CHECKING:` or a Python version or platform
         check (`if sys.version_info >= (3, 15):`, `if sys.platform == "win32":`) are optional by design."""
         out: Set[int] = set()
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if isinstance(node, ast.Try) and any(
                     h.type is None or re.search(r"ImportError|ModuleNotFoundError|Exception", ast.unparse(h.type)) for h in node.handlers):
                 out.update(id(n) for st in node.body for n in ast.walk(st))
@@ -397,13 +394,10 @@ class QualityScanner:
         sf = self.p.get(rel)
         if sf is None or sf.text is None:
             return None
-        tree = sf.cache.get("ast")
-        if tree is None:
-            try:
-                tree = ast.parse(sf.text)
-            except (SyntaxError, ValueError, RecursionError):
-                return None
-            sf.cache["ast"] = tree
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError, RecursionError):
+            return None
         if not isinstance(tree, ast.Module):
             return None
         names = _module_names(tree)
@@ -418,10 +412,11 @@ class QualityScanner:
             for f in self.p.files:
                 if f.kind != "py" or f.text is None or "class " not in f.text:
                     continue
-                tree = f.cache.get("ast")
-                if tree is None:
-                    continue  # not parsed (syntax error): no base classes to learn from it
-                for node in ast.walk(tree):
+                try:  # parse here when no earlier step has: a parallel worker has not parsed the other files
+                    tree = py_tree(f)
+                except (SyntaxError, ValueError):
+                    continue  # no base classes to learn from a file that does not parse
+                for node in walk(tree):
                     if isinstance(node, ast.ClassDef):
                         self._bases.update(ast.unparse(b).split(".")[-1].split("[")[0] for b in node.bases)
         return self._bases
@@ -440,7 +435,7 @@ class QualityScanner:
             return
         if re.fullmatch(r"__\w+__", fn.name):  # type: ignore[attr-defined]
             return  # __setitem__ raising NotImplementedError is a deliberately read-only container
-        owner = next((c for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and fn in c.body), None)
+        owner = next((c for c in walk(tree) if isinstance(c, ast.ClassDef) and fn in c.body), None)
         if owner is not None:
             bases = " ".join(ast.unparse(b) for b in owner.bases) + " " + " ".join(ast.unparse(k.value) for k in owner.keywords)
             if re.search(r"ABC|Protocol|Interface|Base|Mixin|Abstract|metaclass", bases + " " + owner.name) or empty:

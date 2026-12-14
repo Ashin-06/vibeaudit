@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--profile", default=None, choices=list(PROFILES),
                    help="preset rule and threshold profile (vibe-web, security, ai-agent, production-quality, strict-ci)")
     s.add_argument("-j", "--jobs", type=int, default=None, metavar="N",
-                   help="parallel worker processes for large repos (default: 1; 0 = auto up to 4 cores)")
+                   help="parallel worker processes for repos of 64 files or more (default: 0 = auto, up to 4; 1 = one process)")
     s.add_argument("--llm", choices=["gemini", "openai", "openrouter", "anthropic"],
                    help="use an LLM to triage findings (needs GEMINI_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY / ANTHROPIC_API_KEY)")
     s.add_argument("--llm-model", help="model name for the LLM provider")
@@ -1297,7 +1297,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
             print("vibeaudit: --scan-timeout must be a positive number of seconds", file=sys.stderr)
             return 2
         scan_timeout = float(scan_timeout_raw)
-    jobs_raw = pick(a.jobs, "jobs", 1)
+    jobs_raw = pick(a.jobs, "jobs", 0)
     if isinstance(jobs_raw, bool) or not isinstance(jobs_raw, int) or jobs_raw < 0:
         print("vibeaudit: --jobs must be a non-negative integer", file=sys.stderr)
         return 2

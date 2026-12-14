@@ -12,6 +12,7 @@ import copy
 import re
 import time
 import traceback
+from functools import lru_cache
 from typing import Any, Callable, Dict, Iterator, List, Optional, Pattern, Tuple, Union
 
 
@@ -69,12 +70,14 @@ class Guard:
     def __init__(self) -> None:
         self.memo: Optional[StepMemo] = None
         self.budget = 30.0
+        self.project_scale = 1.0  # a project-wide step gets budget * this: repositories differ in size
         self.deadline: Optional[float] = None
         self.skipped: List[str] = []
         self.internal_errors: List[str] = []
 
     def reset(self, budget: float) -> None:
         self.budget = budget
+        self.project_scale = 1.0
         self.deadline = None
         self.skipped = []
         self.internal_errors = []
@@ -137,14 +140,23 @@ class Guard:
         finally:
             memo.capture, memo.effects, files.READS = None, None, None
 
+    def scale_to(self, files: int) -> None:
+        """Give project-wide steps budget * files/500 (at least budget): they read every file, so a fixed
+        budget would stop them on any large repository."""
+        self.project_scale = max(1.0, files / 500)
+
     def _run(self, where: str, phase: str, fn: Callable, *args):
+        # Every file's step has its own budget, also inside a project-wide step (whose deadline comes back after
+        # it); a project-wide step nested in another shares the outer one's.
         outer = self.deadline
-        if outer is None:
-            self.deadline = time.monotonic() + self.budget
+        project = where == "<project>"
+        budget = self.budget * (self.project_scale if project else 1.0)
+        if outer is None or not project:
+            self.deadline = time.monotonic() + budget
         try:
             return fn(*args)
         except FileTimeout:
-            self.skipped.append(f"{where}: {phase} took longer than {self.budget:g}s and was stopped")
+            self.skipped.append(f"{where}: {phase} took longer than {budget:g}s and was stopped")
         except RecursionError:
             self.skipped.append(f"{where}: {phase} skipped, the code is too deeply nested")
         except MemoryError:
@@ -154,16 +166,115 @@ class Guard:
             self.internal_errors.append(
                 f"{where}: {phase}: {type(e).__name__}: {str(e)[:200]} (at {frame.filename.rsplit('vibeaudit', 1)[-1]}:{frame.lineno})")
         finally:
-            if outer is None:
-                self.deadline = None
+            self.deadline = outer
         return None
 
 
 GUARD = Guard()
 
 
+_PREFIXES: Dict[Tuple[str, int], Optional[Tuple[str, ...]]] = {}
+
+
+def _literal_prefixes(items: Any) -> Tuple[List[str], bool]:
+    """Literal strings one of which starts every match of the parsed pattern `items` (zero-width assertions
+    skipped), and whether the whole of `items` was literal."""
+    from re import _constants as C  # type: ignore[attr-defined]
+
+    acc = [""]
+    for op, av in items:
+        if op is C.AT:
+            continue
+        if op is C.LITERAL:
+            acc = [a + chr(av) for a in acc]
+            continue
+        if op is C.BRANCH or (op is C.SUBPATTERN and not av[1] and not av[2]):
+            parts = [_literal_prefixes(alt) for alt in (av[1] if op is C.BRANCH else [av[3]])]
+            acc = [a + p for a in acc for got, _ in parts for p in got]
+            if len(acc) > 16:
+                return [""], False
+            if not all(done for _, done in parts):
+                return acc, False
+            continue
+        return acc, False
+    return acc, True
+
+
+def _required(items: Any) -> Optional[List[str]]:
+    """Literal strings one of which appears in every match of the parsed pattern `items`: the literal start of
+    any mandatory part of it (the longest such set wins), or None when none is known."""
+    from re import _constants as C  # type: ignore[attr-defined]
+
+    repeats = (C.MAX_REPEAT, C.MIN_REPEAT, getattr(C, "POSSESSIVE_REPEAT", C.MAX_REPEAT))
+    seq = list(items)
+    best: Optional[List[str]] = None
+
+    def consider(cand: Optional[List[str]]) -> None:
+        nonlocal best
+        if cand and all(cand) and len(cand) <= 16 and (
+                best is None or (min(map(len, cand)), -len(cand)) > (min(map(len, best)), -len(best))):
+            best = cand
+
+    for i, (op, av) in enumerate(seq):
+        if op is C.AT:
+            continue
+        consider(_literal_prefixes(seq[i:])[0])
+        if op is C.SUBPATTERN and not av[1] and not av[2]:
+            consider(_required(av[3]))
+        elif op in repeats and av[0] >= 1:
+            consider(_required(av[2]))
+        elif op is C.BRANCH:
+            alts = [_required(alt) for alt in av[1]]
+            if all(alts):
+                consider(sorted({x for alt in alts for x in alt or ()}))
+    return best
+
+
+def required_literals(pattern: str, flags: int) -> Optional[Tuple[str, ...]]:
+    """Literals of length >= 3, one of which every match of `pattern` contains, or None when there are none.
+    A text containing none of them has no match: the regex need not run over it. For a case-insensitive
+    pattern the tuple starts with "" and holds the literals lowercased."""
+    key = (pattern, flags)
+    if key not in _PREFIXES:
+        got: Optional[Tuple[str, ...]] = None
+        try:
+            from re import _parser  # type: ignore[attr-defined]
+
+            parsed = _parser.parse(pattern, flags)
+            lits = _required(parsed)
+            if lits and all(len(x) >= 3 for x in lits):
+                if not parsed.state.flags & re.IGNORECASE:
+                    got = tuple(dict.fromkeys(lits))
+                elif all(x.isascii() for x in lits):
+                    got = ("",) + tuple(dict.fromkeys(x.lower() for x in lits))  # "" marks: compare lowercased
+        except Exception:  # noqa: BLE001 - an unparsable or unusual pattern only loses the shortcut
+            got = None
+        _PREFIXES[key] = got
+    return _PREFIXES[key]
+
+
+@lru_cache(maxsize=8)
+def _ascii_lower(text: str) -> Optional[str]:
+    return text.lower() if text.isascii() else None
+
+
+def _absent(lits: Tuple[str, ...], text: str) -> bool:
+    """True when `text` cannot hold a match: it contains none of the literals one of which starts every match.
+    Case-insensitive literals (marked by a leading "") are compared lowercased, and only for an ASCII text,
+    where lowercasing is exactly what the regex engine's case folding does."""
+    if lits[0]:
+        return not any(x in text for x in lits)
+    low = _ascii_lower(text)
+    return low is not None and not any(x in low for x in lits[1:])
+
+
 def finditer(pattern: Union[str, Pattern[str]], text: str, flags: int = 0) -> Iterator["re.Match[str]"]:
-    """re.finditer that respects the current file's time budget."""
+    """re.finditer that respects the current file's time budget (and skips a text without the literal every
+    match starts with)."""
+    src, fl = (pattern, flags) if isinstance(pattern, str) else (pattern.pattern, pattern.flags)
+    lits = required_literals(src, fl) if isinstance(src, str) else None
+    if lits is not None and _absent(lits, text):
+        return
     it = re.finditer(pattern, text, flags) if isinstance(pattern, str) else pattern.finditer(text)
     for m in it:
         GUARD.tick()

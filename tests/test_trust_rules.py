@@ -98,6 +98,38 @@ def test_trust001_sensitive_route_without_auth(tmp_path):
     assert found(tmp_path / "d", {"app.py": FLASK}) == [("app.py", 13, "TRUST001")]
 
 
+# a guard the route model does not classify is still a guard: the route was not left out (corpus: PraisonAI,
+# anything-llm, 9router)
+UNMODELLED_DEP = FASTAPI_AUTH.replace("def audit_verify():", "def audit_verify(user=Depends(require_workspace_member)):")
+EXPRESS_LIST = EXPRESS.replace('app.post("/api/roles/assign", (req',
+                               'app.post("/api/roles/assign", [validatedRequest, isSingleUserMode], (req')
+NEXT_SESSION = '''import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth";
+export async function POST(request) {
+  if (!(await getSession(request))) return NextResponse.json({}, { status: 401 });
+  return NextResponse.json({ ok: true });
+}
+'''
+NEXT_KEYS = '''import { NextResponse } from "next/server";
+export async function DELETE(request, { params }) {
+  await deleteApiKey((await params).id);
+  return NextResponse.json({ ok: true });
+}
+'''
+NEXT_PROXY = r'''import { proxy as dashboardProxy } from "./dashboardGuard";
+export default async function proxy(request) { return dashboardProxy(request); }
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon\\.ico).*)"] };
+'''
+
+
+def test_trust001_route_with_a_guard_the_route_model_does_not_know(tmp_path):
+    assert found(tmp_path / "a", {"app/main.py": UNMODELLED_DEP}) == []
+    assert ("server.js", 5, "TRUST001") not in found(tmp_path / "b", {"server.js": EXPRESS_LIST})
+    app = {"src/app/api/session/route.js": NEXT_SESSION, "src/app/api/keys/[id]/route.js": NEXT_KEYS}
+    assert found(tmp_path / "c", app) == [("src/app/api/keys/[id]/route.js", 2, "TRUST001")]
+    assert found(tmp_path / "d", {**app, "src/proxy.js": NEXT_PROXY}) == []  # Next 16's middleware covers /api/keys
+
+
 def test_trust001_fixed(tmp_path):
     fixed = FASTAPI_AUTH.replace("def audit_verify():", "def audit_verify(_=Depends(require_admin)):")
     assert found(tmp_path / "a", {"app/main.py": fixed}) == []
@@ -145,6 +177,9 @@ def test_trust002_fixed(tmp_path):
     gated = SIM.replace('@app.post("/api/sim/challenge")\ndef sim_challenge():\n    return',
                         'if settings.debug:\n    @app.post("/api/sim/challenge")\n    def sim_challenge():\n        return')
     assert found(tmp_path / "b", {"app/main.py": gated, "app/guard.py": GUARD}) == []
+    # the test route builds its own `guard` (potato's webhook test sends through a local emitter)
+    local = SIM.replace("def sim_challenge():\n    return guard.", "def sim_challenge():\n    guard = get_guard()\n    return guard.")
+    assert found(tmp_path / "c", {"app/main.py": local, "app/guard.py": GUARD}) == []
     # a demo route that only reads a stateless analyzer is not flagged
     stateless = SIM.replace("guard.issue_challenge().model_dump()", "guard.public(None)")
     assert found(tmp_path / "c", {"app/main.py": stateless, "app/guard.py": GUARD}) == []
@@ -215,6 +250,24 @@ def test_trust004_ephemeral_or_placeholder_key(tmp_path):
         ("app/keys.py", 4, "TRUST004"), ("app/keys.py", 5, "TRUST004"), ("app/keys.py", 16, "TRUST004")]
 
 
+ANNOUNCED_TOKEN = '''import os
+import secrets
+import sys
+
+AUTH_TOKEN = os.environ.get("APP_API_TOKEN") or None
+if not AUTH_TOKEN:
+    AUTH_TOKEN = secrets.token_urlsafe(32)
+    print(f"generated API token (set APP_API_TOKEN to override): {AUTH_TOKEN}", file=sys.stderr)
+'''
+
+
+def test_trust004_access_token_shown_to_the_operator_is_not_a_signing_key(tmp_path):
+    # a bearer token generated at startup and printed (PraisonAI api_server): fail-closed, nothing is signed with it
+    assert found(tmp_path / "a", {"app/server.py": ANNOUNCED_TOKEN}) == []
+    signing = ANNOUNCED_TOKEN.replace("APP_API_TOKEN", "APP_SIGNING_SECRET")
+    assert found(tmp_path / "b", {"app/server.py": signing}) == [("app/server.py", 7, "TRUST004")]
+
+
 def test_trust004_fixed(tmp_path):
     fixed = '''import os
 
@@ -240,6 +293,36 @@ class RevocationStore:
 def test_trust005_in_memory_security_state(tmp_path):
     assert found(tmp_path, {"app/revocation.py": STATE}) == [
         ("app/revocation.py", 3, "TRUST005"), ("app/revocation.py", 4, "TRUST005"), ("app/revocation.py", 8, "TRUST005")]
+
+
+def test_trust005_local_variable_is_not_process_state(tmp_path):
+    # django-filer builds `deny_list = set()` inside a method on every call
+    local = '''class FolderPermissionManager:
+    revoked_tokens = {}
+
+    def id_list(self, user, perms):
+        if perms:
+            deny_list = set()
+            for p in perms:
+                deny_list.add(p)
+            return deny_list
+'''
+    assert found(tmp_path, {"app/perms.py": local}) == [("app/perms.py", 2, "TRUST005")]
+
+
+def test_trust005_not_security_state(tmp_path):
+    files = {
+        # `otp` inside another word (kicad-mcp-pro footprints, unleash timelineDotProps)
+        "app/board.py": "footprints = {}\n\ndef add(ref, fp):\n    footprints[ref] = fp\n",
+        # a fixed denylist, not state filled at run time (ruflo)
+        "app/validate.ts": 'export const DENYLISTED_ENV_NAMES = new Set(["PATH", "HOME"]);\n',
+        # replaced on every render, not grown (prompty)
+        "app/render.ts": "let lastNonces = new Map();\nexport function render(n) {\n  lastNonces = n;\n}\n",
+        # locals of a function with a multi-line signature, and of a JS function (prompty, pretix)
+        "app/prep.py": "def prepare(\n    agent,\n) -> dict:\n    nonces: dict[str, str] = {}\n    return nonces\n",
+        "app/prep.ts": "export function prep() {\n  const nonces = new Map();\n  var consent = {};\n  return nonces;\n}\n",
+    }
+    assert found(tmp_path, files) == []
 
 
 def test_trust005_fixed(tmp_path):

@@ -289,6 +289,7 @@ def _scan(root: str, opts: Options, project: Optional[Project] = None,
 def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding], emit: Callable[[Finding], None],
                   start: float) -> Result:
     notes: List[str] = []
+    GUARD.scale_to(len(project.files))
     deadline = (time.perf_counter() + opts.scan_timeout) if (opts.scan_timeout and opts.scan_timeout > 0) else None
     scan_timed_out = False
 
@@ -335,6 +336,10 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                 all_routes.extend(par_out.routes)
                 GUARD.skipped.extend(par_out.skipped)
                 GUARD.internal_errors.extend(par_out.internal_errors)
+                for rel in par_out.generated:
+                    gen = project.get(rel)
+                    if gen is not None:
+                        gen.skip_reason = "generated_bundle"
                 parallel_used = True
             elif par_out.error:
                 opts.log(f"warning: {par_out.error}")
@@ -345,6 +350,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                     "error": par_out.error,
                 }
         if not parallel_used:
+            project.preload()
             stages = [
                 lambda: js_routes.extend(JsScanner(project, emit).run()),
                 lambda: py_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run()),
@@ -514,6 +520,9 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                     f"{rule} was demoted to preview for this repository ({fp} of {total} reviewed findings, "
                     f"{rate:.0%}, were marked false positive in .vibeaudit/feedback.json)."
                 )
+    generated = sum(1 for sf in project.files if sf.skip_reason == "generated_bundle")
+    if generated and not cached_hit:
+        notes.append(f"{generated} generated, minified or vendored files were checked for secrets only.")
     if GUARD.skipped:
         notes.append(f"{len(GUARD.skipped)} file checks were skipped (time budget or nesting); see meta.skipped.")
     if GUARD.internal_errors:

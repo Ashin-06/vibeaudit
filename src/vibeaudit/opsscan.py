@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import Callable, Optional
+from typing import Callable
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .guard import GUARD, finditer
 from .lexer import match_close
 
@@ -114,14 +114,12 @@ def _jobs(sf: SourceFile, v, add: Add) -> None:
 def _py_tasks(sf: SourceFile):
     if not PY_TASK.search(sf.text or ""):
         return
-    tree: Optional[ast.Module] = sf.cache.get("ast")
-    if tree is None:
-        try:
-            tree = ast.parse(sf.text or "")
-        except (SyntaxError, ValueError):
-            return
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError):
+        return
     lines = (sf.text or "").splitlines()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list:
             deco = lines[node.decorator_list[0].lineno - 1] if node.decorator_list[0].lineno <= len(lines) else ""
             if PY_TASK.search(deco + "\n"):

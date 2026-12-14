@@ -26,7 +26,7 @@ from pathlib import PurePosixPath
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from . import heuristics as H
-from .files import Project, SourceFile
+from .files import Project, SourceFile, py_tree, walk
 from .model import Route
 
 Add = Callable[..., None]
@@ -106,11 +106,11 @@ class _PyIndex:
             if f.kind != "py" or f.is_test or f.is_example or not f.text or "migrations/" in f.rel:
                 continue
             try:
-                tree = ast.parse(f.text)
+                tree = py_tree(f)
             except (SyntaxError, ValueError, RecursionError):
                 continue
             self.trees[f.rel] = tree
-            for n in ast.walk(tree):
+            for n in walk(tree):
                 if isinstance(n, FN):
                     self.funcs[n.name].append((f.rel, n))
 
@@ -213,7 +213,7 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
         tree = idx.trees.get(r.file) if r.lang == "py" else None
         if tree is None:
             continue
-        for n in ast.walk(tree):
+        for n in walk(tree):
             if isinstance(n, FN) and min([d.lineno for d in n.decorator_list] + [n.lineno]) <= r.line <= n.lineno:
                 handlers[id(n)] = r
                 break
@@ -221,7 +221,7 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
     scoped: Set[str] = set()
     queries: List[Tuple[str, Fn, ast.Call, str, str]] = []
     for rel, tree in idx.trees.items():
-        for fn in (n for n in ast.walk(tree) if isinstance(n, FN)):
+        for fn in (n for n in walk(tree) if isinstance(n, FN)):
             for c in _own(fn):
                 if isinstance(c, ast.Call):
                     model, conds = _py_query(c)
@@ -233,7 +233,7 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
     # one hop: helper parameters that a route passes request data to
     seeds: Dict[int, Set[str]] = defaultdict(set)
     for tree in idx.trees.values():
-        for fn in (n for n in ast.walk(tree) if isinstance(n, FN) and id(n) in handlers):
+        for fn in (n for n in walk(tree) if isinstance(n, FN) and id(n) in handlers):
             taint = _py_tainted(fn, handlers[id(fn)], set())
             for c in (x for x in _own(fn) if isinstance(x, ast.Call)):
                 for _crel, cfn in idx.funcs.get(_name_of(c.func), [])[:3]:

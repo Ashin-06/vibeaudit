@@ -18,7 +18,7 @@ import re
 from typing import AbstractSet, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import heuristics as H
-from .files import Project, SourceFile, production_overrides
+from .files import Project, SourceFile, production_overrides, py_tree, source_segment, walk
 from .guard import GUARD
 from .lexer import py_views
 from .model import Finding, Route, join_path, make_evidence
@@ -520,7 +520,7 @@ def validated_idents(tree: ast.AST) -> Tuple[Set[str], List[Tuple[int, int, str]
     themselves, as (first line, last line, name) of the function that checks them."""
     attrs: Set[str] = set()
     local: List[Tuple[int, int, str]] = []
-    for fn in ast.walk(tree):
+    for fn in walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         checked = {n for n in (_ident_check(x) for x in ast.walk(fn)) if n}
@@ -540,7 +540,7 @@ def validated_idents(tree: ast.AST) -> Tuple[Set[str], List[Tuple[int, int, str]
 def _screened(tree: Optional[ast.AST], lineno: int, name: str) -> bool:
     """A raw value screened before use, in the function around `lineno`: an `if` that tests it (or a name derived from
     it) with a pattern or keyword check (`re.search(..)`, `any(k in s for k in deny)`) and returns or raises."""
-    fns = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+    fns = [f for f in walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
            and f.lineno <= lineno <= getattr(f, "end_lineno", f.lineno)] if tree is not None else []
     if not fns:
         return False
@@ -779,14 +779,10 @@ class PyScanner:
         return self.routes
 
     def _parse(self, sf: SourceFile) -> None:
-        tree = sf.cache.get("ast")  # kept between scans of a long-lived Project (vibeaudit watch); never mutated
-        if not isinstance(tree, ast.Module):
-            try:
-                tree = ast.parse(sf.text or "", filename=sf.rel)
-            except (SyntaxError, ValueError):
-                sf.cache["unparsed"] = True  # reported as unknown surface (coverage.unknown_surface)
-                return  # not valid Python (templates, Python 2, partial files): nothing to analyse
-        sf.cache["ast"] = tree
+        try:  # kept between scans of a long-lived Project (vibeaudit watch); never mutated
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError):
+            return  # not valid Python (templates, Python 2, partial files): reported as unknown surface
         self.trees.append((sf, tree))
 
     def _check_file(self, sf: SourceFile, tree: ast.Module) -> None:
@@ -799,7 +795,7 @@ class PyScanner:
         for sf, tree in self.trees:
             GUARD.tick()
             self._index_callables(sf, tree)
-            for node in ast.walk(tree):
+            for node in walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     bodies.setdefault(node.name, []).append(node)
                 elif isinstance(node, ast.Call):
@@ -812,7 +808,7 @@ class PyScanner:
                     # Flask's before_request, or a FastAPI / Starlette `@app.middleware("http")` that authenticates
                     if any(last_name(d.func if isinstance(d, ast.Call) else d) in ("before_request", "middleware")
                            for d in node.decorator_list):
-                        seg = ast.get_source_segment(sf.text or "", node) or ""
+                        seg = source_segment(sf.text or "", node) or ""
                         if H.AUTH_EVIDENCE.search(seg) or re.search(r"abort\s*\(\s*40[13]|redirect\s*\(", seg):
                             self.global_auth = True
                             self.global_roles = self.global_roles or bool(H.ADMIN_ROLE_EVIDENCE.search(seg))
@@ -823,10 +819,12 @@ class PyScanner:
                         self.auth_aliases.add(node.targets[0].id)
             if re.search(r"DEFAULT_PERMISSION_CLASSES[\s\S]{0,200}IsAuthenticated", sf.text or ""):
                 self.drf_default_auth = True
+        calls = {id(fn): [n for n in walk_shallow(fn) if isinstance(n, ast.Call)]  # each body walked once
+                 for nodes in bodies.values() for fn in nodes}
         direct = set()
         for name, nodes in bodies.items():
             for fn in nodes:
-                if any(isinstance(n, ast.Call) and is_llm_call(n, set()) for n in walk_shallow(fn) if n is not fn):
+                if any(is_llm_call(n, set()) for n in calls[id(fn)]):
                     direct.add(name)
         self.llm_funcs = direct
         for _ in range(3):
@@ -835,8 +833,8 @@ class PyScanner:
                 if name in self.llm_funcs:
                     continue
                 for fn in nodes:
-                    for n in walk_shallow(fn):
-                        if isinstance(n, ast.Call) and last_name(n.func) in self.llm_funcs and (
+                    for n in calls[id(fn)]:
+                        if last_name(n.func) in self.llm_funcs and (
                                 isinstance(n.func, ast.Name) or root_name(n.func) in ("self", "cls")):
                             new.add(name)
             if not new:
@@ -920,7 +918,7 @@ class PyScanner:
         unresolved_auth = False
         apps: Set[Tuple[str, str]] = set()
         for sf, tree in self.trees:
-            for node in ast.walk(tree):
+            for node in walk(tree):
                 if not isinstance(node, (ast.Assign, ast.AnnAssign)):
                     continue
                 target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if len(node.targets) == 1 else None
@@ -938,7 +936,7 @@ class PyScanner:
                     elif kind in ("FastAPI", "Flask", "APIFlask", "Quart"):
                         apps.add((sf.rel, var))
         for sf, tree in self.trees:
-            for node in ast.walk(tree):
+            for node in walk(tree):
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                         and node.func.attr in ("include_router", "register_blueprint") and node.args):
                     continue
@@ -1192,7 +1190,7 @@ class PyScanner:
     # ---------------------------------------------------------------- module
     def scan_module(self, tree: ast.Module) -> None:
         ctx = Ctx("module", set())
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if isinstance(node, ast.ClassDef) and any("Tool" in dotted(b) for b in node.bases):
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in ("_run", "_arun", "run", "execute", "__call__", "forward"):
@@ -1206,7 +1204,7 @@ class PyScanner:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
                         self.view_methods.add(id(item))
         self.walk_block(tree.body, ctx)
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.scan_function(node)
             elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
@@ -2306,11 +2304,11 @@ class PyScanner:
 
     def check_module_text(self, tree: ast.Module) -> None:
         sf = self.sf
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 for d in node.decorator_list:
                     if last_name(d.func if isinstance(d, ast.Call) else d) in ("csrf_exempt",) or dotted(d).endswith("csrf.exempt"):
-                        seg = ast.get_source_segment(sf.text or "", node) or ""
+                        seg = source_segment(sf.text or "", node) or ""
                         if "webhook" in getattr(node, "name", "").lower() and H.WEBHOOK_VERIFY.search(seg):
                             continue  # a webhook that verifies its sender's signature cannot carry a CSRF token
                         self.add("AUTH009", d, "CSRF protection disabled for this view.")
