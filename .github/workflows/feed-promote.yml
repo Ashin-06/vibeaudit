@@ -1,0 +1,41 @@
+name: Threat feed promotion
+
+# Daily: copy the canary bundle to the stable channel once it has been in canary for 3 days with no hold.
+# Holds no key and signs nothing: it moves bytes feed.yml already signed, after checking the signature against
+# the public key in the package. A person clears a hold with clear_hold. Details: docs/SELF_UPDATE.md.
+
+on:
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+    inputs:
+      clear_hold:
+        description: "Clear the hold that feed-rollback.yml set (after the cause is understood)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: threat-feed
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push the threat-feed branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Promote
+        env:
+          CLEAR: ${{ inputs.clear_hold }}
+        run: |
+          bash tools/feed_branch.sh checkout "$RUNNER_TEMP/fb"
+          if [ "$CLEAR" = "true" ]; then python tools/feed_channel.py clear-hold "$RUNNER_TEMP/fb"; fi
+          python tools/feed_channel.py promote "$RUNNER_TEMP/fb" --days 3
+          bash tools/feed_branch.sh push "$RUNNER_TEMP/fb" "Promote the threat feed"

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability in vibeaudit
+    url: https://github.com/Ashin-06/vibeaudit/security/advisories/new
+    about: Report privately (see SECURITY.md). Please do not open a public issue.

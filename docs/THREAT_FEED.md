@@ -7,11 +7,14 @@ vibeaudit's threat data lives in [`src/vibeaudit/data/threat_data.json`](../src/
 | `slopsquatted` | DEP001 | `ecosystem` (`PyPI` or `npm`), `name`, `note` (what it is and the real package), `source` |
 | `model_sunsets` | LLM012 | `id`, `date` (retirement, `YYYY-MM-DD`), `replacement` (optional), `source` |
 | `prompt_injection` | LLM025 | `id` (`PI` and a number), `pattern` (a Python regular expression), `description`, `source` |
+| `disabled_rules` | every rule (kill switch) | `id` (a rule id), `reason`, `source` |
 
 The file ships with every release, so all three checks work offline. Between releases, a scheduled workflow
 ([`.github/workflows/feed.yml`](../.github/workflows/feed.yml)) signs the file as it is on `main` every day and
-publishes it as `threat_feed.json` on the `threat-feed` branch. `vibeaudit update` downloads it, and scans add
-its entries to the shipped ones.
+publishes it to the canary channel of the `threat-feed` branch; after 3 clean days the same signed bytes move to
+the stable channel. `vibeaudit update` downloads the stable one (or canary, with `--channel canary`), and scans
+add its entries to the shipped ones. Channels, automatic rollback, the kill switch, `--freeze` and `--rollback`
+are in [SELF_UPDATE.md](SELF_UPDATE.md).
 
 ## How a feed is checked
 

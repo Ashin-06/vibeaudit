@@ -7,6 +7,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # init, autobuild, analyze and upload-sarif must share one version, so they move in one pull request
+    groups:
+      codeql-action:
+        patterns: ["github/codeql-action*"]
   - package-ecosystem: pip
     directory: /
     schedule:

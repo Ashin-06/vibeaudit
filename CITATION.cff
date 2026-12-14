@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use vibeaudit in research, please cite it as below."
+title: "vibeaudit"
+abstract: "A static security scanner for AI-built web apps, LLM apps, agents and MCP servers."
+type: software
+authors:
+  - alias: Ashin-06
+    name: Ashin
+license: MIT
+repository-code: "https://github.com/Ashin-06/vibeaudit"
+url: "https://ashin-06.github.io/vibeaudit/"
+keywords:
+  - static analysis
+  - security
+  - SAST
+  - LLM

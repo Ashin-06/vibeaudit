@@ -135,7 +135,7 @@ def test_update_installs_only_valid_newer_feeds(cache):
     served = {}
 
     def fetch(url):
-        if url == updater.FEED_URL:
+        if url == updater.feed_url("stable"):
             return served["feed"]
         raise OSError("not served in this test")
 

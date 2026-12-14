@@ -1,0 +1,59 @@
+name: Threat feed rollback
+
+# After each nightly real-world run and weekly benchmark on main: on a precision drop or an error spike, hold the
+# feed (no more publishing or promotion until a person clears it in feed-promote.yml) and have feed.yml re-sign
+# the last known-good data to canary and stable. Holds no key. Details: docs/SELF_UPDATE.md.
+
+on:
+  workflow_run:
+    workflows: ["Real-world regression suite", "Weekly benchmark"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: threat-feed
+
+jobs:
+  check:
+    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push the hold to the threat-feed branch
+      actions: write    # read the run's artifact, dispatch feed.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the run
+        id: health
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        run: |
+          if [ "$WORKFLOW" = "Weekly benchmark" ]; then kind=benchmark art=weekly-benchmark file=benchmark-results.json
+          else kind=realworld art=realworld-results file=realworld-results.json; fi
+          if ! gh run download "$RUN_ID" -n "$art" -D "$RUNNER_TEMP/res"; then echo "no results to check"; exit 0; fi
+          if python tools/feed_channel.py health "$kind" "$RUNNER_TEMP/res/$file" > "$RUNNER_TEMP/problems.txt"; then
+            echo "healthy"; exit 0
+          fi
+          cat "$RUNNER_TEMP/problems.txt"
+          echo "reason=$kind run $RUN_ID: $(head -c 300 "$RUNNER_TEMP/problems.txt" | tr '\n' ';')" >> "$GITHUB_OUTPUT"
+      - name: Hold and roll back
+        if: steps.health.outputs.reason != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REASON: ${{ steps.health.outputs.reason }}
+        run: |
+          bash tools/feed_branch.sh checkout "$RUNNER_TEMP/fb"
+          python tools/feed_channel.py hold "$RUNNER_TEMP/fb" --reason "$REASON"
+          bash tools/feed_branch.sh push "$RUNNER_TEMP/fb" "Hold the threat feed"
+          if ref=$(python tools/feed_channel.py rollback-ref "$RUNNER_TEMP/fb"); then
+            gh workflow run feed.yml --ref main -f rollback_ref="$ref"
+            echo "::warning::threat feed held and rolled back to the data of $ref: $REASON"
+          else
+            echo "::warning::threat feed held (nothing stable to roll back to): $REASON"
+          fi
