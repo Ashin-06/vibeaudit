@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # propose-rules.yml starts CI on the proposal branches it pushes
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -27,6 +28,22 @@ jobs:
         run: ruff check src tests
       - name: Mypy typecheck
         run: mypy src/vibeaudit
+
+  proposal-paths:
+    # a rule proposal (proposal/* branch or proposal label) may change only rules, data and fixtures:
+    # never scoring, the scanner core, the update or signing code, the learning code or workflows
+    name: proposal paths
+    if: startsWith(github.head_ref || github.ref_name, 'proposal/') || contains(github.event.pull_request.labels.*.name, 'proposal')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the changed paths
+        run: python tools/check_proposal_paths.py --base origin/main
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})

@@ -101,6 +101,7 @@ Every command has `--help`.
 | `--include-preview` | Count findings of preview rules toward `--fail-on` and the score; they are always reported (see [STABILITY.md](../STABILITY.md)). |
 | `--no-gate-severe-preview` | Leave out the severe preview rules (command injection, `eval`, unsafe deserialization, open redirect, XSS, committed API keys and signing secrets), which by default count toward `--fail-on` and the score. |
 | `--offline` | No network: skip registry and new-package lookups, and check known vulnerabilities against an imported OSV index if there is one (the typosquat check still runs). |
+| `--update` | Refresh the signed threat feed before scanning, at most once a day; skipped with `--offline` or when frozen (`vibeaudit update --freeze`). `VIBEAUDIT_AUTO_UPDATE=1` turns it on too. See [SELF_UPDATE.md](SELF_UPDATE.md). |
 | `--exclude GLOB` | Skip matching paths (repeatable). A `.vibeauditignore` file with one glob per line works too. |
 | `--disable RULE_OR_CATEGORY` | Switch off a rule (`QA002`) or a category (`quality`); repeatable, comma lists allowed. |
 | `--baseline FILE` | Hide findings already present in an earlier JSON report. |

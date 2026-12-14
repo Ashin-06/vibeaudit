@@ -1,0 +1,92 @@
+name: Rule proposals
+
+# Weekly: draft rule candidates from the latest nightly and benchmark misses, issues labelled false-positive or
+# missed-finding, collected feedback (benchmark/feedback/) and new advisories for AI, agent, MCP and voice
+# packages, and open them as a draft pull request labelled proposal. Templates only: no model, no API key.
+# Never merges; a person reviews, and ci.yml's gates and its proposal path check apply. Details: docs/SELF_UPDATE.md.
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rule-proposals
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push the proposal branch
+      pull-requests: write   # open the draft pull request
+      issues: read
+      actions: write         # read the scheduled runs' artifacts, start CI on the proposal branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Gather the inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          in="$RUNNER_TEMP/in"; mkdir -p "$in"
+          for pair in "nightly-realworld.yml realworld-results" "benchmark-weekly.yml weekly-benchmark"; do
+            set -- $pair
+            id=$(gh run list -w "$1" -b main -s completed -L 1 --json databaseId -q '.[0].databaseId' || true)
+            if [ -n "$id" ]; then gh run download "$id" -n "$2" -D "$in/$2" || true; fi
+          done
+          for label in false-positive missed-finding; do
+            gh issue list -l "$label" -s all -L 200 --json number,title,body,labels,url > "$in/issues-$label.json" || echo "[]" > "$in/issues-$label.json"
+          done
+          for eco in pip npm; do
+            gh api "/advisories?ecosystem=$eco&per_page=100&sort=published&direction=desc" > "$in/ghsa-$eco.json" || echo "[]" > "$in/ghsa-$eco.json"
+          done
+          n=0
+          for pkg in "PyPI mcp" "PyPI openai" "PyPI anthropic" "PyPI langchain" "PyPI langchain-community" "PyPI llama-index" \
+                     "PyPI litellm" "PyPI crewai" "PyPI pipecat-ai" "PyPI livekit-agents" "npm @modelcontextprotocol/sdk" \
+                     "npm openai" "npm langchain" "npm ai"; do
+            set -- $pkg; n=$((n + 1))
+            curl -fsS -X POST https://api.osv.dev/v1/query \
+              -d "{\"package\":{\"ecosystem\":\"$1\",\"name\":\"$2\"}}" > "$in/osv-$n.json" || echo "{}" > "$in/osv-$n.json"
+          done
+      - name: Draft the candidates
+        run: |
+          in="$RUNNER_TEMP/in"; shopt -s nullglob
+          python tools/propose_rules.py \
+            --realworld "$in"/realworld-results/*.json --benchmark "$in"/weekly-benchmark/benchmark-results.json \
+            --issues "$in"/issues-*.json --feedback benchmark/feedback/*.json \
+            --advisories "$in"/ghsa-*.json "$in"/osv-*.json | tee "$RUNNER_TEMP/new.txt"
+      - name: Open a draft pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/new.txt" ]; then echo "no new candidates"; exit 0; fi
+          branch="proposal/$(date -u +%Y-%m-%d)-$GITHUB_RUN_ID"
+          git switch -c "$branch"
+          git add proposals tests/fixtures/proposals
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Rule proposals $(date -u +%Y-%m-%d)"
+          python tools/check_proposal_paths.py --base origin/main
+          git push origin "$branch"
+          {
+            echo "Drafted by the weekly rule-proposal workflow from templates. Each candidate is a stub rule that reports"
+            echo "nothing, a vulnerable and a fixed fixture, and an entry in proposals/manifest.json. Review each one,"
+            echo "write the check in a normal pull request, or close this. It is never merged automatically."
+            echo
+            echo "New candidates:"
+            sed 's/^/- /' "$RUNNER_TEMP/new.txt"
+          } > "$RUNNER_TEMP/body.md"
+          gh label create proposal --color C5DEF5 --description "Drafted rule proposal; needs a person" 2>/dev/null || true
+          gh pr create --draft --base main --head "$branch" --label proposal \
+            --title "Rule proposals $(date -u +%Y-%m-%d)" --body-file "$RUNNER_TEMP/body.md"
+          # a pull request opened with the workflow token starts no workflows, so start CI on the branch
+          gh workflow run ci.yml --ref "$branch"

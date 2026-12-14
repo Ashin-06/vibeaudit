@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import correlate, coverage, external, parallel, parse, plugins, rpcscan, scancache, store
+from . import correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store
 from .deps import DepScanner
 from . import heuristics as H
 from .files import Project
@@ -584,7 +584,10 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         "attack_graph": attackgraph.build(findings, all_routes),
         "ai_risk_profile": correlate.ai_risk_profile(findings),
         "coverage": cov,
+        "threat_feed": {**feed.status(), "disabled_rules": sorted(feed.disabled_rules())},
     }
+    if meta["threat_feed"]["disabled_rules"]:
+        notes.append("The threat feed's kill switch turned off: " + ", ".join(meta["threat_feed"]["disabled_rules"]) + ".")
     if history_info is not None:
         meta["history"] = history_info
         meta["history_commits_scanned"] = history_info.get("commits_scanned", 0)
@@ -657,6 +660,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
             baseline = got[0]
     # a secret in an MCP config is reported once, by the more specific LLM014
     mcp_secrets = {(f.file, f.line) for f in raw if f.rule_id == "LLM014"}
+    killed = set(feed.disabled_rules())
     # built-in findings first so that duplicates from external tools are the ones dropped
     for f in sorted(raw, key=lambda x: x.source != "vibeaudit"):
         if f.rule_id.startswith("SEC") and (f.file, f.line) in mcp_secrets:
@@ -683,6 +687,8 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
         f.severity = f.severity or "medium"
         f.category = f.category or "backend"
         if f.rule_id in opts.disabled or (meta and meta.category in opts.disabled) or f.category in opts.disabled:
+            continue
+        if f.rule_id in killed:  # the threat feed's kill switch
             continue
         sf = project.get(f.file)
         if sf is not None:
