@@ -101,3 +101,17 @@ def test_cli(tmp_path):
     default = subprocess.run([sys.executable, "-m", "vibeaudit", "scan", str(tmp_path / "app"), "--offline", "--external", "none",
                               "-q", "--fail-on", "none", "-r", "compliance:soc2"], capture_output=True, text=True, cwd=tmp_path)
     assert default.returncode == 0 and (tmp_path / "vibeaudit-compliance-soc2.html").is_file()
+
+
+def test_india_frameworks_are_indicative_and_cite_their_instrument(result):
+    data = compliance.mapping()
+    assert "indicative" in data["disclaimer"]
+    for fw in compliance.INDIA:
+        spec = data["frameworks"][fw]
+        assert spec["indicative"] is True and "(indicative)" in spec["name"]
+        assert re.search(r"\d{4}", spec["version"]), fw  # the instrument and its year or date
+        page = compliance.render(result, fw)
+        assert "Indicative mapping." in page and "legal advice" in page
+    assert data["rules"]["SEC010"]["cert-in"] == ["Direction (ii)", "Direction (v)"]  # secrets in logs
+    assert "s. 8(5)" in data["rules"]["BE001"]["dpdp"] and "PR.DS" in data["rules"]["SEC001"]["sebi-cscrf"]
+    assert any(c.startswith("Annex 1: Patch") for c in data["rules"]["DEP004"]["rbi"])
