@@ -1,9 +1,15 @@
 """Data files that age (popular-package lists, retired model ids, the threat feed) and `vibeaudit update`, which
 refreshes them from the vibeaudit repository into the user cache. A refreshed file is used only if it passes
-validation (the threat feed: its signature, see feed.py); otherwise the copy shipped with the package is used."""
+validation (the threat feed: its signature, see feed.py); otherwise the copy shipped with the package is used.
+
+The feed has two channels on the threat-feed branch: canary (signed daily from main) and stable (the same signed
+bytes, copied there after some clean days by .github/workflows/feed-promote.yml). The client takes data only,
+never code: a feed is JSON that must verify against the shipped public key before it is written. See
+docs/SELF_UPDATE.md."""
 from __future__ import annotations
 
 import gzip
+import time
 import os
 import re
 import subprocess
@@ -13,10 +19,17 @@ import urllib.request
 from importlib import resources
 from typing import Callable, Dict, List, Optional
 
-from .store import cache_dir, validate_http_url, write_atomic
+from .store import cache_dir, validate_http_url, write_atomic, write_json
 
 DATA_URL = os.environ.get("VIBEAUDIT_DATA_URL", "https://raw.githubusercontent.com/Ashin-06/vibeaudit/main/src/vibeaudit/data/")
-FEED_URL = os.environ.get("VIBEAUDIT_FEED_URL", "https://raw.githubusercontent.com/Ashin-06/vibeaudit/threat-feed/threat_feed.json")
+FEED_BASE = "https://raw.githubusercontent.com/Ashin-06/vibeaudit/threat-feed/"
+PREVIOUS = "threat_feed.prev.json"  # the feed that was installed before the current one, for --rollback
+SCAN_REFRESH_SECONDS = 24 * 3600
+
+
+def feed_url(channel: str) -> str:
+    """VIBEAUDIT_FEED_URL overrides the location (one URL, any channel), for mirrors and tests."""
+    return os.environ.get("VIBEAUDIT_FEED_URL") or f"{FEED_BASE}{channel}/threat_feed.json"
 REPO_URL = "git+https://github.com/Ashin-06/vibeaudit.git"
 MAX_BYTES = 10_000_000
 PACKAGE_NAME = re.compile(r"(?i)[@a-z0-9][\w.@/-]{0,213}")
@@ -116,29 +129,101 @@ def update_data(log: Callable[[str], None], fetch: Callable[[str], bytes] = _dow
 
 
 def _update_feed(log: Callable[[str], None], fetch: Callable[[str], bytes]) -> int:
-    """Install the signed threat feed if it verifies, has not expired and is not older than the installed one."""
+    """Install the signed threat feed if it verifies, has not expired and is not older than the installed one.
+    The installed copy is kept as the previous feed for `vibeaudit update --rollback`. Nothing changes while frozen."""
     from . import feed
 
     if feed.public_key() is None:
         log(f"{feed.FEED}: this build has no feed key; using the threat data shipped with vibeaudit")
         return 0
+    st = feed.state()
+    if st["frozen"]:
+        log(f"{feed.FEED}: frozen (vibeaudit update --unfreeze to take updates again); keeping the current copy")
+        return 0
     try:
-        raw = fetch(FEED_URL)
+        raw = fetch(feed_url(st["channel"]))
     except (urllib.error.URLError, OSError, ValueError) as e:
         log(f"{feed.FEED}: download failed ({e}); keeping the current copy")
         return 1
     try:
-        doc = feed.validate_install(raw)
+        doc = feed.validate_install(raw, allow_older=st["installed_channel"] not in (None, st["channel"]))
     except feed.FeedError as e:
         log(f"{feed.FEED}: downloaded feed rejected ({e}); keeping the current copy")
         return 1
-    if not write_atomic(cache_dir() / "data" / feed.FEED, raw):
+    path = cache_dir() / "data" / feed.FEED
+    try:
+        old = path.read_bytes() if path.is_file() else None
+    except OSError:
+        old = None
+    if old == raw:
+        try:
+            os.utime(path)  # counts as checked, for the once-a-day refresh at scan start
+        except OSError:
+            pass
+        log(f"{feed.FEED}: already up to date ({st['channel']}, signed {doc['created'][:10]})")
+        return 0
+    if (old is not None and not write_atomic(path.parent / PREVIOUS, old)) or not write_atomic(path, raw) \
+            or not set_state(installed_channel=st["channel"]):
         log(f"{feed.FEED}: could not write to {cache_dir() / 'data'}")
         return 1
     d = doc["data"]
-    log(f"{feed.FEED}: updated (signed {doc['created'][:10]}, {len(d.get('slopsquatted', []))} slopsquatted names, "
-        f"{len(d.get('model_sunsets', []))} model sunsets, {len(d.get('prompt_injection', []))} injection patterns)")
+    log(f"{feed.FEED}: updated from {st['channel']} (signed {doc['created'][:10]}, {len(d.get('slopsquatted', []))} slopsquatted "
+        f"names, {len(d.get('model_sunsets', []))} model sunsets, {len(d.get('prompt_injection', []))} injection patterns, "
+        f"{len(d.get('disabled_rules', []))} disabled rules)")
     return 0
+
+
+def set_state(**changes: object) -> bool:
+    from . import feed
+
+    st = feed.state()
+    st.update(changes)
+    return write_json(cache_dir() / "data" / feed.STATE, st)
+
+
+def rollback_feed(log: Callable[[str], None]) -> int:
+    """Put the previously installed feed back, after checking its signature and expiry again, and freeze, so
+    the next update does not reinstall the feed that was rolled back. Returns 0 on success."""
+    from . import feed
+
+    data_dir = cache_dir() / "data"
+    prev = data_dir / PREVIOUS
+    if not prev.is_file():
+        log(f"{feed.FEED}: no previous feed to roll back to")
+        return 1
+    try:
+        raw = prev.read_bytes()
+        doc = feed.open_feed(raw)
+    except (OSError, feed.FeedError) as e:
+        log(f"{feed.FEED}: the previous feed was rejected ({e}); nothing changed")
+        return 1
+    if feed.expired(doc):
+        log(f"{feed.FEED}: the previous feed expired on {doc['expires'][:10]}; nothing changed")
+        return 1
+    if not write_atomic(data_dir / feed.FEED, raw) or not set_state(frozen=True):
+        log(f"{feed.FEED}: could not write to {data_dir}")
+        return 1
+    prev.unlink()
+    forget_loaded_data()
+    log(f"{feed.FEED}: rolled back to the feed signed {doc['created'][:10]} and froze it "
+        "(vibeaudit update --unfreeze to take updates again)")
+    return 0
+
+
+def refresh_feed_for_scan(log: Callable[[str], None], fetch: Callable[[str], bytes] = _download) -> None:
+    """The opt-in update at scan start (scan --update): only the signed feed, at most once a day, never when
+    frozen. A failure is logged and the scan goes on with what is installed."""
+    from . import feed
+
+    path = cache_dir() / "data" / feed.FEED
+    try:
+        fresh = path.is_file() and time.time() - path.stat().st_mtime < SCAN_REFRESH_SECONDS
+    except OSError:
+        fresh = False
+    if fresh or feed.state()["frozen"]:
+        return
+    if _update_feed(log, fetch) == 0:
+        forget_loaded_data()
 
 
 def update_self(log: Callable[[str], None], run: Optional[Callable[..., int]] = None) -> int:
