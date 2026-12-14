@@ -732,6 +732,7 @@ class PyScanner:
             try:
                 tree = ast.parse(sf.text or "", filename=sf.rel)
             except (SyntaxError, ValueError):
+                sf.cache["unparsed"] = True  # reported as unknown surface (coverage.unknown_surface)
                 return  # not valid Python (templates, Python 2, partial files): nothing to analyse
         sf.cache["ast"] = tree
         self.trees.append((sf, tree))

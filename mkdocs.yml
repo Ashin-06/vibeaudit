@@ -1,0 +1,30 @@
+# The documentation site: `mkdocs build --strict` (CI) builds docs/ into site/; pages.yml publishes it to GitHub
+# Pages together with the sample report (under sample/).
+site_name: vibeaudit
+site_description: Static security scanner for AI-built web apps, LLM apps, agents and MCP servers
+site_url: https://ashin-06.github.io/vibeaudit/
+repo_url: https://github.com/Ashin-06/vibeaudit
+edit_uri: blob/main/docs/
+docs_dir: docs
+strict: true
+hooks:
+  - tools/mkdocs_hooks.py
+nav:
+  - Home: index.md
+  - Usage: USAGE.md
+  - MCP setup: MCP.md
+  - Rules: RULES.md
+  - Coverage: COVERAGE.md
+  - Limitations: LIMITATIONS.md
+  - Threat model: THREAT_MODEL.md
+  - Privacy: PRIVACY.md
+  - Accuracy:
+      - Benchmark: BENCHMARK.md
+      - Labelling: LABELLING.md
+      - Probe evaluation: PROBE_EVAL.md
+      - Verify coverage: VERIFY_COVERAGE.md
+  - Threat feed: THREAT_FEED.md
+  - Self-update: SELF_UPDATE.md
+  - Project overview: PROJECT_OVERVIEW.md
+  - Publishing: PUBLISHING.md
+  - Audit 0.9.0: AUDIT-0.9.0.md

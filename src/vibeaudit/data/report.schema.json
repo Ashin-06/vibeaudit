@@ -106,6 +106,24 @@
         "config_mode": { "type": "string" },
         "files_discovered": { "type": "integer", "minimum": 0 },
         "files_analyzed": { "type": "integer", "minimum": 0 },
+        "unknown_surface": {
+          "type": "object",
+          "required": ["count", "files"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["file", "reason"],
+                "properties": {
+                  "file": { "type": "string" },
+                  "reason": { "type": "string", "enum": ["parse_error", "no_analyzer", "size_limit", "read_error"] }
+                }
+              }
+            }
+          }
+        },
         "external": {
           "type": "object",
           "additionalProperties": {

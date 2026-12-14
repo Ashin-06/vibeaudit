@@ -58,12 +58,15 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
     held = [(g, hit, near) for g, hit, near in detected_all if g.get("split") in NEW_SPLITS]
     gt = [g for g, _ in detected]
     now = new_split_counts(held)
+    # tuned3 is not in the published tables, but its recall is stored for the release gate (tools/release_gate.py)
+    tuned3 = new_split_counts([x for x in detected_all if x[0].get("split") == "tuned3"], ("tuned3",))
     h2, h3 = now["heldout2"], now["heldout3"]
     orig_any = sum(n for g, _, n in detected_all if not g.get("split"))
     # one stored copy of vibeaudit's live recall, read by the comparison here and by the README's comparison
     NOW.write_text(json.dumps({"original": {"locations": len(gt), "matching_rule": sum(h for _, h in detected),
                                             "any_finding": orig_any},
-                               **{k: {x: v[x] for x in ("locations", "matching_rule", "any_finding")} for k, v in now.items()}},
+                               **{k: {x: v[x] for x in ("locations", "matching_rule", "any_finding")}
+                                  for k, v in {**now, **tuned3}.items()}},
                               indent=1) + "\n", encoding="utf-8", newline="\n")
     f3 = first_run().get("heldout3", {})
 
@@ -193,10 +196,10 @@ def recall_now() -> dict:
     return json.loads(NOW.read_text(encoding="utf-8")) if NOW.is_file() else {}
 
 
-def new_split_counts(held: List[Tuple[dict, bool, bool]]) -> Dict[str, dict]:
+def new_split_counts(held: List[Tuple[dict, bool, bool]], splits: Tuple[str, ...] = ()) -> Dict[str, dict]:
     """vibeaudit recall per half of the newer advisory set; the shape of benchmark/recall_firstrun.json."""
     out: Dict[str, dict] = {}
-    for split in NEW_SPLITS:
+    for split in splits or NEW_SPLITS:
         rows = [(g, h, n) for g, h, n in held if g.get("split") == split]
         by_class: Dict[str, List[int]] = {}
         for g, h, n in rows:

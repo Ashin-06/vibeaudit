@@ -256,6 +256,30 @@ jobs:
           path: benchmark-results.json
           if-no-files-found: ignore
 
+  docs:
+    # the documentation site (mkdocs.yml) that pages.yml publishes: a broken link between doc pages fails here
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install mkdocs==1.6.1
+      - run: mkdocs build --strict
+
+  perf-budget:
+    # wall-clock budget for a scan of a generated 4,000-file repository (tools/perf_budget.py has the measured
+    # numbers the budget was set from); fails when a change makes a scan of that size much slower
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python tools/perf_budget.py
+
   vscode-extension:
     # the VS Code / Cursor client for `vibeaudit lsp`: built and bundled as a .vsix artifact on every push (release.yml publishes it)
     runs-on: ubuntu-latest

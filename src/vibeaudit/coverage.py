@@ -1,6 +1,7 @@
 """Formal machine-readable scan coverage reporting across language, domain, and history analyzers."""
 from __future__ import annotations
 
+import ast
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -70,6 +71,35 @@ def _bucket_matches(sf: SourceFile, exts: Tuple[str, ...]) -> bool:
 
 
 NOT_SOURCE = ("binary", "generated_bundle")
+
+# source languages with no analyzer here: such files are only checked for secrets, so they are unknown surface
+NO_ANALYZER_EXTS = frozenset((
+    ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".m", ".mm", ".scala", ".sc", ".groovy", ".clj", ".cljs",
+    ".lua", ".pl", ".pm", ".r", ".jl", ".hs", ".erl", ".hrl", ".fs", ".fsx", ".vb", ".ml", ".zig", ".nim", ".cr",
+    ".f90", ".cob", ".pas", ".sol", ".ps1", ".sh", ".bash", ".zsh"))
+UNKNOWN_LISTED = 200  # the list is capped, the count is not
+
+
+def unknown_surface(project: Project, timed_out: bool = False) -> Dict[str, Any]:
+    """Files the scanner could not read, parse or understand: counted and listed, never skipped silently."""
+    files: List[Dict[str, str]] = []
+    for sf in project.files:
+        reason = ""
+        if sf.skip_reason in ("size_limit", "read_error"):
+            reason = sf.skip_reason
+        elif _ext(sf.rel) in NO_ANALYZER_EXTS:
+            reason = "no_analyzer"
+        elif sf.kind == "py" and sf.text is not None and not sf.secrets_only:
+            if "ast" not in sf.cache and "unparsed" not in sf.cache and not timed_out:
+                try:  # the Python pass did not run on this scan (a cached result): parse here
+                    sf.cache["ast"] = ast.parse(sf.text, filename=sf.rel)
+                except (SyntaxError, ValueError, RecursionError, MemoryError):
+                    sf.cache["unparsed"] = True
+            if sf.cache.get("unparsed"):
+                reason = "parse_error"
+        if reason:
+            files.append({"file": sf.rel, "reason": reason})
+    return {"count": len(files), "files": files[:UNKNOWN_LISTED]}
 
 
 def _parse_guard(entry: Any) -> Tuple[str, str]:
@@ -205,4 +235,5 @@ def build(
         "incomplete_reasons": incomplete_reasons,
         "scanners": scanners,
         "external": ext_map,
+        "unknown_surface": unknown_surface(project, scan_timed_out),
     }
