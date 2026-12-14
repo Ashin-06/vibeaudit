@@ -246,7 +246,7 @@ SUB_ROUTER = re.compile(r"(?m)^\w+\s*=\s*APIRouter\s*\(")
 def unauth_inference(routes: List[Route], project: Project, add: Add) -> None:
     code = [f for f in project.files if f.kind in ("py", "js") and not f.is_test]
     limited = any(H.RATE_LIMIT_EVIDENCE.search(f.text or "") for f in code)
-    # ponytail: any protected include_router covers every sub-router; match router names to includes if this misleads
+    # simplification: any protected include_router covers every sub-router; match router names to includes if this misleads
     protected = any(PROTECTED_INCLUDE.search(f.text or "") for f in code)
     for r in routes:
         sf = project.get(r.file)
