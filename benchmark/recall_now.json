@@ -18,5 +18,10 @@
   "locations": 23,
   "matching_rule": 1,
   "any_finding": 1
+ },
+ "tuned3": {
+  "locations": 19,
+  "matching_rule": 7,
+  "any_finding": 7
  }
 }

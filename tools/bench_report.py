@@ -58,7 +58,7 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
     held = [(g, hit, near) for g, hit, near in detected_all if g.get("split") in NEW_SPLITS]
     gt = [g for g, _ in detected]
     now = new_split_counts(held)
-    # tuned3 is not in the published tables, but its recall is stored for the release gate (tools/release_gate.py)
+    # tuned3 gets one row in the overall table, and its recall is stored for the release gate (tools/release_gate.py)
     tuned3 = new_split_counts([x for x in detected_all if x[0].get("split") == "tuned3"], ("tuned3",))
     h2, h3 = now["heldout2"], now["heldout3"]
     orig_any = sum(n for g, _, n in detected_all if not g.get("split"))
@@ -127,6 +127,9 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         "| Recall on the hidden heldout3 advisory locations, first run (a matching rule within 3 lines) | "
         + (f"{_pct(f3['matching_rule'] / max(1, f3['locations']))} ({f3['matching_rule']}/{f3['locations']})" if f3 else "not recorded")
         + " |",
+        f"| Recall on the tuned3 authorization locations, tuning set (a matching rule within 3 lines) | "
+        f"{_pct(tuned3['tuned3']['matching_rule'] / max(1, tuned3['tuned3']['locations']))} "
+        f"({tuned3['tuned3']['matching_rule']}/{tuned3['tuned3']['locations']}) |",
         f"| Seeded cases found | {seeded_total[0]}/{seeded_total[1]} |", "",
         "Recall here is location recall: the share of known vulnerable locations reported. It is not recall in the full "
         "sense, because nobody knows every vulnerability in these repositories, so the ground truth is not exhaustive. For "
