@@ -1823,7 +1823,7 @@ class PyScanner:
                     continue
                 q_src = self.resolve(q_node, ctx)
                 parts: List[Optional[ast.AST]] = list(q_src.elts if isinstance(q_src, (ast.List, ast.Tuple))
-                                                      else q_src.values if isinstance(q_src, ast.Dict) else [q_src]  # type: ignore[list-item]
+                                                      else q_src.values if isinstance(q_src, ast.Dict) else [q_src]  # type: ignore[list-item,unused-ignore]
                                                       )
                 if any(is_formatted(self.resolve(x, ctx)) for x in parts if x is not None):
                     t_x = self.taint(q_node, ctx, sink="sql")
