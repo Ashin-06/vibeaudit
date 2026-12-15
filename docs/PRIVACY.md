@@ -31,6 +31,13 @@ When scanning without `--offline`:
 - **Sent**: each committed GitHub, OpenAI, Stripe, Slack or AWS key that a SEC001 finding reports, in the `Authorization` header (AWS: a SigV4 signature, never the secret key itself) of one read-only identity call to that provider's own API: `api.github.com/user`, `api.openai.com/v1/models`, `api.stripe.com/v1/account`, `slack.com/api/auth.test`, `sts.amazonaws.com` `GetCallerIdentity`.
 - **Never**: sent to any other host (redirects are refused), written to logs, reports or caches (the report records only `active`, `inactive` or `unknown`), or sent twice in one scan. At most 20 calls per scan, at least one second apart.
 
+## 3b. Optional package risk signals and SBOM vulnerabilities (`scan --risk-signals`, `sbom --osv`)
+
+- Both are off by default and command line only. `sbom`, `sbom diff` and `cbom` make no network connection without `--osv`.
+- **`--risk-signals` sends**: names and versions of direct packages to `registry.npmjs.org` and `pypi.org`, and the public name and version tag of pinned GitHub Actions to `api.github.com`, without a token.
+- **`--osv` sends**: package names and versions to `api.osv.dev`.
+- **Not sent**: source code, file paths, the project's name or repository URL.
+
 ## 4. Optional LLM triage, review, and patch generation (`--llm`, `--llm-review`)
 
 - `vibeaudit` never contacts an LLM provider unless you explicitly pass `--llm PROVIDER` (supported: `gemini`, `openai`, `openrouter`, `anthropic`) along with your own API key environment variable.

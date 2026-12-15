@@ -923,6 +923,55 @@
    0
   ]
  },
+ "DEP010": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP011": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP012": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP013": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP014": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP015": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DEP016": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "FE001": {
   "false_positive_causes": [
    "HTML built from the app's own server-rendered fragments (markdown sanitised with ammonia), constant markup, or strings that escape user values with escapeHtml.",

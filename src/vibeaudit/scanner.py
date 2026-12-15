@@ -87,6 +87,7 @@ class Options:
     history: bool = False  # scan recent git history commits for high-confidence leaked credentials
     history_commits: int = 200
     verify_secrets: bool = False  # --verify-secrets only (never from a config file): live provider identity calls
+    risk_signals: bool = False  # --risk-signals only: publisher, provenance and action-tag lookups (DEP015, DEP016)
     no_config: bool = False
     score_model: str = "diminishing-v2"
     jobs: int = 1
@@ -401,7 +402,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     if not _expired():
         plugins.run(project, all_routes, emit)
     if not _expired():
-        deps = DepScanner(project, emit, opts.offline)
+        deps = DepScanner(project, emit, opts.offline, opts.risk_signals)
         GUARD.run("<project>", "dependency checks", deps.run)
         notes += deps.notes
 

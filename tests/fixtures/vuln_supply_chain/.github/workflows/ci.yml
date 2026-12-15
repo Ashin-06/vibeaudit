@@ -1,0 +1,11 @@
+name: ci
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker://alpine:3.19
+      - uses: example-org/setup-tool@0123456789abcdef0123456789abcdef01234567  # v2.4.1
+      - uses: example-org/setup-tool@89abcdef0123456789abcdef0123456789abcdef  # v2.4.1

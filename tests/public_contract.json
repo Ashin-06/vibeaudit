@@ -38,6 +38,15 @@
    "--require-pass",
    "-h"
   ],
+  "vibeaudit cbom": [
+   "--config",
+   "--exclude",
+   "--format",
+   "--help",
+   "--output",
+   "-h",
+   "-o"
+  ],
   "vibeaudit claims": [
    "--config",
    "--fail-on",
@@ -193,6 +202,28 @@
    "--json",
    "-h"
   ],
+  "vibeaudit sbom": [
+   "--help",
+   "-h"
+  ],
+  "vibeaudit sbom create": [
+   "--config",
+   "--exclude",
+   "--format",
+   "--help",
+   "--osv",
+   "--output",
+   "-h",
+   "-o"
+  ],
+  "vibeaudit sbom diff": [
+   "--fail-on",
+   "--format",
+   "--help",
+   "--output",
+   "-h",
+   "-o"
+  ],
   "vibeaudit scan": [
    "--allow-empty",
    "--base",
@@ -230,6 +261,7 @@
    "--quiet",
    "--report",
    "--require-ignore-reason",
+   "--risk-signals",
    "--scan-timeout",
    "--score-model",
    "--staged",
@@ -410,6 +442,13 @@
   "DEP007",
   "DEP008",
   "DEP009",
+  "DEP010",
+  "DEP011",
+  "DEP012",
+  "DEP013",
+  "DEP014",
+  "DEP015",
+  "DEP016",
   "FE001",
   "FE002",
   "FE003",

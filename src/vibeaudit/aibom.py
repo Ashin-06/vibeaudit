@@ -1,16 +1,14 @@
 """AI Bill of Materials (AI-BOM) collector and CycloneDX 1.6 JSON renderer."""
 from __future__ import annotations
 
-import datetime as dt
-import json
 import re
-import uuid
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import __version__, feed
+from . import feed
 from .files import Project
 from .guard import finditer
+from .sbom import envelope, timestamp
 from .store import loads_json
 
 MODEL_ASSIGN = re.compile(
@@ -99,28 +97,14 @@ def render(res) -> str:
             {"name": "vibeaudit:ai:locations", "value": ", ".join(m.get("locations", []))},
         ]
         components.append({"type": "machine-learning-model", "name": m["id"], "properties": props})
-    for s in inv.get("mcp_servers", []):
-        components.append({
-            "type": "service",
-            "name": s["name"],
-            "properties": [
-                {"name": "vibeaudit:mcp:file", "value": s.get("file", "")},
-                {"name": "vibeaudit:mcp:transport", "value": s.get("transport", "")},
-            ],
-        })
+    services = [{
+        "name": s["name"],
+        "properties": [
+            {"name": "vibeaudit:mcp:file", "value": s.get("file", "")},
+            {"name": "vibeaudit:mcp:transport", "value": s.get("transport", "")},
+        ],
+    } for s in inv.get("mcp_servers", [])]
     for pf in inv.get("prompt_files", []):
         components.append({"type": "data", "name": pf, "properties": [{"name": "vibeaudit:ai:kind", "value": "agent-instructions"}]})
-
-    bom = {
-        "bomFormat": "CycloneDX",
-        "specVersion": "1.6",
-        "serialNumber": f"urn:uuid:{uuid.uuid4()}",
-        "version": 1,
-        "metadata": {
-            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "tools": {"components": [{"type": "application", "name": "vibeaudit", "version": __version__}]},
-            "component": {"type": "application", "name": str(res.root)},
-        },
-        "components": components,
-    }
-    return json.dumps(bom, indent=2) + "\n"
+    root = Path(res.root)
+    return envelope(root.name or "project", timestamp(root), {"components": components, **({"services": services} if services else {})})

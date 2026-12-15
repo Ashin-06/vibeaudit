@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `vibeaudit sbom`: a software bill of materials from manifests and lockfiles (npm, pnpm, Yarn, Bun, PyPI, Go, Cargo,
+  Composer, RubyGems, Pub, NuGet, Gradle, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
+  dependency graph where the lockfile has them. Offline and reproducible; unresolved versions are marked, not guessed.
+  `--osv` adds known vulnerabilities.
+- `vibeaudit sbom diff OLD NEW`: added, removed and changed components, licence changes and new vulnerabilities, with
+  `--fail-on` for CI.
+- `vibeaudit cbom`: a cryptography bill of materials in CycloneDX 1.6, with weak and quantum-vulnerable use marked for
+  migration planning. It never contains key material.
+- Supply-chain rules, experimental: DEP010 lockfile without integrity hashes, DEP011 lockfile out of step with the
+  manifest, DEP012 locked package from an unexpected source, DEP013 dependency confusion, DEP014 suspicious install
+  script, DEP015 unpinned workflow image or changed action pin, and DEP016 publisher and provenance risk signals (only
+  with the new `scan --risk-signals`, which uses the network).
 - `docs/SRS.md`: the requirements for every command and output, with the test or CI job behind each one and the gaps
   named. `docs/COMPATIBILITY.md`: what is stable, how something is deprecated, and supported Python and OS versions.
   `docs/READINESS.md`: the release checklist with evidence and open items. Tests fail when cited evidence is gone.
@@ -58,6 +70,8 @@ All notable changes to this project are documented here. The format follows
   On Windows a server named without a path or extension, such as `npx`, is now found.
 
 ### Fixed
+- The AI-BOM (`-r aibom`) is valid CycloneDX again: MCP servers are listed under `services`. It is also reproducible, and
+  names the project folder instead of its absolute path.
 - Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
 - Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
   git repository say what to do next.

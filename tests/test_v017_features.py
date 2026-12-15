@@ -103,7 +103,7 @@ def test_aibom_report_emits_valid_cyclonedx_16(tmp_path):
     assert "OpenAI SDK" in names and names["OpenAI SDK"]["type"] == "library"
     assert "gpt-3.5-turbo-0613" in names and names["gpt-3.5-turbo-0613"]["type"] == "machine-learning-model"
     assert {"name": "vibeaudit:ai:retired", "value": "true"} in names["gpt-3.5-turbo-0613"]["properties"]
-    assert "docs" in names and names["docs"]["type"] == "service"
+    assert [s["name"] for s in doc["services"]] == ["docs"]  # a component of type "service" is not valid CycloneDX
     assert "CLAUDE.md" in names and names["CLAUDE.md"]["type"] == "data"
 
 

@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-243 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+250 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules have legacy evidence.
 
-148 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+155 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -266,6 +266,13 @@ References: CWE-1188, A05:2021
 | [DEP007](#dep007) | medium | stable | unmeasured; legacy evidence | MCP server launched from an unpinned package |
 | [DEP008](#dep008) | medium | experimental | unmeasured | Extra package index (dependency confusion) |
 | [DEP009](#dep009) | high | experimental | unmeasured | Transitive dependency with known vulnerabilities |
+| [DEP010](#dep010) | low | experimental | unmeasured | Lockfile without integrity hashes |
+| [DEP011](#dep011) | low | experimental | unmeasured | Lockfile out of step with the manifest |
+| [DEP012](#dep012) | medium | experimental | unmeasured | Locked package from an unexpected source |
+| [DEP013](#dep013) | medium | experimental | unmeasured | Internal package open to dependency confusion |
+| [DEP014](#dep014) | high | experimental | unmeasured | Suspicious install script |
+| [DEP015](#dep015) | medium | experimental | unmeasured | Workflow step image unpinned, or action pin changed |
+| [DEP016](#dep016) | low | experimental | unmeasured | Package risk signal: publisher or provenance |
 
 ### DEP001
 
@@ -402,6 +409,104 @@ Why it matters: A package installed through the lockfile, though no manifest nam
 How to fix: Update the direct dependency that pulls it in, or pin a fixed version with an override (npm `overrides`, pnpm or yarn `resolutions`, a constraint file for Python).
 
 References: CWE-1395, A06:2021
+
+### DEP010
+
+**Lockfile without integrity hashes** (low, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An integrity hash in the lockfile is what makes an install fail when the registry, a mirror or a proxy hands out different bytes than the ones that were reviewed. Entries without one are accepted as they come.
+
+How to fix: Regenerate the lockfile with the current package manager and the default registry, and commit go.sum for Go.
+
+References: CWE-353, A08:2021
+
+### DEP011
+
+**Lockfile out of step with the manifest** (low, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: When the manifest changed and the lockfile did not, the next install resolves the difference by itself, so what runs is not what was reviewed, and strict installs (`npm ci`, `uv sync --locked`) fail.
+
+How to fix: Run the package manager's lock command, commit both files together, and install in CI with the strict command.
+
+References: CWE-1357, A08:2021
+
+### DEP012
+
+**Locked package from an unexpected source** (medium, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Reviewers rarely read lockfile diffs, so an edited `resolved` URL is a way to swap a package for another one (lockfile injection). A git repository or a plain-HTTP address can also change after the review.
+
+How to fix: Check where the entry came from. Regenerate the lockfile from the manifest, or name the private registry in the package manager's settings file.
+
+References: CWE-494, A08:2021
+
+### DEP013
+
+**Internal package open to dependency confusion** (medium, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An internal package asked for by a plain name is taken from whichever source has it. Anyone can publish that name on the public registry with a higher version, and the next install runs their code.
+
+How to fix: Refer to packages of the same repository with `workspace:`, give internal packages a scope mapped to your registry, and tie each source to its packages (uv and Poetry `explicit`, NuGet packageSourceMapping).
+
+References: CWE-427, A08:2021
+
+### DEP014
+
+**Suspicious install script** (high, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Install hooks run on every developer machine and CI runner before anyone looks at the code. Fetching and running unchecked files, hiding a payload in base64, or reading credentials there is how npm and PyPI malware works.
+
+How to fix: Remove the hook. If a binary has to be downloaded, pin its URL and compare its SHA-256 before running it.
+
+References: CWE-506, A08:2021
+
+### DEP015
+
+**Workflow step image unpinned, or action pin changed** (medium, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A container image tag can be moved to other code at any time, and so can a release tag. One version pinned to two commits, or a pin its tag no longer points to, means one of them is not the release the comment names.
+
+How to fix: Use `docker://image@sha256:...`, and look up the commit of the release tag before pinning it.
+
+References: CWE-829, A08:2021
+
+### DEP016
+
+**Package risk signal: publisher or provenance** (low, experimental)
+
+Experimental: New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A first release by a new publisher, or a release that lost the build provenance earlier ones had, precedes many package takeovers. Most such changes are harmless: this is a reason to look, not a vulnerability.
+
+How to fix: Read the release notes and the diff of that version before taking it, or stay on the version before.
+
+References: CWE-1357, A08:2021
 
 ## Backend security
 
