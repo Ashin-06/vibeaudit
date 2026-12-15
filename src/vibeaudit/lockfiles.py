@@ -101,6 +101,15 @@ def norm(name: str, ecosystem: str) -> str:
     return name.lower() if ecosystem in ("Packagist", "NuGet", "RubyGems", "Pub") else name
 
 
+def on_host(url: str, domain: str) -> bool:
+    """The URL's host is `domain` or under it; `https://pypi.org.example.com` and `https://example.com/pypi.org` are not."""
+    try:
+        host = (urllib.parse.urlsplit(url.strip()).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    return host == domain or host.endswith("." + domain)
+
+
 def clean_url(url: str) -> str:
     """A URL without credentials, query or fragment: lockfiles and manifests can hold `https://user:token@host`."""
     try:
@@ -613,7 +622,7 @@ def source_kind(url: str) -> str:
     """registry (a package archive, or nothing recorded) | git | url | path, from where a lockfile or manifest points."""
     low = url.lower()
     if low.startswith(("git+", "git:", "git@", "ssh:", "github:", "gitlab:", "bitbucket:")) or re.search(r"\.git(?:[#@?]|$)", low) \
-            or "://codeload.github.com/" in low or re.match(r"[\w.-]+/[\w.-]+(?:#|$)", low):
+            or on_host(low, "codeload.github.com") or re.match(r"[\w.-]+/[\w.-]+(?:#|$)", low):
         return "git"
     if low.startswith(("file:", "link:", "portal:", "workspace:", ".", "/")):
         return "path"

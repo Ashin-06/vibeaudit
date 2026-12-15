@@ -4,7 +4,7 @@ import json
 import pytest
 
 from helpers import FIXTURES, materialize
-from vibeaudit import deps, supplychain
+from vibeaudit import deps, lockfiles, supplychain
 from vibeaudit.deps import Dep
 from vibeaudit.files import Project
 from vibeaudit.rules import RULES
@@ -129,3 +129,19 @@ def test_risk_signals_are_opt_in_and_never_offline(tmp_path, monkeypatch):
     (tmp_path / "package.json").write_text('{"dependencies": {"express": "4.18.2"}}')
     assert not deps.DepScanner(Project(tmp_path), print, False).risk_signals
     scan(str(tmp_path), Options(offline=True, external="none", risk_signals=True))
+
+
+@pytest.mark.parametrize("url, reported", [
+    ("https://pypi.org/simple", False), ("https://pypi.org.evil.example/simple", True), ("https://evil.example/pypi.org/simple", True),
+])
+def test_a_lookalike_host_is_not_the_public_index(tmp_path, url, reported):
+    (tmp_path / "pyproject.toml").write_text('[tool.poetry]\nname = "a"\n\n[[tool.poetry.source]]\nname = "x"\nurl = "' + url + '"\n')
+    assert (("pyproject.toml", 4, "DEP013") in found(tmp_path)) is reported
+
+
+def test_hosts_are_compared_whole():
+    assert lockfiles.on_host("https://api.nuget.org/v3/index.json", "nuget.org")
+    assert not lockfiles.on_host("https://nuget.org.evil.example/v3", "nuget.org")
+    assert not lockfiles.on_host("https://notnuget.org/", "nuget.org")
+    assert not lockfiles.on_host("https://[bad", "nuget.org")
+    assert lockfiles.source_kind("https://codeload.github.com/a/b/tar.gz/1") == "git"
