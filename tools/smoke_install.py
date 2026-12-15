@@ -161,6 +161,9 @@ def npm_wrapper(wheel: Path, tmp: Path) -> None:
     else:
         print("skipped: npm wrapper (own virtual environment): uvx or pipx shares a folder with Python or Node.js here")
     runner = next((t for t in ("uvx", "pipx") if shutil.which(t)), None)
+    if runner == "pipx":  # a new PIPX_HOME first fetches pipx's own pip, which is not in the folder with our wheel
+        subprocess.run(["pipx", "upgrade-shared"], check=True,  # noqa: S603, S607
+                       env={k: v for k, v in env.items() if k not in ("PIP_NO_INDEX", "PIP_FIND_LINKS")})
     if runner:
         check(f"npm wrapper ({runner})", cmd, tmp / "runner", env)
 
