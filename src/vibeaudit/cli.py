@@ -173,15 +173,23 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
     x.add_argument("--apply", action="store_true", help="write the fixes to the files instead of printing the diff")
     x.add_argument("--verify", action="store_true",
-                   help="with --apply, re-scan modified files to confirm fixed findings cleared and no new findings appeared; rolls back on failure")
-    x.add_argument("--test", metavar="CMD", help="with --verify, also run this test command in the project (for example "
-                   "\"pytest -q\"); a failing run rolls the fix back")
+                   help="check the written fixes and roll them back on failure; --apply does this by default")
+    x.add_argument("--no-verify", action="store_true", help="with --apply, write the fixes without checking them afterwards")
+    x.add_argument("--test", metavar="CMD", help="with --apply, also run this test command in the project (for example "
+                   "\"pytest -q\"), before and after the fix; a failing run after it rolls the fix back")
+    x.add_argument("--approve", action="append", default=[], metavar="RULE",
+                   help="with --apply, write this high-impact fix without asking: AUTH011 and BE016 (authentication), BE012 "
+                   "(CORS), BE013 (TLS verification), DATA004 (money columns), or all (repeatable, comma lists allowed). "
+                   "Without it vibeaudit asks at a terminal and leaves them out elsewhere")
+    x.add_argument("--report", metavar="FILE", help="write the result as JSON ('-' for stdout): each fix with its status, "
+                   "the findings before and after, the checks and the diffs")
     x.add_argument("--prove", action="store_true",
                    help="write a regression test for each fix (pytest, jest or vitest) and run it on the original and the "
                    "fixed code in a temporary directory: a fix is proved when the test fails before and passes after. "
                    "With --apply, unproved fixes are not written and proved tests are added. Runs a test runner: needs "
                    "--allow-exec or a yes at the prompt")
-    x.add_argument("--allow-exec", action="store_true", help="with --prove, run the test runner without asking")
+    x.add_argument("--allow-exec", action="store_true", help="with --prove, run the test runner without asking; "
+                   "also allows the project's own tsc in node_modules for the type check after a fix")
     x.add_argument("--rule", action="append", default=[], metavar="RULE",
                    help="fix only these rules (repeatable, comma lists allowed)")
     x.add_argument("--max-tokens", type=int, default=None, metavar="N",
@@ -255,6 +263,47 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--path", default=".", help="project directory (default: current directory)")
     e.add_argument("--format", choices=["text", "json"], default="text")
     e.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+
+    cmp = sub.add_parser("compare", help="compare two JSON reports: new, fixed, moved and unchanged findings",
+                         description="Compare two reports written with `vibeaudit scan --report json`. A finding whose code "
+                                     "moved to another line or file is moved, not new. Exits 0 whatever it finds; gate a "
+                                     "build with `vibeaudit scan --baseline` instead.")
+    cmp.add_argument("before", metavar="A.json", help="the earlier report")
+    cmp.add_argument("after", metavar="B.json", help="the later report")
+    cmp.add_argument("--format", choices=["text", "json"], default="text")
+
+    tr = sub.add_parser("test-rule", help="run one rule, built-in or from a plugin, on sample code and say whether it fires",
+                        description="Scan SAMPLE and report only what RULE found. Exits 0 when the rule fires and 1 when it "
+                                    "does not; with --expect-silent, the other way round, for code that must stay clean.")
+    tr.add_argument("rule", metavar="RULE", help="rule id, e.g. BE001 or a plugin's ORG001")
+    tr.add_argument("sample", metavar="SAMPLE", help="a file, or a folder for rules that need a whole project")
+    tr.add_argument("--plugin", action="append", default=[], metavar="FILE_OR_MODULE", help="load custom rules (runs their code)")
+    tr.add_argument("--expect-silent", action="store_true", help="exit 0 when the rule does not fire")
+    tr.add_argument("--format", choices=["text", "json"], default="text")
+
+    va = sub.add_parser("validate", help="check the configuration, the policy file, plugins and rule metadata without scanning",
+                        description="Check what a scan would load: unknown or wrong settings, disabled rules that do not "
+                                    "exist, a missing baseline, the policy file, plugins that do not import, and rules "
+                                    "without a title, reason, fix or valid severity, category, CWE or OWASP id. Exits 1 on an error.")
+    va.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    va.add_argument("--config", metavar="FILE", help="check this TOML file instead of the project's")
+    va.add_argument("--policy", metavar="FILE", help="check this policy file instead of the project's")
+    va.add_argument("--plugin", action="append", default=[], metavar="FILE_OR_MODULE", help="check custom rules (runs their code)")
+    va.add_argument("--format", choices=["text", "json"], default="text")
+
+    po = sub.add_parser("policy", help="check a scan against a policy file: allowed severities, required rules, coverage")
+    po_sub = po.add_subparsers(dest="policy_cmd", required=True)
+    pc = po_sub.add_parser("check", help="exit 1 when the project or report breaks the policy",
+                           description="Check TARGET against .vibeaudit-policy.toml (or --policy FILE). Keys: "
+                                       "allowed_severities, required_rules (ids or categories), min_coverage (percent). "
+                                       "Exits 0 when it passes, 1 when it does not, 2 when the policy cannot be read.")
+    pc.add_argument("target", nargs="?", default=".", help="project directory to scan, or a JSON report (default: current directory)")
+    pc.add_argument("--policy", metavar="FILE", help="policy file (default: .vibeaudit-policy.toml in the project, or in the "
+                    "current directory for a report)")
+    pc.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+    pc.add_argument("--plugin", action="append", default=[], metavar="FILE_OR_MODULE", help="load custom rules (runs their code)")
+    pc.add_argument("--offline", action="store_true", default=None, help="no registry or vulnerability lookups")
+    pc.add_argument("--format", choices=["text", "json"], default="text")
 
     tx = sub.add_parser("test-exploit", help="build (or --send) a localhost-only, non-destructive proof-of-concept request",
                         description="Build a non-destructive canary proof-of-concept request for FINDING (FILE:LINE, "
@@ -1102,9 +1151,32 @@ def cmd_fix(a: argparse.Namespace) -> int:
     except ConfigError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
-    if getattr(a, "verify", False) and not a.apply:
+    if a.verify and not a.apply:
         print("vibeaudit: --verify requires --apply", file=sys.stderr)
         return 2
+    if a.no_verify and (a.verify or a.test or not a.apply):
+        print("vibeaudit: --no-verify goes with --apply alone, not with --verify or --test", file=sys.stderr)
+        return 2
+    typo = [r for spec in a.approve for r in spec.split(",") if r.strip() and r.strip().upper() not in {*fix.HIGH_IMPACT, "ALL"}]
+    if typo:
+        print(f"vibeaudit: --approve takes {', '.join(sorted(fix.HIGH_IMPACT))} or all, not {', '.join(typo)}", file=sys.stderr)
+        return 2
+    verify = a.apply and not a.no_verify
+    root = Path(a.path)
+
+    def write_fix_report(verified: Optional[dict] = None) -> bool:
+        if not a.report:
+            return True
+        text = json.dumps(fix.report(plan, verified, a.apply), indent=2) + "\n"
+        if a.report == "-":
+            sys.stdout.write(text)
+            return True
+        try:
+            Path(a.report).write_text(text, encoding="utf-8")
+        except OSError as e:
+            print(f"vibeaudit: cannot write the report: {e}", file=sys.stderr)
+            return False
+        return True
     max_tokens = fix.MAX_OUTPUT_TOKENS
     if getattr(a, "max_tokens", None) is not None:
         if a.max_tokens <= 0:
@@ -1113,6 +1185,10 @@ def cmd_fix(a: argparse.Namespace) -> int:
         max_tokens = a.max_tokens
     opts.excludes += a.exclude
     plan = fix.plan(a.path, rules, opts, max_tokens=max_tokens)
+    if a.apply:
+        for rule in fix.refused(plan, a.approve):
+            why = f"high impact ({fix.HIGH_IMPACT[rule]}): review the diff, then pass --approve {rule}"
+            plan.hold({rule}, why)
     proofs: List[prove.Proof] = []
     if getattr(a, "prove", False) and plan.changes:
         if not prove.consent(prove.commands(Path(a.path), plan), a.allow_exec):
@@ -1125,8 +1201,17 @@ def cmd_fix(a: argparse.Namespace) -> int:
                                               for s in ("proved", "not-proved", "no test template")), file=sys.stderr)
         if a.apply:
             prove.keep_proved(plan, proofs)
-    if a.apply and getattr(a, "verify", False) and any(c.file.lower().endswith(fix.JS_FIX_EXTS) for c in plan.changes):
-        plan._tsc_before = fix.typecheck(Path(a.path))[1]  # type: ignore[attr-defined] # baseline: only new tsc errors fail
+    proved = {(p.file, p.rule) for p in proofs if p.status == "proved"}
+    for f in plan.fixed:
+        if (f.file, f.rule_id) in proved:
+            f.fix_validation = {"status": "proposed", "reason": "its regression test fails on the old code and passes on the new",
+                                "proved": True, "tests": None}
+    if verify and plan.changes:
+        fix.snapshot(plan, opts)
+        if any(c.file.lower().endswith(fix.JS_FIX_EXTS) for c in plan.changes):
+            plan.tsc_before = fix.typecheck(root, a.allow_exec)[1]
+        if a.test:
+            plan.tests_before = fix.run_tests(root, a.test)[0]
     if not a.quiet:
         for c in plan.changes:
             print(f"vibeaudit: syntax check {c.file}: {c.check}", file=sys.stderr)
@@ -1137,7 +1222,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
         tests_written = prove.write_tests(Path(a.path), [p for p in proofs if p.file in written]) if proofs else []
         for rel in tests_written:
             print(f"vibeaudit: added regression test {rel}", file=sys.stderr)
-    else:
+    elif a.report != "-":
         write_raw(plan.diff() + (prove.test_diff(proofs) if proofs else ""))
     fixable = [(f, r) for f, r in plan.skipped if f.rule_id in fix.FIXERS]
     if not a.quiet:
@@ -1149,17 +1234,33 @@ def cmd_fix(a: argparse.Namespace) -> int:
     if any(f.rule_id == "LLM011" for f in plan.fixed):
         print("vibeaudit: note: LLM011 fixes fall back to None/null on invalid JSON; review callers to handle the fallback.",
               file=sys.stderr)
-    if a.apply and getattr(a, "verify", False) and plan.written:
-        ver = fix.verify_plan(Path(a.path), plan, opts, test_cmd=getattr(a, "test", None))
+    ver = None
+    if verify and plan.written:
+        try:
+            ver = fix.verify_plan(root, plan, opts, test_cmd=a.test, proved=proved, allow_exec=a.allow_exec)
+        except BaseException:
+            for rel in tests_written:
+                Path(a.path, rel).unlink(missing_ok=True)
+            raise
+        for r in ver["results"]:
+            f = r["finding"]
+            print(f"vibeaudit: {r['status']}: {f.rule_id} {f.file}:{f.line}: {r['reason']}", file=sys.stderr)
         print("vibeaudit: checks: " + "; ".join(f"{k}: {v}" for k, v in ver["checks"].items()), file=sys.stderr)
         if ver["ok"]:
-            print(f"vibeaudit: verify passed ({ver['resolved']} resolved, 0 introduced).", file=sys.stderr)
+            n = sum(r["status"] == "validated" for r in ver["results"])
+            print(f"vibeaudit: verify passed ({n} validated, {len(ver['results']) - n} pattern-removed-only, 0 introduced).",
+                  file=sys.stderr)
         else:
             for rel in tests_written:  # the fix was rolled back, so its test would fail
                 Path(a.path, rel).unlink(missing_ok=True)
             print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, type check {ver['checks']['type check']}, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
                   file=sys.stderr)
+            for g in ver["introduced"][:10]:
+                print(f"vibeaudit: new finding after the fix: {g['rule_id']} {g['file']}:{g['line']}: {g['message']}", file=sys.stderr)
+            write_fix_report(ver)
             return 1
+    if not write_fix_report(ver):
+        return 2
     if a.llm:
         from .llm import LLMError, Provider
 
@@ -1177,6 +1278,105 @@ def cmd_fix(a: argparse.Namespace) -> int:
         else:
             print("vibeaudit: the model produced no usable patch", file=sys.stderr)
     return 0
+
+
+def cmd_compare(a: argparse.Namespace) -> int:
+    from . import compare
+
+    reports = []
+    for path in (a.before, a.after):
+        try:
+            reports.append(compare.read_report(path))
+        except (OSError, ValueError) as e:
+            print(f"vibeaudit: cannot read {path}: {e}", file=sys.stderr)
+            return 2
+    diff = compare.compare(*reports)
+    print(json.dumps(diff, indent=2) if a.format == "json" else compare.render(diff))
+    return 0
+
+
+def _load_plugins(specs: List[str]) -> bool:
+    from . import plugins
+
+    for spec in specs:
+        try:
+            plugins.load(spec)
+        except Exception as e:  # noqa: BLE001 - any import failure is a usage error here
+            print(f"vibeaudit: cannot load plugin {spec}: {type(e).__name__}: {e}", file=sys.stderr)
+            return False
+    return True
+
+
+def cmd_test_rule(a: argparse.Namespace) -> int:
+    from . import rulecheck
+
+    if not _load_plugins(a.plugin):
+        return 2
+    rule = a.rule.strip().upper()
+    if rule not in RULES:
+        print(f"vibeaudit: unknown rule: {a.rule} (see `vibeaudit rules`; a plugin's rule needs --plugin)", file=sys.stderr)
+        return 2
+    if not os.path.exists(a.sample):
+        print(f"vibeaudit: path not found: {a.sample}", file=sys.stderr)
+        return 2
+    out = rulecheck.run_rule(rule, a.sample)
+    if a.format == "json":
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"{rule} {'fires' if out['fires'] else 'does not fire'} on {a.sample}")
+        for f in out["findings"]:
+            print(f"  {f['file']}:{f['line']}  [{f['severity']}] {f['message']}")
+        for note in out["notes"]:
+            print(f"  note: {note}")
+    if out["errors"]:
+        return 2
+    return 0 if out["fires"] != a.expect_silent else 1
+
+
+def cmd_validate(a: argparse.Namespace) -> int:
+    from . import rulecheck
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    out = rulecheck.validate(Path(a.path), a.config, a.plugin, a.policy)
+    if a.format == "json":
+        print(json.dumps(out, indent=2))
+    else:
+        for kind in ("checked", "errors", "warnings"):
+            for line in out[kind]:
+                print(f"{kind.rstrip('s'):<8} {line}")
+        print("valid" if out["ok"] else f"not valid: {len(out['errors'])} errors")
+    return 0 if out["ok"] else 1
+
+
+def cmd_policy(a: argparse.Namespace) -> int:
+    from . import policy
+    from .config import project_options
+    from .report import render_json
+    from .scanner import scan
+
+    if not _load_plugins(a.plugin):
+        return 2
+    target = Path(a.target)
+    try:
+        rules = policy.load(Path(a.policy) if a.policy else (target if target.is_dir() else Path(".")) / policy.FILE)
+        if target.is_dir():
+            over = {"min_severity": "info", **({"offline": True} if a.offline else {})}
+            report = json.loads(render_json(scan(str(target), project_options(str(target), a.config, **over))))
+        else:
+            report = json.loads(target.read_text(encoding="utf-8"))
+        broken = policy.check(rules or {}, report if isinstance(report, dict) else {})
+    except (ConfigError, OSError, ValueError) as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    if a.format == "json":
+        print(json.dumps({"ok": not broken, "violations": broken}, indent=2))
+    else:
+        for b in broken:
+            print(f"{b['policy']}: {b['message']}")
+        print(f"policy {'passed' if not broken else f'broken: {len(broken)} violations'}")
+    return 1 if broken else 0
 
 
 def cmd_scan(a: argparse.Namespace) -> int:
@@ -1238,14 +1438,8 @@ def cmd_scan(a: argparse.Namespace) -> int:
         return default
 
     fail_on = pick_prof(a.fail_on, "fail_on", "high")
-    from . import plugins
-
-    for spec in a.plugin:
-        try:
-            plugins.load(spec)
-        except Exception as e:  # noqa: BLE001 - any import failure is a usage error here
-            print(f"vibeaudit: cannot load plugin {spec}: {type(e).__name__}: {e}", file=sys.stderr)
-            return 2
+    if not _load_plugins(a.plugin):
+        return 2
     changes = None
     if a.staged or a.diff:
         if a.staged and a.diff:
@@ -1524,6 +1718,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_impact(a)
     if a.command == "fix":
         return cmd_fix(a)
+    if a.command == "compare":
+        return cmd_compare(a)
+    if a.command == "test-rule":
+        return cmd_test_rule(a)
+    if a.command == "validate":
+        return cmd_validate(a)
+    if a.command == "policy":
+        return cmd_policy(a)
     if a.command == "review":
         from . import review
         from .config import project_options

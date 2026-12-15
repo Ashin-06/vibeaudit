@@ -3,6 +3,16 @@
   "$id": "https://github.com/Ashin-06/vibeaudit/blob/main/src/vibeaudit/data/report.schema.json",
   "title": "vibeaudit JSON Scan Report",
   "type": "object",
+  "$defs": {
+    "confidence": {
+      "type": "object",
+      "required": ["level", "basis"],
+      "properties": {
+        "level": { "type": "string", "enum": ["high", "medium", "low", "unknown"] },
+        "basis": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
   "additionalProperties": true,
   "required": [
     "tool",
@@ -188,6 +198,16 @@
           "line": { "type": "integer", "minimum": 0 },
           "source": { "type": "string" },
           "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "confidences": {
+            "type": "object",
+            "required": ["detection", "exploitability", "remediation"],
+            "additionalProperties": { "$ref": "#/$defs/confidence" }
+          },
+          "fix_validation": {
+            "type": "object",
+            "required": ["status", "reason"],
+            "properties": { "status": { "type": "string", "enum": ["proposed", "validated", "pattern-removed-only", "failed"] } }
+          },
           "context": { "type": "string", "enum": ["production", "example", "test", "documentation", "generated"] },
           "reachable": { "type": "string", "enum": ["external", "model", "internal", "unknown"] },
           "dependency_reachability": { "type": "string", "enum": ["reachable", "unreachable", "unknown"] },

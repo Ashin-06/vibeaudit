@@ -212,7 +212,8 @@ def test_a_rewrite_that_keeps_size_and_time_is_seen_when_the_file_is_replaced(tm
 
 def test_the_cache_keeps_every_field():
     """A field added to Finding or Route must be cached, or a cached scan silently reports less."""
-    set_after_the_cache = {"priority", "memory", "confirmed", "inconclusive", "context", "secret_validity", "gates", "verification"}
+    set_after_the_cache = {"priority", "memory", "confirmed", "inconclusive", "context", "secret_validity", "gates", "verification",
+                           "fix_validation"}  # set by `vibeaudit fix`, never by a scan
     finding = Finding("BE002", "a.py", 1, "m")
     assert set(scancache._finding_to_cache(finding)) | set_after_the_cache == set(vars(finding))
     route = Route("a.py", 1, "/", ["GET"], "", "flask", "py")

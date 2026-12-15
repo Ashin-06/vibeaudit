@@ -21,6 +21,14 @@ All notable changes to this project are documented here. The format follows
 - `handler_resolved` on every route in JSON: false when the handler's code was not found.
 - A source file with a NUL byte, a `package.json` or `pyproject.toml` that does not parse and a folder that cannot be
   listed are unknown surface now; they were skipped without a word. A failed external scanner makes the coverage partial.
+- `vibeaudit fix` says how far each written fix was checked: `validated` (the finding is gone and code was run that shows it), `pattern-removed-only` (the scanner no longer reports it, nothing more is known) or `failed` (rolled back). It compares the findings of the whole project before and after: the finding must be gone, nothing new may appear in any file, and no other recorded path may reach the same sink. `--test` also runs before the fix.
+- `vibeaudit fix --report FILE`: the result of the run as JSON (`src/vibeaudit/data/fix-report.schema.json`).
+- `confidences` on every finding in JSON, SARIF, HTML and `vibeaudit explain`: detection, exploitability and remediation, each with its basis, `unknown` without evidence and never merged. `confidence` is unchanged.
+- `vibeaudit compare A.json B.json`: new, fixed, moved and unchanged findings between two reports.
+- `vibeaudit test-rule RULE SAMPLE`: whether one built-in or plugin rule fires on sample code.
+- `vibeaudit validate`: checks the configuration, policy file, plugins and rule metadata without scanning.
+- `vibeaudit policy check`: checks a project or a report against `.vibeaudit-policy.toml` (allowed severities, required rules, minimum coverage) and exits 1 when it is broken.
+- A behaviour test for every fixer: a small app runs before and after its fix and must do the same thing.
 
 ### Changed
 - A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
@@ -34,6 +42,9 @@ All notable changes to this project are documented here. The format follows
   re-scans after `git add` and `git rm --cached`, and when an ignored `.env` or an excluded lockfile it looked at changes.
 - Outside a git repository, `.env` files in excluded, dependency and build folders are no longer reported (as in one).
 - File paths in SARIF are percent-encoded, as the format requires (`app/%5Bid%5D/page.tsx`).
+- `vibeaudit fix --apply` checks what it wrote and rolls back on failure without `--verify`, so it can now exit 1. `--no-verify` gives the old behaviour.
+- `vibeaudit fix --apply` asks before writing a high-impact fix (AUTH011, BE016, BE012, BE013, DATA004) and leaves it out where there is no terminal. Scripts that relied on these being written need `--approve RULE` or `--approve all`.
+- The type check after a fix runs the project's own `tsc` from `node_modules` only with `--allow-exec`.
 
 ### Fixed
 - Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
@@ -53,6 +64,8 @@ All notable changes to this project are documented here. The format follows
   Word, PDF and prompt reports, and break Markdown. In a git repository, files whose names are not UTF-8 were not scanned.
 - A folder the user may not open stopped the whole scan on Linux and macOS.
 - Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
+- The REL001 fix broke `requests.get(u).json()` by adding `timeout=10` to `.json()` as well, and REL001 reported `.get()` on the decoded response as a request without a timeout.
+- `vibeaudit fix --verify` rolled a good fix back when another finding sat on the line it rewrote.
 
 ## [0.32.0] - 2026-12-15
 

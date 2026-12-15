@@ -75,6 +75,6 @@ def test_tsc_failure_rolls_back_only_for_new_errors(tmp_path):
     assert "a.ts: tree-sitter parse" in ver["checks"]["parse"]
 
     p = applied(tmp_path)
-    p._tsc_before = {(os.path.normcase("a.ts"), "TS2554", "Expected 1 arguments, but got 2."): 1}  # type: ignore[attr-defined]
+    p.tsc_before = {(os.path.normcase("a.ts"), "TS2554", "Expected 1 arguments, but got 2."): 1}
     ver = verify_plan(tmp_path, p, None, scan_fn=lambda *_: Res())
     assert ver["ok"] and "no new errors" in ver["checks"]["type check"]

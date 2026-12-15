@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 SUPPRESS = re.compile(
@@ -92,6 +92,9 @@ class Finding:
     #  "check", "reason", "conditions", "scope" (refuted), "missing" (inconclusive), "evidence": [redacted
     #  request/response pairs with a curl line]}; None when no verify run looked at it
     verification: Optional[dict] = None
+    # `vibeaudit fix`: {"status": proposed | validated | pattern-removed-only | failed, "reason", "proved", "tests"};
+    # None when no fix of this finding was checked
+    fix_validation: Optional[dict] = None
 
     def compute_fingerprint(self) -> str:
         # Line numbers move when code is edited, so the fingerprint uses the
@@ -112,6 +115,57 @@ class Finding:
             return "dynamically_confirmed"
         return "inconclusive" if self.inconclusive else "static"
 
+    @property
+    def confidences(self) -> dict:
+        """Three separate answers, each `{"level": high | medium | low | unknown, "basis"}`: is the finding real
+        (detection), can an attacker use it (exploitability), does its fix work (remediation). They rest on different
+        evidence, so they are never merged into one number, and one without evidence says `unknown`."""
+        return {"detection": _answer(*self._detection()), "exploitability": _answer(*self._exploitability()),
+                "remediation": _answer(*self._remediation())}
+
+    def _detection(self) -> Tuple[str, str]:
+        if self.verification_status == "dynamically_confirmed":
+            return "high", "reproduced against the running app"
+        level = self.confidence or "high"
+        if self.source != "vibeaudit" and level == "high":  # the field's default: nobody said so
+            return "unknown", f"reported by {self.source} without a confidence"
+        if self.memory:
+            return level, self.memory
+        return level, "static analysis" + (", by a rule whose precision is not established yet" if self.preview else "")
+
+    def _exploitability(self) -> Tuple[str, str]:
+        status = self.verification_status
+        if status == "dynamically_confirmed":
+            return "high", "the attack worked against the running app"
+        if status == "dynamically_refuted":
+            return "low", "the attack did not work against the running app under the conditions tested"
+        if self.secret_validity in ("active", "inactive"):
+            live = self.secret_validity.startswith("a")
+            return ("high", "the provider accepts the credential") if live else ("low", "the provider rejects the credential")
+        if self.dependency_reachability in ("reachable", "unreachable"):
+            return ("medium", "the project uses the vulnerable package or function") \
+                if self.dependency_reachability == "reachable" else ("low", "the project does not use the vulnerable package or function")
+        # reading code alone never gives more than medium: nothing here has run
+        flow = evidence_summary(self.evidence)
+        if self.reachable in ("external", "model"):
+            who = "a request" if self.reachable == "external" else "model output"
+            return "medium", (f"a traced flow from {who} reaches the sink" if flow else f"reachable from {who}, with no traced flow")
+        if self.reachable == "internal":
+            return "low", "only internal input reaches it"
+        return "unknown", "no reachability, flow or runtime evidence"
+
+    def _remediation(self) -> Tuple[str, str]:
+        v = self.fix_validation
+        if not v:
+            return "unknown", "no fix was checked"
+        if v["status"] == "validated":
+            return "high", v["reason"]
+        if v["status"] == "failed":
+            return "low", v["reason"]
+        if v.get("proved") or v.get("tests"):
+            return "medium", v["reason"]
+        return ("low", v["reason"]) if v["status"] == "pattern-removed-only" else ("unknown", "the fix was not checked")
+
     def checklist(self) -> List[str]:
         """Steps a reviewer takes to verify the finding and its fix."""
         loc = f"{self.file}:{self.line}" if self.line else self.file
@@ -119,7 +173,7 @@ class Finding:
         flow = evidence_summary(self.evidence)
         if flow:
             out.append(f"Follow the flow {flow} and check that no validation or sanitizer on that path was missed.")
-        out.append("Apply the fix, then run `vibeaudit scan` again (or `vibeaudit fix --apply --verify`): this finding "
+        out.append("Apply the fix, then run `vibeaudit scan` again (or `vibeaudit fix --apply`): this finding "
                    "should be gone and no new one should appear.")
         if self.confirmed:
             out.append(f"Run the probe again after the fix; it reproduced this: {self.confirmed}")
@@ -145,6 +199,7 @@ class Finding:
             "asi": self.asi,
             "source": self.source,
             "confidence": self.confidence or "high",
+            "confidences": self.confidences,
             "verification_status": self.verification_status,
             "context": self.context or "production",
             "reachable": self.reachable or "unknown",
@@ -163,6 +218,8 @@ class Finding:
                 d["trace"] = trace
         if self.verification:
             d["verification"] = self.verification
+        if self.fix_validation:
+            d["fix_validation"] = self.fix_validation
         if self.confirmed:
             d["confirmed"] = self.confirmed
         if self.inconclusive:
@@ -180,6 +237,10 @@ class Finding:
             d["llm_verdict"] = self.llm_verdict
             d["llm_reason"] = self.llm_reason or ""
         return d
+
+
+def _answer(level: str, basis: str) -> Dict[str, str]:
+    return {"level": level, "basis": basis}
 
 
 # Evidence on data-flow findings (Finding.evidence), one shape for every scanner (docs/USAGE.md "Evidence"):
