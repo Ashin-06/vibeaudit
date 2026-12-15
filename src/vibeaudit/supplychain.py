@@ -53,12 +53,12 @@ class SupplyChain:
         self.in_step()
         self.confusion()
         for f in self.p.files:
-            if f.text is None or f.is_test:
-                continue
             name = f.rel.rsplit("/", 1)[-1]
+            if f.is_test or name not in ("package.json", "composer.json", "setup.py") or f.text is None:
+                continue
             if name in ("package.json", "composer.json"):
                 self.scripts(f)
-            elif name == "setup.py":
+            else:
                 why = suspicious(f.text)
                 if why:
                     self.add(f, why[1], "DEP014", f"setup.py runs at install time and {why[0]}.")
@@ -142,10 +142,10 @@ class SupplyChain:
                         problems.append((d.line, f"`{d.alias}` asks for `{d.spec[:40]}`, the lockfile was made for `{got[:40]}`"))
                     continue
                 keys = lk.find(d, "")
-                versions = {_plain(lk.pkgs[k].version) for k in keys}
+                versions = {lk.pkgs[k].version for k in keys}
                 if not keys:
                     problems.append((d.line, f"`{d.alias}` is not in the lockfile"))
-                elif d.version and "" not in versions and _plain(d.version) not in versions:
+                elif d.version and "" not in versions and _plain(d.version) not in set(map(_plain, versions)):
                     problems.append((d.line, f"`{d.alias}` is pinned to {d.version}, the lockfile has {', '.join(sorted(versions))}"))
             if lk.rel.endswith(("package-lock.json", "npm-shrinkwrap.json")):
                 names = {d.alias for d in decls}
@@ -184,10 +184,10 @@ class SupplyChain:
                                                "so the registry decides what is installed.")
         for f in self.p.files:
             name = f.rel.rsplit("/", 1)[-1]
-            if f.text and not f.is_test:
-                if name in ("pyproject.toml", "uv.toml"):
+            if not f.is_test and name.lower() in ("pyproject.toml", "uv.toml", "nuget.config") and f.text:
+                if name.endswith(".toml"):
                     self._python_indexes(f, name)
-                elif name.lower() == "nuget.config":
+                else:
                     feeds = re.findall(r"<add\s[^>]{0,200}?\bvalue\s*=\s*\"(https?://[^\"]{1,300})\"", (re.search(r"(?s)<packageSources>(.{0,20000}?)</packageSources>", f.text) or [""])[0])
                     if len(feeds) > 1 and any("nuget.org" in u for u in feeds) and "<packageSourceMapping" not in f.text:
                         self.add(f, f.line_at(f.text.find("<packageSources>")), "DEP013",

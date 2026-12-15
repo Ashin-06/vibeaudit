@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
+import os
 import re
 import sys
 import urllib.parse
@@ -467,11 +467,15 @@ class Cbom:
         def uses_of(rx: "re.Pattern[str]") -> Iterator["re.Match[str]"]:
             return (m for m in rx.finditer(code) if bare[m.start()] == code[m.start()])
 
+        seen: List[Tuple[int, Use]] = []
         for exts, rx, uses in TABLE:
             if low.endswith(exts):
                 for m in uses_of(rx):
-                    for u in uses(*(g or "" for g in m.groups())):
-                        self.algorithm(u, sf.rel, sf.line_at(m.start()))
+                    seen += [(sf.line_at(m.start()), u) for u in uses(*(g or "" for g in m.groups()))]
+        sized = {(line, u.family, u.mode) for line, u in seen if u.size}
+        for line, u in seen:
+            if u.size or (line, u.family, u.mode) not in sized:  # `{name: "AES-GCM", length: 256}` is one use, not two
+                self.algorithm(u, sf.rel, line)
         for rx, fam in ((KEYGEN_CALL, "RSA"), (DSA_CALL, "DSA")):
             for m in uses_of(rx):
                 self.algorithm(Use(fam, _key_size(code[m.end() - 1:m.end() + 200]), functions=KEYGEN), sf.rel, sf.line_at(m.start()))
@@ -558,8 +562,6 @@ def status(a: Asset) -> str:
 
 
 def cli(a: Any) -> int:
-    import os
-
     from .config import project_options
     from .scanner import scan
 
@@ -575,14 +577,3 @@ def cli(a: Any) -> int:
     if a.format != "text":
         print(f"vibeaudit: {bom.summary()}", file=sys.stderr)
     return 0
-
-
-def demo(source: str, name: str = "app.py") -> List[str]:
-    """The asset names found in one file's source (used by the tests)."""
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / name).write_text(source, encoding="utf-8")
-        doc = json.loads(Cbom(Project(Path(tmp))).run().render())
-    return [c["name"] for c in doc["components"]]

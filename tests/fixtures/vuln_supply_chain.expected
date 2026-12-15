@@ -1,0 +1,14 @@
+.github/workflows/ci.yml:9:DEP015
+.github/workflows/ci.yml:11:DEP015
+billing/NuGet.config:2:DEP013
+ml/pyproject.toml:4:DEP011
+ml/pyproject.toml:7:DEP013
+ml/uv.lock:3:DEP010
+package-lock.json:16:DEP010
+package-lock.json:21:DEP012
+package-lock.json:27:DEP012
+package-lock.json:33:DEP012
+package.json:10:DEP011
+package.json:11:DEP013
+scripts/setup.js:3:DEP014
+worker/go.mod:5:DEP010

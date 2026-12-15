@@ -108,7 +108,7 @@ def clean_url(url: str) -> str:
         port = f":{parts.port}" if parts.port else ""
     except ValueError:
         return ""
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9.+-]*", parts.scheme) or not re.fullmatch(r"[\w.:-]*", host, re.A):
+    if not re.fullmatch(r"(?:(?:git|hg|svn)\+)?(?:https?|ssh|file)|git", parts.scheme) or not re.fullmatch(r"[\w.:-]*", host, re.A):
         return ""
     if ":" in host:
         host = f"[{host}]"
