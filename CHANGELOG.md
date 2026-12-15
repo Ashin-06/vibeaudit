@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `vibeaudit map` (preview): a compact map of a repository for AI assistants and people. A Markdown overview within
+  `--budget` tokens, `--symbol`, `--file` and `--path A B` for one question, and the whole graph as JSON with a schema.
+  Every link has a file and a line and says whether it was resolved or is a guess. The MCP server has the same as
+  `repo_map`, `map_symbol`, `map_file` and `map_path`. Measurements and known misses are in `docs/USAGE.md`.
 - `vibeaudit sbom`: a software bill of materials from manifests and lockfiles (npm, pnpm, Yarn, Bun, PyPI, Go, Cargo,
   Composer, RubyGems, Pub, NuGet, Gradle, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
   dependency graph where the lockfile has them. Offline and reproducible; unresolved versions are marked, not guessed.
