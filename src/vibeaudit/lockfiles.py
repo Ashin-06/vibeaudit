@@ -361,7 +361,8 @@ def _yarn(lock: Lock, text: str) -> None:
         local = "@workspace:" in resolution
         alias = next((s.split("@npm:", 1)[1] + "@" for s in specs if re.search(r"@npm:[@A-Za-z]", s)), "")  # version 1: "a@npm:real@^1"
         real = YARN_HEAD.match(resolution or alias)
-        name = real.group(1) if real else name
+        if real and (resolution or not urllib.parse.urlsplit(url).path.startswith(f"/{name}/-/")):  # an entry can hold the plain name and an alias
+            name = real.group(1)
         if resolution and not local and "@npm:" not in resolution:
             url = resolution[len(name) + 1:]
         kind = source_kind(url)

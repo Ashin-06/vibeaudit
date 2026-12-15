@@ -75,6 +75,8 @@ CARGO_GIT = '[[package]]\nname = "hyper"\nversion = "1.0.0"\nsource = "git+https
                    '[workspace.dependencies]\nunused = "1"\n', "Cargo.lock": CARGO_GIT},
     {"package.json": {"dependencies": {"react-dom": "npm:@hot/react-dom"}}, "yarn.lock": '# yarn lockfile v1\n\n"react-dom@npm:@hot/react-dom":\n  version "1.0.0"\n'
      '  resolved "https://registry.yarnpkg.com/@hot/react-dom/-/react-dom-1.0.0.tgz"\n  integrity sha1-WDsap3WWHUsROsF9nFC6753Xa9E=\n'},
+    {"package.json": {"dependencies": {"helmet": "^1.0.0"}}, "yarn.lock": '# yarn lockfile v1\n\nhelmet@^1.0.0, "helmet@npm:@fork/helmet@*":\n  version "1.0.0"\n'
+     '  resolved "https://registry.yarnpkg.com/helmet/-/helmet-1.0.0.tgz"\n  integrity sha1-WDsap3WWHUsROsF9nFC6753Xa9E=\n'},
     {"package.json": {"dependencies": {"ng-12": "npm:ng@12.0.0"}}, "package-lock.json": {"lockfileVersion": 1, "dependencies": {"ng-12": {
         "version": "npm:ng@12.0.0", "resolved": "https://registry.npmjs.org/ng/-/ng-12.0.0.tgz", "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E="}}}},
     {"package.json": {"dependencies": {"a": "^1.0.0"}}, "pnpm-workspace.yaml": 'overrides:\n  a: "https://cdn.example/a-1.1.0.tgz"\n', "pnpm-lock.yaml":
