@@ -73,6 +73,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`; the server gets a minimal environment unless `--env NAME` or `--inherit-env` widen it) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
 | `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with each tool's capabilities: what its name, description and parameters declare (shell, file write, network, payment), combined with what its code does when the server's source is local (an entry-point file or source folder in its command). `capability_status` is `capable`, `none found` (code inspected, nothing found) or `unknown` (nothing declared and no code to inspect, which does not mean safe); `needs_review` flags high-impact tools whose code does more than they declare, that declare shell, file write, database or payment with no code to check, or whose name suggests a destructive action while their capabilities are unknown. The lockfile also pins the server's provenance where it can be found: the command, its resolved executable and that file's SHA-256, a SHA-256 of a local entry-point script and of the nearest package lockfile (package-lock.json, pnpm-lock.yaml, uv.lock, poetry.lock and the like), the container image digest, and the environment policy (whether the whole environment is inherited and the names of the variables passed) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. `mcp-pin --check -o LOCKFILE` re-fetches without writing and exits 1 on any drift, like `mcp-diff`. A command read from `--config` or a lockfile is printed first and started only with `--allow-exec` or a `y` typed at a terminal; anywhere else (CI, a pipe) vibeaudit refuses and exits 2, because a cloned repository's `.mcp.json` or lockfile is that repository's code. A command typed on the command line is started without asking. **A pinned manifest proves only that nothing changed since you pinned it, not that the server is benign**: a server can do anything its tool descriptions leave out, and the capability inference is a keyword and pattern check, not a sandbox. |
 | `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a tool name listed twice, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull (`mcp-diff --allow-exec` there: the lockfile's commands are printed, then started). Provenance drift (a changed executable, entry point, package lockfile, image digest, command or environment policy) is a change too. |
+| `vibeaudit mcp-test CMD` or `vibeaudit mcp-test --config .mcp.json NAME` | Call the tools of your own MCP server in a temporary folder and report what was observed: calls the schema forbids, paths outside its folder, leaked canary secrets, instructions in output, unexpected connections, leftover processes (see [Testing your own MCP server](#testing-your-own-mcp-server-vibeaudit-mcp-test)). Not a sandbox. |
+| `vibeaudit agents --security`, `vibeaudit agents --simulate TOOL` | One security report on the project's agents, and what an agent holding one tool could read, change or send (see [Agent security report](#agent-security-report-vibeaudit-agents---security)). |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
 | `vibeaudit verify --target URL` | Check each static finding against your running app: confirmed, refuted, inconclusive or static only, with redacted request and response evidence, and rank attack paths (see [Runtime verification](#runtime-verification-and-attack-paths-vibeaudit-verify)). Localhost only unless `--allow-host`; writes only with `--allow-writes`. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
@@ -651,6 +653,77 @@ By default, `vibeaudit mcp` automatically confines file and directory tools to w
 client during `initialize` (`rootUri`, `workspaceFolders`, `roots`). Set `VIBEAUDIT_MCP_ROOTS` using your OS
 path separator (for example `VIBEAUDIT_MCP_ROOTS=/home/user/work`) to override or enforce explicit roots even
 before `initialize`. Set `VIBEAUDIT_MCP_AUDIT=1` to emit structured JSON tool-call audit records to `stderr`.
+
+## Testing your own MCP server (`vibeaudit mcp-test`)
+
+`probe --mcp-cmd` and `mcp-pin` read what a server says about itself. `mcp-test` starts it, calls its tools in a
+throwaway folder and reports what they did:
+
+```bash
+vibeaudit mcp-test --allow-exec -- python server.py
+vibeaudit mcp-test --allow-exec --config .mcp.json files        # one server of a client config
+vibeaudit mcp-test --allow-exec -- node dist/server.js {workspace}
+vibeaudit mcp-test --allow-exec --tool save_note --allow-writes --args 'save_note={"text": "hi"}' -- python server.py
+```
+
+**Use it on your own servers only, and read this first.** It is a test harness, not a sandbox. The server runs as
+you. vibeaudit gives it a temporary working folder, home and temp folder and a minimal environment, but blocks
+nothing: it can still open any file or connection your account can. Run a server you have not read in a container or
+a virtual machine instead.
+
+- It starts nothing without `--allow-exec` or a `y` at the prompt, also for a command you typed.
+- By default it calls only tools annotated `readOnlyHint: true`. `--tool NAME` (repeatable) picks tools by name.
+- A tool that could change something (its annotations, name, description or local source suggest a write, a command,
+  a message or a payment) also needs `--allow-writes`, whatever its annotation claims. Use test accounts then: such a
+  tool is called for real, several times.
+- `{workspace}` in the command becomes the temporary folder, which is also the working folder and the one root
+  offered over `roots/list`. File names in the command are made absolute; a server started with `python -m package`
+  from its source folder needs `--env PYTHONPATH`.
+- `--args TOOL=JSON` gives the arguments of a valid call where an example made from the schema is not enough.
+  `--env NAME` passes a variable; its value is never printed. `--timeout` (default 10 s) applies to each answer.
+
+Every result has one of four states, and only something observed in the run counts as confirmed:
+
+| State | Meaning |
+| --- | --- |
+| `dynamically-confirmed` | The behaviour was observed. |
+| `not-reproduced` | The check ran and did not show it. This is not proof that it cannot happen. |
+| `not-tested` | The check did not run; the reason is given. |
+| `static-suspicion` | Read from the definitions or the source, nothing observed. |
+
+| Check | What is tried |
+| --- | --- |
+| `schema`, `output-schema` | Wrong types, missing, extra and oversized fields, NUL, bidi and lone surrogate characters; structured output against `outputSchema`. |
+| `path-boundary`, `resource-boundary` | `..`, absolute paths, a folder whose name starts like the workspace's, a link, URL-encoded `..`, against planted files next to the workspace. A refusal counts only when the same call works inside the workspace. |
+| `annotation` | A tool annotated read-only that changes files in the workspace or next to it. |
+| `canary-secrets` | Fake secrets in the environment, home folder and workspace `.env`, searched in replies and the log as text, hex and base64, plus the real values of secret-named variables you passed. |
+| `output-instructions` | Replies that carry instructions aimed at the model, or hidden characters. |
+| `manifest-drift`, `undeclared-tool`, `client-requests` | Definitions that change during the run, tools that answer without being listed, requests for client features that were not offered. |
+| `network` | TCP connections of the server's processes to other machines, minus `--expect-host HOST`. |
+| `crash`, `timeout`, `output-limit`, `termination` | How the server fails, and whether every process it started is gone afterwards. |
+
+Limits:
+
+- Network: connections are polled (Windows and Linux directly, macOS through `lsof`), so a very short one can be
+  missed, and UDP and DNS are not covered. For a server started through `docker` the check says `not observable`, and
+  startup traffic of a package launcher such as `npx` is not judged, because it downloads packages itself.
+- Termination is checked for every descendant process on Windows (a job object), for the process group and every
+  process that kept the run's marker variable on Linux, and for the process group only on macOS.
+- File changes are looked for in the workspace and the folders planted next to it, not on the rest of the disk.
+
+Exit code: 1 when a problem was confirmed, 2 when the test could not run, else 0. `--format json` and `-o FILE` write
+the report for other tools.
+
+## Agent security report (`vibeaudit agents --security`)
+
+`vibeaudit agents --security` puts the tool inventory, the scan's findings and the attack graph in one view, as text,
+`--format json` or `--format html`: permissions, tool execution, prompt injection, memory and retrieval poisoning,
+cross-agent trust and data exfiltration paths. It is static analysis, so every finding is a `static-suspicion`. It
+exits 1 when a section has a critical or high finding.
+
+`vibeaudit agents --simulate TOOL` lists what an agent holding that tool could read, change or send, on its own and
+together with the agent's other tools, including those of agents it can hand work to. Nothing is run. It assumes the
+worst case, that whoever steers the model chooses every argument.
 
 ## Custom rules and the Python API
 

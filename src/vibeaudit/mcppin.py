@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import mcp_probe
 from .agentmap import ACTIONS, NETWORK, AgentMap
 from .files import Project
+from .mcp_probe import printable
 from .mcpscan import NEEDS_AUTHZ, VALUE_FLAGS
 
 LOCK_NAME = "mcp-manifest.lock.json"
@@ -381,7 +382,17 @@ def render(report: Dict[str, Any]) -> str:
             lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{was}{review}")
     for s in report["shadowing"]:
         lines.append(f"shadowing in {s['config']}: tool `{s['tool']}` is served by {', '.join(s['servers'])}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(printable(ln, 2000) for ln in lines) + "\n"  # names and details are the server's text
+
+
+def split_command(target: List[str]) -> List[str]:
+    """argv from a command typed as one quoted string or as separate words."""
+    import shlex
+
+    argv = target if len(target) > 1 else shlex.split(target[0], posix=(os.name != "nt"))
+    if os.name == "nt":  # non-POSIX shlex keeps the quotes
+        argv = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'" else t for t in argv]
+    return argv
 
 
 def cli_pin(target: List[str], config: Optional[str], output: str, timeout: float, inherit_env: bool = False,
@@ -405,9 +416,7 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
             rel = os.path.relpath(os.path.abspath(config), base)
             sources = {n: {"config": rel, "server": n, **run} for n in names}
         elif target:
-            argv = target if len(target) > 1 else shlex.split(target[0], posix=(os.name != "nt"))
-            if os.name == "nt":  # non-POSIX shlex keeps the quotes
-                argv = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'" else t for t in argv]
+            argv = split_command(target)
             sources = {" ".join(argv): {"command": argv, **run}}
         else:
             raise PinError("pass a server command, or --config FILE (optionally with server names)")
@@ -422,11 +431,11 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
         json.dump(lock, fh, indent=2, sort_keys=True)
         fh.write("\n")
     for label, s in lock["servers"].items():
-        print(f"pinned {label}: {len(s['tools'])} tools ({s['server']['name'] or 'unnamed'} {s['server']['version']})"
+        print(f"pinned {label}: {len(s['tools'])} tools ({printable(s['server']['name'] or 'unnamed', 80)} {printable(s['server']['version'], 80)})"
               + ("" if s["implementation_inspected"] else "; source not local, capabilities from the definitions only"))
         for name, t in s["tools"].items():
             if t.get("needs_review"):
-                print(f"  needs human review: {name}: {t['needs_review']}")
+                print(f"  needs human review: {printable(name)}: {t['needs_review']}")
     if config:
         for s in shadowing({k: list(v["tools"]) for k, v in lock["servers"].items()}):
             print(f"warning: tool `{s['tool']}` is served by {', '.join(s['servers'])} (shadowing)")
