@@ -31,6 +31,14 @@ def framework_of(path: Path) -> str:
     return "other"
 
 
+def trace_hit(findings: List[dict], g: dict, slack: int = 3) -> bool:
+    """Trace-hit recall: a finding of a matching rule whose source -> propagation -> sink trace (or the sink itself)
+    passes within `slack` lines of the labelled location. Reported beside the strict sink-line number, never instead."""
+    a, b = g["lines"]
+    return any(f["rule"] in g["rules"] and any(fl == g["file"] and a - slack <= ln <= b + slack
+                                               for fl, ln in [(f["file"], f["line"]), *f.get("trace", [])])
+               for f in findings)
+
 def _f1(p: float, r: float) -> float:
     return 2 * p * r / (p + r) if p + r else 0.0
 
@@ -52,6 +60,7 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         a, b = g["lines"]
         near = [f for f in found_by_repo[g["repo"]] if f["file"] == g["file"] and a - SLACK <= f["line"] <= b + SLACK]
         detected_all.append((g, any(f["rule"] in g["rules"] for f in near), bool(near)))
+        g["trace_hit"] = trace_hit(found_by_repo[g["repo"]], g, SLACK)
     # the original set feeds the per-category tables and the explained misses; the newer set is reported apart
     # the original set has no split; tuned3 (2026-12, authorization) is scored by tools that ask for it, not reported here
     detected = [(g, hit) for g, hit, _ in detected_all if not g.get("split")]
@@ -118,7 +127,14 @@ def build(results: dict, corpus: List[dict], checkout: Callable[[dict], Path], s
         f"since {HELDOUT2_FROZEN}) and heldout3 ({h3['locations']}, hidden: added on {HELDOUT3_ADDED} and only measured) "
         "(see [Newer advisory sets](#newer-advisory-sets-tuned2-heldout2-heldout3)).",
         "- Seeded cases are written by us, so seeded recall is optimistic: it shows that a rule works on the case it was "
-        "written for. The advisory sets are independent: nobody wrote those bugs for this tool.", "",
+        "written for. The advisory sets are independent: nobody wrote those bugs for this tool.",
+        "- **Strict and trace-hit.** The headline recall is strict: a finding of an accepted rule whose own line "
+        "(the sink) is within 3 lines of the labelled location. Trace-hit is reported beside it, never instead: a "
+        "location also counts when it lies within 3 lines of any step of a matching finding's source -> "
+        "propagation -> sink trace (the `trace` in JSON, `codeFlows` in SARIF), which catches a fix made where the"
+        " value enters or is built rather than at the sink. Python traces come from the taint engine's recorded "
+        "assignments and calls; the regex engines' traces come from a backward slice over the assignments in the "
+        "enclosing function (tracing.py), which can follow a name the engine did not.", "",
         "## Overall", "",
         "| Measure | Value |", "| --- | --- |",
         f"| Precision, all labelled findings | {_pct(tp / max(1, tp + fp))} ({tp}/{tp + fp}) |",
@@ -206,10 +222,11 @@ def new_split_counts(held: List[Tuple[dict, bool, bool]], splits: Tuple[str, ...
         rows = [(g, h, n) for g, h, n in held if g.get("split") == split]
         by_class: Dict[str, List[int]] = {}
         for g, h, n in rows:
-            c = by_class.setdefault(g["class"], [0, 0, 0])
-            c[0], c[1], c[2] = c[0] + h, c[1] + n, c[2] + 1
+            c = by_class.setdefault(g["class"], [0, 0, 0, 0])
+            c[0], c[1], c[2], c[3] = c[0] + h, c[1] + n, c[2] + 1, c[3] + bool(g.get("trace_hit"))
         out[split] = {"locations": len(rows), "repositories": len({g["repo"] for g, _, _ in rows}),
                       "matching_rule": sum(h for _, h, _ in rows), "any_finding": sum(n for _, _, n in rows),
+                      "trace_hit": sum(bool(g.get("trace_hit")) for g, _, _ in rows),
                       "by_class": dict(sorted(by_class.items()))}
     return out
 
@@ -261,8 +278,8 @@ def heldout_section(held: List[Tuple[dict, bool, bool]]) -> List[str]:
            "locations sit in monorepos). Its misses are not listed and no rule may be changed because of them; "
            "when a later change is tuned on it, a new hidden set replaces it.", "",
            "| Set | Locations | Repositories | First run, matching rule | First run, any finding | Now, matching rule | "
-           "Now, any finding | Semgrep (community), any finding | Bandit, any finding |",
-           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+           "Now, trace-hit | Now, any finding | Semgrep (community), any finding | Bandit, any finding |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for split in NEW_SPLITS:
         n, f = now[split], first.get(split, {})
         def cell(k: str, f: dict = f) -> str:
@@ -271,15 +288,15 @@ def heldout_section(held: List[Tuple[dict, bool, bool]]) -> List[str]:
                   if split in (c.get(t, {}).get("recall_new") or {}) else "pending" for t in ("semgrep", "bandit")]
         out.append(f"| {split} | {n['locations']} | {n['repositories']} | {cell('matching_rule')} | {cell('any_finding')} | "
                    f"{n['matching_rule']}/{n['locations']} ({_pct(n['matching_rule'] / max(1, n['locations']))}) | "
-                   f"{n['any_finding']}/{n['locations']} | {' | '.join(others)} |")
+                   f"{n['trace_hit']}/{n['locations']} | {n['any_finding']}/{n['locations']} | {' | '.join(others)} |")
     classes = sorted({g["class"] for g, _, _ in held})
-    out += ["", "Per class, now (vibeaudit, matching rule within 3 lines):", "",
+    out += ["", "Per class, now (vibeaudit, matching rule within 3 lines; trace-hit in brackets):", "",
             "| Class | " + " | ".join(NEW_SPLITS) + " |", "| --- |" + " --- |" * len(NEW_SPLITS)]
     for cls in classes:
         cells = []
         for split in NEW_SPLITS:
             v = now[split]["by_class"].get(cls)
-            cells.append(f"{v[0]}/{v[2]}" if v else "-")
+            cells.append(f"{v[0]}/{v[2]} ({v[3]})" if v else "-")
         out.append(f"| {cls} | {' | '.join(cells)} |")
     out += ["", "Classes: idor (an object reached by id without an owner check), tenant (data of another tenant or "
             "workspace), auth (an endpoint or route without the authentication or role check it needs), mcp-tool (an MCP "

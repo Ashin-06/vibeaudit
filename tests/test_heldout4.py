@@ -47,7 +47,8 @@ def test_heldout_counts_per_class_and_never_names_a_location():
             "semgrep": lambda r: []}
     out = heldout.measure("heldout4", ["vibeaudit", "semgrep"], fake)
     n_path = sum(1 for g in SEALED if g["class"] == "path")
-    assert out["by_class"]["path"] == {"vibeaudit": [n_path, n_path], "vibeaudit_rule": [n_path, n_path], "semgrep": [0, n_path]}
+    assert out["by_class"]["path"] == {"vibeaudit": [n_path, n_path], "vibeaudit_rule": [n_path, n_path],
+                                       "vibeaudit_trace": [n_path, n_path], "semgrep": [0, n_path]}
     assert out["total"]["vibeaudit"] == [n_path, len(SEALED)] and out["locations"] == len(SEALED)
     text = json.dumps(out)
     assert not any(g["file"] in text or g["advisory"] in text for g in SEALED)

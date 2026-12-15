@@ -576,8 +576,17 @@ def _mcp_auth_optional(project: Project, add: Add) -> None:
 
 
 def run(project: Project, routes: List[Route], add: Add) -> None:
-    _py_scan(project, routes, add)
-    _js_scan(project, add)
+    from . import authzmodel
+
+    flow: Set[Tuple[str, int]] = set()  # AUTH027/AUTH028 locations: the authorization model does not repeat them
+
+    def tracked(f, line: int, rule: str, *a, **k) -> None:
+        flow.add((getattr(f, "rel", f), line))
+        add(f, line, rule, *a, **k)
+
+    _py_scan(project, routes, tracked)
+    _js_scan(project, tracked)
+    authzmodel.run(project, routes, add, flow)
     _subapp_without_auth(project, add)
     _route_skips_sibling_guard(routes, add)
     _unauthenticated_mounts(project, add)

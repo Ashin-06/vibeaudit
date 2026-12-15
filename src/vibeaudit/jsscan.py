@@ -963,7 +963,8 @@ class JsScanner:
         not_auth = re.compile(r"(?:session|cookieSession|expressSession|passport\s*\.\s*(?:initialize|session))\s*\(")
 
         def is_auth(c: str) -> bool:
-            return (bool(H.AUTH_MIDDLEWARE.search(c)) and not not_auth.search(c)) or H.CUSTOM.is_auth(c)
+            return (bool(H.AUTH_MIDDLEWARE.search(c) or H.NAMED_GUARD_MW.search(c)) and not not_auth.search(c)) \
+                or H.CUSTOM.is_auth(c)
 
         # to a fixed point: a router mounted behind auth passes it on to the routers it mounts (nested routers)
         for fs in [f for _ in range(4) for f in self.files]:
@@ -1706,7 +1707,8 @@ class JsScanner:
     def _route(self, fs: FileState, off: int, path: str, methods: List[str], body: str, framework: str,
                middleware: str = "", known: bool = True) -> None:
         sf = fs.sf
-        auth = bool(H.AUTH_EVIDENCE.search(body) or H.AUTH_MIDDLEWARE.search(middleware) or H.CUSTOM.is_auth(middleware + body))
+        auth = bool(H.AUTH_EVIDENCE.search(body) or H.AUTH_MIDDLEWARE.search(middleware) or H.NAMED_GUARD_MW.search(middleware)
+                    or H.CUSTOM.is_auth(middleware + body))
         if sf.rel in self.authed_files or off > sf.cache.get("auth_from", 10 ** 12):
             auth = True
         if DEV_ONLY.search(body):

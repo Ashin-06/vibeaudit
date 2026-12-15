@@ -41,6 +41,13 @@ AUTH_EVIDENCE = re.compile(
 )
 
 # Middleware argument names that look like auth (Express style `app.post('/x', requireAuth, handler)`).
+# guards named for what they do, which the patterns above miss: a FastAPI dependency (`Depends(require_member)`,
+# `Depends(verify_api_key)`, `Depends(current_active_user)`) and an Express middleware (`validatedRequest`,
+# `requireWorkspace`, `protectRoute`). Shared by the route model, so AUTH, TRUST and the authorization model agree.
+NAMED_GUARD_DEP = re.compile(r"\b(?:Depends|Security)\(\s*(?:[\w]+\.)?(?:require|verify|ensure|get_current|current"
+                             r"|authori[sz]e|authenticate)_?\w*")
+NAMED_GUARD_MW = re.compile(r"(?<![\w$.])(?:validatedRequest|require[A-Z]\w*|protect\w*)\b")
+
 AUTH_MIDDLEWARE = re.compile(
     r"(?i)\b[\w$]*(?:auth|protect|requireuser|require_user|loggedin|logged_in|jwt|verify|ensure|guard|clerk|passport"
     r"|session|isadmin|requirerole|permission|token|secured?|private|apikey|api_key)[\w$]*\b"

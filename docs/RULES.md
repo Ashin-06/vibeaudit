@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-240 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+243 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules have legacy evidence.
 
-145 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+148 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1072,6 +1072,9 @@ References: CWE-200, A02:2021
 | [AUTH027](#auth027) | high | experimental | unmeasured | Record reached by a request id with no owner condition |
 | [AUTH028](#auth028) | high | experimental | unmeasured | Record loaded by id without the caller's tenant scope |
 | [AUTH029](#auth029) | high | experimental | unmeasured | Route or router without the auth check its siblings have |
+| [AUTH030](#auth030) | high | experimental | unmeasured | Record reached by id without the owner scope its sibling handlers use |
+| [AUTH031](#auth031) | high | experimental | unmeasured | Ownership checked on one record, another record changed |
+| [AUTH032](#auth032) | high | experimental | unmeasured | Delete handler without the role check its sibling actions have |
 | [CSHARP001](#csharp001) | high | experimental | unmeasured | ASP.NET Core endpoints with no authorization |
 | [CTL001](#ctl001) | high | experimental | unmeasured | Security check that always passes |
 | [CTL002](#ctl002) | high | experimental | unmeasured | Sanitizer that returns its input unchanged |
@@ -1493,6 +1496,48 @@ Why it matters: A router registers state-changing routes without the auth middle
 How to fix: Add the same auth middleware or access check the sibling routes use; in raw routes, reject the request unless a credential is configured and matches.
 
 References: CWE-306, A01:2021
+
+### AUTH030
+
+**Record reached by id without the owner scope its sibling handlers use** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A handler reads or changes a record by an id from the request with no owner or tenant condition and no check after the load, while sibling handlers on the same model do scope it to the caller (for a read, a sibling read; for a write or delete, any sibling). The inconsistency is the signal: the model is owned, and this handler forgot. Any caller who knows or guesses an id reaches another user's record.
+
+How to fix: Scope the query the way the sibling handler does (`filter(id=pk, owner=request.user)`, `where: { id, userId: user.id }`), or compare the loaded record's owner with the caller before using it.
+
+References: CWE-639, A01:2021
+
+### AUTH031
+
+**Ownership checked on one record, another record changed** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A handler checks that the caller owns or may use one record (a board, project, folder), then changes or deletes a record of another model loaded by a different request id, without tying that record to the checked one. A caller who owns any parent record changes another user's child record by its id.
+
+How to fix: Load the changed record through the checked one (`filter(id=card_id, board=board)`, `where: { id, boardId: board.id }`) or check its own owner before changing it.
+
+References: CWE-863, A01:2021
+
+### AUTH032
+
+**Delete handler without the role check its sibling actions have** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A handler deletes a record with no role or permission check, while most sibling handlers that change the same model (at least two) require one (an admin dependency, `@permission_required`, `requireRole`). Any signed-in caller can do the most destructive action the others restrict.
+
+How to fix: Add the same role or permission check the sibling actions use to the delete handler.
+
+References: CWE-285, A01:2021
 
 ### CSHARP001
 

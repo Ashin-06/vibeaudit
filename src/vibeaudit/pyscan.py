@@ -45,6 +45,8 @@ DB_RECEIVER = re.compile(r"(?i)^(?:\w*_)?(?:db|database|conn|connection|connecto
 CONTAINER_ADDS = {"append", "extend", "insert", "add", "appendleft"}
 CALL_DEPTH = 3  # calls followed from a route, tool or model output to a sink
 Taint = Dict[str, int]  # kind -> line where it entered
+Step = Tuple[str, int, str]  # (file, line, note): one propagation step of a flow trace
+MAX_STEPS = 24
 
 HTTP_HANDLER_BASES = {"BaseHTTPRequestHandler", "SimpleHTTPRequestHandler", "CGIHTTPRequestHandler"}
 USER_ATTRS = {
@@ -680,6 +682,14 @@ def _subscript_key(node: ast.Subscript) -> Optional[str]:
     return None
 
 
+def _join_steps(*parts: Tuple[Step, ...]) -> Tuple[Step, ...]:
+    """Concatenate step lists without repeats, keeping the latest MAX_STEPS."""
+    out: List[Step] = []
+    for part in parts:
+        out += [s for s in part if s not in out]
+    return tuple(out[-MAX_STEPS:])
+
+
 def merge(*ts: Taint) -> Taint:
     out: Taint = {}
     for t in ts:
@@ -701,6 +711,7 @@ class Ctx:
         self.depth = 0  # calls followed to get here (cross-function taint)
         self.cli = False  # a click / Typer command the developer runs, not a request handler
         self.origin: Dict[str, int] = {}  # line where a name last took on tainted data
+        self.steps: Dict[str, Tuple[Step, ...]] = {}  # name -> the assignments its tainted value went through
 
 
 class PyScanner:
@@ -735,6 +746,8 @@ class PyScanner:
         self.calls: List[tuple] = []
         self.via: Optional[str] = None  # set while a callee is walked: how the tainted value got there
         self.flow_hops: List[str] = []  # full multi-hop call chain stored in Finding.evidence
+        self.flow_steps: Tuple[Step, ...] = ()  # assignments and calls before the current callee (Finding trace)
+        self.cur_ctx: Optional[Ctx] = None  # the context being walked, for the propagation steps of a sink
 
     def add(self, rule: str, node: ast.AST, msg: str, sev: str = "") -> None:
         line = getattr(node, "lineno", 1)
@@ -1096,7 +1109,9 @@ class PyScanner:
             hop = f"{self.sf.rel}:{call.lineno}"
             via = self.via or hop
             hops = list(self.flow_hops) + [hop]
-            GUARD.publish("py calls", self.calls, (self.sf.rel, spec, args, ctx.depth + 1, via, san_args, hops))
+            steps = _join_steps(self.flow_steps, *(self._steps_of(a, ctx) for a in call.args),
+                                *(self._steps_of(k.value, ctx) for k in call.keywords), ((self.sf.rel, call.lineno, "call"),))
+            GUARD.publish("py calls", self.calls, (self.sf.rel, spec, args, ctx.depth + 1, via, san_args, hops, steps))
 
     def _is_class(self, name: str) -> bool:
         """`name` is a class defined in this file or imported by name from a project file."""
@@ -1117,6 +1132,7 @@ class PyScanner:
             caller, spec, args, depth, via = entry[:5]
             san_args = entry[5] if len(entry) > 5 else {}
             hops = entry[6] if len(entry) > 6 else ([via] if via else [])
+            steps = entry[7] if len(entry) > 7 else ()
             i += 1
             GUARD.tick()
             got = self._callee(caller, spec)
@@ -1148,12 +1164,12 @@ class PyScanner:
             ctx.env.update(env)
             ctx.sanitized.update(san_env)
             ctx.depth = depth
-            prev_via, prev_hops = self.via, self.flow_hops
-            self.sf, self.via, self.flow_hops = sf, via, list(hops)
+            prev_via, prev_hops, prev_steps = self.via, self.flow_hops, self.flow_steps
+            self.sf, self.via, self.flow_hops, self.flow_steps = sf, via, list(hops), steps
             try:
                 self.walk_block(fn.body, ctx)  # type: ignore[attr-defined]
             finally:
-                self.via, self.flow_hops = prev_via, prev_hops
+                self.via, self.flow_hops, self.flow_steps = prev_via, prev_hops, prev_steps
 
     def _is_source(self, fn: ast.AST) -> bool:
         """Routes and agent tools taint their own parameters already."""
@@ -1288,7 +1304,8 @@ class PyScanner:
         if self.global_roles:
             body += "\n# role checked by the global auth middleware"  # the route body carries its middleware's checks
         calls_llm = any(isinstance(n, ast.Call) and is_llm_call(n, self.llm_funcs) for n in walk_shallow(fn))
-        auth = bool(H.AUTH_EVIDENCE.search(body)) or self.global_auth or self.sf.rel in self.file_auth or H.CUSTOM.is_auth(body)
+        auth = bool(H.AUTH_EVIDENCE.search(body) or H.NAMED_GUARD_DEP.search(body)) or self.global_auth \
+            or self.sf.rel in self.file_auth or H.CUSTOM.is_auth(body)
         for a in fn.args.args + fn.args.kwonlyargs:  # type: ignore[attr-defined]
             ann = ast.unparse(a.annotation) if a.annotation is not None else ""
             if ann and (ann.split("[")[0].split(".")[-1] in self.auth_aliases or AUTH_ANNOTATION.search(ann)):
@@ -1431,6 +1448,10 @@ class PyScanner:
                 ctx.assigned[target.id] = value
                 if t:
                     ctx.origin[target.id] = value.lineno  # type: ignore[attr-defined]
+                    ctx.steps[target.id] = _join_steps(self._steps_of(value, ctx),
+                                                       ((self.sf.rel, value.lineno, f"assigned to {target.id}"),))  # type: ignore[attr-defined]
+                else:
+                    ctx.steps.pop(target.id, None)
         elif isinstance(target, (ast.Tuple, ast.List)):
             if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts) \
                     and not any(isinstance(e, ast.Starred) for e in (*target.elts, *value.elts)):
@@ -1457,8 +1478,18 @@ class PyScanner:
             base = root_name(target)
             if base:
                 ctx.env[base] = merge(ctx.env.get(base, {}), t)
+                if value is not None:
+                    ctx.steps[base] = _join_steps(ctx.steps.get(base, ()), self._steps_of(value, ctx),
+                                                  ((self.sf.rel, value.lineno, f"stored in {base}"),))  # type: ignore[attr-defined]
 
     def walk_block(self, stmts: List[ast.stmt], ctx: Ctx) -> None:
+        prev_ctx, self.cur_ctx = self.cur_ctx, ctx
+        try:
+            self._walk_block(stmts, ctx)
+        finally:
+            self.cur_ctx = prev_ctx
+
+    def _walk_block(self, stmts: List[ast.stmt], ctx: Ctx) -> None:
         for st in stmts:
             GUARD.tick()
             for expr in header_exprs(st):
@@ -1506,6 +1537,8 @@ class PyScanner:
                 self.assign(st.target, self.taint(st.iter, ctx), ctx)
                 if isinstance(st.target, ast.Name) and root_name(st.iter) in ctx.origin:
                     ctx.origin[st.target.id] = ctx.origin[root_name(st.iter)]
+                    ctx.steps[st.target.id] = _join_steps(self._steps_of(st.iter, ctx),
+                                                          ((self.sf.rel, st.lineno, f"iterated as {st.target.id}"),))
                 self.walk_block(st.body, ctx)
                 self.walk_block(st.orelse, ctx)
             elif isinstance(st, ast.While):
@@ -1583,6 +1616,8 @@ class PyScanner:
                     name = st.value.func.value.id
                     ctx.env[name] = merge(ctx.env.get(name, {}), added)
                     ctx.origin[name] = st.lineno
+                    ctx.steps[name] = _join_steps(ctx.steps.get(name, ()), *(self._steps_of(a, ctx) for a in st.value.args),
+                                                  ((self.sf.rel, st.lineno, f"added to {name}"),))
                     ctx.sanitized.pop(name, None)
             elif type(st).__name__ == "Match":
                 for case in st.cases:  # type: ignore[attr-defined]
@@ -1609,8 +1644,15 @@ class PyScanner:
         src_sf = self.p.get(src_file)
         expr = src_sf.line(t[kind]).strip()[:120] if src_sf is not None and t[kind] else ""
         call = ast.unparse(node.func)[:80] if isinstance(node, ast.Call) else ""
+        ctx = self.cur_ctx
+        steps = _join_steps(self.flow_steps, self._steps_of(node, ctx) if ctx is not None else ())
         return make_evidence(kind, rule, self.sf.rel, getattr(node, "lineno", 1), call, source_file=src_file,
-                             source_line=t[kind], source_expr=expr, flow=flow)
+                             source_line=t[kind], source_expr=expr, flow=flow, steps=steps)
+
+    @staticmethod
+    def _steps_of(node: ast.AST, ctx: Ctx) -> Tuple[Step, ...]:
+        """The propagation steps of the tainted names `node` reads, in the order they happened."""
+        return _join_steps(*(ctx.steps[n.id] for n in ast.walk(node) if isinstance(n, ast.Name) and n.id in ctx.steps))
 
     def sink(self, node: ast.AST, t: Taint, rule: str, what: str, user_sev: str, crit: bool) -> bool:
         via = f" (passed in through the call at {self.via})" if self.via else ""

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Per-route authorization model (`src/vibeaudit/authzmodel.py`, experimental): for each route handler (FastAPI, Flask, Django function views, Express, Next.js route handlers, Go/Gin with GORM) the records it loads or changes by a request id, whether the query is scoped to the caller or a tenant, and the role and ownership checks that guard it; shown as the `authz` column of `vibeaudit routes`. Three rules report its inconsistencies with evidence lines: AUTH030 a record reached by a request id without the owner or tenant scope that sibling handlers on the same model use, AUTH031 ownership checked on one record while a record of another model is changed, AUTH032 a delete handler without the role check most sibling actions on the model have.
+- Flow traces: every data-flow finding carries its full source -> propagation -> sink trace, as `trace` in JSON, `codeFlows` in SARIF (with `kinds` per step) and a list in the HTML report. Python records assignments, container adds, loops and calls in its taint engine; the regex engines (JavaScript and TypeScript, Go, PHP and others) get a backward slice over the enclosing function's assignments.
+- `tools/benchmark.py report` and `tools/heldout.py` count a trace-hit column beside the strict sink-line recall: a labelled location also counts when it lies on a matching finding's trace. Strict stays the headline number.
+
 ## [0.31.0] - 2026-12-14
 
 ### Added
