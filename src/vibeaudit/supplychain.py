@@ -226,7 +226,7 @@ class SupplyChain:
             self.add(f, f.line_at(m.start(1)), "DEP013", f"uv `index-strategy = \"{m.group(1)}\"` lets a public package outrank a private one of the same name.")
         if name == "pyproject.toml" and "tool.poetry.source" in text:
             data = L._d(D._parsed_toml(text))
-            starts = [x.start() for x in re.finditer(r"(?m)^\s*\[\[tool\.poetry\.source\]\]", text)]
+            starts = [x.start() for x in re.finditer(r"(?m)^[ \t]*\[\[tool\.poetry\.source\]\]", text)]
             for i, src in enumerate(L._l(L._d(L._d(data.get("tool")).get("poetry")).get("source"))):
                 src = L._d(src)
                 url = L._s(src.get("url"))
