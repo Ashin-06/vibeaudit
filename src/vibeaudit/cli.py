@@ -549,8 +549,8 @@ def cmd_explain(a: argparse.Namespace) -> int:
     res = scan(a.path, opts)
     chosen = explain.select(res.findings, a.finding)
     if not chosen:
-        print(f"vibeaudit: no finding matches {a.finding!r} (use FILE:LINE, FILE:LINE:RULE or a fingerprint prefix "
-              "from `vibeaudit scan`)", file=sys.stderr)
+        print(f"vibeaudit: no rule or finding matches {a.finding!r} (use a rule id from `vibeaudit rules`, or FILE:LINE, "
+              "FILE:LINE:RULE or a fingerprint prefix from `vibeaudit scan`; --path names the project)", file=sys.stderr)
         return 1
     out = []
     for f in chosen[:10]:
@@ -712,7 +712,10 @@ def cmd_init(a: argparse.Namespace) -> int:
             return 2
         res = scan(str(root), opts)
         color = not os.environ.get("NO_COLOR") and sys.stdout.isatty()
-        sys.stdout.write("\n" + render_text(res, color, verbose=True))
+        sys.stdout.write("\n" + render_text(res, color, cli_path=a.path))
+    if ".pre-commit-config.yaml" in out["created"]:
+        print("\nTo finish: commit the created files, and run `pre-commit install` to turn on the hook "
+              "(https://pre-commit.com).")
     return 0
 
 
@@ -1182,7 +1185,8 @@ def cmd_scan(a: argparse.Namespace) -> int:
 
     target = Path(a.path)
     if not target.exists():
-        print(f"vibeaudit: path not found: {a.path}", file=sys.stderr)
+        print(f"vibeaudit: path not found: {a.path} (give the folder or file to scan, for example `vibeaudit scan .`)",
+              file=sys.stderr)
         return 2
     is_single_file = target.is_file()
     if not target.is_dir() and not is_single_file:
@@ -1413,12 +1417,13 @@ def cmd_scan(a: argparse.Namespace) -> int:
         print(f"vibeaudit: cannot write the report: {e}", file=sys.stderr)
         return 2
     color = not a.no_color and not os.environ.get("NO_COLOR") and (sys.stderr if to_stdout else sys.stdout).isatty()
-    text = render_text(res, color, verbose=not a.quiet)
+    text = render_text(res, color, verbose=not a.quiet, cli_path=a.path)
     (sys.stderr if to_stdout else sys.stdout).write(text)
     for fmt, path in reports:
         if path != "-":
             print(f"vibeaudit: wrote {fmt} report to {path}", file=sys.stderr)
     if fail_on != "none" and any(at_least(f.severity, fail_on) for f in res.gating):  # preview rules excluded
+        log(f"exit code 1: findings at or above {fail_on} (choose the level with --fail-on, or none to always exit 0)")
         return 1
     if regression is not None and res.meta["baseline_score"] - res.meta["score_whole_project"] > a.fail_on_regression:
         return 1
@@ -1442,7 +1447,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["attest"] and len(argv) > 1 and argv[1] not in ("create", "verify", "-h", "--help"):
         argv.insert(1, "create")  # `vibeaudit attest report.json` means create
-    a = parser.parse_args(argv)
+    a, extra = parser.parse_known_args(argv)
+    if extra:  # argparse would show the top-level usage, which lists none of the command's options
+        parser.error(f"unrecognized arguments: {' '.join(extra)} (see `vibeaudit {a.command} --help`)")
     if a.command == "attest":
         return cmd_attest(a)
     if a.command == "rules":

@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `docs/SRS.md`: the requirements for every command and output, with the test or CI job behind each one and the gaps
+  named. `docs/COMPATIBILITY.md`: what is stable, how something is deprecated, and supported Python and OS versions.
+  `docs/READINESS.md`: the release checklist with evidence and open items. Tests fail when cited evidence is gone.
+- CI installs the wheel, the sdist and the npm wrapper into empty environments on Windows, macOS and Linux and runs a
+  first scan, every report format and the exit codes (`tools/smoke_install.py`); the container image gets the same checks.
+- `tests/public_contract.json` records the public commands, flags, rule IDs, report formats, configuration keys and JSON
+  fields; a test fails when one disappears. `python tools/public_contract.py --write` extends it at each release.
+
+### Changed
+- A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
+  why and fix once per rule, and lists medium, low and non-gating findings with their location only; `vibeaudit explain`
+  and every report keep the full text. JSON, SARIF and the other report files and the exit codes are unchanged.
+- A scan that exits 1 because of findings says so, and names `--fail-on`.
+- `vibeaudit init` writes a GitHub workflow that runs the pinned PyPI release with pipx. The earlier one used the action
+  by tag, which vibeaudit's own CFG010 reported in the first scan.
+- README quickstart: three commands to a first result, with the fix for `externally-managed-environment`.
+
+### Fixed
+- Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
+- Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
+  git repository say what to do next.
+- Commands suggested by a scan work for people who run vibeaudit through `npx`.
+
 ## [0.32.0] - 2026-12-15
 
 ### Added

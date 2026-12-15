@@ -44,11 +44,8 @@ def _github_workflow(version: str) -> str:
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
         "      - uses: actions/checkout@v5\n"
-        "        with:\n"
-        "          fetch-depth: 0\n"
-        f"      - uses: Ashin-06/vibeaudit@v{version}\n"
-        "        with:\n"
-        "          fail-on: high\n"
+        # from PyPI, where a version cannot change, so the file passes our own CFG010 (actions pinned to a commit)
+        f"      - run: pipx run vibeaudit=={version} scan . --fail-on high --no-color --report sarif:vibeaudit.sarif\n"
         "      - uses: github/codeql-action/upload-sarif@v3\n"
         "        if: always()\n"
         "        with:\n"
