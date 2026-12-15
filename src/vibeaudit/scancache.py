@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import hashlib
+import datetime as dt
 import json
+import os
 import re
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import __version__, feed, store
-from .files import Project, SourceFile, not_relative
+from . import __version__, feed, store, updater
+from .files import VALUES, Project, SourceFile, _signature_of, not_relative
 from .model import SEVERITIES, Finding, Route
 from .projectscan import outer_repo_state
 
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 MAX_SECRET_CACHE_ENTRIES = 10_000
 MAX_SNAPSHOT_FINDINGS = 50_000
 MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024
@@ -50,6 +52,7 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
         "preview": f.preview, "gates_in_preview": f.gates_in_preview,
         "llm_verdict": f.llm_verdict, "llm_reason": f.llm_reason,
         "reachable": f.reachable, "evidence": f.evidence, "dependency_reachability": f.dependency_reachability,
+        "confidence": f.confidence, "asi": f.asi,
     }
 
 
@@ -76,6 +79,8 @@ def _finding_from_cache(d: Dict[str, Any]) -> Finding:
         evidence=d.get("evidence") if isinstance(d.get("evidence"), dict) else None,
         dependency_reachability=str(d.get("dependency_reachability")) if d.get("dependency_reachability") in (
             "reachable", "unreachable", "unknown") else "",
+        confidence=str(d["confidence"]) if d.get("confidence") in ("high", "medium", "low") else "high",
+        asi=str(d.get("asi", "")),
     )
 
 
@@ -104,7 +109,7 @@ def _digest_hex(text: str) -> str:
 
 
 def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]) -> str:
-    """Deterministic SHA-256 fingerprint over options, parser mode, threat feed, and all scanned files."""
+    """Deterministic SHA-256 fingerprint over options, parser mode, data files, git status and all scanned files."""
     h = hashlib.sha256()
     cached_feed = feed.cached()
     feed_ver = str(cached_feed.get("version")) if cached_feed else "shipped"
@@ -119,6 +124,11 @@ def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]
         repr(list(opts.public_paths)),
         repr(sorted(opts.excludes)),
         feed_ver,
+        # refreshed package and model lists; a retired model's message depends on the date
+        repr([_signature_of(store.cache_dir() / "data" / name) for name in sorted(updater.FILES)]),
+        dt.date.today().isoformat(),
+        str(project.is_git),
+        repr(sorted(project.binary)),  # a logo a page links to, a binary lockfile
         outer_repo_state(project.root),
         repr(sorted(
             (str(item.get("file", "")), str(item.get("reason", "")))
@@ -131,10 +141,51 @@ def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]
         text_hash = _digest_hex(content)
         rec = (
             f"\n{sf.rel}\0{sf.skip_reason or ''}\0{len(content)}\0"
-            f"{int(sf.is_test)}\0{int(sf.is_example)}\0{int(sf.secrets_only)}\0{int(sf.is_vendored)}\0{text_hash}"
+            f"{int(sf.is_test)}\0{int(sf.is_example)}\0{int(sf.secrets_only)}\0{int(sf.is_vendored)}\0"
+            f"{int(sf.rel in project.tracked)}\0{text_hash}"  # a committed .env is another finding than a local one
         )
         h.update(rec.encode("utf-8", "replace"))
     return h.hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _disk_to_cache(project: Project) -> Optional[List[List[Any]]]:
+    """What the scan learnt from the disk beyond the listed files (Project.disk), relative to the root, or None when
+    that cannot be written down. Files are kept by content: their times differ in every checkout."""
+    out: List[List[Any]] = []
+    for key, value in project.disk.items():
+        kind, path, *rest = key
+        try:
+            rel = Path(os.path.relpath(path, project.root)).as_posix()
+        except ValueError:  # on another drive
+            return None
+        if kind == "file":
+            if _signature_of(Path(path)) != value:
+                return None  # changed since the scan read it
+            value = _file_digest(Path(path))
+        out.append([kind, rel, *rest, value])
+    return out
+
+
+def _disk_unchanged(project: Project, items: Any) -> bool:
+    """Every recorded fact still holds. Raises ValueError for an entry no scan could have written."""
+    if not isinstance(items, list):
+        raise ValueError("cached disk facts are not a list")
+    for item in items:
+        kind, rel, *rest, value = item
+        if kind not in ("disk", "file", "copied_env") or not isinstance(rel, str) or "\0" in rel \
+                or rel.startswith(("/", "\\")) or PureWindowsPath(rel).drive:
+            raise ValueError("cached disk fact is not about a path relative to the root")
+        path = Path(os.path.normpath(project.root / rel))
+        if (_file_digest(path) if kind == "file" else VALUES[kind](project, str(path), *rest)) != value:
+            return False
+    return True
 
 
 def _snapshot_path(root: Path) -> Path:
@@ -145,14 +196,14 @@ def _snapshot_path(root: Path) -> Path:
     return store.cache_dir() / "scans" / f"{key}.json"
 
 
-def load_snapshot_info(root: Path, fingerprint: str) -> Tuple[Optional[Tuple[List[Finding], List[Route]]], Dict[str, Any]]:
-    """Load cached built-in findings and routes for `root` with bounded read and telemetry."""
+def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tuple[List[Finding], List[Route]]], Dict[str, Any]]:
+    """Load cached built-in findings and routes of `project` with bounded read and telemetry."""
     info: Dict[str, Any] = {"hit": False, "reason": "miss", "read_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
     if not store.ENABLED:
         info["reason"] = "disabled"
         return None, info
     t0 = time.perf_counter()
-    path = _snapshot_path(root)
+    path = _snapshot_path(project.root)
     try:
         st_size = path.stat().st_size
     except OSError:
@@ -187,6 +238,10 @@ def load_snapshot_info(root: Path, fingerprint: str) -> Tuple[Optional[Tuple[Lis
         info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return None, info
     try:
+        if not _disk_unchanged(project, doc.get("disk")):
+            info["reason"] = "disk_changed"
+            info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return None, info
         findings = [_finding_from_cache(item) for item in raw_findings]
         routes = [_route_from_cache(item) for item in raw_routes]
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -200,22 +255,20 @@ def load_snapshot_info(root: Path, fingerprint: str) -> Tuple[Optional[Tuple[Lis
     return (findings, routes), info
 
 
-def load_snapshot(root: Path, fingerprint: str) -> Optional[Tuple[List[Finding], List[Route]]]:
-    """Load cached built-in findings and routes for `root` if `fingerprint` matches."""
-    loaded, _info = load_snapshot_info(root, fingerprint)
-    return loaded
-
-
-def save_snapshot_info(root: Path, fingerprint: str, findings: List[Finding], routes: List[Route]) -> Dict[str, Any]:
-    """Persist built-in findings and routes for `root` atomically and return write telemetry."""
+def save_snapshot_info(project: Project, fingerprint: str, findings: List[Finding], routes: List[Route]) -> Dict[str, Any]:
+    """Persist built-in findings and routes of `project` atomically and return write telemetry."""
     out: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
     if not store.ENABLED or len(findings) > MAX_SNAPSHOT_FINDINGS:
         return out
     t0 = time.perf_counter()
+    disk = _disk_to_cache(project)
+    if disk is None:
+        return out
     doc = {
         "format": CACHE_FORMAT,
         "version": __version__,
         "fingerprint": fingerprint,
+        "disk": disk,
         "findings": [_finding_to_cache(f) for f in findings],
         "routes": [_route_to_cache(r) for r in routes],
     }
@@ -223,18 +276,13 @@ def save_snapshot_info(root: Path, fingerprint: str, findings: List[Finding], ro
     if len(payload) > MAX_SNAPSHOT_BYTES:
         out["write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return out
-    ok = store.write_atomic(_snapshot_path(root), payload)
+    ok = store.write_atomic(_snapshot_path(project.root), payload)
     out["written"] = ok
     out["write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     if ok:
         out["snapshot_bytes"] = len(payload)
         out["cached_findings"] = len(findings)
     return out
-
-
-def save_snapshot(root: Path, fingerprint: str, findings: List[Finding], routes: List[Route]) -> None:
-    """Persist built-in findings and routes for `root` atomically."""
-    save_snapshot_info(root, fingerprint, findings, routes)
 
 
 def _secret_cache_path() -> Path:

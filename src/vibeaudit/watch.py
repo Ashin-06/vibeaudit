@@ -27,13 +27,20 @@ def _line(f: Finding) -> str:
 
 
 class Watcher:
-    def __init__(self, root: str, opts: Options):
+    def __init__(self, root: str, opts: Options, options: Optional[Callable[[], Options]] = None):
+        """`options` reads the settings again (main_options): an edited config file then applies from the next scan."""
         self.root = root
         self.opts = opts
-        self.project = Project(Path(root), opts.excludes, opts.max_file_bytes)
-        self.project.step_memo = StepMemo()
+        self.options = options
+        self.config_error = ""
+        self.project = self._project()
         self.findings: Dict[str, Finding] = {}
         self.routes: List = []
+
+    def _project(self) -> Project:
+        project = Project(Path(self.root), self.opts.excludes, self.opts.max_file_bytes, ignore_file=not self.opts.no_config)
+        project.step_memo = StepMemo()
+        return project
 
     def scan(self) -> "tuple[List[Finding], List[Finding], float]":
         """Scan (again); returns the findings that appeared, those that went away, and the seconds it took."""
@@ -47,22 +54,45 @@ class Watcher:
         return added, gone, time.perf_counter() - t
 
     def changed(self) -> List[str]:
-        return sorted(self.project.refresh())
+        changed = self.project.refresh()
+        if self.options is not None:
+            from .config import ConfigError
+
+            try:
+                opts = self.options()
+                self.config_error = ""
+            except (ConfigError, OSError) as e:  # half-written or broken: keep the last good settings, say so
+                opts, self.config_error = self.opts, str(e)
+            if opts != self.opts:
+                self.opts, overlays = opts, self.project.overlays
+                self.project = self._project()  # excludes and trusted helpers changed: nothing is reused
+                if overlays:
+                    self.project.overlays = overlays
+                    self.project.refresh()
+                changed = changed or {"settings"}
+        return sorted(changed)
 
 
 def run(root: str, opts: Options, out: TextIO, interval: float = 1.0,
-        keep_going: Callable[[], bool] = lambda: True, sleep: Callable[[float], None] = time.sleep) -> int:
-    w = Watcher(root, opts)
-    added, _gone, took = w.scan()
-    for f in sorted(added, key=lambda f: (f.file, f.line)):
-        out.write(_line(f) + "\n")
-    out.write(f"vibeaudit: {len(w.findings)} findings in {w.project.root} ({took * 1000:.0f} ms). "
-              f"Watching for changes; press Ctrl+C to stop.\n")
-    out.flush()
+        keep_going: Callable[[], bool] = lambda: True, sleep: Callable[[float], None] = time.sleep,
+        options: Optional[Callable[[], Options]] = None) -> int:
+    w = Watcher(root, opts, options)
     try:
+        added, _gone, took = w.scan()
+        for f in sorted(added, key=lambda f: (f.file, f.line)):
+            out.write(_line(f) + "\n")
+        out.write(f"vibeaudit: {len(w.findings)} findings in {w.project.root} ({took * 1000:.0f} ms). "
+                  f"Watching for changes; press Ctrl+C to stop.\n")
+        out.flush()
+        error = ""
         while keep_going():
             sleep(interval)
             changed = w.changed()
+            if w.config_error != error:
+                error = w.config_error
+                if error:
+                    out.write(f"\nvibeaudit: {error} (still using the last good settings)\n")
+                    out.flush()
             if not changed:
                 continue
             added, gone, took = w.scan()

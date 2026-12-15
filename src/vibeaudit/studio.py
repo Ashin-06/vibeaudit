@@ -50,11 +50,11 @@ HEADERS = {
 class Studio:
     """The scanned project and the API answers built from it."""
 
-    def __init__(self, path: str, opts):
+    def __init__(self, path: str, opts, options=None):
         from .watch import Watcher
 
         self.path = path
-        self.watcher = Watcher(path, opts)
+        self.watcher = Watcher(path, opts, options)
         self.lock = threading.RLock()  # triage holds it across its write and the rescan
         self.data: Dict[str, Any] = {}
         self.rescan()
@@ -277,9 +277,9 @@ def make_server(studio: Studio, port: int = 0, token: Optional[str] = None) -> T
     return server
 
 
-def main(path: str, opts, port: int, open_browser: bool) -> int:
+def main(path: str, opts, port: int, open_browser: bool, options=None) -> int:
     print("vibeaudit studio: scanning ...", file=sys.stderr)
-    studio = Studio(path, opts)
+    studio = Studio(path, opts, options)
     server = make_server(studio, port)
     url = f"http://{HOST}:{server.server_address[1]}/#token={server.RequestHandlerClass.token}"  # type: ignore[attr-defined]
     print(f"vibeaudit studio: {url}\n(only this computer can open it; press Ctrl+C to stop)", file=sys.stderr)

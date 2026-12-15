@@ -1474,7 +1474,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         except ConfigError as e:
             print(f"vibeaudit: {e}", file=sys.stderr)
             return 2
-        return studio.main(a.path, opts, a.port, not a.no_browser)
+        return studio.main(a.path, opts, a.port, not a.no_browser,
+                           lambda: project_options(a.path, a.config, offline=True, external="none"))
     if a.command == "routes":
         return cmd_routes(a)
     if a.command == "agents":
@@ -1542,7 +1543,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         except ConfigError as e:
             print(f"vibeaudit: {e}", file=sys.stderr)
             return 2
-        return watch.run(a.path, opts, sys.stdout, max(0.1, a.interval))
+        return watch.run(a.path, opts, sys.stdout, max(0.1, a.interval),
+                         options=lambda: watch.main_options(a.path, a.config, a.exclude, a.min_severity))
     if a.command == "update":
         return cmd_update(a)
     if a.command == "doctor":
