@@ -238,11 +238,11 @@ class ProjectScanner:
             out += hit
         return out
 
-    def add(self, sf_or_rel, line: int, rule: str, msg: str, sev: str = "") -> None:
+    def add(self, sf_or_rel, line: int, rule: str, msg: str, sev: str = "", evidence: Optional[dict] = None) -> None:
         sf = self.p.get(sf_or_rel) if isinstance(sf_or_rel, str) else sf_or_rel
         rel = sf.rel if sf else str(sf_or_rel)
         snippet = sf.line(line).strip() if sf and line else ""
-        self.emit(Finding(rule, rel, line, msg, sev, snippet[:200]))
+        self.emit(Finding(rule, rel, line, msg, sev, snippet[:200], evidence=evidence))
 
     def run(self) -> None:
         if self.parts == "api":

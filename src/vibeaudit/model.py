@@ -158,6 +158,9 @@ class Finding:
             d["gates"] = self.gates
         if self.evidence:
             d["evidence"] = self.evidence
+            trace = flow_trace(self.evidence)
+            if trace:
+                d["trace"] = trace
         if self.verification:
             d["verification"] = self.verification
         if self.confirmed:
@@ -192,7 +195,7 @@ RULE_SINK = {"BE001": "sql", "BE002": "shell", "BE003": "code", "BE005": "networ
 
 def make_evidence(taint_kind: str, rule: str, file: str, line: int, call: str = "", *, source_file: str = "",
                   source_line: int = 0, source_expr: str = "", flow: Tuple[Tuple[str, int, str], ...] = (),
-                  sanitizers: Tuple[str, ...] = ()) -> dict:
+                  sanitizers: Tuple[str, ...] = (), steps: Tuple[Tuple[str, int, str], ...] = ()) -> dict:
     """Build the common evidence dict. `taint_kind` is a scanner taint kind (user, llm, tool, ...) or a source kind;
     `rule` is the rule whose sink was reached (BE001...) or a sink kind (fs_write, deserialize, ...)."""
     kind = TAINT_SOURCE.get(taint_kind, taint_kind)
@@ -202,7 +205,36 @@ def make_evidence(taint_kind: str, rule: str, file: str, line: int, call: str = 
         "flow": [{"file": f, "line": n, "note": note} for f, n, note in flow],
         "sanitizers": list(sanitizers),
         "reachability": SOURCE_REACH.get(kind, "unknown"),
+        **({"steps": [{"file": f, "line": n, "note": note} for f, n, note in steps]} if steps else {}),
     }
+
+
+def flow_trace(ev: Optional[dict]) -> List[dict]:
+    """The ordered source -> propagation -> sink trace of a data-flow finding: `{"kind": source|step|sink, "file",
+    "line", "note"}` per step. Propagation is the recorded assignments and calls (`steps`) when the scanner keeps
+    them, else the calls the value went through (`flow`). Empty for other evidence shapes."""
+    if ev is None or not evidence_summary(ev):
+        return []
+    src, snk = ev["source"], ev["sink"]
+    out = [{"kind": "source", "file": src.get("file") or snk.get("file"), "line": src.get("line") or 0,
+            "note": " ".join(filter(None, (src.get("kind"), src.get("expr"))))}]
+    for s in ev.get("steps") or ev.get("flow") or []:
+        step = {"kind": "step", "file": s.get("file"), "line": s.get("line") or 0, "note": s.get("note") or ""}
+        if (step["file"], step["line"]) != (out[-1]["file"], out[-1]["line"]):
+            out.append(step)
+    out.append({"kind": "sink", "file": snk.get("file"), "line": snk.get("line") or 0,
+                "note": " ".join(filter(None, (snk.get("kind"), snk.get("call"))))})
+    return out
+
+
+def trace_lines(ev: Optional[dict]) -> List[Tuple[str, int]]:
+    """Every (file, line) on a finding's trace and on the flows merged into it (scanner.merge_same_sink)."""
+    out = [(t["file"], t["line"]) for t in flow_trace(ev)]
+    for m in (ev or {}).get("merged") or []:
+        src = m.get("source") or {}
+        out += [(src.get("file"), src.get("line") or 0)] + [(s.get("file"), s.get("line") or 0)
+                                                              for s in (m.get("steps") or []) + (m.get("flow") or [])]
+    return [(str(f), int(n)) for f, n in out if f and n]
 
 
 def evidence_summary(ev: Optional[dict]) -> str:

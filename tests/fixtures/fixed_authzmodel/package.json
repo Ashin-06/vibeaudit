@@ -1,0 +1,1 @@
+{"name": "authz-model", "dependencies": {"express": "^4.19.0", "next": "^14.2.0", "@prisma/client": "^5.0.0", "mongoose": "^8.0.0"}}

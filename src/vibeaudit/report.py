@@ -11,7 +11,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from . import __version__, compliance
-from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary
+from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary, flow_trace
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY, evidence_state
 
 # a stable rule that has not yet shown 5 labelled held-out findings at 90%: see STABILITY.md#legacy-evidence
@@ -355,17 +355,14 @@ def render_json(res: Result) -> str:
 
 # ------------------------------------------------------------------ sarif
 def _code_flows(ev: Optional[dict]) -> List[dict]:
-    """SARIF codeFlows for a data-flow finding: source, the calls it went through, then the sink."""
-    if ev is None or not evidence_summary(ev):
-        return []
-    src, snk = ev["source"], ev["sink"]
-    steps = ([(src.get("file"), src.get("line"), f"source: {src.get('kind')}")] if src.get("line") else [])         + [(s.get("file"), s.get("line"), s.get("note") or "call") for s in ev.get("flow") or [] if isinstance(s, dict)]         + [(snk.get("file"), snk.get("line"), f"sink: {snk.get('kind')}")]
+    """SARIF codeFlows for a data-flow finding: its full trace (model.flow_trace), source, propagation, then sink."""
+    steps = [t for t in flow_trace(ev) if t["line"]]
     if len(steps) < 2:
         return []
-    return [{"threadFlows": [{"locations": [{"location": {
-        "physicalLocation": {"artifactLocation": {"uri": str(f), "uriBaseId": "%SRCROOT%"},
-                             "region": {"startLine": max(1, int(n or 1))}},
-        "message": {"text": note}}} for f, n, note in steps]}]}]
+    return [{"threadFlows": [{"locations": [{"kinds": [t["kind"]], "location": {
+        "physicalLocation": {"artifactLocation": {"uri": str(t["file"]), "uriBaseId": "%SRCROOT%"},
+                             "region": {"startLine": max(1, int(t["line"]))}},
+        "message": {"text": f"{t['kind']}: {t['note']}" if t["note"] else t["kind"]}}} for t in steps]}]}]
 
 
 def render_sarif(res: Result) -> str:
@@ -622,6 +619,11 @@ def render_html(res: Result) -> str:
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
         if evidence_summary(f.evidence):
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")
+            trace = flow_trace(f.evidence)
+            if len(trace) > 2 or (trace and trace[0]["file"] != trace[-1]["file"]):
+                parts.append("<details><summary>Trace (" + str(len(trace)) + " steps)</summary><ol class=\"trace\">" + "".join(
+                    f"<li><b>{e(t['kind'])}</b> <span class=\"loc\">{e(t['file'])}:{t['line']}</span> {e(t['note'])}</li>"
+                    for t in trace) + "</ol></details>")
         if f.snippet:
             parts.append(f"<pre>{e(f.snippet)}</pre>")
         v = f.verification or {}
