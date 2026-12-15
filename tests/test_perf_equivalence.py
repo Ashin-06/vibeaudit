@@ -162,3 +162,103 @@ def test_project_wide_steps_get_a_budget_that_grows_with_the_repository(monkeypa
 
     g.run("<project>", "project check", project_step)
     assert g.skipped == []
+
+
+# ---------------------------------------------------------------- lookups that replaced one regex per name
+TRICKY = ["$foo", "$$foo", "$foo_bar", "$foo\u00e9", "{$foo}", "$foo->x", "$this->foo", "x$foo;", "$fo", "foo",
+          "GETPOST('a')", "GETPOST  (", "$x->GETPOST(", "Obj::GETPOST(", "\\GETPOST(", "myGETPOST(", "_GETPOST(",
+          "$GETPOST(", "getpost(", "ask(", "obj.ask(", "a$b(", "$ask(", "ask.llm(", "x.ask.llm (", "ask2("]
+TEXTS = [" ".join(TRICKY[i:i + 3]) for i in range(len(TRICKY))] + TRICKY
+
+
+@pytest.mark.parametrize("names", [{"$foo"}, {"$fo", "$foo_bar"}, {"foo", "$foo"}, {"$foo[0]", "$x"}, {"$foo\u00e9"}])
+def test_php_mentions_matches_a_regex_per_name(names):
+    from vibeaudit.phpscan import _mentions
+    for text in TEXTS:
+        want = any(re.search(re.escape(nm) + r"\b", text) for nm in names)
+        assert _mentions(text, names) == want, (text, names)
+
+
+@pytest.mark.parametrize("names", [set(), {"GETPOST"}, {"GETPOST", "getpost", "ask"}, {"_GETPOST", "foo"}])
+def test_php_request_helpers_match_the_alternation_they_replaced(names):
+    from vibeaudit.phpscan import SOURCE, _Sources
+    ref = re.compile(SOURCE.pattern + (r"|(?<![\w$>:\\])(?:%s)\s*\(" % "|".join(map(re.escape, sorted(names))) if names else ""))
+    for text in TEXTS + ["$_GET['a']", "$request->input('x')"]:
+        assert _Sources(names).search(text) == bool(ref.search(text)), (text, names)
+
+
+@pytest.mark.parametrize("names", [{"ask"}, {"ask", "ask.llm"}, {"a$b", "ask2"}, {"x.ask.llm"}])
+def test_js_llm_call_pattern_matches_a_search_per_name(names):
+    from vibeaudit.jsscan import _llm_call_re
+    for text in TEXTS:
+        want = any(re.search(r"(?<![\w$])" + re.escape(n) + r"\s*\(", text) for n in names)
+        assert bool(_llm_call_re(frozenset(names)).search(text)) == want, (text, names)
+
+
+HELPERS_APP = {
+    "lib/filter.php": """<?php
+class Filter {
+    public static function value($k, $how) { return $_POST[$k]; }
+    public static function wrap($k) { return self::value($k, 'post'); }
+    public static function flag($k) { return isset($_GET[$k]); }
+}
+class Other {
+    public static function viaSelf($k) { return self::value($k, 'x'); }
+    public static function viaName($k) { return Filter::wrap($k); }
+    public static function named($k) { return Nope::value($k); }
+}
+function post($k) { return Filter::value($k, 'post'); }
+function post2($k) { return post($k); }
+function post3($k) { return post2($k); }
+function post4($k) { return post3($k); }
+function post5($k) { return post4($k); }
+function safe($k) { return intval(post($k)); }
+function mypost($k) { return $k; }
+""",
+}
+
+
+def _old_source_helpers(s):
+    """The fixpoint as it was: one regex per known helper over every candidate body, in every round."""
+    from vibeaudit.phpscan import SANITIZED, SOURCE, _clean
+    defs = []
+    for name, lst in s.funcs.items():
+        for f, a, _po, pc, b in lst:
+            v = f.cache.get("php_views")
+            if v is None or name.startswith("__"):
+                continue
+            cls = next((c for c, (cf, ca, cb) in s.classes.items() if cf is f and ca < a < cb), None)
+            defs.append((name, cls, v.code[pc:b], v.bare[pc:b]))
+    found = set()
+    for _ in range(4):
+        calls = [re.compile(r"(?<![\w$>:\\])%s\s*\(" % re.escape(n)) if c is None else
+                 re.compile(r"(?:\bself|\bstatic|\b%s)\s*::\s*%s\s*\(" % (re.escape(c), re.escape(n))) for n, c in found]
+        grew = False
+        for name, cls, code, bare in defs:
+            if (name, cls) in found:
+                continue
+            rets = [code[m.end():bare.find(";", m.end())] for m in re.finditer(r"\breturn\b", bare) if bare.find(";", m.end()) > 0]
+            rets = [r for r in rets if r.strip() and not _clean(r) and not SANITIZED.match(r)
+                    and not re.match(r"\s*(?:!|\(\s*(?:bool|int|float)\s*\)|(?:isset|empty|is_\w+|in_array|array_key_exists|count|strlen)\s*\(|(?:true|false|null)\b)", r, re.I)]
+            if rets and (SOURCE.search(code) or any(c.search(bare) for c in calls)):
+                found.add((name, cls))
+                grew = True
+        if not grew:
+            break
+    return {n for n, c in found if c is None}
+
+
+def test_php_request_helper_fixpoint_finds_what_the_regex_version_found(tmp_path):
+    from vibeaudit.files import Project
+    from vibeaudit.phpscan import PhpScanner
+    for rel, text in HELPERS_APP.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    s = PhpScanner(Project(tmp_path, [], 2_000_000), lambda *a, **k: None)
+    s.files = [f for f in s.p.files if f.rel.endswith(".php")]
+    for sf in s.files:
+        s._load(sf)
+    want = _old_source_helpers(s)
+    s._source_helpers()
+    assert s.src.names == want
+    assert {"post", "post2", "post3"} <= want and "mypost" not in want and "safe" not in want

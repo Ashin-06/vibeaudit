@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from . import heuristics as H, parse
@@ -371,6 +372,12 @@ def _decl_names(target: str) -> List[str]:
     return [target]
 
 
+@lru_cache(maxsize=8)
+def _llm_call_re(names: frozenset) -> "re.Pattern[str]":
+    """A call to any of `names`: one pattern, compiled once, instead of one per name on every route."""
+    return re.compile(r"(?<![\w$])(?:" + "|".join(map(re.escape, sorted(names))) + r")\s*\(")
+
+
 class JsScanner:
     def __init__(self, project: Project, emit: Emit):
         self.p = project
@@ -687,7 +694,9 @@ class JsScanner:
     def calls_llm(self, code: str) -> bool:
         if H.LLM_CALL_JS.search(code):
             return True
-        return any(re.search(r"(?<![\w$])" + re.escape(n) + r"\s*\(", code) for n in self.llm_funcs)
+        if not self.llm_funcs:
+            return False
+        return bool(_llm_call_re(frozenset(self.llm_funcs)).search(code))
 
     def compute_taint(self, fs: FileState) -> None:
         if fs.tainted:

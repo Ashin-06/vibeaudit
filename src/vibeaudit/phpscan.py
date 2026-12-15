@@ -110,6 +110,8 @@ def is_php(sf: SourceFile) -> bool:
 
 # ------------------------------------------------------------------ patterns
 FN_DECL = re.compile(r"\bfunction\s+&?\s*(\w+)\s*\(")
+GLOBAL_CALL = re.compile(r"(?<![\w$>:\\])(\w+)\s*\(")  # `name(`, as a helper call is matched below
+STATIC_CALL = re.compile(r"\b(\w+)\s*::\s*(\w+)\s*\(")  # `self::name(`, `static::name(`, `Cls::name(`
 CLASS_DECL = re.compile(r"\b(?:class|trait)\s+(\w+)[^{;]{0,300}\{")
 VERBS = ("get", "post", "put", "patch", "delete", "options", "any", "match")
 ROUTE_CALL = re.compile(r"(?:\bRoute\s*::\s*|->\s*)(get|post|put|patch|delete|options|any|match)\s*\(")
@@ -289,8 +291,28 @@ def _names(text: str) -> Set[str]:
     return set(re.findall(r"\$\w+", text))
 
 
+_VAR = re.compile(r"\$\w+")
+
+
 def _mentions(text: str, names: Set[str]) -> bool:
-    return any(re.search(re.escape(nm) + r"\b", text) for nm in names) if names else False
+    """`text` uses one of `names`. A `$var` name matches only as a whole `$var` token of the text (`$var\\b`), so
+    those are a set lookup; anything else is searched for as before."""
+    if not names:
+        return False
+    if not names.isdisjoint(_VAR.findall(text)):
+        return True
+    return any(re.search(re.escape(nm) + r"\b", text) for nm in names if not _VAR.fullmatch(nm))
+
+
+class _Sources:
+    """SOURCE, or a call to one of the project's request-reading helpers (`name(` not after `$ > : \\` or a word
+    character). The helper part is a name lookup per call in the text, not one alternative per helper at every offset."""
+
+    def __init__(self, names: Set[str]) -> None:
+        self.names = names
+
+    def search(self, text: str) -> bool:
+        return bool(SOURCE.search(text)) or any(n in self.names for n in GLOBAL_CALL.findall(text))
 
 
 class PhpScanner:
@@ -311,7 +333,8 @@ class PhpScanner:
         self.included: Dict[str, Tuple[str, str]] = {}  # route file -> (prefix, middleware) of the group that requires it
         self.safe_methods: Set[str] = set()  # PHP methods/functions that escape or render fixed views before returning HTML
         self._safe_methods_indexed: bool = False
-        self.src: "re.Pattern[str]" = SOURCE  # SOURCE plus the project's own request-reading helpers (_source_helpers)
+        self._top_taints: Dict[str, Set[str]] = {}  # file -> variables it assigns from request data (_top_taint)
+        self.src: _Sources = _Sources(set())  # SOURCE plus the project's own request-reading helpers (_source_helpers)
 
     def add(self, sf: SourceFile, off: int, rule: str, msg: str, sev: str = "") -> None:
         line = sf.line_at(off)
@@ -379,33 +402,44 @@ class PhpScanner:
         sanitizer, a cast or a yes/no test, and its body reads a source or calls another such helper (to a fixpoint).
         Methods are followed only through `self::`, `static::` or their own class name; only global functions become
         sources at call sites (a method named `get` must not make every `Arr::get(` request data)."""
-        defs: List[Tuple[str, Optional[str], str, str]] = []  # (name, class or None, body code, body bare)
+        # Each candidate's calls are read once: global `name(` calls and `qualifier::name(` calls. A round of the
+        # fixpoint is then a set lookup per call instead of one regex per known helper over every body.
+        by_file: Dict[int, List[Tuple[str, int, int]]] = {}
+        for c, (cf, ca, cb) in self.classes.items():
+            by_file.setdefault(id(cf), []).append((c, ca, cb))
+        cands: List[Tuple[str, Optional[str], bool, Set[str], Set[Tuple[str, str]]]] = []
         for name, lst in self.funcs.items():
             for f, a, _po, pc, b in lst:
                 v = f.cache.get("php_views")
                 if v is None or name.startswith("__"):
                     continue
-                cls = next((c for c, (cf, ca, cb) in self.classes.items() if cf is f and ca < a < cb), None)
-                defs.append((name, cls, v.code[pc:b], v.bare[pc:b]))
-        found: Set[Tuple[str, Optional[str]]] = set()
-        for _ in range(4):
-            calls = [re.compile(r"(?<![\w$>:\\])%s\s*\(" % re.escape(n)) if c is None else
-                     re.compile(r"(?:\bself|\bstatic|\b%s)\s*::\s*%s\s*\(" % (re.escape(c), re.escape(n))) for n, c in found]
-            grew = False
-            for name, cls, code, bare in defs:
-                if (name, cls) in found:
-                    continue
+                cls = next((c for c, ca, cb in by_file.get(id(f), ()) if ca < a < cb), None)
+                code, bare = v.code[pc:b], v.bare[pc:b]
                 rets = [code[m.end():bare.find(";", m.end())] for m in finditer(r"\breturn\b", bare) if bare.find(";", m.end()) > 0]
                 rets = [r for r in rets if r.strip() and not _clean(r) and not SANITIZED.match(r)
                         and not re.match(r"\s*(?:!|\(\s*(?:bool|int|float)\s*\)|(?:isset|empty|is_\w+|in_array|array_key_exists|count|strlen)\s*\(|(?:true|false|null)\b)", r, re.I)]
-                if rets and (SOURCE.search(code) or any(c.search(bare) for c in calls)):
+                if not rets:
+                    continue  # returns nothing that could be request data: never a helper, whatever it calls
+                cands.append((name, cls, bool(SOURCE.search(code)), set(GLOBAL_CALL.findall(bare)), set(STATIC_CALL.findall(bare))))
+        found: Set[Tuple[str, Optional[str]]] = set()
+        for _ in range(4):
+            known = set(found)  # helpers found in earlier rounds; a round does not see its own finds
+            grew = False
+            for name, cls, reads, gcalls, scalls in cands:
+                if (name, cls) in found:
+                    continue
+                if reads or any((n, None) in known for n in gcalls) or \
+                        any((n, c) in known for q, n in scalls for c in self._qualified(q, n, known)):
                     found.add((name, cls))
                     grew = True
             if not grew:
                 break
-        names = sorted({n for n, c in found if c is None})
-        if names:
-            self.src = re.compile(SOURCE.pattern + r"|(?<![\w$>:\\])(?:%s)\s*\(" % "|".join(map(re.escape, names)))
+        self.src = _Sources({n for n, c in found if c is None})
+
+    @staticmethod
+    def _qualified(q: str, n: str, known: Set[Tuple[str, Optional[str]]]) -> List[Optional[str]]:
+        """The classes a `q::n(` call can name: its own class `q`, or any class with a known `n` for self/static."""
+        return [c for nn, c in known if nn == n and c is not None] if q in ("self", "static") else [q]
 
     def _method(self, cls: str, name: str) -> Optional[Tuple[SourceFile, int, int, int, int]]:
         c = self.classes.get(cls.rsplit("\\", 1)[-1])
@@ -823,17 +857,25 @@ class PhpScanner:
         tainted: Set[str] = set()
         prefix = folder + "/"
         for other in self.files:
-            if other is sf or not other.rel.startswith(prefix):
-                continue
-            ov = other.cache.get("php_views")
-            if ov is None or not self.src.search(ov.code):
-                continue
-            for m in finditer(ASSIGN, ov.bare):
-                end = ov.bare.find(";", m.end())
-                rhs = ov.code[m.end():end if end > 0 else len(ov.code)]
-                if self.src.search(rhs) and not _clean(rhs):
-                    tainted.add(m.group(1))
+            if other is not sf and other.rel.startswith(prefix):
+                tainted |= self._top_taint(other)
         return tainted
+
+    def _top_taint(self, other: SourceFile) -> Set[str]:
+        """Variables `other` assigns from request data. Fixed once the request helpers are known, so a file is read
+        once, not once for every script in its folder tree that includes something."""
+        got = self._top_taints.get(other.rel)
+        if got is None:
+            got = set()
+            ov = other.cache.get("php_views")
+            if ov is not None and self.src.search(ov.code):
+                for m in finditer(ASSIGN, ov.bare):
+                    end = ov.bare.find(";", m.end())
+                    rhs = ov.code[m.end():end if end > 0 else len(ov.code)]
+                    if self.src.search(rhs) and not _clean(rhs):
+                        got.add(m.group(1))
+            self._top_taints[other.rel] = got  # stored only when complete: a step stopped on time keeps nothing
+        return got
 
     _DOM_SOURCE = re.compile(r"\b(?:window\s*\.\s*)?location\s*\.\s*(?:href|search|hash|pathname)|document\s*\.\s*(?:URL|documentURI|referrer)\b")
     _DOM_SINK = re.compile(r"document\s*\.\s*(?:write|writeln)\s*\(|\.\s*(?:innerHTML|outerHTML)\s*\+?=(?!=)")
