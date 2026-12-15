@@ -125,7 +125,7 @@ class Finding:
             out.append(f"Run the probe again after the fix; it reproduced this: {self.confirmed}")
         else:
             out.append("Not dynamically confirmed" + (f" ({self.inconclusive})" if self.inconclusive else "")
-                       + ": with the app running locally, `vibeaudit probe` or `vibeaudit exploit FILE:LINE --send` can test it.")
+                       + ": with the app running locally, `vibeaudit probe` or `vibeaudit test-exploit FILE:LINE --send` can test it.")
         return out
 
     def to_dict(self) -> dict:
