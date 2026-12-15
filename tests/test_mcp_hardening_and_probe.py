@@ -189,6 +189,10 @@ def test_mcp_fail_closed_confinement_and_standard_roots_list(tmp_path, monkeypat
             ("auto_repair", {"path": str(outside)}),
             ("verify_package", {"name": "requests", "ecosystem": "PyPI", "project": str(outside)}),
             ("simulate_migration", {"path": str(outside / "mig.sql")}),
+            ("repo_map", {"path": str(outside)}),
+            ("map_symbol", {"path": str(outside), "symbol": "x"}),
+            ("map_file", {"path": str(outside), "file": "secret.py"}),
+            ("map_path", {"path": str(outside), "source": "a", "target": "b"}),
             ("scan_project", {"path": "../outside"}),
         ):
             r = handle({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": tool, "arguments": args}})

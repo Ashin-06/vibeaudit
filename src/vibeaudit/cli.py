@@ -127,6 +127,24 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--fail-on-anomaly", action="store_true", help="exit with code 1 when any route has an anomaly")
     m.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
 
+    mp = sub.add_parser("map", help="compact map of a repository for AI assistants and people: entry points, modules, routes with "
+                                    "their auth state, callers and callees (preview)",
+                        description="Print a short overview of the repository, or answer one question about it, so that only the "
+                                    "code that matters has to be read. Links found through definitions, imports and types are "
+                                    "resolved; the others are marked as guesses. Offline; comments and string values are left out.")
+    mp.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    ask = mp.add_mutually_exclusive_group()
+    ask.add_argument("--symbol", metavar="NAME", help="where NAME is defined, what calls it and what it calls; also a route, data "
+                                                      "store, service or tool. FILE:NAME or FILE:LINE picks one of several")
+    ask.add_argument("--file", metavar="PATH", help="what a file defines, what it uses and what uses it")
+    ask.add_argument("--path", nargs=2, metavar=("A", "B"), dest="between", help="how A reaches B")
+    mp.add_argument("--budget", type=int, default=2000, metavar="TOKENS",
+                    help="longest markdown output, in tokens estimated as characters / 3 (default: 2000)")
+    mp.add_argument("--format", choices=["md", "json"], default="md",
+                    help="markdown (default), or JSON: the full graph (schema: data/map.schema.json) or the full answer")
+    mp.add_argument("-o", "--output", metavar="FILE", help="write the map here instead of stdout")
+    mp.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
+
     ag = sub.add_parser("agents", help="list the project's agent tools, what each can do and what it trusts, and the "
                                        "untrusted-content-to-action chains (LLM029, LLM030)")
     ag.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
@@ -1174,6 +1192,36 @@ def cmd_routes(a: argparse.Namespace) -> int:
     return code
 
 
+def cmd_map(a: argparse.Namespace) -> int:
+    from . import mapview, repomap
+    from .config import project_options
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    if not mapview.MIN_BUDGET <= a.budget <= mapview.MAX_BUDGET:
+        print(f"vibeaudit: --budget must be between {mapview.MIN_BUDGET} and {mapview.MAX_BUDGET}", file=sys.stderr)
+        return 2
+    try:
+        opts = project_options(a.path, offline=True, external="none")
+    except ConfigError as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+    opts.excludes += a.exclude
+    doc = repomap.build(a.path, opts)
+    found = mapview.answer(doc, a.symbol, a.file, a.between)
+    if a.format == "json":
+        text = json.dumps(doc if found is None else found, indent=1) + "\n"
+    else:
+        view = mapview.View(doc)
+        text = view.overview(a.budget) if found is None else view.render(found, a.budget)
+    if a.output:
+        Path(a.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return 0 if found is None or found["status"] in ("found", "no_path") else 1
+
+
 def write_raw(text: str) -> None:
     """Write a diff byte for byte: text-mode stdout on Windows would turn every LF into CRLF."""
     buf = getattr(sys.stdout, "buffer", None)
@@ -1788,6 +1836,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                            lambda: project_options(a.path, a.config, offline=True, external="none"))
     if a.command == "routes":
         return cmd_routes(a)
+    if a.command == "map":
+        return cmd_map(a)
     if a.command == "agents":
         return cmd_agents(a)
     if a.command == "mcp-pin":

@@ -2,7 +2,7 @@
 
 Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio transport). Logs go to stderr.
 Tools: scan_project, scan_file, audit_current_file, list_routes, check_package, verify_package,
-simulate_migration, explain_rule, auto_repair. All are read-only: auto_repair returns a diff and never writes
+simulate_migration, explain_rule, auto_repair, repo_map, map_symbol, map_file, map_path. All are read-only: auto_repair returns a diff and never writes
 a file, and audit_current_file scans unsaved content in memory.
 """
 from __future__ import annotations
@@ -30,6 +30,9 @@ MAX_FINDINGS = 200
 MAX_LINE_BYTES = 10_000_000
 MAX_BATCH = 50
 MAX_ROOTS_WAIT_MESSAGES = 16
+
+_BUDGET = {"type": "integer", "minimum": 300, "maximum": 200_000, "default": 2000,
+           "description": "Longest answer, in tokens estimated as characters / 3."}
 
 TOOLS = [
     {
@@ -188,6 +191,58 @@ TOOLS = [
                 "path": {"type": "string", "description": "A .sql migration file."},
                 "sql": {"type": "string", "description": "The SQL itself, instead of a path."},
             },
+        },
+    },
+    {
+        "name": "repo_map",
+        "description": ("Start here in an unfamiliar repository, before reading files: entry points, main modules, the most "
+                        "connected functions, routes with their auth state, data stores, agent tools and findings by file, "
+                        "within a token budget. Then ask map_symbol, map_file or map_path, and read only the lines they name."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Project directory."}, "budget": _BUDGET},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "map_symbol",
+        "description": ("Where a function, class, route, data store, service or agent tool is defined, what calls or uses it and "
+                        "what it calls, with file and line. An ambiguous name returns the candidates."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "symbol": {"type": "string", "description": "A name, Class.method, FILE:NAME or FILE:LINE."},
+                "budget": _BUDGET,
+            },
+            "required": ["path", "symbol"],
+        },
+    },
+    {
+        "name": "map_file",
+        "description": "What one file defines (with line ranges), which files, stores and services it uses, and which files use it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "file": {"type": "string", "description": "The file, relative to the project."},
+                "budget": _BUDGET,
+            },
+            "required": ["path", "file"],
+        },
+    },
+    {
+        "name": "map_path",
+        "description": "The shortest way one function, class, route or file reaches another, with the line of every call.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project directory."},
+                "source": {"type": "string", "description": "Where to start: a name as for map_symbol, or a file."},
+                "target": {"type": "string", "description": "What should be reached."},
+                "budget": _BUDGET,
+            },
+            "required": ["path", "source", "target"],
         },
     },
     {
@@ -814,12 +869,33 @@ def tool_doctor(args: Dict[str, Any]) -> Dict[str, Any]:
     return doctor.report()
 
 
+def _map(args: Dict[str, Any], *names: str) -> Dict[str, Any]:
+    """One question about the repository map (the overview without names), as text within the token budget."""
+    from . import mapview, repomap
+
+    root = _dir(args.get("path"))
+    wanted = [args.get(n) for n in names]
+    if not all(isinstance(w, str) and w.strip() and len(w) <= 500 for w in wanted):
+        raise ToolError(f"{' and '.join(names)} must be a non-empty string of at most 500 characters")
+    budget = args.get("budget", mapview.DEFAULT_BUDGET)
+    if not isinstance(budget, int) or isinstance(budget, bool) or not mapview.MIN_BUDGET <= budget <= mapview.MAX_BUDGET:
+        raise ToolError(f"budget must be a whole number from {mapview.MIN_BUDGET} to {mapview.MAX_BUDGET}")
+    view = mapview.View(repomap.build(root, _options(root, offline=True, external="none")))
+    if not names:
+        return {"status": "found", "map": view.overview(budget)}
+    words = [str(w) for w in wanted]
+    found = view.symbol(words[0]) if names[0] == "symbol" else view.file(words[0]) if names[0] == "file" else view.path(*words)
+    return {"status": found["status"], "map": view.render(found, budget)}
+
+
 HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "scan_project": tool_scan_project, "scan_file": tool_scan_file, "list_routes": tool_list_routes,
     "check_package": tool_check_package, "explain_rule": tool_explain_rule, "auto_repair": tool_auto_repair,
     "fix_prompt": tool_fix_prompt, "validate_fix": tool_validate_fix, "regression_test": tool_regression_test,
     "audit_current_file": tool_audit_current_file, "verify_package": tool_verify_package,
     "simulate_migration": tool_simulate_migration, "doctor": tool_doctor,
+    "repo_map": _map, "map_symbol": lambda args: _map(args, "symbol"), "map_file": lambda args: _map(args, "file"),
+    "map_path": lambda args: _map(args, "source", "target"),
 }
 
 
@@ -852,7 +928,8 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "vibeaudit", "version": __version__},
             "instructions": ("Call scan_project (or scan_file) after writing or changing code, and check_package before "
-                             "adding a dependency. Fix critical and high findings before handing work back."),
+                             "adding a dependency. Fix critical and high findings before handing work back. In an unfamiliar repository, "
+                             "call repo_map first and map_symbol or map_file instead of reading whole files."),
         })
     if method == "ping":
         return ok({})
