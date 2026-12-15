@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Dict, List
 
+from .coverage import headline
 from .files import EXAMPLE_PATH_RE, TEST_PATH_RE, Project, read_ignore_file
 from .model import SEVERITY_RANK, Finding
 from .report import Result
@@ -71,7 +72,8 @@ def scan(root: str, opts) -> Result:
     outer = list(opts.excludes) + ([] if opts.no_config else read_ignore_file(base / ".vibeauditignore"))
     # each unit alone: the filters that need the whole repository's paths run once, after merging
     sub = dataclasses.replace(opts, baseline=None, changes=None, feedback=False, llm=None, llm_review=False)
-    findings: List[Finding] = [f for f in scanner.scan(root, sub).findings if f.rule_id in REPOSITORY_RULES]
+    whole = scanner.scan(root, sub)
+    findings: List[Finding] = [f for f in whole.findings if f.rule_id in REPOSITORY_RULES]
     routes = []
     metas: Dict[str, dict] = {}
     for unit in [""] + pkgs:
@@ -137,11 +139,27 @@ def scan(root: str, opts) -> Result:
         "skipped": [s for m in metas.values() for s in m.get("skipped", [])],
         "internal_errors": [s for m in metas.values() for s in m.get("internal_errors", [])],
         "external_tools": sorted({t for m in metas.values() for t in m.get("external_tools", [])}),
-        "monorepo": True, "packages": packages,
+        "monorepo": True, "packages": packages, "coverage": _coverage(whole.meta["coverage"], metas),
     })
+    meta["verification"] = dict(first["verification"], coverage_status=meta["coverage"]["overall_status"])
     if opts.changes is not None:
         meta["changed_files"] = len(opts.changes)
     return Result(str(base), findings, meta, routes)
+
+
+def _coverage(whole: dict, metas: Dict[str, dict]) -> dict:
+    """The coverage of the whole repository (its own scan read every file), incomplete too when the scan of any
+    single package was."""
+    cov = dict(whole, summary=dict(whole["summary"]))
+    reasons = list(cov["incomplete_reasons"])
+    for unit, m in metas.items():
+        reasons += [f"{unit or '.'}: {r}" for r in m["coverage"]["incomplete_reasons"]
+                    if not whole["incomplete_reasons"]]
+    if reasons:
+        cov.update(overall_status="partial", incomplete_reasons=reasons)
+        cov["summary"]["complete"] = False
+        cov["summary"]["headline"] = headline(cov["summary"])
+    return cov
 
 
 def _fingerprint(findings: List[Finding]) -> None:

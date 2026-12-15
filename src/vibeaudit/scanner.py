@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import claims, correlate, coverage, external, feed, parallel, parse, plugins, rpcscan, scancache, store, tracing
+from . import claims, correlate, coverage, external, feed, files, parallel, parse, plugins, rpcscan, scancache, store, tracing
 from .deps import DepScanner
 from . import heuristics as H
 from .files import Project
@@ -281,10 +281,13 @@ def _scan(root: str, opts: Options, project: Optional[Project] = None,
         memo.emit, memo.project, memo.replayed, memo.ran = raw.append, project, 0, 0
         memo.start_scan()
     GUARD.memo = memo
+    if memo is None:
+        project.disk.clear()  # with a memo, replayed steps do not look at the disk again: keep what they learnt
+    files.DISK = project.disk
     try:
         return _scan_project(root, opts, project, raw, emit, start)
     finally:
-        GUARD.memo = None
+        GUARD.memo = files.DISK = None
 
 
 def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding], emit: Callable[[Finding], None],
@@ -315,11 +318,12 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     can_cache = opts.cache and store.ENABLED and project.step_memo is None and deadline is None and not has_overlays and single_rel is None
     snap_fp = scancache.project_fingerprint(project, opts, parser_modes) if can_cache else ""
     cached_hit = False
+    code_checked = True
     parallel_used = False
     parallel_fallback: Optional[Dict[str, Any]] = None
     save_info: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
     if can_cache:
-        loaded, cache_info = scancache.load_snapshot_info(project.root, snap_fp)
+        loaded, cache_info = scancache.load_snapshot_info(project, snap_fp)
     else:
         loaded, cache_info = None, {
             "hit": False, "reason": "disabled", "read_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0,
@@ -335,6 +339,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             if par_out.ok:
                 raw.extend(par_out.findings)
                 all_routes.extend(par_out.routes)
+                project.disk.update(par_out.disk)
                 GUARD.skipped.extend(par_out.skipped)
                 GUARD.internal_errors.extend(par_out.internal_errors)
                 for rel in par_out.generated:
@@ -389,8 +394,9 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                 if _expired():
                     break
                 stage()
+        code_checked = not scan_timed_out
         if can_cache and not scan_timed_out and not GUARD.skipped and not GUARD.internal_errors:
-            save_info = scancache.save_snapshot_info(project.root, snap_fp, list(raw), list(all_routes))
+            save_info = scancache.save_snapshot_info(project, snap_fp, list(raw), list(all_routes))
     if opts.history and not _expired():
         history_info = GUARD.run("<project>", "git history secrets", scan_git_history, project.root, emit, opts.history_commits)
     if not _expired():
@@ -522,7 +528,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                     f"{rate:.0%}, were marked false positive in .vibeaudit/feedback.json)."
                 )
     generated = sum(1 for sf in project.files if sf.skip_reason == "generated_bundle")
-    if generated and not cached_hit:
+    if generated:
         notes.append(f"{generated} generated, minified or vendored files were checked for secrets only.")
     if GUARD.skipped:
         notes.append(f"{len(GUARD.skipped)} file checks were skipped (time budget or nesting); see meta.skipped.")
@@ -569,7 +575,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             if (entry["file"], entry["rule_id"]) in current_pairs:
                 entry["current_exposure"] = True
     cov = coverage.build(project, opts, GUARD.skipped, GUARD.internal_errors, parser_modes, history_info,
-                         scan_timed_out=scan_timed_out, external_status=ext_coverage)
+                         scan_timed_out=scan_timed_out, external_status=ext_coverage, routes=all_routes, code_checked=code_checked)
     scan_cache_meta: Dict[str, Any] = {
         "hit": cached_hit,
         "reason": cache_info["reason"],
@@ -755,7 +761,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     out = [f for f in out if not (f.rule_id.startswith("CTL") and (f.file, f.line) in stubs)]
     out = merge_same_sink(out)
     tracing.add_traces(project, out)
-    out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
+    out.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id, f.message))
     return out
 
 

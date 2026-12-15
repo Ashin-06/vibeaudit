@@ -101,6 +101,9 @@ def render(res, framework: str) -> str:
         out.append(f"<p class=\"aid\"><b>Indicative mapping.</b> Each control cites {e(fw['version'])}. Whether it "
                    "applies to you depends on your sector, role and the current text of the law or direction; take "
                    "advice from a qualified professional before relying on it.</p>")
+    summary = (res.meta.get("coverage") or {}).get("summary") or {}
+    if summary:
+        out.append(f"<p class=\"aid\"><b>{e(summary['headline'])}</b></p>")
     if res.meta.get("offline"):
         out.append("<p class=\"muted\">Scanned with --offline: registry and vulnerability checks used only the data "
                    "shipped with vibeaudit or an imported bundle.</p>")

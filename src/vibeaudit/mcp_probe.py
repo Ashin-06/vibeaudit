@@ -6,20 +6,21 @@ import json
 import os
 import queue
 import re
-import signal
-import subprocess
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from . import __version__
 from .agentscan import TOOL_POISON_MARKERS
 from .model import Finding
+from .proctree import Tree
 from .store import loads_json
 
 MAX_STDOUT_BYTES = 2 * 1024 * 1024
 MAX_MESSAGE_BYTES = 512 * 1024
 MAX_MESSAGES = 256
+MAX_PAGES = 100
 MAX_STDERR_BYTES = 64 * 1024
 READ_CHUNK_BYTES = 4096
 MAX_DESCRIPTION_CHARS = 4_000
@@ -62,6 +63,33 @@ class McpProbeError(Exception):
     pass
 
 
+class McpTimeout(McpProbeError):
+    pass
+
+
+class McpClosed(McpProbeError):
+    """The server closed its output or input (it exited or crashed)."""
+
+
+class McpReplyError(McpProbeError):
+    """The server answered a request with a JSON-RPC error (`error`, as it came)."""
+
+    def __init__(self, error: Any) -> None:
+        super().__init__(f"MCP server returned error: {printable(error)}")
+        self.error = error
+
+
+UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
+
+
+def printable(text: object, limit: int = 500) -> str:
+    """Text from the server, safe to print: escape sequences, line breaks, bidi and invisible characters and lone
+    surrogates are written as \\x.. or \\u.., so a server cannot drive the terminal, forge report lines or hide text."""
+    out = str(text).encode("utf-8", "backslashreplace").decode("utf-8")
+    return UNPRINTABLE.sub(lambda m: m.group(0).encode("unicode_escape").decode("ascii"),
+                           out[:limit] + ("..." if len(out) > limit else ""))
+
+
 def _canonical_hash(payload_text: str) -> str:
     return hashlib.sha256(payload_text.encode("utf-8", "replace")).hexdigest()
 
@@ -80,22 +108,30 @@ def _has_invisible_unicode(text: str) -> bool:
     return False
 
 
-def _collect_schema_strings(obj: Any, prefix: str = "inputSchema", depth: int = 0) -> List[Tuple[str, str]]:
-    """Return `(path, text)` pairs across nested schema dicts/lists (depth-bounded)."""
-    out: List[Tuple[str, str]] = []
-    if depth > 20:
-        return out
-    if isinstance(obj, str):
-        out.append((prefix, obj))
-    elif isinstance(obj, list):
-        for idx, item in enumerate(obj[:100]):
-            out.extend(_collect_schema_strings(item, f"{prefix}[{idx}]", depth + 1))
-    elif isinstance(obj, dict):
-        for k, v in list(obj.items())[:100]:
-            key_s = str(k)
-            out.append((f"{prefix}.{key_s}", key_s))
-            out.extend(_collect_schema_strings(v, f"{prefix}.{key_s}", depth + 1))
-    return out
+def _strings(obj: Any, prefix: str) -> Iterator[Tuple[str, str]]:
+    """`(path, text)` for every string and key below `obj`. Nothing is skipped (the message size is already bounded):
+    a cap would tell a hostile server how much padding hides its payload."""
+    stack: List[Tuple[str, Any]] = [(prefix, obj)]
+    while stack:
+        path, value = stack.pop()
+        if isinstance(value, str):
+            yield path, value
+        elif isinstance(value, list):
+            stack.extend((path, v) for v in reversed(value))
+        elif isinstance(value, dict):
+            for k, v in reversed(list(value.items())):
+                stack.append((path if len(path) > 200 else f"{path}.{k}", v))
+                yield path, str(k)
+
+
+def covert(text: str) -> Optional[Tuple[str, str]]:
+    """(severity, what) when the text carries instructions aimed at the model or hidden characters, else None."""
+    m = TOOL_POISON_MARKERS.search(text)
+    if m:
+        return "critical", f"covert prompt-injection instructions (`{printable(m.group(0), 60)}`)"
+    if _has_invisible_unicode(text):
+        return "high", "hidden zero-width, bidi, or Unicode tag characters"
+    return None
 
 
 def analyse_tools(
@@ -122,29 +158,22 @@ def analyse_tools(
     for tool in tools:
         if not isinstance(tool, dict):
             continue
-        name = str(tool.get("name") or "<unnamed>")
+        raw_name = str(tool.get("name") or "<unnamed>")
+        name = printable(raw_name, 120)
         desc = str(tool.get("description") or "")
-        texts: List[Tuple[str, str]] = [("description", desc)]
-        if isinstance(tool.get("inputSchema"), dict):
-            texts.extend(_collect_schema_strings(tool["inputSchema"]))
+        texts: List[Tuple[str, str]] = [("description", desc), ("name", raw_name)]
+        # a host may show the model any field: title, annotations, inputSchema, outputSchema, _meta
+        for key, value in tool.items():
+            if key not in ("name", "description"):
+                texts.extend(_strings(value, str(key)))
 
-        # Inspect description and schema strings for covert instructions and stealth Unicode
         for field_path, text in texts:
-            if not text:
-                continue
-            m = TOOL_POISON_MARKERS.search(text)
-            if m:
+            bad = covert(text)
+            if bad:
                 findings.append(Finding(
                     "LLM027", f"{server_label}#{name}", 0,
-                    f"MCP tool `{name}` ({field_path}) contains covert prompt-injection instructions (`{m.group(0)[:60]}`).",
-                    "critical", snippet=text.strip().splitlines()[0][:200], source="mcp-probe",
-                ))
-                break
-            if _has_invisible_unicode(text):
-                findings.append(Finding(
-                    "LLM027", f"{server_label}#{name}", 0,
-                    f"MCP tool `{name}` ({field_path}) contains hidden zero-width, bidi, or Unicode tag characters.",
-                    "high", snippet=repr(text[:160]), source="mcp-probe",
+                    f"MCP tool `{name}` ({printable(field_path, 120)}) contains {bad[1]}.",
+                    bad[0], snippet=printable((text.strip().splitlines() or [""])[0], 200), source="mcp-probe",
                 ))
                 break
 
@@ -153,7 +182,7 @@ def analyse_tools(
                 "LLM027", f"{server_label}#{name}", 0,
                 f"MCP tool `{name}` has an oversized description ({len(desc)} chars > {MAX_DESCRIPTION_CHARS}), "
                 "which can conceal hidden instructions.",
-                "medium", snippet=desc[:160], source="mcp-probe",
+                "medium", snippet=printable(desc, 160), source="mcp-probe",
             ))
 
         props = ((tool.get("inputSchema") or {}).get("properties") or {}) if isinstance(tool.get("inputSchema"), dict) else {}
@@ -177,7 +206,7 @@ def analyse_tools(
         ]
 
         if cap_list:
-            snip = desc.strip().splitlines()[0][:200] if desc.strip() else name
+            snip = printable(desc.strip().splitlines()[0], 200) if desc.strip() else name
             if negated:
                 msg = (
                     f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}) and explicitly "
@@ -199,13 +228,13 @@ def analyse_tools(
                     "with no declared approval or allowlist guard."
                 )
             findings.append(Finding(
-                "LLM005", f"{server_label}#{name}", 0, msg,
+                "LLM005", f"{server_label}#{name}", 0, printable(msg, 600),
                 "high", snippet=snip, source="mcp-probe",
             ))
 
         tool_records.append({
             "name": name,
-            "description": desc[:160],
+            "description": printable(desc, 160),
             "dangerous_capabilities": cap_list,
             "claimed_protections": claimed,
             "negated_protections": negated,
@@ -231,7 +260,8 @@ def _read_chunk(stream: Any, fd: Optional[int]) -> bytes:
     return stream.read(READ_CHUNK_BYTES)
 
 
-def _stdout_reader_worker(stream: Any, out_q: "queue.Queue[Tuple[str, Optional[str]]]") -> None:
+def _stdout_reader_worker(stream: Any, out_q: "queue.Queue[Tuple[str, Optional[str]]]",
+                          max_bytes: int = MAX_STDOUT_BYTES, max_messages: int = MAX_MESSAGES) -> None:
     total = 0
     msg_count = 0
     buf = bytearray()
@@ -244,8 +274,8 @@ def _stdout_reader_worker(stream: Any, out_q: "queue.Queue[Tuple[str, Optional[s
             chunk = _read_chunk(stream, fd)
             if not chunk:
                 break
-            if total + len(chunk) > MAX_STDOUT_BYTES:
-                out_q.put(("error", f"MCP server stdout exceeded {MAX_STDOUT_BYTES} byte limit"))
+            if total + len(chunk) > max_bytes:
+                out_q.put(("error", f"MCP server stdout exceeded {max_bytes} byte limit"))
                 return
             total += len(chunk)
             buf.extend(chunk)
@@ -262,8 +292,8 @@ def _stdout_reader_worker(stream: Any, out_q: "queue.Queue[Tuple[str, Optional[s
                 raw_line = bytes(buf[:nl])
                 del buf[:nl + 1]
                 msg_count += 1
-                if msg_count > MAX_MESSAGES:
-                    out_q.put(("error", f"MCP server exceeded {MAX_MESSAGES} JSON-RPC messages limit"))
+                if msg_count > max_messages:
+                    out_q.put(("error", f"MCP server exceeded {max_messages} JSON-RPC messages limit"))
                     return
                 out_q.put(("line", raw_line.decode("utf-8", "replace")))
         if buf:
@@ -302,90 +332,141 @@ def _stderr_drain_worker(stream: Any, diag: Dict[str, Any]) -> None:
         diag["truncated"] = truncated
 
 
-def _send(proc: subprocess.Popen, msg: Dict[str, Any]) -> None:
-    if proc.stdin is None:
-        raise McpProbeError("MCP server stdin is not open")
-    proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
-    proc.stdin.flush()
+class Session:
+    """A JSON-RPC client for one untrusted stdio MCP server: every read is bounded in size and time, a server that
+    stops reading cannot block a write, and `close` ends the whole process tree and says whether that worked."""
 
-
-def _wait_response(out_q: "queue.Queue[Tuple[str, Optional[str]]]", target_id: int, deadline: float) -> Dict[str, Any]:
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise McpProbeError("timed out waiting for MCP server JSON-RPC response")
+    def __init__(self, argv: List[str], env: Dict[str, str], cwd: Optional[str] = None, *, client: str = "vibeaudit-probe",
+                 root: str = "", max_bytes: int = MAX_STDOUT_BYTES, max_messages: int = MAX_MESSAGES) -> None:
         try:
-            kind, payload = out_q.get(timeout=remaining)
-        except queue.Empty:
-            raise McpProbeError("timed out waiting for MCP server JSON-RPC response") from None
-        if kind == "error":
-            raise McpProbeError(payload or "MCP server output limit exceeded")
-        if kind == "eof" or payload is None:
-            raise McpProbeError("MCP server closed stdout before replying")
-        line = payload.strip()
-        if not line:
-            continue
-        try:
-            msg = loads_json(line)
-        except ValueError:
-            continue
-        if isinstance(msg, dict) and msg.get("id") == target_id:
-            if "error" in msg and msg["error"] is not None:
-                raise McpProbeError(f"MCP server returned error: {msg['error']}")
-            return msg
+            self.tree = Tree(argv, env, cwd)
+        except (OSError, ValueError) as exc:  # ValueError: a NUL in the command or environment
+            raise McpProbeError(f"cannot start MCP server `{argv[0]}`: {exc}") from None
+        proc = self.tree.proc
+        self.client, self.root = client, root
+        self.init: Dict[str, Any] = {}
+        self.server_requests: List[str] = []  # methods the server asked the client for and did not get
+        self.stderr: Dict[str, Any] = {"text": "", "truncated": False}
+        self.ended: Optional[Tuple[bool, str]] = None
+        self._id = 0
+        self._stuck = False
+        self._out: "queue.Queue[Tuple[str, Optional[str]]]" = queue.Queue()
+        self._threads = [
+            threading.Thread(target=_stdout_reader_worker, args=(proc.stdout, self._out, max_bytes, max_messages), daemon=True),
+            threading.Thread(target=_stderr_drain_worker, args=(proc.stderr, self.stderr), daemon=True)]
+        for t in self._threads:
+            t.start()
 
+    def send(self, msg: Dict[str, Any], deadline: float) -> None:
+        """Write one message. The write runs on a thread, so a server that never reads its input only times out."""
+        stdin = self.tree.proc.stdin
+        data = (json.dumps(msg) + "\n").encode("utf-8")
+        failed: List[str] = []
 
-def _terminate_process_group(proc: subprocess.Popen) -> None:
-    """Terminate the entire child process group cleanly across POSIX and Windows."""
-    if os.name == "nt":
-        if proc.poll() is not None:
-            return  # limitation: an exited leader's orphaned children survive on Windows; a job object would reap them
-        try:
-            proc.terminate()
-            proc.wait(timeout=0.5)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if proc.poll() is None:
+        def write() -> None:
             try:
-                subprocess.run(  # noqa: S603 - fixed taskkill with integer PID
-                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],  # noqa: S607
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=5, check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                pass
-        if proc.poll() is None:
+                if stdin is None:
+                    raise ValueError("stdin is not open")
+                stdin.write(data)
+                stdin.flush()
+            except (OSError, ValueError) as e:
+                failed.append(str(e))
+
+        t = threading.Thread(target=write, daemon=True)
+        t.start()
+        t.join(max(0.1, deadline - time.monotonic()))
+        if t.is_alive():
+            self._stuck = True
+            raise McpTimeout("MCP server does not read its input")
+        if failed:
+            raise McpClosed(f"MCP server closed its input ({failed[0]})")
+
+    def request(self, method: str, params: Optional[Dict[str, Any]], deadline: float) -> Any:
+        self._id += 1
+        target = self._id
+        self.send({"jsonrpc": "2.0", "id": target, "method": method, "params": params or {}}, deadline)
+        while True:
+            remaining = deadline - time.monotonic()
             try:
-                proc.kill()
+                if remaining <= 0:
+                    raise queue.Empty
+                kind, payload = self._out.get(timeout=remaining)
+            except queue.Empty:
+                raise McpTimeout("timed out waiting for MCP server JSON-RPC response") from None
+            if kind == "error":
+                raise McpProbeError(payload or "MCP server output limit exceeded")
+            if kind == "eof" or payload is None:
+                raise McpClosed("MCP server closed stdout before replying")
+            try:
+                msg = loads_json(payload.strip() or "null")
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            if isinstance(msg.get("method"), str):
+                self._answer(msg, deadline)
+            elif type(msg.get("id")) is int and msg["id"] == target:  # not `true`, which equals 1
+                if msg.get("error") is not None:
+                    raise McpReplyError(msg["error"])
+                return msg.get("result")
+
+    def _answer(self, msg: Dict[str, Any], deadline: float) -> None:
+        """A request or notification from the server. Only ping and (when a root was given) roots/list are served."""
+        if msg.get("id") is None:
+            return
+        reply: Dict[str, Any] = {"jsonrpc": "2.0", "id": msg["id"]}
+        if msg["method"] == "ping":
+            reply["result"] = {}
+        elif msg["method"] == "roots/list" and self.root:
+            reply["result"] = {"roots": [{"uri": Path(self.root).as_uri(), "name": "workspace"}]}
+        else:
+            self.server_requests.append(printable(msg["method"], 80))
+            reply["error"] = {"code": -32601, "message": "not supported by this client"}
+        self.send(reply, deadline)
+
+    def initialize(self, deadline: float) -> None:
+        init = self.request("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"roots": {"listChanged": False}} if self.root else {},
+            "clientInfo": {"name": self.client, "version": __version__},
+        }, deadline)
+        self.init = init if isinstance(init, dict) else {}
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, deadline)
+
+    def list_all(self, method: str, key: str, deadline: float) -> List[Any]:
+        """Every page of a list method: what a server puts on page two is offered to the model as well."""
+        out: List[Any] = []
+        cursors: List[str] = []
+        while True:
+            result = self.request(method, {"cursor": cursors[-1]} if cursors else {}, deadline)
+            page = result.get(key) if isinstance(result, dict) else None
+            out.extend(page if isinstance(page, list) else [])
+            cursor = result.get("nextCursor") if isinstance(result, dict) else None
+            if not cursor:
+                return out
+            if not isinstance(cursor, str) or cursor in cursors or len(cursors) >= MAX_PAGES:
+                raise McpProbeError(f"MCP server's {method} never ends (bad or repeated nextCursor)")
+            cursors.append(cursor)
+
+    def close(self) -> Tuple[bool, str]:
+        """(every process of the tree is gone, how it ended)"""
+        if self.ended is not None:
+            return self.ended
+        proc = self.tree.proc
+        if proc.stdin is not None and not self._stuck:
+            try:
+                proc.stdin.close()
             except OSError:
                 pass
-        return
-    # the server runs in its own session, so its pid is the group id: signal the whole group even when the leader has
-    # already exited, or the children it spawned keep running
-    killpg = getattr(os, "killpg")  # noqa: B009 - POSIX only; resolved at runtime so mypy passes on Windows too
-    try:
-        killpg(proc.pid, signal.SIGTERM)
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=1.5)
-    except subprocess.SubprocessError:
-        pass
-    deadline = time.monotonic() + 1.5
-    while time.monotonic() < deadline:
-        try:
-            killpg(proc.pid, 0)  # raises once no process of the group is left
-        except OSError:
-            return
-        time.sleep(0.05)
-    try:
-        killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-    except OSError:
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
+        self.ended = self.tree.stop()
+        for t, stream in zip(self._threads, (proc.stdout, proc.stderr), strict=True):
+            t.join(timeout=1.0)
+            if stream is not None and not t.is_alive():  # closing a stream another thread still reads would block
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        return self.ended
 
 
 def probe_stdio(
@@ -401,66 +482,23 @@ def probe_stdio(
     a minimal environment (`server_env`) unless `inherit_env` or `pass_env` widen it."""
     if not argv or not argv[0].strip():
         raise McpProbeError("--mcp-cmd requires an executable command")
-    popen_kw: Dict[str, Any] = {
-        "stdin": subprocess.PIPE,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "shell": False,
-    }
-    if os.name == "nt":
-        popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        popen_kw["start_new_session"] = True
-    popen_kw["env"] = server_env(env, inherit_env, pass_env)
-    try:
-        proc = subprocess.Popen(argv, **popen_kw)  # noqa: S603 - explicit user-provided MCP server command, shell=False
-    except OSError as exc:
-        raise McpProbeError(f"cannot start MCP server `{argv[0]}`: {exc}") from None
-
-    out_q: "queue.Queue[Tuple[str, Optional[str]]]" = queue.Queue()
-    stderr_diag: Dict[str, Any] = {"text": "", "truncated": False}
-    reader = threading.Thread(target=_stdout_reader_worker, args=(proc.stdout, out_q), daemon=True)
-    drainer = threading.Thread(target=_stderr_drain_worker, args=(proc.stderr, stderr_diag), daemon=True)
-    reader.start()
-    drainer.start()
+    session = Session(argv, server_env(env, inherit_env, pass_env))
     deadline = time.monotonic() + max(1.0, float(timeout))
     try:
-        _send(proc, {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "vibeaudit-probe", "version": __version__},
-            },
-        })
-        init = _wait_response(out_q, 1, deadline).get("result")
-        _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
-        _send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-        resp = _wait_response(out_q, 2, deadline)
-        result = resp.get("result")
-        tools = result.get("tools", []) if isinstance(result, dict) else []
-        if not isinstance(tools, list):
-            tools = []
+        session.initialize(deadline)
+        tools = session.list_all("tools/list", "tools", deadline)
     finally:
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-        _terminate_process_group(proc)
-        for stream in (proc.stdout, proc.stderr):
-            if stream is not None:
-                try:
-                    stream.close()
-                except OSError:
-                    pass
-        reader.join(timeout=0.5)
-        drainer.join(timeout=0.5)
+        gone = session.close()[0]
     out = analyse_tools(" ".join(argv), tools, pin_hash=pin_hash)
-    out["stderr_truncated"] = bool(stderr_diag.get("truncated"))
+    instructions = session.init.get("instructions")
+    bad = covert(instructions) if isinstance(instructions, str) else None
+    if bad:  # hosts put this text in the model's context
+        out["findings"].append(Finding(
+            "LLM027", f"{' '.join(argv)}#instructions", 0, f"The server's `instructions` text contains {bad[1]}.",
+            bad[0], snippet=printable(str(instructions).strip(), 200), source="mcp-probe"))
+    out["stderr_truncated"] = bool(session.stderr.get("truncated"))
+    out["terminated"] = gone
     out["raw_tools"] = [t for t in tools if isinstance(t, dict)]
-    info = init.get("serverInfo") if isinstance(init, dict) else None
+    info = session.init.get("serverInfo")
     out["server_info"] = info if isinstance(info, dict) else {}
     return out

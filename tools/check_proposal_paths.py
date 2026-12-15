@@ -15,7 +15,7 @@ from typing import List, Optional
 
 ALLOWED_DIRS = ("proposals/", "tests/fixtures/", "benchmark/seeded/", "benchmark/labels/", "benchmark/feedback/")
 DATA_DIR = "src/vibeaudit/data/"
-NEVER_DATA = {"feed_key.json", "report.schema.json"}
+NEVER_DATA = {"feed_key.json", "report.schema.json", "fix-report.schema.json"}
 
 
 def problems(paths: List[str]) -> List[str]:

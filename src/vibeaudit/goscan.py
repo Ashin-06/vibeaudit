@@ -419,7 +419,8 @@ class GoScanner:
             self.routes.append(Route(
                 sf.rel, sf.line_at(m.start()), full, methods, route_body, framework, "go",
                 has_auth=auth, calls_llm=bool(re.search(r"(?i)openai|anthropic|genai|langchaingo|ollama|\bllm\b", body)),
-                reads_body=bool(re.search(r"\b(?:ShouldBind\w*|Bind\w*|BodyParser|Decode)\s*\(", body)), params=params))
+                reads_body=bool(re.search(r"\b(?:ShouldBind\w*|Bind\w*|BodyParser|Decode)\s*\(", body)), params=params,
+                resolved=bool(body)))
 
     def _enclosing_func_name(self, sf: SourceFile, off: int) -> Optional[str]:
         spans: Dict[str, List[Tuple[int, int]]] = sf.cache["go_funcs"]
