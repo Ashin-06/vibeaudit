@@ -372,6 +372,29 @@ def build_parser() -> argparse.ArgumentParser:
     atv.add_argument("--commit", help="fail unless the attestation covers this commit")
     atv.add_argument("--require-pass", action="store_true", help="exit 1 when the attested result is FAILED")
 
+    sb = sub.add_parser("sbom", help="dependency inventory (SBOM) from manifests and lockfiles as CycloneDX or SPDX JSON; "
+                        "`sbom diff OLD NEW` compares two")
+    sbsub = sb.add_subparsers(dest="sbom_cmd", required=True)
+    sbc = sbsub.add_parser("create", help="(default) write the SBOM of a project")
+    cb = sub.add_parser("cbom", help="cryptography inventory (CycloneDX CBOM): algorithms, key sizes, modes, TLS versions, certificates and "
+                        "crypto libraries with file and line")
+    for q, formats in ((sbc, ["cyclonedx", "spdx", "text"]), (cb, ["cyclonedx", "text"])):
+        q.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+        q.add_argument("--format", choices=formats, default="cyclonedx", help="default: cyclonedx (1.6 JSON)")
+        q.add_argument("-o", "--output", default="-", help="write to this file (default: stdout)")
+        q.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="skip files matching this pattern (repeatable)")
+        q.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+    sbc.add_argument("--osv", action="store_true", help="look up known vulnerabilities on osv.dev (sends package names and versions) and "
+                     "include them; without it nothing is sent and the SBOM says they were not looked up")
+    sbd = sbsub.add_parser("diff", help="compare two SBOMs (CycloneDX or SPDX JSON): added, removed and changed components, licence changes "
+                           "and new vulnerabilities; exit code 1 when there are any")
+    sbd.add_argument("old")
+    sbd.add_argument("new")
+    sbd.add_argument("--fail-on", action="append", choices=["any", "added", "removed", "changed", "licence", "vulnerability", "none"],
+                     help="exit 1 only for this kind of change (repeatable; default: any)")
+    sbd.add_argument("--format", choices=["text", "json"], default="text")
+    sbd.add_argument("-o", "--output", default="-", help="write to this file (default: stdout)")
+
     dr = sub.add_parser("doctor", help="show vibeaudit health: version, rules, signed threat feed, offline OSV indexes and external scanners")
     dr.add_argument("--format", choices=["text", "json"], default="text")
 
@@ -1442,9 +1465,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["attest"] and len(argv) > 1 and argv[1] not in ("create", "verify", "-h", "--help"):
         argv.insert(1, "create")  # `vibeaudit attest report.json` means create
+    if argv[:1] == ["sbom"] and argv[1:2] not in (["create"], ["diff"], ["-h"], ["--help"]):
+        argv.insert(1, "create")  # `vibeaudit sbom .` means create
     a = parser.parse_args(argv)
     if a.command == "attest":
         return cmd_attest(a)
+    if a.command in ("sbom", "cbom"):
+        from . import cbom, sbom
+
+        try:
+            return (sbom if a.command == "sbom" else cbom).cli(a)
+        except (ConfigError, OSError) as e:
+            print(f"vibeaudit: {a.command}: {e}", file=sys.stderr)
+            return 2
     if a.command == "rules":
         return cmd_rules("json" if getattr(a, "json", False) else a.format)
     if a.command == "claims":
