@@ -81,6 +81,8 @@ class View:
         count = st["nodes"]
         files = {n["name"]: n for n in d["nodes"] if n["kind"] == "file"}
         main = {f for f, n in files.items() if not n.get("test") and not n.get("context")}
+        if not any(self.inside.get(f) for f in main):  # a sample project: all of it is sample code
+            main = {f for f, n in files.items() if not n.get("test")}
         of_kind = lambda k: [n for n in d["nodes"] if n["kind"] == k]  # noqa: E731
 
         used: Dict[str, Set[str]] = {}  # file -> other files that import it or call into it

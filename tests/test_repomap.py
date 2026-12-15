@@ -101,6 +101,34 @@ def test_a_match_on_the_name_alone_is_a_guess_and_a_shared_name_is_no_link(tmp_p
     assert "(guess)" in mapview.View(doc).render(mapview.answer(doc, symbol="go"))
 
 
+def test_links_through_hooks_barrels_and_test_helpers(tmp_path):
+    doc = graph(write(tmp_path, {
+        "src/useToast.ts": "export const useToast = () => {\n  const showError = (m: string) => { alert(m) }\n  return { showError }\n}\n",
+        "src/index.ts": "/** import { useToast } from '@/wrong' */\nexport { useToast } from './useToast'\n",
+        "src/page.tsx": "import { useToast } from './index'\nexport function Page() {\n  const { showError: fail } = useToast()\n  fail('x')\n}\n"
+                        "export function Other() {\n  const toast = useToast()\n  toast.showError('x')\n}\n",
+        "crates/a/Cargo.toml": "[package]\nname = \"a-lib\"\n", "crates/a/src/lib.rs": "mod age;\npub use age::Age;\n",
+        "crates/a/src/age.rs": "pub struct Age { n: u64 }\nimpl Age {\n    pub fn from_days(n: u64) -> Self { Age { n } }\n}\n",
+        "crates/b/src/main.rs": "use a_lib::Age;\nfn main() {\n    Age::from_days(3);\n}\n",
+        "m.rb": "class Item\n  def size = rows.size\n\n  def weigh(x)\n    x\n  end\n\n  def total\n    weigh(1)\n  end\nend\n",
+        "tests/helper_test.go": "package tests\n\nfunc loginHelper() {}\n", "tests/a_test.go": "package tests\n\nfunc TestA() { loginHelper() }\n"}))
+    assert {("Page", "useToast.showError"), ("Other", "useToast.showError"), ("main", "Age.from_days"), ("Item.total", "Item.weigh"),
+            ("TestA", "loginHelper")} <= links(doc, "calls")
+
+
+def test_a_definition_does_not_call_itself(tmp_path):
+    """The parameter list after a Go receiver or a Java annotation belongs to the definition; `Promise<Item>` is a type."""
+    doc = graph(write(tmp_path, {
+        "a.go": "package a\n\ntype Box struct{ n int }\n\nfunc (b *Box) Refill(n int) { b.n = n }\n",
+        "B.java": "class B {\n  @GetMapping(\"/x\")\n  public String showPage(int n) { return \"\"; }\n}\n",
+        "D.cs": "class Disk {\n  public Disk(int n) { }\n  public Disk Copy() { return new Disk(1); }\n}\n",
+        "e.rb": "class Eel\n  # Eel.swim is fast\n  def self.swim(x)\n    x\n  end\nend\n",
+        "c.tsx": "export interface Item { id: string }\nexport async function loadItem(): Promise<Item> { return get() }\n"
+                 "export function Page() { return <Row /> }\nfunction Row() { return null }\n"}))
+    assert {n["name"] for n in doc["nodes"]} >= {"Box.Refill", "B.showPage", "loadItem"}
+    assert links(doc, "calls") | links(doc, "calls", resolved=False) == {("Page", "Row"), ("Disk.Copy", "Disk")}
+
+
 def test_an_ambiguous_name_lists_the_candidates_and_each_can_be_asked_for(tmp_path, capsys):
     write(tmp_path, {"a.py": "def load():\n    return 1\n", "b.py": "def load():\n    return 2\n"})
     doc = graph(tmp_path)

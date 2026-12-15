@@ -22,13 +22,17 @@ from __future__ import annotations
 import ast
 import bisect
 import builtins
+import datetime
 import hashlib
+import io
 import json
 import posixpath
 import re
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
@@ -60,7 +64,9 @@ OTHER = {".swift": "Swift", ".dart": "Dart", ".ex": "Elixir", ".exs": "Elixir", 
 
 CALLS = re.compile(r"(?<![\w$])(?:([A-Za-z_$][\w$]{0,80})[ \t]{0,8}(?:\?\.|\.|::|->)\s{0,40})?([A-Za-z_$][\w$]{0,80})"
                    r"(?:::)?(?:<[\w$<>,.&\[\] ]{0,60}>)?[ \t]{0,8}\(")
-JSX = re.compile(r"<([A-Z][\w$]{0,80})(?=[\s/>])")
+JSX = re.compile(r"(?<![\w$])<([A-Z][\w$]{0,80})(?=[\s/>])")
+# `const { save, data: rows } = useThing()` and `const thing = useThing()`: functions another function returns
+HOOK = re.compile(r"\b(?:const|let|var)\s{1,20}(?:\{([^{}()]{1,1000})\}|([A-Za-z_$][\w$]{0,80}))\s{0,20}=\s{0,20}([A-Za-z_$][\w$]{0,80})(?:<[^<>()]{0,80}>)?\(")
 BLOCK = re.compile(r"\b(class|interface|trait|struct|enum|record|object|impl(?:<[^>{}\n]{0,100}>)?)\s{1,20}([A-Za-z_$][\w$]{0,80})([^{;]{0,300})\{")
 GO_TYPE = re.compile(r"\btype[ \t]{1,8}(\w{1,80})(?:\[[^\]\n]{0,100}\])?[ \t]{1,8}(?:struct|interface)[ \t]{0,8}\{")
 GO_RECEIVER = re.compile(r"func[ \t]{0,8}\([^()\n]{0,80}?\*?(\w{1,80})(?:\[[^\]\n]{0,80}\])?[ \t]{0,8}\)")
@@ -89,6 +95,7 @@ RUST_USE = re.compile(r"\buse[ \t]{1,8}(\w{1,80}(?:::\w{1,80}){0,8})(?:::\{([^;]
 RUST_MOD = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)\n]{0,40}\))?[ \t]{1,8})?mod[ \t]{1,8}(\w{1,80})[ \t]*;")
 RUBY_REQUIRE = re.compile(r"""(?m)^[ \t]*require_relative[ \t(]{1,8}['"]([^'"\n]{1,300})['"]""")
 RUBY_SEND = re.compile(r"(?<![\w:.])((?:[A-Z]\w{0,80}::){0,4}[A-Z]\w{0,80})\.(\w{1,80}[?!]?)")
+RUBY_ONE_LINE = re.compile(r"def\s[^\n=]{1,200}?(?:\([^()\n]{0,200}\))?\s=\s|(?:def|class)\s[^\n]{1,300}\bend\s*$")  # `def count = rows.size`
 RUBY_WORD = re.compile(r"(?<![\w.:@$'\"])([a-z_]\w{0,80}[?!]?)(?![\w:])")
 
 WRITE_OP = re.compile(r"(?i)^(?:insert|create|update|upsert|delete|destroy|save|replace|remove|add|get_or_create|update_or_create)")
@@ -113,7 +120,8 @@ SDK = {"openai": "OpenAI", "anthropic": "Anthropic", "@anthropic-ai/sdk": "Anthr
        "firebase_admin": "Firebase", "firebase-admin": "Firebase", "firebase": "Firebase", "pinecone": "Pinecone", "@pinecone-database/pinecone": "Pinecone",
        "sentry_sdk": "Sentry", "@sentry/node": "Sentry", "@octokit/rest": "GitHub", "github": "GitHub", "plaid": "Plaid"}
 # method names every library has: one project function of that name is no evidence that a call reaches it
-COMMON = {n for t in (str, bytes, list, dict, set, tuple, int, float) for n in dir(t)} | set("""
+COMMON = {n for t in (str, bytes, list, dict, set, tuple, int, float, Path, re.Pattern, re.Match, io.BytesIO, sqlite3.Connection, datetime.datetime)
+          for n in dir(t)} | set("""
     all any apply bind call catch clear clone close collect commit connect contains create debug delete dispatch each emit end
     equals error exec execute exists exit expect fetch filter find first flush forEach format get getId getName has hash head id includes info init
     insert invoke is items iter last length len limit load lock log map match merge name new next notify of on one open order
@@ -175,6 +183,7 @@ class Unit:
         self.types: Dict[str, str] = {}  # variable -> type name, when the file gives it one type
         self.namespace = ""  # C# and PHP
         self.opened: Set[str] = set()  # C# namespaces and Java packages whose classes are visible by name
+        self.hooks: Dict[str, Tuple[str, str]] = {}  # local name -> (the function that returned it, the member it is)
         self.default = ""  # what `export default` names
         self._starts: List[int] = []
 
@@ -220,6 +229,8 @@ class Mapper:
         self.units: Dict[str, Unit] = {}
         self.by_qual: Dict[Tuple[str, str], Def] = {}
         self.by_name: Dict[Tuple[str, str], List[Def]] = {}  # (language, last name) -> definitions outside tests
+        self.test_name: Dict[Tuple[str, str], List[Def]] = {}  # the same in tests: only a test calls them
+        self.in_test = False
         self.by_dir: Dict[str, List[str]] = {}
         self.nodes: Dict[str, Dict[str, Any]] = {}
         self.edges: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
@@ -285,8 +296,7 @@ class Mapper:
                 d.id = base if base not in self.nodes else f"{base}@{d.line}"
                 self.node(d.id, d.kind, clean(d.qual), d.file, d.line, end_line=d.end_line, **({"test": True} if d.test else {}))
                 self.by_qual.setdefault((d.file, d.qual), d)
-                if not d.test:
-                    self.by_name.setdefault((lang, d.name), []).append(d)
+                (self.test_name if d.test else self.by_name).setdefault((lang, d.name), []).append(d)
             if lang == "py":
                 parts = sf.rel[:-3].split("/")
                 parts = parts[:-1] if parts[-1] == "__init__" else parts
@@ -358,6 +368,13 @@ class Mapper:
                 if r is BUILT and u.lang == "go":
                     typ = re.sub(r"(^|\.)New(?=[A-Z])", r"\1", typ)
                 u.types[var] = typ if u.types.get(var, typ) == typ else ""
+        for m in finditer(HOOK, v.bare) if u.lang == "js" else []:
+            for part in (m.group(1) or "").split(","):
+                name, _, alias = (x.strip() for x in part.partition(":"))
+                alias = (alias or name).split("=")[0].strip()
+                u.hooks[alias] = (m.group(3), name.split("=")[0].strip()) if u.hooks.get(alias, ("", ""))[0] in ("", m.group(3)) else ("?", "")
+            if m.group(2):
+                u.hooks[m.group(2)] = (m.group(3), "") if u.hooks.get(m.group(2), ("", ""))[0] in ("", m.group(3)) else ("?", "")
         self._imports(u)
         sf.line_at(0)
 
@@ -431,9 +448,12 @@ class Mapper:
 
         code = ruby_code(u.sf.text or "")
         bare = re.sub(r"'(?:\\.|[^'\\\n]){0,2000}'|\"(?:\\.|[^\"\\\n]){0,2000}\"", lambda m: '"' + " " * (len(m.group(0)) - 2) + '"', code)
+        bare = re.sub(r"(?m)(?:^|(?<=\s))#(?!\{)[^\n]*", lambda m: " " * len(m.group(0)), bare)
 
         def close(at: int, indent: str) -> int:
             nl = code.find("\n", at)
+            if nl >= 0 and RUBY_ONE_LINE.match(code[at:nl].lstrip()):
+                return nl
             m = re.compile(r"(?m)^" + re.escape(indent) + r"end\b").search(code, nl if nl >= 0 else len(code))
             return m.end() if m else len(code)
         for m in finditer(CLASS, code):
@@ -512,7 +532,8 @@ class Mapper:
         if u.lang == "js":
             for m in finditer(JS_SOURCE, code):
                 u.modules.append((m.group(1), u.sf.line_at(m.start())))
-            u.imports.update({k: v for k, v in self.amap._imports(u.rel).items() if not k.startswith("*")})
+            real = {module for module, _line in u.modules}  # the agent map also reads an import in a comment
+            u.imports.update({k: v for k, v in self.amap._imports(u.rel).items() if not k.startswith("*") and v[0] in real})
             for m in finditer(JS_REQUIRE, code):
                 if m.group(1):
                     u.imports[m.group(1)] = (m.group(3), "default")
@@ -588,11 +609,11 @@ class Mapper:
             return None
         if u.lang == "jvm":
             tail = "/" + module.replace(".", "/")
-            files = {d.file for d in self.by_name.get(("jvm", module.rsplit(".", 1)[-1]), []) if ("/" + posixpath.splitext(d.file)[0]).endswith(tail)}
+            files = {d.file for d in self.named("jvm", module.rsplit(".", 1)[-1]) if ("/" + posixpath.splitext(d.file)[0]).endswith(tail)}
             return (sorted(files), True) if len(files) == 1 else None
         if u.lang == "php":
             space, _, name = module.rpartition("\\")
-            files = {d.file for d in self.by_name.get(("php", name), []) if d.kind == "class" and self.units[d.file].namespace == space}
+            files = {d.file for d in self.named("php", name) if d.kind == "class" and self.units[d.file].namespace == space}
             return (sorted(files), True) if len(files) == 1 else None
         if u.lang == "rb":
             t = posixpath.normpath(posixpath.join(here, module))
@@ -606,9 +627,10 @@ class Mapper:
                 at = ("/" + u.rel).rfind("/src/")
                 base = ("/" + u.rel)[1:at + 4] if at >= 0 else here
             if parts[0] not in ("crate", "self", "super"):  # another crate of the workspace
-                if parts[0] not in self.crates:
+                if parts[0] in self.crates:
+                    base, parts = self.crates[parts[0]], parts[1:]
+                elif not {posixpath.join(own, parts[0] + end) for end in (".rs", "/mod.rs")} & self.units.keys():  # nor a module of this one
                     return None
-                base, parts = self.crates[parts[0]], parts[1:]
             while parts and parts[0] in ("crate", "self", "super"):
                 base = posixpath.dirname(base) if parts[0] == "super" else base
                 parts = parts[1:]
@@ -683,7 +705,7 @@ class Mapper:
 
     # ------------------------------------------------------------ names
     def _class(self, lang: str, name: str) -> Optional[Def]:
-        hits = [d for d in self.by_name.get((lang, name), []) if d.kind == "class"]
+        hits = [d for d in self.named(lang, name) if d.kind == "class"]
         files = {d.file for d in hits}
         return hits[0] if len(files) == 1 else None
 
@@ -696,7 +718,7 @@ class Mapper:
         if u.lang == "rb":
             return self._class("rb", name)
         here, hits = posixpath.dirname(u.rel), []
-        for c in self.by_name.get((u.lang, name), []) if name not in u.imports else []:
+        for c in self.named(u.lang, name) if name not in u.imports else []:
             other = self.units[c.file]
             if c.kind != "class":
                 continue
@@ -713,6 +735,12 @@ class Mapper:
             if ok:
                 hits.append(c)
         return hits[0] if hits and len({c.file for c in hits}) == 1 else None
+
+    def returned(self, u: Unit, name: str, member: str = "") -> Optional[Def]:
+        """The function inside another one that a destructured or returned local name stands for."""
+        maker, own = u.hooks.get(name, ("", ""))
+        d = self.lookup(u.rel, maker) if maker and bool(own) != bool(member) else None
+        return self.by_qual.get((d.file, f"{d.qual}.{own or member}")) if d is not None and d.kind == "function" else None
 
     def lookup(self, rel: str, name: str, depth: int = 0) -> Optional[Def]:
         """What the dotted `name` means in a file: its own definition, else through its imports and re-exports."""
@@ -761,7 +789,7 @@ class Mapper:
         d = self.by_qual.get((cls.file, f"{cls.qual}.{name}")) if own else None
         lang = self.units[cls.file].lang
         if d is None and lang in ("go", "rs", "cs"):  # methods of one type spread over files
-            d = next((x for x in self.by_name.get((lang, name), []) if x.qual == f"{cls.qual}.{name}"
+            d = next((x for x in self.named(lang, name) if x.qual == f"{cls.qual}.{name}"
                       and (lang == "cs" or posixpath.dirname(x.file) == posixpath.dirname(cls.file))), None)
         for base in cls.bases if d is None else []:
             b = self.visible(self.units[cls.file], base)
@@ -770,10 +798,13 @@ class Mapper:
                 break
         return d
 
+    def named(self, lang: str, name: str) -> List[Def]:
+        return self.by_name.get((lang, name)) or (self.test_name.get((lang, name), []) if self.in_test else [])
+
     def guess(self, lang: str, name: str) -> Optional[Def]:
         """The only definition of that name in the project, for a name no library is likely to share."""
-        hits = self.by_name.get((lang, name), [])
-        return hits[0] if len(hits) == 1 and len(name) > 3 and name not in COMMON and not name.startswith("__") else None
+        hits = self.named(lang, name)
+        return hits[0] if len(hits) == 1 and len(name) > 3 and name not in COMMON and name.lower() not in COMMON and not name.startswith("__") else None
 
     # ------------------------------------------------------------ calls
     def link(self) -> None:
@@ -782,6 +813,7 @@ class Mapper:
 
     def _link_file(self, u: Unit) -> None:
         me = "file:" + clean(u.rel)
+        self.in_test = u.sf.is_test
         for module, line in u.modules:
             files, sure = self.targets(u, module)
             for f in files:
@@ -807,7 +839,7 @@ class Mapper:
         return self.node("service:" + clean(name, True), "service", clean(name, True), file, line)
 
     def _called(self, u: Unit, owner: Optional[Def], target: Optional[Def], line: int, sure: bool, kind: str = "calls") -> None:
-        if target is not None:
+        if target is not None and (sure or target is not owner):  # a wrapper calls what it wraps, not itself
             self.edge(self.src(u, owner), target.id, kind, u.rel, line, sure)
 
     def _calls_py(self, u: Unit) -> None:
@@ -920,7 +952,10 @@ class Mapper:
 
     def _calls_text(self, u: Unit) -> None:
         bare = u.bare if u.lang != "rs" else RUST_ATTRIBUTE.sub(lambda m: " " * len(m.group()), u.bare)
-        heads = {bare.find("(", d.start, d.end) for d in u.defs if d.kind == "function"}
+        heads = set()  # the parameter list of a definition, after its annotations or its receiver, is not a call
+        for d in u.defs:
+            m = re.compile(r"(?<![\w$])" + re.escape(d.name) + r"\s{0,20}(?:<[^()]{0,200}>\s{0,20})?\(").search(bare, d.start, d.end) if d.kind == "function" else None
+            heads.add(m.end() - 1 if m else bare.find("(", d.start, d.end))
         if u.lang == "js":
             heads |= {po for po, _pc in self._fs[u.rel].param_spans.values()}
             for m in finditer(JSX, bare):
@@ -930,11 +965,21 @@ class Mapper:
             if m.end() - 1 in heads or name in NOT_CALLS or recv in NOT_CALLS and recv != "new":
                 continue
             owner = u.owner(m.start())
+            if u.lang == "go" and owner is not None and owner.kind == "class":
+                continue  # a method an interface asks for
             before = bare[max(0, m.start() - 40):m.start()].rstrip()
+            if u.lang == "rs" and re.search(r"\bfn$", before):
+                continue  # a method a trait asks for
             chained = before.endswith((".", "->", "::"))
             if u.lang == "php" and before.endswith("$") and recv:
                 chained = False
             target, sure = self._target_text(u, owner, recv, name, chained, before)
+            if u.lang == "rs" and target is not None and target is owner:  # a trait's method that calls the type's own one
+                same = [d for d in self.named("rs", name) if d.qual == target.qual and d is not target]
+                target = same[0] if len(same) == 1 else target
+            if target is not None and target.kind == "class" and target is enclosing_class(owner) and not re.search(r"\bnew\s*$", before) \
+                    and u.lang in ("jvm", "cs") and recv != "new":
+                continue  # its constructor
             self._called(u, owner, target, u.sf.line_at(m.start()), sure)
         if u.lang == "rb":
             for m in finditer(RUBY_SEND, bare):
@@ -952,7 +997,7 @@ class Mapper:
     def _target_text(self, u: Unit, owner: Optional[Def], recv: Optional[str], name: str, chained: bool, before: str) -> Tuple[Optional[Def], bool]:
         lang, cls = u.lang, enclosing_class(owner)
         if lang == "go" and owner is not None and "." in owner.qual:
-            cls = next((d for d in self.by_name.get(("go", owner.qual.split(".")[0]), []) if posixpath.dirname(d.file) == posixpath.dirname(u.rel)), None)
+            cls = next((d for d in self.named("go", owner.qual.split(".")[0]) if posixpath.dirname(d.file) == posixpath.dirname(u.rel)), None)
         if recv in ("this", "self", "Self", "static", "$this", "super", "parent"):
             d = self.method(cls, name, own=recv not in ("super", "parent"))
             return (d, True) if d is not None else (self.guess(lang, name), False)
@@ -974,21 +1019,24 @@ class Mapper:
                     return d, True
             if lang in ("go", "jvm", "cs", "rb", "php", "rs"):
                 here = posixpath.dirname(u.rel)
-                near = [d for d in self.by_name.get((lang, name), []) if posixpath.dirname(d.file) == here and "." not in d.qual]
+                near = [d for d in self.named(lang, name) if posixpath.dirname(d.file) == here and "." not in d.qual]
                 if len(near) == 1 and lang in ("go", "jvm"):  # one package
                     return near[0], True
                 c = self.visible(u, name)
                 if c is not None:
                     return c, True  # a constructor
-                free = [d for d in self.by_name.get((lang, name), []) if "." not in d.qual]
+                free = [d for d in self.named(lang, name) if "." not in d.qual]
                 if lang == "php" and len(free) == 1:
                     return free[0], True  # PHP functions are global
+            d = self.returned(u, name)
+            if d is not None:
+                return d, True
             if name in u.imports or lang == "js" and name in BROWSER:
                 return None, False
             # in Rust a capital is an enum variant or a struct this file does not import
             return self.guess(lang, name) if lang != "js" and not (lang == "rs" and name[:1].isupper()) else None, False
         if recv is not None and not chained or recv is not None and before.endswith(("this.", "self.", "this->")):
-            d = self.lookup(u.rel, f"{recv}.{name}") if not chained else None
+            d = self.lookup(u.rel, f"{recv}.{name}") or self.returned(u, recv, name) if not chained else None
             if d is not None:
                 return d, True
             c = None
@@ -1173,8 +1221,10 @@ class Mapper:
         def add(file: str, line: int, what: str) -> None:
             if not any(e["file"] == clean(file) and e["line"] == line for e in out):
                 out.append({"file": clean(file), "line": line, "what": clean(what)})
+        contexts = {"production"} if any(u.defs and u.sf.context == "production" and not u.sf.is_test for u in self.units.values()) \
+            else {sf.context for sf in self.p.files}  # a sample project: all of it is sample code
         for sf in self.p.files:
-            if sf.is_test or sf.context != "production" or not sf.text:
+            if sf.is_test or sf.context not in contexts or not sf.text:
                 continue
             here, base = posixpath.dirname(sf.rel), posixpath.basename(sf.rel)
             if base == "pyproject.toml":
@@ -1198,7 +1248,7 @@ class Mapper:
                     if rel in self.units:
                         add(rel, 1, what)
         for u in self.units.values():
-            if u.sf.is_test or u.sf.context != "production":
+            if u.sf.is_test or u.sf.context not in contexts:
                 continue
             m = re.search(r"(?m)^if\s+__name__\s*==\s*['\"]__main__['\"]", u.code) if u.lang == "py" else None
             if m:
@@ -1288,8 +1338,6 @@ def _usable(doc: Any) -> bool:
 def build(root: str, opts: Any) -> Dict[str, Any]:
     """The graph of a project directory. Reused from the cache while no file, setting or data file changed (the same
     test the scan cache makes); otherwise from a scan, which itself uses the scan cache."""
-    from pathlib import Path
-
     from . import parse, scanner
 
     project = Project(Path(root), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
