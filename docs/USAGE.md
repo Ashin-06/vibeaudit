@@ -885,6 +885,8 @@ How it reads code:
   methods and functions imported from the project, up to 3 calls deep); methods of other objects and dynamic
   calls are not followed. In JavaScript and TypeScript, calls are followed into functions of the same file and
   named imports from project files (3 calls deep); methods of objects and default imports are not.
+  Barrel files (`export * from`), `tsconfig` path aliases other than `@/`, callbacks and guards whose check is only
+  visible in an imported function are not resolved either.
 - JavaScript and TypeScript are read with a lexer and patterns, not a full parser.
 - Java and Kotlin: Spring and JAX-RS/Quarkus routes feed the route checks, with @PreAuthorize,
   @Secured, @RolesAllowed and the Spring Security filter chain counted as authentication (JAVA001 when there
