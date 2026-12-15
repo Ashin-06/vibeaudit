@@ -39,6 +39,7 @@ USER_SRC = re.compile(
 )
 # NestJS parameter decorators that bind request data: `@Param('name') name: string`, `@Body() dto: Dto`
 NEST_PARAM = re.compile(r"@(?:Param|Query|Body|Headers|UploadedFile)\s*\([^()\n]{0,80}\)\s*(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*[:,)]")
+NEST_PIPE = re.compile(r"\bParse(?:Int|Float|Bool|UUID|Enum|Date)Pipe\b")
 PATH_PREFIX_GUARD = re.compile(
     r"\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)\s*\.\s*startsWith\s*\(\s*[A-Za-z_$][\w$.]*\s*\+\s*(?:path\s*\.\s*sep|['\"]/['\"])\s*\)"
     r"\s*\)\s*\{?\s*(?:return|throw)\b")
@@ -87,6 +88,9 @@ SINK_SANITIZERS: Dict[str, re.Pattern] = {
     "sql": re.compile(r"\b(?:escapeLiteral|escapeIdentifier|escapeId|sqlEscape|escapeSql|mysql\s*\.\s*escape)\s*\(", re.I),
     "shell": re.compile(r"\b(?:shellEscape|shellQuote|escapeShellArg)\s*\(", re.I),
 }
+# name.replace(/[^\w.-]/g, "_") or name.replace(/[<>:"/\\|?*]/g, "_"): no path separator is left in the value
+PATH_REPLACE = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$.]{0,80}\s*\.\s*replace(?:All)?\s*\(\s*/\[(?:\^(?:[\w.\- ]|\\[wdsp.\-]){1,60}"
+                          r"|(?=[^\]\n]{0,80}/)(?=[^\]\n]{0,80}\\\\)[^^\]\n][^\]\n]{0,80})\]\+?/[a-z]{0,6}g[a-z]{0,6}\s*,")
 SANITIZER = re.compile(
     "|".join(p.pattern for p in (UNIVERSAL_SANITIZER, *SINK_SANITIZERS.values())),
     re.I,
@@ -133,12 +137,22 @@ def _blank_eq(text: str) -> str:
     return re.sub(r"\{\s*['\"]?\$eq['\"]?\s*:[^{}]{0,300}\}", lambda m: "".join("\n" if ch == "\n" else " " for ch in m.group(0)), text)
 
 
+def _renamed(code: str, module: str, names: str) -> List[str]:
+    """Local names of functions imported under another name: `import { exec as run } from "node:child_process"`,
+    `const { exec: run } = require("child_process")`."""
+    blocks = re.findall(r"\{([^{}]{1,400})\}\s*(?:from\s*|=\s*require\s*\(\s*)['\"](?:node:)?" + module + r"['\"]", code)
+    return [m for b in blocks for m in re.findall(r"\b(?:" + names + r")\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)", b)]
+
+
 def _strip_sanitizer_calls(code: str, bare: str, sink: str) -> Tuple[str, str]:
     c, b = _blank_calls(code, bare, UNIVERSAL_SANITIZER)
     if H.CUSTOM.sanitizer_rx:
         c, b = _blank_calls(c, b, H.CUSTOM.sanitizer_rx)
     if sink and sink in SINK_SANITIZERS:
         c, b = _blank_calls(c, b, SINK_SANITIZERS[sink])
+    if sink == "path" and "replace" in c:
+        for m in list(finditer(PATH_REPLACE, c)):
+            c, b = (t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():] for t in (c, b))
     if sink == "nosql":
         c, b = _blank_calls(c, b, NOSQL_SANITIZER)
         c, b = _blank_eq(c), _blank_eq(b)
@@ -308,6 +322,8 @@ class FileState:
         self.scoped: List[tuple] = []  # the assignments compute_taint iterates over
         self.base_taint: Dict[str, Dict[Tuple[int, int], Set[str]]] = {}  # this file's own taint (cached)
         self.facts: Dict[Tuple[int, int], Tuple[bool, frozenset]] = {}  # see JsScanner.compute_llm_funcs
+        # (parameter, function span) -> the sinks every caller that passes tainted data sanitized it for
+        self.param_safe: Dict[Tuple[str, Tuple[int, int]], Set[str]] = {}
 
     def scope_of(self, at: int) -> Tuple[int, int]:
         best = (0, 10 ** 12)
@@ -741,6 +757,9 @@ class JsScanner:
             if not changed:
                 break
         fs.sanitized.clear()
+        for (name, scope), safe in fs.param_safe.items():
+            if safe:
+                fs.sanitized.setdefault(name, {})[scope] = set(safe)
         candidates: Dict[Tuple[str, Tuple[int, int]], Set[str]] = {}
         dirty: Dict[Tuple[str, Tuple[int, int]], Set[str]] = {}
         for _ in range(3):
@@ -774,6 +793,7 @@ class JsScanner:
         by_rel = {fs.sf.rel: fs for fs in self.files}
         for fs in self.files:  # start from each file's own taint: last scan's injections must not linger
             fs.taint = {n: {sc: set(k) for sc, k in by.items()} for n, by in fs.base_taint.items()}
+            fs.param_safe = {}
         self.injected = set()
         for _ in range(CALL_ROUNDS):
             touched: Set[str] = set()
@@ -781,7 +801,13 @@ class JsScanner:
                 if fs.sf.is_test:
                     continue
                 GUARD.tick()
-                for callee_fs, a, b, param, kinds in self._tainted_calls(fs, by_rel):
+                for callee_fs, a, b, param, kinds, safe in self._tainted_calls(fs, by_rel):
+                    key = (param, (a, b))
+                    if kinds <= callee_fs.base_taint.get(param, {}).get((a, b), set()):
+                        safe = set()  # the callee reads request data itself
+                    if safe != callee_fs.param_safe.get(key, safe):
+                        touched.add(callee_fs.sf.rel)
+                    callee_fs.param_safe[key] = callee_fs.param_safe.get(key, safe) & safe
                     if callee_fs.add_taint(param, (a, b), kinds):
                         touched.add(callee_fs.sf.rel)
                         self.injected.add((callee_fs.sf.rel, a, param, frozenset(kinds)))
@@ -791,7 +817,12 @@ class JsScanner:
                 self._fixpoint(by_rel[rel])
 
     def _tainted_calls(self, fs: FileState, by_rel: Dict[str, "FileState"]):
+        """(callee file, start, end, parameter, taint kinds, sinks the argument is sanitized for)"""
         code, bare = fs.v.code, fs.v.bare
+
+        def safe_for(x: int, y: int) -> Set[str]:
+            return {s for s in ("nosql", *SINK_SANITIZERS) if not fs.kinds(code[x:y], bare[x:y], x, sink=s)}
+
         local = {name: (a, b) for name, a, b in fs.defs or []}
         imported = {}
         for m in finditer(IMPORT_NAMED, code):
@@ -825,8 +856,9 @@ class JsScanner:
                     break
                 kinds = fs.kinds(code[x:y], bare[x:y], m.start())
                 if kinds:
+                    safe = safe_for(x, y)
                     for p in params[i]:
-                        yield callee_fs, a, b, p, kinds
+                        yield callee_fs, a, b, p, kinds, safe
 
     @staticmethod
     def _params(fs: FileState, a: int, b: int) -> List[List[str]]:
@@ -887,6 +919,8 @@ class JsScanner:
         (`export async function GET(req, { params })` in route.ts), whose params are URL segments."""
         code, bare = fs.v.code, fs.v.bare
         for m in finditer(NEST_PARAM, code):
+            if NEST_PIPE.search(m.group(0)):
+                continue  # ParseIntPipe and the like reject anything else with a 400
             fs.add_taint(m.group(1), fs.scope_of(m.start()), {"user"})
         if not NEXT_ROUTE_FILE.search(fs.sf.rel):
             return
@@ -1042,7 +1076,7 @@ class JsScanner:
         # command execution
         if has_cp:
             # `const run = promisify(exec)` / `util.promisify(cp.exec)`: the alias runs a shell too
-            aliases = [re.escape(a) for a in re.findall(PROMISIFIED_EXEC, bare)]
+            aliases = [re.escape(a) for a in re.findall(PROMISIFIED_EXEC, bare) + _renamed(code, "child_process", "exec|execSync")]
             alias_rx = rf"|(?<![\w$.])(?:{'|'.join(aliases)})\s*\(" if aliases else ""
             for m in finditer(r"(?<![\w$.])(?:exec|execSync)\s*\(|\b(?:child_process|cp|childProcess)\s*\.\s*(?:exec|execSync)\s*\(" + alias_rx, bare):
                 args = self.call_args(fs, m.end() - 1)
@@ -1276,7 +1310,9 @@ class JsScanner:
                 report("BE005", m.start(), k, "an outbound HTTP request URL", "high")
         # path traversal
         fs_import = re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", code)
-        for m in finditer(r"\b(?:res|reply|response)\s*\.\s*(?:sendFile|download)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync)\s*\(" + (r"|(?<![\w$.])(?:readFile|writeFile|unlink|rm|appendFile)\s*\(" if fs_import else ""), bare):
+        fs_names = "|".join(["readFile", "writeFile", "unlink", "rm", "appendFile"] + [re.escape(a) for a in _renamed(
+            code, "fs(?:/promises)?", "(?:read|write|append)File(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|create(?:Read|Write)Stream")])
+        for m in finditer(r"\b(?:res|reply|response)\s*\.\s*(?:sendFile|download)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync)\s*\(" + (rf"|(?<![\w$.])(?:{fs_names})\s*\(" if fs_import else ""), bare):
             arg = first_arg(bare, m.end() - 1)
             if arg and re.search(r"(?:sendFile|download)\s*\($", bare[m.start():m.end()]):
                 p_args = self.call_args(fs, m.end() - 1) or []

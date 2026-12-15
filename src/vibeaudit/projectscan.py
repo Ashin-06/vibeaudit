@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, slopscan, storagescan, supplychain, trustscan, voicescan
+from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, routematrix, slopscan, storagescan, supplychain, trustscan, voicescan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, VALUES, Project, SourceFile, depend, probe, read_ignore_file, _matches
 from .lexer import py_views
@@ -43,6 +43,10 @@ BODY_ID_OWNER = re.compile(r"(?:req|request)\s*\.\s*body\s*\.\s*(?:_?id|\w*Id)\s
                            r"\s*\.\s*(?:_?id|\w*Id)\b")
 ID_FROM_REQUEST = re.compile(r"searchParams\s*\.\s*get\s*\(\s*['\"]\w*id['\"]|\bparams\s*\.\s*\w*id\b|\breq\s*\.\s*(?:query|params)\b",
                              re.I)
+# a Next.js middleware that turns a caller away, not one that only refreshes a session cookie
+NEXT_DENY = re.compile(r"\b40[13]\b|\bredirect\s*\(|\.\s*protect\s*\(|\bUnauthorized\b|\bwithAuth\b")
+# one that decides by path may let this route through: `if (!session && pathname.startsWith("/dashboard"))`
+NEXT_BY_PATH = re.compile(r"\bpathname\b|\bcreateRouteMatcher\b|\.\s*url\s*\.\s*(?:includes|startsWith|match)\b")
 # a private record looked up by its id alone: Prisma `where: { id }`, Mongoose `findById(id)`, Supabase `.eq('id', id)`
 # (service role only: RLS filters a user's client), SQLAlchemy `session.get(Doc, id)` / `.filter_by(id=id)`, Django
 # `objects.get(pk=pk)`. Group 1 is the model, group 2 the id expression.
@@ -596,6 +600,20 @@ class ProjectScanner:
         if not has_ci:
             self.add(anchor, 1, "QA002", "No CI configuration found.")
 
+    def _behind_next_middleware(self, r: Route) -> bool:
+        """The app's own Next.js middleware covers this route's path, checks the session and turns callers away,
+        whatever the path."""
+        if r.framework not in ("next-app", "next-pages"):
+            return False
+        for f in self.p.files:
+            m = None if f.is_test or not f.text else re.fullmatch(r"(.*?)(?:src/)?(?:middleware|proxy)\.[cm]?[jt]sx?", f.rel)
+            if m and r.file.startswith(m.group(1)) and r.file[len(m.group(1)):].startswith(("app/", "pages/", "src/")) \
+                    and NEXT_DENY.search(f.text or "") and not NEXT_BY_PATH.search(f.text or ""):
+                matchers = routematrix.next_middleware(self.p, f)
+                if matchers and routematrix.middleware_covers(matchers, r.path):
+                    return True
+        return False
+
     def _nextjs_middleware_matcher(self) -> None:
         unauth_api = [r for r in self.routes if r.path.startswith("/api") and not r.has_auth and not H.PUBLIC_PATH.search(r.path)]
         if not unauth_api:
@@ -691,7 +709,7 @@ class ProjectScanner:
                 msg = "has no authentication or role check" if not r.has_auth else "checks login but not the admin role"
                 self.add(r.file, r.line, "AUTH002", f"{'/'.join(r.methods)} {path} {msg}.")
             elif (mutating and not r.has_auth and not public and not r.framework.endswith("-unsecured")  # JAVA001/CSHARP001
-                  and not H.WEBHOOK_VERIFY.search(r.body)):  # a signed webhook receiver (`x-hub-signature-256`)
+                  and not H.WEBHOOK_VERIFY.search(r.body) and not self._behind_next_middleware(r)):  # a signed webhook receiver (`x-hub-signature-256`)
                 what = "has no authentication check" if writes else "calls a paid AI API without an authentication check"
                 self.add(r.file, r.line, "AUTH001", f"{'/'.join(r.methods)} {path} {what}.")
             elif mutating and r.has_auth and r.params and r.methods != ["POST"]:

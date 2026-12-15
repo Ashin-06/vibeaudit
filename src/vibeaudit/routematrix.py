@@ -28,7 +28,7 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import heuristics as H
-from .files import Project
+from .files import Project, SourceFile
 from .model import Route
 from .reviewgaps import GLOBAL_LIMIT, LIMIT_NAME, _limiters
 
@@ -238,13 +238,13 @@ def owner_evidence(handler: str, ids: List[str]) -> Optional[Dict[str, Any]]:
 
 
 # ------------------------------------------------------------------ Next.js middleware
-def next_middleware(project: Optional[Project]) -> Optional[List[Tuple[str, Any]]]:
+def next_middleware(project: Optional[Project], only: Optional[SourceFile] = None) -> Optional[List[Tuple[str, Any]]]:
     """The matchers of an authenticating Next.js middleware, as ("all", None), ("prefix", "/x") or
     ("except", ["api", "_next"]); None when there is no such middleware."""
     if project is None:
         return None
-    for f in project.files:
-        if f.kind != "js" or f.is_test or not f.text or not NEXT_MIDDLEWARE.search(f.rel):
+    for f in [only] if only is not None else project.files:
+        if f.kind != "js" or f.is_test or not f.text or (only is None and not NEXT_MIDDLEWARE.search(f.rel)):
             continue
         if not (H.AUTH_EVIDENCE.search(f.text) or NEXT_MW_AUTH.search(f.text)):
             continue

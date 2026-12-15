@@ -75,6 +75,12 @@ All notable changes to this project are documented here. The format follows
 - Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
 - Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
   git repository say what to do next.
+- JavaScript and TypeScript: a file or shell function imported under another name (`import { exec as run }`,
+  `const { readFile: load } = require("fs")`) is checked like the original.
+- Fewer JavaScript and TypeScript false positives: a NestJS parameter behind `ParseIntPipe`, `ParseUUIDPipe` and the like
+  is not free text; `name.replace(/[<>:"/\\|?*]/g, "_")` cleans a file name; a helper is not reported when every caller
+  that passes request data sanitizes it first; and AUTH001 stays quiet on a Next.js route when the app's middleware covers
+  the path and turns every caller without a session away.
 - Commands suggested by a scan work for people who run vibeaudit through `npx`.
 - The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
   from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
