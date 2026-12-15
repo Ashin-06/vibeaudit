@@ -27,7 +27,8 @@ def _git(root: Path, *args: str) -> str:
     except (OSError, subprocess.SubprocessError) as e:
         raise DiffError(f"git is not available: {e}") from None
     if out.returncode != 0:
-        raise DiffError(out.stderr.decode("utf-8", "replace").strip() or "git failed")
+        err = out.stderr.decode("utf-8", "replace").strip() or "git failed"
+        raise DiffError("--diff and --staged need a git repository with at least one commit" if "not a git repository" in err else err)
     return out.stdout.decode("utf-8", "replace")
 
 

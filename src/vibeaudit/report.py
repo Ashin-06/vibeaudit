@@ -10,7 +10,7 @@ import secrets
 import sys
 import urllib.parse
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__, compliance, coverage
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary, flow_trace
@@ -259,7 +259,66 @@ def _languages_line(res: Result) -> str:
 
 
 # ------------------------------------------------------------------- text
-def render_text(res: Result, color: bool, verbose: bool = True) -> str:
+def _cli_arg(path: str) -> str:
+    return f'"{path}"' if " " in path else path
+
+
+def _worst_first(res: Result) -> List[Finding]:
+    """Gating critical and high findings, worst severity first, in priority order within a severity."""
+    return sorted((f for f in res.gating if f.severity in ("critical", "high")), key=lambda f: SEVERITIES.index(f.severity))
+
+
+def _next_command(res: Result, path: str) -> Tuple[str, str]:
+    """(why, command): the one command worth running after this scan."""
+    folder = (os.path.dirname(path) or ".") if os.path.isfile(path) else path
+    at = "" if folder == "." else " " + _cli_arg(folder)
+    if res.is_empty_scan:
+        return "nothing here to scan: check the path, --exclude and .vibeauditignore", "vibeaudit scan path/to/your/project"
+    for f in _worst_first(res):
+        if f.rule_id in RULES:
+            # `explain` scans offline, so it finds no registry or OSV result: explain the rule instead
+            if f.rule_id.startswith("DEP") or not f.line:
+                return "why it matters, with a safe version", f"vibeaudit explain {f.rule_id}"
+            return ("the evidence behind the first finding and how to fix it",
+                    f"vibeaudit explain {_cli_arg(f'{f.file}:{f.line}:{f.rule_id}')}" + (f" --path{at}" if at else ""))
+    if res.findings:
+        return "every finding with its reason and fix, in your browser", f"vibeaudit scan {_cli_arg(path)} --report html"
+    if not os.path.isfile(os.path.join(folder, ".vibeaudit.toml")):
+        return "keep it clean: write a config, a pre-commit hook and a CI workflow", f"vibeaudit init{at}"
+    return "which endpoints have auth, rate limits and owner checks", f"vibeaudit routes{at}"
+
+
+def _closing(res: Result, path: str, paint: Callable[[str, str], str]) -> List[str]:
+    """The end of a terminal scan, where a reader looks first: what matters, what was not covered, what to run next."""
+    out: List[str] = []
+    top: Dict[str, List[Finding]] = {}
+    for f in _worst_first(res):
+        top.setdefault(f.rule_id, []).append(f)
+    if top:
+        out += ["", paint("What matters most", "1")]
+        for rid, fs in list(top.items())[:5]:
+            more = f" (+{len(fs) - 1} more)" if len(fs) > 1 else ""
+            out.append(f"  [{fs[0].severity.upper()}] {rid} {fs[0].file}:{fs[0].line} - {fs[0].title}{more}")
+    out += ["", paint("Not covered", "1")]
+    cov = res.meta.get("coverage")
+    if isinstance(cov, dict) and cov.get("overall_status") == "partial":
+        out.append(f"  Coverage: partial ({'; '.join(cov.get('incomplete_reasons') or ['incomplete checks'])})")
+    if _unknown_surface(res):
+        out.append("  " + _unknown_surface(res))
+    if res.meta.get("offline"):
+        out.append("  Dependency lookups: registry and OSV were not contacted (offline).")
+    out.append("  Never covered: the running app, deployed settings and business rules. A pass is not a certification:")
+    out.append(f"    {LIMITATIONS_URL}")
+    why, command = _next_command(res, path)
+    command = os.environ.get("VIBEAUDIT_COMMAND", "vibeaudit") + command.removeprefix("vibeaudit")  # set by the npm wrapper
+    return out + ["", f"{paint('Next', '1')} ({why})", f"  {command}"]
+
+
+def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Optional[str] = None) -> str:
+    """The text report. With `cli_path` (the path as typed) it is the terminal version: one line for findings that do
+    not gate or are below high, each rule's why and fix once, and a closing block with the next command."""
+    terminal = verbose and cli_path is not None
+    explained: set = set()
     mark = secrets.token_hex(8)  # turned into colors after the text itself was made printable
 
     def paint(s: str, code: str) -> str:
@@ -280,7 +339,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
     if not res.findings and not res.is_empty_scan:
         out += [_no_findings(res), ""]
     groups = _group_findings(res.findings)
-    if verbose and len(res.findings) > 5:
+    if verbose and not terminal and len(res.findings) > 5:
         out.append(paint("Top 5 findings (fix these first)", "1"))
         top_items = groups[:5] if len(groups) >= 5 else [[f] for f in res.findings[:5]]
         for grp in top_items:
@@ -311,18 +370,25 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
             loc = f"{f.file}:{f.line}" if f.line else f.file
             out.append(f"{tag} {f.rule_id} {f.title}{conf_note}{ctx_note}" + (" (preview)" if f.preview else "") + gate_note)
             out.append(f"  {loc}  {f.message}")
+        if terminal and (f.gates is False or f.severity not in ("critical", "high")):
+            continue
         if verbose:
-            out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification_status}")
+            if not terminal or f.verification_status != "static":
+                out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification_status}")
             if len(grp) == 1 and f.snippet:
                 out.append(f"    > {f.snippet[:160]}")
-            if f.why:
+            if f.why and f.rule_id not in explained:
                 out.append(f"  Why: {f.why}")
-            if f.fix:
+            if f.fix and f.rule_id not in explained:
                 out.append(f"  Fix: {f.fix}")
+            if terminal:
+                explained.add(f.rule_id)
             if len(grp) == 1 and f.memory:
                 out.append(f"  Memory: {f.memory}")
             if len(grp) == 1 and f.llm_verdict:
                 out.append(f"  LLM triage: {f.llm_verdict} - {f.llm_reason}")
+        out.append("")
+    if out[-1]:
         out.append("")
     c = res.counts
     out.append(paint("Summary", "1"))
@@ -341,7 +407,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         out.append(f"  Score: {res.score}/100  Grade: {res.grade}{model_note}{trend_note}{pen_note}"
                    + ("  (incomplete scan: the score covers only what was analyzed)" if _incomplete(res) else ""))
         out.append("  Domains: " + "  ".join(f"{k} {v}" for k, v in res.domain_scores.items()))
-    if _unknown_surface(res):
+    if not terminal and _unknown_surface(res):
         out.append("  " + _unknown_surface(res))
     if res.findings:
         from . import fix
@@ -358,7 +424,7 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
                 first.append(f"{f.rule_id} {f.file}:{f.line}")
             if len(first) == 3:
                 break
-        if first:
+        if first and not terminal:
             out.append("  Fix first: " + ";  ".join(first))
     if res.meta.get("packages"):
         width = max(len(p["path"]) for p in res.meta["packages"])
@@ -368,15 +434,15 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
             out.append(f"    {p['path']:{width}}  score {sc_str} {p['grade']}  {p['findings']} findings, {p['files_scanned']} files")
     previews = len(res.findings) - len(res.gating)
     if previews:
-        out.append(f"  {previews} findings come from preview rules and do not count toward --fail-on or the score "
+        out.append(f"  {previews} finding{'s come' if previews > 1 else ' comes'} from preview rules and {'do' if previews > 1 else 'does'} not count toward --fail-on or the score "
                    "(use --include-preview to count them).")
     severe = sum(1 for f in res.gating if f.preview)
     if severe and not res.meta.get("include_preview"):
-        out.append(f"  {severe} findings come from severe preview rules (injection, eval, deserialization, open "
-                   "redirect, XSS) and do count (use --no-gate-severe-preview to leave them out).")
+        out.append(f"  {severe} finding{'s come' if severe > 1 else ' comes'} from severe preview rules (injection, eval, deserialization, open "
+                   "redirect, XSS), which still count (use --no-gate-severe-preview to leave them out).")
     for note in res.meta.get("notes", []):
         out.append(f"  Note: {note}")
-    if verbose:
+    if verbose and not terminal:
         out.append(f"  Limits: {LIMITS_NOTE}")
         out.append(f"  What vibeaudit does not check (a pass is not a certification): {LIMITATIONS_URL}")
         out.append(f"  Rules per language and framework: {COVERAGE_URL}")
@@ -385,6 +451,8 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         out.append(f"  Attack paths ({len(paths)}, linked by data-flow evidence; candidates unless verified):")
         for ap in paths[:5]:
             out.append(f"    - [{ap['severity'].upper()}] {ap['title']}")
+    if terminal and cli_path is not None:
+        out += _closing(res, cli_path, paint)
     text = "\n".join(map(printable, out)) + "\n"
     return re.sub(f"<{mark}([\\d;]+)>", lambda m: f"\033[{m.group(1)}m", text).replace(f"</{mark}>", "\033[0m") if color else text
 

@@ -13,6 +13,7 @@ vibeaudit scan .
 - [What vibeaudit does not check](LIMITATIONS.md) and the [threat model](THREAT_MODEL.md)
 - [Benchmark](BENCHMARK.md): precision and recall on a labelled corpus of real repositories
 - [Privacy](PRIVACY.md)
+- [Compatibility](COMPATIBILITY.md), [requirements and their evidence](SRS.md) and [release readiness](READINESS.md)
 - [Sample report](https://ashin-06.github.io/vibeaudit/sample/) on a deliberately vulnerable Next.js + Supabase app
 
 Source, issues and releases: [github.com/Ashin-06/vibeaudit](https://github.com/Ashin-06/vibeaudit).

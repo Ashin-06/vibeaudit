@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `docs/SRS.md`: the requirements for every command and output, with the test or CI job behind each one and the gaps
+  named. `docs/COMPATIBILITY.md`: what is stable, how something is deprecated, and supported Python and OS versions.
+  `docs/READINESS.md`: the release checklist with evidence and open items. Tests fail when cited evidence is gone.
+- CI installs the wheel, the sdist and the npm wrapper into empty environments on Windows, macOS and Linux and runs a
+  first scan, every report format and the exit codes (`tools/smoke_install.py`); the container image gets the same checks.
+- `tests/public_contract.json` records the public commands, flags, rule IDs, report formats, configuration keys and JSON
+  fields; a test fails when one disappears. `python tools/public_contract.py --write` extends it at each release.
 - One coverage summary in every report (terminal, JSON, SARIF, HTML, Markdown, prompt, JUnit, compliance, studio and MCP):
   percent of source files analyzed, unsupported file types, parser failures, time limits, unreadable files, routes whose
   handler was not found, and generated, vendored or excluded files. In JSON it is `coverage.summary`, also in the shipped
@@ -16,12 +23,23 @@ All notable changes to this project are documented here. The format follows
   listed are unknown surface now; they were skipped without a word. A failed external scanner makes the coverage partial.
 
 ### Changed
+- A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
+  why and fix once per rule, and lists medium, low and non-gating findings with their location only; `vibeaudit explain`
+  and every report keep the full text. JSON, SARIF and the other report files and the exit codes are unchanged.
+- A scan that exits 1 because of findings says so, and names `--fail-on`.
+- `vibeaudit init` writes a GitHub workflow that runs the pinned PyPI release with pipx. The earlier one used the action
+  by tag, which vibeaudit's own CFG010 reported in the first scan.
+- README quickstart: three commands to a first result, with the fix for `externally-managed-environment`.
 - `vibeaudit watch`, the language server and studio read the settings again when the config file changes. `watch` also
   re-scans after `git add` and `git rm --cached`, and when an ignored `.env` or an excluded lockfile it looked at changes.
 - Outside a git repository, `.env` files in excluded, dependency and build folders are no longer reported (as in one).
 - File paths in SARIF are percent-encoded, as the format requires (`app/%5Bid%5D/page.tsx`).
 
 ### Fixed
+- Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
+- Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
+  git repository say what to do next.
+- Commands suggested by a scan work for people who run vibeaudit through `npx`.
 - The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
   from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
   resolves to, refreshed package or model lists.
