@@ -7,6 +7,20 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `docs/SRS.md`: the requirements for every command and output, with the test or CI job behind each one and the gaps
+  named. `docs/COMPATIBILITY.md`: what is stable, how something is deprecated, and supported Python and OS versions.
+  `docs/READINESS.md`: the release checklist with evidence and open items. Tests fail when cited evidence is gone.
+- CI installs the wheel, the sdist and the npm wrapper into empty environments on Windows, macOS and Linux and runs a
+  first scan, every report format and the exit codes (`tools/smoke_install.py`); the container image gets the same checks.
+- `tests/public_contract.json` records the public commands, flags, rule IDs, report formats, configuration keys and JSON
+  fields; a test fails when one disappears. `python tools/public_contract.py --write` extends it at each release.
+- One coverage summary in every report (terminal, JSON, SARIF, HTML, Markdown, prompt, JUnit, compliance, studio and MCP):
+  percent of source files analyzed, unsupported file types, parser failures, time limits, unreadable files, routes whose
+  handler was not found, and generated, vendored or excluded files. In JSON it is `coverage.summary`, also in the shipped
+  schema. An incomplete scan never prints the same headline, "No findings" line or green badge as a complete one.
+- `handler_resolved` on every route in JSON: false when the handler's code was not found.
+- A source file with a NUL byte, a `package.json` or `pyproject.toml` that does not parse and a folder that cannot be
+  listed are unknown surface now; they were skipped without a word. A failed external scanner makes the coverage partial.
 - `vibeaudit fix` says how far each written fix was checked: `validated` (the finding is gone and code was run that shows it), `pattern-removed-only` (the scanner no longer reports it, nothing more is known) or `failed` (rolled back). It compares the findings of the whole project before and after: the finding must be gone, nothing new may appear in any file, and no other recorded path may reach the same sink. `--test` also runs before the fix.
 - `vibeaudit fix --report FILE`: the result of the run as JSON (`src/vibeaudit/data/fix-report.schema.json`).
 - `confidences` on every finding in JSON, SARIF, HTML and `vibeaudit explain`: detection, exploitability and remediation, each with its basis, `unknown` without evidence and never merged. `confidence` is unchanged.
@@ -17,11 +31,39 @@ All notable changes to this project are documented here. The format follows
 - A behaviour test for every fixer: a small app runs before and after its fix and must do the same thing.
 
 ### Changed
+- A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
+  why and fix once per rule, and lists medium, low and non-gating findings with their location only; `vibeaudit explain`
+  and every report keep the full text. JSON, SARIF and the other report files and the exit codes are unchanged.
+- A scan that exits 1 because of findings says so, and names `--fail-on`.
+- `vibeaudit init` writes a GitHub workflow that runs the pinned PyPI release with pipx. The earlier one used the action
+  by tag, which vibeaudit's own CFG010 reported in the first scan.
+- README quickstart: three commands to a first result, with the fix for `externally-managed-environment`.
+- `vibeaudit watch`, the language server and studio read the settings again when the config file changes. `watch` also
+  re-scans after `git add` and `git rm --cached`, and when an ignored `.env` or an excluded lockfile it looked at changes.
+- Outside a git repository, `.env` files in excluded, dependency and build folders are no longer reported (as in one).
+- File paths in SARIF are percent-encoded, as the format requires (`app/%5Bid%5D/page.tsx`).
 - `vibeaudit fix --apply` checks what it wrote and rolls back on failure without `--verify`, so it can now exit 1. `--no-verify` gives the old behaviour.
 - `vibeaudit fix --apply` asks before writing a high-impact fix (AUTH011, BE016, BE012, BE013, DATA004) and leaves it out where there is no terminal. Scripts that relied on these being written need `--approve RULE` or `--approve all`.
 - The type check after a fix runs the project's own `tsc` from `node_modules` only with `--allow-exec`.
 
 ### Fixed
+- Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
+- Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
+  git repository say what to do next.
+- Commands suggested by a scan work for people who run vibeaudit through `npx`.
+- The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
+  from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
+  resolves to, refreshed package or model lists.
+- A folder replaced by a link out of the project, before or during the scan, was read through the link.
+- Workers that read different versions of a file edited during a parallel scan mixed them in one report; the files are
+  scanned again in one process.
+- Monorepo mode reported the coverage of its first package only, so `--fail-on-partial` missed gaps in the others.
+- A plugin returning a malformed finding, or calling `sys.exit()`, ended the whole scan. The finding is dropped and
+  reported as an internal error.
+- File names and code with escape sequences or line breaks could recolor, clear or forge lines of the terminal, text,
+  Word, PDF and prompt reports, and break Markdown. In a git repository, files whose names are not UTF-8 were not scanned.
+- A folder the user may not open stopped the whole scan on Linux and macOS.
+- Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
 - The REL001 fix broke `requests.get(u).json()` by adding `timeout=10` to `.json()` as well, and REL001 reported `.get()` on the decoded response as a request without a timeout.
 - `vibeaudit fix --verify` rolled a good fix back when another finding sat on the line it rewrote.
 

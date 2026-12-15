@@ -13,6 +13,8 @@ const VERSION = require("../package.json").version;
 const SPEC = `vibeaudit==${VERSION}`;
 const args = process.argv.slice(2);
 const win = process.platform === "win32";
+// the next step a scan suggests has to work for someone who has no `vibeaudit` command
+process.env.VIBEAUDIT_COMMAND = process.env.VIBEAUDIT_COMMAND || "npx @ashin06/vibeaudit";
 
 function has(cmd, probe) {
   const r = spawnSync(cmd, probe || ["--version"], { stdio: "ignore", shell: false });

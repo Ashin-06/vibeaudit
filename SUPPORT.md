@@ -10,4 +10,4 @@
 - **A security problem in vibeaudit itself.** Do not open a public issue: follow [SECURITY.md](SECURITY.md).
 
 This is a volunteer-maintained project with no paid support. Issues usually get a first answer within a week.
-Supported versions are described in [STABILITY.md](STABILITY.md); fixes land on the latest release.
+Supported versions are described in [COMPATIBILITY.md](docs/COMPATIBILITY.md#supported-versions); fixes land on the latest release.

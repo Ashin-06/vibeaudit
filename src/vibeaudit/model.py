@@ -179,7 +179,7 @@ class Finding:
             out.append(f"Run the probe again after the fix; it reproduced this: {self.confirmed}")
         else:
             out.append("Not dynamically confirmed" + (f" ({self.inconclusive})" if self.inconclusive else "")
-                       + ": with the app running locally, `vibeaudit probe` or `vibeaudit exploit FILE:LINE --send` can test it.")
+                       + ": with the app running locally, `vibeaudit probe` or `vibeaudit test-exploit FILE:LINE --send` can test it.")
         return out
 
     def to_dict(self) -> dict:
@@ -334,6 +334,7 @@ class Route:
     calls_llm: bool = False
     reads_body: bool = False
     params: List[str] = field(default_factory=list)
+    resolved: bool = True  # False: the handler's code was not found, so nothing is known about this route
 
     def to_dict(self) -> dict:
         from .heuristics import AUTH_EVIDENCE, AUTH_MIDDLEWARE, MUTATION_EVIDENCE
@@ -346,6 +347,7 @@ class Route:
             "methods": self.methods, "path": self.path, "file": self.file, "line": self.line,
             "framework": self.framework, "authenticated": self.has_auth, "auth_evidence": why, "calls_llm": self.calls_llm,
             "writes_data": bool(MUTATION_EVIDENCE.search(self.body)), "reads_body": self.reads_body,
+            "handler_resolved": self.resolved,
         }
 
     @property

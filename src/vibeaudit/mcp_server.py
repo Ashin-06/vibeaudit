@@ -377,6 +377,7 @@ def _dir(path: Any) -> str:
 def _summary(res, findings) -> Dict[str, Any]:
     return {
         "root": res.root, "files_scanned": res.meta.get("files_scanned"), "score": res.score, "grade": res.grade,
+        "scan_coverage": ((res.meta.get("coverage") or {}).get("summary") or {}).get("headline"),
         "counts": res.counts, "notes": res.meta.get("notes", []), "coverage": res.meta.get("coverage"),
         "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix", "fingerprint")}
                      for f in findings[:MAX_FINDINGS]],
