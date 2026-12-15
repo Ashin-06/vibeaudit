@@ -6,11 +6,13 @@ import json
 import math
 import os
 import re
+import secrets
 import sys
+import urllib.parse
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
-from . import __version__, compliance
+from . import __version__, compliance, coverage
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary, flow_trace
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY, evidence_state
 
@@ -48,6 +50,25 @@ LIMITATIONS_URL = f"{TOOL_URL}/blob/main/docs/LIMITATIONS.md"
 COVERAGE_URL = f"{TOOL_URL}/blob/main/docs/COVERAGE.md"
 
 
+# control, bidirectional and surrogate characters: in a file name or a line of code they can rewrite a terminal,
+# hide text or start a new line of the report
+UNPRINTABLE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def printable(s: str) -> str:
+    """One line of plain text, with the characters above shown as escapes."""
+    return UNPRINTABLE.sub(lambda m: m.group(0).encode("unicode_escape").decode("ascii"), s)
+
+
+def _utf8(value: Any) -> Any:
+    """`value` without lone surrogates (file names that are not UTF-8): JSON that holds them is not valid text."""
+    if isinstance(value, str):
+        return re.sub("[\ud800-\udfff]", "\ufffd", value)
+    if isinstance(value, dict):
+        return {_utf8(k): _utf8(v) for k, v in value.items()}
+    return [_utf8(v) for v in value] if isinstance(value, (list, tuple)) else value
+
+
 def _unknown_surface(res: "Result") -> str:
     """One line on the files no analyzer could read, parse or understand; empty when there are none."""
     u = (res.meta.get("coverage") or {}).get("unknown_surface") or {}
@@ -56,6 +77,34 @@ def _unknown_surface(res: "Result") -> str:
     shown = ", ".join(x["file"] for x in u["files"][:5]) + (", ..." if u["count"] > 5 else "")
     return (f"Unknown surface: {u['count']} files were not analyzed (unparsable, unreadable, too large, timed out or "
             f"in a language with no analyzer; secrets are still checked): {shown}")
+
+
+def _cov(res: "Result") -> Dict[str, Any]:
+    """The coverage summary, or {} for a result built without a scan."""
+    got = (res.meta.get("coverage") or {}).get("summary")
+    return got if isinstance(got, dict) else {}
+
+
+def _incomplete(res: "Result") -> bool:
+    return _cov(res).get("complete") is False
+
+
+def _coverage_lines(res: "Result") -> List[str]:
+    """The same coverage summary for every human-readable report: the headline, the causes, what was left out."""
+    s = _cov(res)
+    if not s:
+        return []
+    reasons = (res.meta.get("coverage") or {}).get("incomplete_reasons") or []
+    left = coverage.left_out(s)
+    return [s["headline"]] + (["Incomplete because: " + "; ".join(reasons)] if reasons else []) + (
+        ["Left out on purpose: " + left] if left else [])
+
+
+def _no_findings(res: "Result") -> str:
+    """What a report says when it lists no finding: never the same sentence for a complete and an incomplete scan."""
+    if _incomplete(res):
+        return "No findings in the part that was analyzed. This scan is incomplete, so this is not a clean result."
+    return "No findings."
 
 
 def _diminishing_score(penalty: int, files: int) -> int:
@@ -213,8 +262,10 @@ def _languages_line(res: Result) -> str:
 
 # ------------------------------------------------------------------- text
 def render_text(res: Result, color: bool, verbose: bool = True) -> str:
+    mark = secrets.token_hex(8)  # turned into colors after the text itself was made printable
+
     def paint(s: str, code: str) -> str:
-        return f"\033[{code}m{s}\033[0m" if color else s
+        return f"<{mark}{code}>{s}</{mark}>" if color else s
 
     colors = {"critical": "1;37;41", "high": "1;31", "medium": "33", "low": "36", "info": "2"}
     out = []
@@ -225,7 +276,11 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
     lang_line = _languages_line(res)
     if lang_line:
         out.append("Languages: " + lang_line)
+    for i, line in enumerate(_coverage_lines(res)):
+        out.append(paint(line, "1;33" if _incomplete(res) else "32") if i == 0 else "  " + line)
     out.append("")
+    if not res.findings and not res.is_empty_scan:
+        out += [_no_findings(res), ""]
     groups = _group_findings(res.findings)
     if verbose and len(res.findings) > 5:
         out.append(paint("Top 5 findings (fix these first)", "1"))
@@ -285,10 +340,11 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         model_note = f" [{res.score_model}]" if res.score_model != DEFAULT_SCORE_MODEL else ""
         trend = _baseline_trend(res)
         trend_note = f"  ({trend})" if trend else ""
-        out.append(f"  Score: {res.score}/100  Grade: {res.grade}{model_note}{trend_note}{pen_note}")
+        out.append(f"  Score: {res.score}/100  Grade: {res.grade}{model_note}{trend_note}{pen_note}"
+                   + ("  (incomplete scan: the score covers only what was analyzed)" if _incomplete(res) else ""))
         out.append("  Domains: " + "  ".join(f"{k} {v}" for k, v in res.domain_scores.items()))
     cov = res.meta.get("coverage")
-    if isinstance(cov, dict) and cov.get("overall_status") == "partial":
+    if isinstance(cov, dict) and cov.get("overall_status") == "partial" and not _cov(res):
         reasons = "; ".join(cov.get("incomplete_reasons") or ["incomplete checks"])
         out.append(f"  Coverage: partial ({reasons})")
     if _unknown_surface(res):
@@ -335,12 +391,13 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         out.append(f"  Attack paths ({len(paths)}, linked by data-flow evidence; candidates unless verified):")
         for ap in paths[:5]:
             out.append(f"    - [{ap['severity'].upper()}] {ap['title']}")
-    return "\n".join(out) + "\n"
+    text = "\n".join(map(printable, out)) + "\n"
+    return re.sub(f"<{mark}([\\d;]+)>", lambda m: f"\033[{m.group(1)}m", text).replace(f"</{mark}>", "\033[0m") if color else text
 
 
 # ------------------------------------------------------------------- json
 def render_json(res: Result) -> str:
-    return json.dumps({
+    return json.dumps(_utf8({
         "tool": "vibeaudit", "version": __version__, "root": res.root,
         "summary": {"counts": res.counts, "total": len(res.findings), "score_model": res.score_model,
                     "score": res.score, "normalized_score": res.normalized_score,
@@ -350,17 +407,22 @@ def render_json(res: Result) -> str:
         "meta": res.meta, "coverage": res.meta.get("coverage"),
         "findings": [f.to_dict() for f in res.findings],
         "routes": [r.to_dict() for r in sorted(res.routes, key=lambda r: (r.file, r.line))],
-    }, indent=2) + "\n"
+    }), indent=2) + "\n"
 
 
 # ------------------------------------------------------------------ sarif
+def _uri(rel: Any) -> str:
+    """A path as a SARIF artifact URI: `a b#1.py` or `[id]/page.tsx` is not a valid relative reference as it is."""
+    return urllib.parse.quote(str(rel).encode("utf-8", "surrogateescape"), safe="/")
+
+
 def _code_flows(ev: Optional[dict]) -> List[dict]:
     """SARIF codeFlows for a data-flow finding: its full trace (model.flow_trace), source, propagation, then sink."""
     steps = [t for t in flow_trace(ev) if t["line"]]
     if len(steps) < 2:
         return []
     return [{"threadFlows": [{"locations": [{"kinds": [t["kind"]], "location": {
-        "physicalLocation": {"artifactLocation": {"uri": str(t["file"]), "uriBaseId": "%SRCROOT%"},
+        "physicalLocation": {"artifactLocation": {"uri": _uri(t["file"]), "uriBaseId": "%SRCROOT%"},
                              "region": {"startLine": max(1, int(t["line"]))}},
         "message": {"text": f"{t['kind']}: {t['note']}" if t["note"] else t["kind"]}}} for t in steps]}]}]
 
@@ -391,7 +453,7 @@ def render_sarif(res: Result) -> str:
             "ruleId": f.rule_id, "ruleIndex": index[f.rule_id], "level": level[f.severity],
             "message": {"text": f.message + (f" Fix: {f.fix}" if f.fix else "")},
             "locations": [{"physicalLocation": {
-                "artifactLocation": {"uri": f.file, "uriBaseId": "%SRCROOT%"},
+                "artifactLocation": {"uri": _uri(f.file), "uriBaseId": "%SRCROOT%"},
                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
@@ -420,7 +482,7 @@ def render_sarif(res: Result) -> str:
             "executionSuccessful": cov.get("overall_status") == "complete",
             "toolExecutionNotifications": [
                 {"level": "warning", "message": {"text": str(msg)}}
-                for msg in (cov.get("incomplete_reasons") or [])
+                for msg in ([_cov(res)["headline"]] if _incomplete(res) else []) + (cov.get("incomplete_reasons") or [])
             ],
         }]
     run_obj["properties"] = props
@@ -428,7 +490,7 @@ def render_sarif(res: Result) -> str:
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
         "runs": [run_obj],
     }
-    return json.dumps(doc, indent=2) + "\n"
+    return json.dumps(_utf8(doc), indent=2) + "\n"
 
 
 # --------------------------------------------------------------- markdown
@@ -445,39 +507,42 @@ def _code(s: str) -> str:
 
 def render_markdown(res: Result) -> str:
     c = res.counts
-    out = ["# vibeaudit report", "", f"Scanned `{res.root}` ({res.meta.get('files_scanned', 0)} files) with vibeaudit {__version__}.", ""]
+    out = ["# vibeaudit report", "", f"Scanned {_code(res.root)} ({res.meta.get('files_scanned', 0)} files) with vibeaudit {__version__}.", ""]
     if res.meta.get("stack"):
         out += [f"Stack: {', '.join(res.meta['stack'])}", ""]
     lang_line = _languages_line(res)
     if lang_line:
         out += [f"Languages: {lang_line}", ""]
+    for i, line in enumerate(_coverage_lines(res)):
+        out += [f"**{_md(line)}**" if i == 0 else _md(line), ""]
     if res.is_empty_scan:
         out += ["**Score: N/A (grade N/A, no files scanned)**", "", "| Severity | Count |", "| --- | --- |"]
         out += [f"| {s} | {c[s]} |" for s in SEVERITIES if s != "info"]
     else:
         trend = _baseline_trend(res)
         trend_md = f", {trend}" if trend else ""
-        out += [f"**Score: {res.score}/100 (grade {res.grade}, model {res.score_model}, raw penalty: {res.raw_penalty}{trend_md})**", "",
+        out += [f"**Score: {res.score}/100 (grade {res.grade}, model {res.score_model}, raw penalty: {res.raw_penalty}{trend_md}"
+                + (", incomplete scan" if _incomplete(res) else "") + ")**", "",
                 "| Severity | Count |", "| --- | --- |"]
         out += [f"| {s} | {c[s]} |" for s in SEVERITIES if s != "info"]
         out += ["", "| Domain | Score |", "| --- | --- |"] + [f"| {k} | {v}/100 |" for k, v in res.domain_scores.items()]
     if res.meta.get("packages"):
         out += ["", "| Package | Score | Findings | Files |", "| --- | --- | --- | --- |"]
-        out += [f"| `{p['path']}` | {p['score']}/100 ({p['grade']}) | {p['findings']} | {p['files_scanned']} |"
+        out += [f"| {_code(p['path'])} | {p['score']}/100 ({p['grade']}) | {p['findings']} | {p['files_scanned']} |"
                 if p["score"] is not None else
-                f"| `{p['path']}` | N/A ({p['grade']}) | {p['findings']} | {p['files_scanned']} |"
+                f"| {_code(p['path'])} | N/A ({p['grade']}) | {p['findings']} | {p['files_scanned']} |"
                 for p in res.meta["packages"]]
     out += ["", "| Category | Count |", "| --- | --- |"]
     out += [f"| {_cat(k)} | {v} |" for k, v in Counter(f.category for f in res.findings).most_common()]
     for note in res.meta.get("notes", []):
-        out += ["", f"> Note: {note}"]
+        out += ["", f"> Note: {_md(note)}"]
     if _unknown_surface(res):
-        out += ["", f"> {_unknown_surface(res)}"]
+        out += ["", f"> {_md(_unknown_surface(res))}"]
     out += ["", f"> Limits: {LIMITS_NOTE} [What vibeaudit does not check]({LIMITATIONS_URL}): a pass is not a certification. "
             f"[Rules per language and framework]({COVERAGE_URL})."]
     out += ["", "## Findings", ""]
     if not res.findings:
-        out.append("No findings.")
+        out.append(_no_findings(res))
     for grp in _group_findings(res.findings):
         f = grp[0]
         if len(grp) > 1:
@@ -536,6 +601,7 @@ border-left:5px solid var(--info);border-radius:8px;padding:12px 14px;margin:10p
 .sev{font-weight:700;text-transform:uppercase;font-size:12px}.critical .sev{color:var(--crit)}.high .sev{color:var(--high)}
 .medium .sev{color:var(--med)}.low .sev{color:var(--low)}.loc{font-family:ui-monospace,Consolas,monospace;font-size:13px;
 word-break:break-all}pre{background:var(--code);padding:8px 10px;border-radius:6px;overflow-x:auto;font-size:13px;margin:8px 0;scrollbar-color:var(--line) var(--code)}
+.cov{margin-top:8px;font-weight:600}.cov.partial{border:2px solid var(--high);border-radius:8px;padding:8px 12px}
 dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 0}
 """
 JS = """
@@ -562,11 +628,15 @@ def render_html(res: Result) -> str:
     lang_line = _languages_line(res)
     if lang_line:
         parts.append(f"<div class=\"muted\">Languages: {e(lang_line)}</div>")
+    for i, line in enumerate(_coverage_lines(res)):
+        kind = 'muted"' if i else 'cov partial" role="alert"' if _incomplete(res) else 'cov"'
+        parts.append(f'<div class="{kind}>{e(line)}</div>')
     parts.append("<div class=\"tiles\">")
     if res.is_empty_scan:
         parts.append("<div class=\"tile\"><span class=\"muted\">Score</span><b>N/A</b>Grade N/A</div>")
     else:
-        parts.append(f"<div class=\"tile\"><span class=\"muted\">Score</span><b>{res.score}/100</b>Grade {e(res.grade)}</div>")
+        parts.append(f"<div class=\"tile\"><span class=\"muted\">Score</span><b>{res.score}/100</b>Grade {e(res.grade)}"
+                     + (", incomplete scan" if _incomplete(res) else "") + "</div>")
     for s in SEVERITIES[:4]:
         parts.append(f"<div class=\"tile\"><span class=\"muted\">{s.title()}</span><b>{c[s]}</b></div>")
     parts.append("</div>")
@@ -611,7 +681,7 @@ def render_html(res: Result) -> str:
     if paths or assoc:
         parts.append("<h2>Findings</h2>")
     if not res.findings:
-        parts.append("<p>No findings.</p>")
+        parts.append(f"<p>{e(_no_findings(res))}</p>")
     for f in res.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
@@ -666,6 +736,8 @@ def render_prompt(res: Result) -> str:
         "",
     ]
     if not res.findings:
+        if _incomplete(res):
+            return "\n".join(["vibeaudit found no issues in the part it analyzed, but the scan is incomplete.", *_coverage_lines(res)]) + "\n"
         return "vibeaudit found no issues in this repository.\n"
     by_file: Dict[str, List[Finding]] = {}
     for f in res.findings[:PROMPT_LIMIT]:
@@ -680,11 +752,11 @@ def render_prompt(res: Result) -> str:
                 body.append(f"  Code: {f.snippet[:200]}")
             body.append(f"  Fix: {f.fix}")
         body.append("")
-    tail = []
+    tail = [*_coverage_lines(res), ""] if _incomplete(res) else []
     if len(res.findings) > PROMPT_LIMIT:
         tail.append(f"({len(res.findings) - PROMPT_LIMIT} lower-priority issues are not listed; fix these first.)")
     tail.append("When done, run `vibeaudit scan .` again and confirm these issues are gone.")
-    return "\n".join(head + body + tail) + "\n"
+    return "\n".join(map(printable, head + body + tail)) + "\n"
 
 
 # ------------------------------------------------------------------ badge
@@ -694,9 +766,11 @@ BADGE_COLORS = {"A": "#2e7d32", "B": "#558b2f", "C": "#f9a825", "D": "#ef6c00", 
 def render_badge(res: Result) -> str:
     """A flat SVG badge for a README: `vibeaudit | 92 A`."""
     label = "vibeaudit"
-    value = "N/A" if res.is_empty_scan else f"{res.score} {res.grade}"
+    partial = _incomplete(res) and not res.is_empty_scan
+    value = "N/A" if res.is_empty_scan else f"{res.score} {res.grade}" + (" partial" if partial else "")
     lw, vw = 6 * len(label) + 12, 7 * len(value) + 12
-    color = BADGE_COLORS.get(res.grade, "#757575")
+    # green is for complete scans: a good grade on part of the code is shown in grey
+    color = BADGE_COLORS["N/A"] if partial and res.grade in "AB" else BADGE_COLORS.get(res.grade, "#757575")
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{lw + vw}" height="20" role="img" aria-label="{label}: {value}">'
         f'<title>{label}: {value}</title>'
@@ -719,12 +793,12 @@ def render_codeclimate(res: Result) -> str:
             "content": {"body": f"**Why:** {f.why}\n\n**Fix:** {f.fix}"}, "categories": ["Security" if security else "Bug Risk"],
             "severity": CODECLIMATE_SEVERITY.get(f.severity, "major"), "fingerprint": f.fingerprint,
             "location": {"path": f.file, "lines": {"begin": max(1, f.line)}}})
-    return json.dumps(issues, indent=2)
+    return json.dumps(_utf8(issues), indent=2)
 
 
 def render_junit(res: Result) -> str:
     """JUnit XML for test-report views (GitLab, CircleCI, Jenkins): one test case per finding. Findings of
-    preview rules that do not gate the build are reported as skipped; a clean scan is one passing case."""
+    preview rules that do not gate the build are reported as skipped; a clean scan is one passing case, an incomplete scan adds a skipped one that says what is missing."""
     import xml.etree.ElementTree as ET
 
     gating = {id(f) for f in res.gating}
@@ -741,8 +815,13 @@ def render_junit(res: Result) -> str:
             skipped += 1
             ET.SubElement(case, "skipped", message=f"preview rule ({f.severity}): {f.message}"[:500])
     if not res.findings:
-        ET.SubElement(suite, "testcase", classname="vibeaudit", name="no findings")
-    suite.set("tests", str(max(1, len(res.findings))))
+        ET.SubElement(suite, "testcase", classname="vibeaudit",
+                      name="no findings in the part that was analyzed" if _incomplete(res) else "no findings")
+    if _incomplete(res):
+        skipped += 1
+        case = ET.SubElement(suite, "testcase", classname="vibeaudit.coverage", name="scan coverage")
+        ET.SubElement(case, "skipped", message=" ".join(_coverage_lines(res)))
+    suite.set("tests", str(len(suite)))
     suite.set("failures", str(failures))
     suite.set("skipped", str(skipped))
     root = ET.Element("testsuites", name="vibeaudit", tests=suite.get("tests", "1"), failures=str(failures))

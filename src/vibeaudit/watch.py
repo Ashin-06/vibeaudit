@@ -18,12 +18,13 @@ from typing import Callable, Dict, List, Optional, TextIO
 from .files import Project
 from .guard import StepMemo
 from .model import Finding
+from .report import printable
 from .scanner import Options, scan
 
 
 def _line(f: Finding) -> str:
     preview = " (preview)" if f.preview else ""
-    return f"{f.severity:8} {f.rule_id:8} {f.file}:{f.line}  {f.title}{preview}"
+    return printable(f"{f.severity:8} {f.rule_id:8} {f.file}:{f.line}  {f.title}{preview}")
 
 
 class Watcher:
@@ -97,7 +98,7 @@ def run(root: str, opts: Options, out: TextIO, interval: float = 1.0,
                 continue
             added, gone, took = w.scan()
             what = ", ".join(changed[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")
-            out.write(f"\nchanged: {what}\n")
+            out.write(f"\nchanged: {printable(what)}\n")
             for f in sorted(added, key=lambda f: (f.file, f.line)):
                 out.write("+ " + _line(f) + "\n")
             for f in sorted(gone, key=lambda f: (f.file, f.line)):

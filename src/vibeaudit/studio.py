@@ -145,8 +145,10 @@ def build(res, project) -> Dict[str, Any]:
         domains.append({"domain": name, "score": max(0, 100 - sum(WEIGHTS[f.severity] for f in mine)),
                         "categories": sorted(({**c, "rules": sorted(c["rules"].values(), key=lambda r: -r["points"])}
                                               for c in categories.values()), key=lambda c: -c["points"])})
+    summary = (res.meta.get("coverage") or {}).get("summary")
+    notes = ([summary["headline"]] if summary and not summary["complete"] else []) + res.meta.get("notes", [])
     return {"version": __version__, "root": res.root, "score": res.score, "grade": res.grade, "counts": res.counts,
-            "files_scanned": res.meta.get("files_scanned"), "notes": res.meta.get("notes", []),
+            "files_scanned": res.meta.get("files_scanned"), "coverage": summary, "notes": notes,
             "findings": findings, "routes": routes, "flows": flows, "domains": domains,
             "attack_paths": (res.meta.get("attack_graph") or {}).get("paths", []),
             "code_associations": (res.meta.get("attack_graph") or {}).get("associations", [])}

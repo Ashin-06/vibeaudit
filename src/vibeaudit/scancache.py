@@ -89,7 +89,7 @@ def _route_to_cache(r: Route) -> Dict[str, Any]:
         "file": r.file, "line": r.line, "path": r.path, "methods": list(r.methods),
         "body": r.body, "framework": r.framework, "lang": r.lang,
         "has_auth": r.has_auth, "calls_llm": r.calls_llm, "reads_body": r.reads_body,
-        "params": list(r.params),
+        "params": list(r.params), "resolved": r.resolved,
     }
 
 
@@ -100,7 +100,7 @@ def _route_from_cache(d: Dict[str, Any]) -> Route:
         body=str(d.get("body", "")), framework=str(d.get("framework", "")),
         lang=str(d.get("lang", "")), has_auth=_flag(d.get("has_auth", False)),
         calls_llm=_flag(d.get("calls_llm", False)), reads_body=_flag(d.get("reads_body", False)),
-        params=[str(p) for p in d.get("params", ())],
+        params=[str(p) for p in d.get("params", ())], resolved=_flag(d.get("resolved", True)),
     )
 
 

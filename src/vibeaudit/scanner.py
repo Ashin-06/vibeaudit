@@ -317,6 +317,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     can_cache = opts.cache and store.ENABLED and project.step_memo is None and deadline is None and not has_overlays and single_rel is None
     snap_fp = scancache.project_fingerprint(project, opts, parser_modes) if can_cache else ""
     cached_hit = False
+    code_checked = True
     parallel_used = False
     parallel_fallback: Optional[Dict[str, Any]] = None
     save_info: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
@@ -392,6 +393,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                 if _expired():
                     break
                 stage()
+        code_checked = not scan_timed_out
         if can_cache and not scan_timed_out and not GUARD.skipped and not GUARD.internal_errors:
             save_info = scancache.save_snapshot_info(project, snap_fp, list(raw), list(all_routes))
     if opts.history and not _expired():
@@ -525,7 +527,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
                     f"{rate:.0%}, were marked false positive in .vibeaudit/feedback.json)."
                 )
     generated = sum(1 for sf in project.files if sf.skip_reason == "generated_bundle")
-    if generated and not cached_hit:
+    if generated:
         notes.append(f"{generated} generated, minified or vendored files were checked for secrets only.")
     if GUARD.skipped:
         notes.append(f"{len(GUARD.skipped)} file checks were skipped (time budget or nesting); see meta.skipped.")
@@ -572,7 +574,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             if (entry["file"], entry["rule_id"]) in current_pairs:
                 entry["current_exposure"] = True
     cov = coverage.build(project, opts, GUARD.skipped, GUARD.internal_errors, parser_modes, history_info,
-                         scan_timed_out=scan_timed_out, external_status=ext_coverage)
+                         scan_timed_out=scan_timed_out, external_status=ext_coverage, routes=all_routes, code_checked=code_checked)
     scan_cache_meta: Dict[str, Any] = {
         "hit": cached_hit,
         "reason": cache_info["reason"],
