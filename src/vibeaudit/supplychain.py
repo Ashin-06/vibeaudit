@@ -215,7 +215,7 @@ class SupplyChain:
                     self._python_indexes(f, name)
                 else:
                     feeds = re.findall(r"<add\s[^>]{0,200}?\bvalue\s*=\s*\"(https?://[^\"]{1,300})\"", (re.search(r"(?s)<packageSources>(.{0,20000}?)</packageSources>", f.text) or [""])[0])
-                    if len(feeds) > 1 and any("nuget.org" in u for u in feeds) and "<packageSourceMapping" not in f.text:
+                    if len(feeds) > 1 and any(L.on_host(u, "nuget.org") for u in feeds) and "<packageSourceMapping" not in f.text:
                         self.add(f, f.line_at(f.text.find("<packageSources>")), "DEP013",
                                  f"{len(feeds)} package sources without packageSourceMapping: NuGet takes a package from whichever source answers.")
 
@@ -230,7 +230,7 @@ class SupplyChain:
             for i, src in enumerate(L._l(L._d(L._d(data.get("tool")).get("poetry")).get("source"))):
                 src = L._d(src)
                 url = L._s(src.get("url"))
-                if url and "pypi.org" not in url and src.get("priority") in (None, "primary", "supplemental", "secondary"):
+                if url and not L.on_host(url, "pypi.org") and src.get("priority") in (None, "primary", "supplemental", "secondary"):
                     self.add(f, f.line_at(starts[i]) if i < len(starts) else 1, "DEP013",
                              f"Poetry source `{str(src.get('name', ''))[:40]}` is searched for every package next to PyPI; it is not `priority = \"explicit\"`.")
 
