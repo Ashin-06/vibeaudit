@@ -33,6 +33,7 @@ All notable changes to this project are documented here. The format follows
   reported as an internal error.
 - File names and code with escape sequences or line breaks could recolor, clear or forge lines of the terminal, text,
   Word, PDF and prompt reports, and break Markdown. In a git repository, files whose names are not UTF-8 were not scanned.
+- A folder the user may not open stopped the whole scan on Linux and macOS.
 - Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
 
 ## [0.32.0] - 2026-12-15

@@ -156,7 +156,8 @@ def depend(key: tuple, value: object) -> None:
 
 
 def _disk(path: Path, what: str) -> bool:
-    return path.is_file() if what == "file" else path.is_dir() if what == "dir" else path.exists()
+    # os.path answers False where Path raises for a folder it may not look into
+    return os.path.isfile(path) if what == "file" else os.path.isdir(path) if what == "dir" else os.path.exists(path)
 
 
 def probe(path: Path, what: str) -> bool:
@@ -596,7 +597,7 @@ class Project:
             for dirpath, dirnames, filenames in os.walk(self.root, onerror=unreadable):
                 base = Path(dirpath).relative_to(self.root).as_posix()
                 kept = [d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".egg-info")
-                        and not (Path(dirpath) / d / "pyvenv.cfg").exists()]
+                        and not os.path.exists(os.path.join(dirpath, d, "pyvenv.cfg"))]  # False when not allowed to look
                 self.excluded_dirs |= {d if base == "." else f"{base}/{d}" for d in set(dirnames) - set(kept) - TOOL_DIRS}
                 dirnames[:] = kept
                 for fn in filenames:
@@ -676,7 +677,7 @@ class Project:
         for depth in range(1, len(parts)):
             d = "/".join(parts[:depth])
             if d not in self._venv_cache:
-                self._venv_cache[d] = (self.root / d / "pyvenv.cfg").is_file()
+                self._venv_cache[d] = os.path.isfile(self.root / d / "pyvenv.cfg")
             if self._venv_cache[d]:
                 return True
         return False
