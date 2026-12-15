@@ -132,6 +132,10 @@ Every command has `--help`.
 | `--no-cache` | Do not read or write cached scan results, registry, vulnerability and LLM answers for this scan. |
 | `-q`, `--quiet` / `--no-color` | Print only the summary / plain text. |
 
+A scan in the terminal shows the why and fix of each critical or high rule once, and lists lower and preview findings with
+their location only; `vibeaudit explain` or a report has the rest. It ends with what matters most, what was not covered and one
+command to run next. `-q` prints the short list and the summary.
+
 Exit codes: `0` nothing at the `--fail-on` level (and at least one file scanned, unless `--allow-empty`), `1` findings at that level or zero files scanned, `2` usage error.
 
 What is scanned: in a git checkout, tracked and untracked files that are not git-ignored (a local, ignored
