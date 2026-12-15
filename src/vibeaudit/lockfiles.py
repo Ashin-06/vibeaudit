@@ -447,7 +447,8 @@ def _python(lock: Lock, text: str) -> None:
         pkg = lock.pkgs[f"{D.pep503(p['name'])}@{_s(p.get('version'))}"]
         groups_ = [p.get("dependencies")]
         if uv:
-            groups_ += [*_d(p.get("optional-dependencies")).values(), *_d(p.get("dev-dependencies")).values()]
+            # not its dev-dependencies: those belong to the project itself, whose manifest declares them
+            groups_ += _d(p.get("optional-dependencies")).values()
         for item in [x for g in groups_ for x in (g if isinstance(g, list) else _d(g))]:
             m = D.REQ_LINE.match(item) if isinstance(item, str) else None
             name, version = (m.group(1), "") if m else (_s(_d(item).get("name")), _s(_d(item).get("version")))

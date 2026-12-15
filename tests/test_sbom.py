@@ -200,7 +200,9 @@ optional = false
 groups = ["dev"]
 files = []
 """}, {"a": ("1.2.0", True, False), "d": ("1.0.0", True, True)}, ["pkg:pypi/b@1.0.0"]),
-    "uv": ({"pyproject.toml": '[project]\nname = "app"\ndependencies = ["a>=1"]\n[dependency-groups]\ndev = ["d"]\n', "uv.lock": f"""version = 1
+    "uv": ({"pyproject.toml": '[project]\nname = "app"\ndependencies = ["a>=1"]\n[dependency-groups]\ndev = ["d"]\n',
+            # an example that uses the project does not need the project's own development group
+            "examples/pyproject.toml": '[project]\nname = "demo"\ndependencies = ["app"]\n', "uv.lock": f"""version = 1
 
 [[package]]
 name = "a"
