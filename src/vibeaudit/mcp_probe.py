@@ -79,13 +79,13 @@ class McpReplyError(McpProbeError):
         self.error = error
 
 
-UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff\U000e0000-\U000e007f]")
+UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
 
 
 def printable(text: object, limit: int = 500) -> str:
     """Text from the server, safe to print: escape sequences, line breaks, bidi and invisible characters and lone
     surrogates are written as \\x.. or \\u.., so a server cannot drive the terminal, forge report lines or hide text."""
-    out = str(text)
+    out = str(text).encode("utf-8", "backslashreplace").decode("utf-8")
     return UNPRINTABLE.sub(lambda m: m.group(0).encode("unicode_escape").decode("ascii"),
                            out[:limit] + ("..." if len(out) > limit else ""))
 

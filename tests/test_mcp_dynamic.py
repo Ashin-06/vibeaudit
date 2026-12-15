@@ -13,7 +13,7 @@ import pytest
 from vibeaudit import cli, mcp_probe, mcp_server, mcptest
 from vibeaudit.mcptest import CONFIRMED, NOT_REPRODUCED, NOT_TESTED, STATIC, Plan, Harness
 
-SERVER = str(Path(__file__).with_name("mcp_fixture_server.py"))
+SERVER = str(Path(__file__).parent / "fixtures" / "mcp_server.py")
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
@@ -289,7 +289,7 @@ def test_hostile_client_cannot_end_or_confuse_the_server(tmp_path):
              rpc("initialize", {"capabilities": {"roots": {}}}), ready,
              json.dumps({"jsonrpc": "2.0", "id": "vibeaudit-roots-1", "result": {"roots": [{"uri": r} for r in BAD_ROOTS]}}).encode(),
              rpc("tools/call", {"name": ["x"], "arguments": 3}), rpc("tools/call", {"name": "__class__"}),
-             rpc("tools/call", {"name": "scan_project", "arguments": {"path": str(tmp_path) + "/é中"}}),
+             rpc("tools/call", {"name": "scan_project", "arguments": {"path": str(tmp_path) + "/\u00e9\u4e2d"}}),
              rpc("ping", mid="alive")]
     env = {**os.environ, "PYTHONPATH": SRC, "PYTHONUTF8": "0", "LC_ALL": "C.UTF-8"}
     p = subprocess.run([sys.executable, "-m", "vibeaudit", "mcp", "--root", str(tmp_path)], input=b"\n".join(lines) + b"\n",

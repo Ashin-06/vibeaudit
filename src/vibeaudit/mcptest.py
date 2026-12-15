@@ -324,7 +324,7 @@ def mutations(schema: Dict[str, Any], base: Dict[str, Any]) -> Iterator[Tuple[st
         yield ("oversized value", f"`{printable(name, 60)}` sent with {OVERSIZED} characters", {**base, name: "A" * OVERSIZED},
                isinstance(limit, int) and limit < OVERSIZED)
         yield "odd text", f"`{printable(name, 60)}` sent with NUL, bidi and lone surrogate characters", \
-            {**base, name: "a\x00‮b\ud800\n"}, False
+            {**base, name: "a\x00\u202eb\ud800\n"}, False
 
 
 # ---------------------------------------------------------------- the run
