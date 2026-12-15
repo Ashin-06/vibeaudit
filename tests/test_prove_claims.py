@@ -49,7 +49,7 @@ def test_every_python_template_proves_its_fix(tmp_path, rule):
 
 def test_apply_writes_the_fix_and_a_test_that_passes_in_the_project(tmp_path):
     write(tmp_path, {"app/net.py": PY_CASES["BE013"], "tests/__init__.py": ""})
-    assert main(["fix", str(tmp_path), "--prove", "--allow-exec", "--apply", "--rule", "BE013"]) == 0
+    assert main(["fix", str(tmp_path), "--prove", "--allow-exec", "--apply", "--rule", "BE013", "--approve", "BE013"]) == 0
     assert "verify=True" in (tmp_path / "app/net.py").read_text(encoding="utf-8")
     test = tmp_path / "tests/test_vibeaudit_be013_app_net_py.py"
     run = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--noconftest", str(test)]
@@ -61,7 +61,7 @@ def test_apply_writes_the_fix_and_a_test_that_passes_in_the_project(tmp_path):
 def test_an_unproved_fix_is_not_written(tmp_path, monkeypatch):
     monkeypatch.setitem(prove.PY, "BE013", "\n    yield from ()")  # a test that never fails proves nothing
     write(tmp_path, {"app/net.py": PY_CASES["BE013"]})
-    assert main(["fix", str(tmp_path), "--prove", "--allow-exec", "--apply", "--rule", "BE013"]) == 0
+    assert main(["fix", str(tmp_path), "--prove", "--allow-exec", "--apply", "--rule", "BE013", "--approve", "BE013"]) == 0
     assert (tmp_path / "app/net.py").read_text(encoding="utf-8") == PY_CASES["BE013"]
     assert not (tmp_path / "tests").exists()
 
@@ -74,7 +74,7 @@ def test_a_rule_without_a_template_is_reported_as_such(tmp_path):
 
 def test_prove_needs_consent(tmp_path, capsys):
     write(tmp_path, {"app/net.py": PY_CASES["BE013"]})
-    assert main(["fix", str(tmp_path), "--prove", "--apply"]) == 2  # no --allow-exec and no terminal to ask
+    assert main(["fix", str(tmp_path), "--prove", "--apply", "--approve", "all"]) == 2  # no --allow-exec and no terminal to ask
     assert "--allow-exec" in capsys.readouterr().err
     assert (tmp_path / "app/net.py").read_text(encoding="utf-8") == PY_CASES["BE013"]
 

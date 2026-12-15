@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `vibeaudit fix` says how far each written fix was checked: `validated` (the finding is gone and code was run that shows it), `pattern-removed-only` (the scanner no longer reports it, nothing more is known) or `failed` (rolled back). It compares the findings of the whole project before and after: the finding must be gone, nothing new may appear in any file, and no other recorded path may reach the same sink. `--test` also runs before the fix.
+- `vibeaudit fix --report FILE`: the result of the run as JSON (`src/vibeaudit/data/fix-report.schema.json`).
+- `confidences` on every finding in JSON, SARIF, HTML and `vibeaudit explain`: detection, exploitability and remediation, each with its basis, `unknown` without evidence and never merged. `confidence` is unchanged.
+- `vibeaudit compare A.json B.json`: new, fixed, moved and unchanged findings between two reports.
+- `vibeaudit test-rule RULE SAMPLE`: whether one built-in or plugin rule fires on sample code.
+- `vibeaudit validate`: checks the configuration, policy file, plugins and rule metadata without scanning.
+- `vibeaudit policy check`: checks a project or a report against `.vibeaudit-policy.toml` (allowed severities, required rules, minimum coverage) and exits 1 when it is broken.
+- A behaviour test for every fixer: a small app runs before and after its fix and must do the same thing.
+
+### Changed
+- `vibeaudit fix --apply` checks what it wrote and rolls back on failure without `--verify`, so it can now exit 1. `--no-verify` gives the old behaviour.
+- `vibeaudit fix --apply` asks before writing a high-impact fix (AUTH011, BE016, BE012, BE013, DATA004) and leaves it out where there is no terminal. Scripts that relied on these being written need `--approve RULE` or `--approve all`.
+- The type check after a fix runs the project's own `tsc` from `node_modules` only with `--allow-exec`.
+
+### Fixed
+- The REL001 fix broke `requests.get(u).json()` by adding `timeout=10` to `.json()` as well, and REL001 reported `.get()` on the decoded response as a request without a timeout.
+- `vibeaudit fix --verify` rolled a good fix back when another finding sat on the line it rewrote.
+
 ## [0.32.0] - 2026-12-15
 
 ### Added

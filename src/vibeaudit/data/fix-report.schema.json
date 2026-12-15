@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Ashin-06/vibeaudit/blob/main/src/vibeaudit/data/fix-report.schema.json",
+  "title": "vibeaudit fix report",
+  "type": "object",
+  "required": ["tool", "version", "schema_version", "root", "applied", "outcome", "fixes", "not_fixed", "no_codemod", "files", "comparison", "checks", "rolled_back"],
+  "$defs": {
+    "place": {
+      "type": "object",
+      "required": ["rule_id", "file", "line", "message"],
+      "properties": {
+        "rule_id": { "type": "string", "minLength": 1 },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "message": { "type": "string" }
+      }
+    },
+    "finding": {
+      "allOf": [{ "$ref": "#/$defs/place" }],
+      "type": "object",
+      "required": ["severity", "fingerprint", "high_impact", "reason"],
+      "properties": {
+        "severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "info"] },
+        "fingerprint": { "type": "string" },
+        "high_impact": { "type": ["string", "null"], "description": "why the fix needs approval, or null" },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "confidence": {
+      "type": "object",
+      "required": ["level", "basis"],
+      "properties": {
+        "level": { "type": "string", "enum": ["high", "medium", "low", "unknown"] },
+        "basis": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "properties": {
+    "tool": { "const": "vibeaudit" },
+    "version": { "type": "string", "minLength": 1 },
+    "schema_version": { "const": 1 },
+    "root": { "type": "string" },
+    "applied": { "type": "boolean" },
+    "outcome": {
+      "type": "string",
+      "enum": ["validated", "pattern-removed-only", "failed", "unverified", "proposed", "nothing-to-fix"],
+      "description": "the weakest status of any written fix"
+    },
+    "fixes": {
+      "type": "array",
+      "items": {
+        "allOf": [{ "$ref": "#/$defs/finding" }],
+        "type": "object",
+        "required": ["status", "open_paths", "confidences"],
+        "properties": {
+          "status": { "type": "string", "enum": ["validated", "pattern-removed-only", "failed", "unverified", "proposed", "not-written"] },
+          "open_paths": { "type": "array", "items": { "$ref": "#/$defs/place" } },
+          "confidences": {
+            "type": "object",
+            "required": ["detection", "exploitability", "remediation"],
+            "additionalProperties": { "$ref": "#/$defs/confidence" }
+          }
+        }
+      }
+    },
+    "not_fixed": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "no_codemod": { "type": "integer", "minimum": 0, "description": "findings whose rule has no automatic fix" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "written", "rolled_back", "syntax_check", "sha256_before", "sha256_after", "diff"],
+        "properties": {
+          "file": { "type": "string" },
+          "written": { "type": "boolean" },
+          "rolled_back": { "type": "boolean" },
+          "syntax_check": { "type": "string" },
+          "sha256_before": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "sha256_after": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "diff": { "type": "string" }
+        }
+      }
+    },
+    "comparison": {
+      "type": ["object", "null"],
+      "required": ["findings_before", "findings_after", "remaining", "introduced"],
+      "properties": {
+        "findings_before": { "type": ["integer", "null"], "minimum": 0 },
+        "findings_after": { "type": "integer", "minimum": 0 },
+        "remaining": { "type": "array", "items": { "$ref": "#/$defs/place" } },
+        "introduced": { "type": "array", "items": { "$ref": "#/$defs/place" } }
+      }
+    },
+    "checks": { "type": "object", "additionalProperties": { "type": "string" } },
+    "rolled_back": { "type": "boolean" }
+  }
+}

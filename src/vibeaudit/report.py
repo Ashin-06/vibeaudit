@@ -396,6 +396,7 @@ def render_sarif(res: Result) -> str:
             "partialFingerprints": {"vibeaudit/v1": f.fingerprint},
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
             "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification_status": f.verification_status,
+                           "confidences": f.confidences,
                            **({"rule_evidence": evidence_state(f.rule_id)} if evidence_state(f.rule_id) else {}),
                            "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
@@ -617,6 +618,8 @@ def render_html(res: Result) -> str:
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
                      f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}{e(LEGACY_NOTE) if _legacy(f.rule_id) else ''}, verification: {e(f.verification_status)})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
+        parts.append("<div class=\"muted\">" + " | ".join(
+            f"{name.capitalize()} confidence: <b>{e(c['level'])}</b> ({e(c['basis'])})" for name, c in f.confidences.items()) + "</div>")
         if evidence_summary(f.evidence):
             parts.append(f"<div class=\"muted\">Flow: {e(evidence_summary(f.evidence))}</div>")
             trace = flow_trace(f.evidence)
