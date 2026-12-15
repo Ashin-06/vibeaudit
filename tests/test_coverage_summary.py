@@ -5,7 +5,6 @@ import importlib.resources
 import json
 import subprocess
 
-import jsonschema
 import pytest
 
 from vibeaudit import cli, monorepo
@@ -126,6 +125,7 @@ def test_monorepo_reports_the_gaps_of_every_package(tmp_path):
 
 
 def test_the_json_report_matches_the_shipped_schema(tmp_path, capsys):
+    jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads(importlib.resources.files("vibeaudit").joinpath("data", "report.schema.json").read_text(encoding="utf-8"))
     (tmp_path / "a.py").write_text("import subprocess\nfrom flask import request\nsubprocess.run(request.args['c'], shell=True)\n")
     for kind in ("none", "unsupported", "parser", "nul", "route"):

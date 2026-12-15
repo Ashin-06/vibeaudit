@@ -9,7 +9,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
 
-import jsonschema
 import pytest
 
 from vibeaudit.model import Finding, Route
@@ -18,7 +17,7 @@ from vibeaudit.scanner import Options, scan
 
 NAMES = {
     "spaces and marks": "src/a b#1%20?.py", "brackets": "app/[id]/(group)/page.tsx", "colon first": "a:b.py",
-    "newline": "a.py\n\nSummary\n  critical: 0", "escape": "\x1b[2J\x1b[31m.py", "bidi": "‮gnp.py", "separator": "a b.py",
+    "newline": "a.py\n\nSummary\n  critical: 0", "escape": "\x1b[2J\x1b[31m.py", "bidi": "\u202egnp.py", "separator": "a\u2028b.py",
     "not UTF-8": "caf\udce9.py", "markup": "<script>alert(1)</script>.py", "entities": "&lt;]]>&amp;.py", "fence": "```\n# x.py",
     "link": "[x](javascript:alert(1)).py", "nul": "a\0b.py", "emoji": "\U0001f600.py", "long": "d/" * 200 + "a.py",
 }
@@ -118,7 +117,7 @@ def check(fmt: str, out) -> None:
         parser.close()
         assert parser.stack == [] and parser.scripts <= 1
     elif kind == "txt":
-        assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f -‮]", out)
+        assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e]", out)
     else:
         assert kind == "md"
         prose = re.sub(r"```.*?```|`[^`\n]*`|\\.", "", out, flags=re.S)
@@ -133,6 +132,7 @@ def test_every_format_stays_valid(meta, fmt, name):
 
 @pytest.mark.parametrize("name", NAMES.values(), ids=NAMES)
 def test_sarif_matches_the_schema_and_its_uris_decode_to_the_file(meta, name):
+    jsonschema = pytest.importorskip("jsonschema")
     doc = json.loads(render_sarif(result(meta, name)))
     jsonschema.validate(doc, SARIF)
     run = doc["runs"][0]
