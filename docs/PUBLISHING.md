@@ -22,6 +22,9 @@ These steps need the owner's PyPI account. They are done for this repository and
 
 ## Each release
 
+After bumping the version, run `python tools/public_contract.py --write` (it records new flags, rules and JSON fields as
+public; a test fails until it is done) and go through the [release checklist](READINESS.md#for-each-release).
+
 Push a version tag. When the release workflow has attached the signed files, it starts the publish workflow, which
 downloads the release's wheel and sdist, checks their build provenance with `gh attestation verify`, waits for
 approval in the `pypi` environment if a reviewer is set, and uploads. To publish an existing release, run the publish

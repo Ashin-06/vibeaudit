@@ -386,6 +386,7 @@ def _dir(path: Any) -> str:
 def _summary(res, findings) -> Dict[str, Any]:
     return {
         "root": res.root, "files_scanned": res.meta.get("files_scanned"), "score": res.score, "grade": res.grade,
+        "scan_coverage": ((res.meta.get("coverage") or {}).get("summary") or {}).get("headline"),
         "counts": res.counts, "notes": res.meta.get("notes", []), "coverage": res.meta.get("coverage"),
         "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix", "fingerprint")}
                      for f in findings[:MAX_FINDINGS]],
@@ -581,7 +582,8 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
                "fixed as far as the scanner can tell: the finding is gone, nothing new appeared and the file parses. "
                "Run the tests, and add the regression_test tool's test for this fingerprint (taken before the fix) "
                "so the attack stays refused")
-    return {"fixed": fixed, "verdict": verdict, "syntax_error": syntax,
+    # the same words as `vibeaudit fix`: no code is run here, so a clean rescan is never `validated`
+    return {"fixed": fixed, "status": "pattern-removed-only" if fixed else "failed", "verdict": verdict, "syntax_error": syntax,
             "still_reported": [f.to_dict() for f in still], "new_findings": [f.to_dict() for f in new],
             "moved_to": [f.to_dict() for f in moved]}
 

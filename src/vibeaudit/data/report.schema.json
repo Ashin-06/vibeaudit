@@ -3,6 +3,16 @@
   "$id": "https://github.com/Ashin-06/vibeaudit/blob/main/src/vibeaudit/data/report.schema.json",
   "title": "vibeaudit JSON Scan Report",
   "type": "object",
+  "$defs": {
+    "confidence": {
+      "type": "object",
+      "required": ["level", "basis"],
+      "properties": {
+        "level": { "type": "string", "enum": ["high", "medium", "low", "unknown"] },
+        "basis": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
   "additionalProperties": true,
   "required": [
     "tool",
@@ -101,11 +111,35 @@
     },
     "coverage": {
       "type": ["object", "null"],
+      "required": ["overall_status", "incomplete_reasons", "summary", "unknown_surface"],
       "properties": {
         "overall_status": { "type": "string", "enum": ["complete", "partial"] },
+        "incomplete_reasons": { "type": "array", "items": { "type": "string" } },
         "config_mode": { "type": "string" },
         "files_discovered": { "type": "integer", "minimum": 0 },
         "files_analyzed": { "type": "integer", "minimum": 0 },
+        "summary": {
+          "type": "object",
+          "required": ["complete", "headline", "percent_analyzed", "unsupported_types", "excluded_folders", "source_files", "source_files_analyzed", "unsupported_files", "parser_failures", "timeouts", "unreadable_files", "generated_files", "excluded_files", "links_out_of_project", "routes_found", "routes_not_analyzed"],
+          "properties": {
+            "complete": { "type": "boolean" },
+            "headline": { "type": "string", "minLength": 1 },
+            "percent_analyzed": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "unsupported_types": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+            "excluded_folders": { "type": "array", "items": { "type": "string" } },
+            "source_files": { "type": "integer", "minimum": 0 },
+            "source_files_analyzed": { "type": "integer", "minimum": 0 },
+            "unsupported_files": { "type": "integer", "minimum": 0 },
+            "parser_failures": { "type": "integer", "minimum": 0 },
+            "timeouts": { "type": "integer", "minimum": 0 },
+            "unreadable_files": { "type": "integer", "minimum": 0 },
+            "generated_files": { "type": "integer", "minimum": 0 },
+            "excluded_files": { "type": "integer", "minimum": 0 },
+            "links_out_of_project": { "type": "integer", "minimum": 0 },
+            "routes_found": { "type": "integer", "minimum": 0 },
+            "routes_not_analyzed": { "type": "integer", "minimum": 0 }
+          }
+        },
         "unknown_surface": {
           "type": "object",
           "required": ["count", "files"],
@@ -118,7 +152,7 @@
                 "required": ["file", "reason"],
                 "properties": {
                   "file": { "type": "string" },
-                  "reason": { "type": "string", "enum": ["parse_error", "no_analyzer", "size_limit", "read_error", "timed_out"] }
+                  "reason": { "type": "string", "enum": ["parse_error", "no_analyzer", "size_limit", "read_error", "symlink_escape", "binary_content", "timed_out"] }
                 }
               }
             }
@@ -164,6 +198,16 @@
           "line": { "type": "integer", "minimum": 0 },
           "source": { "type": "string" },
           "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "confidences": {
+            "type": "object",
+            "required": ["detection", "exploitability", "remediation"],
+            "additionalProperties": { "$ref": "#/$defs/confidence" }
+          },
+          "fix_validation": {
+            "type": "object",
+            "required": ["status", "reason"],
+            "properties": { "status": { "type": "string", "enum": ["proposed", "validated", "pattern-removed-only", "failed"] } }
+          },
           "context": { "type": "string", "enum": ["production", "example", "test", "documentation", "generated"] },
           "reachable": { "type": "string", "enum": ["external", "model", "internal", "unknown"] },
           "dependency_reachability": { "type": "string", "enum": ["reachable", "unreachable", "unknown"] },
@@ -186,7 +230,8 @@
           "path": { "type": "string" },
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 0 },
-          "authenticated": { "type": "boolean" }
+          "authenticated": { "type": "boolean" },
+          "handler_resolved": { "type": "boolean" }
         }
       }
     }

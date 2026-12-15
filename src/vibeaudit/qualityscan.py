@@ -347,7 +347,7 @@ class QualityScanner:
             if self.p.get(candidate.lstrip("/")):
                 return candidate.lstrip("/"), True
         disk = self.p.root / path if path else self.p.root
-        if disk.is_dir() or any((self.p.root / (path + ext)).exists() for ext in (".so", ".pyd", ".pyx", ".py")):
+        if probe(disk, "dir") or any(probe(self.p.root / (path + ext), "exists") for ext in (".so", ".pyd", ".pyx", ".py")):
             return None, True  # namespace package, compiled or excluded module
         return None, False
 

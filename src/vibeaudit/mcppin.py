@@ -458,6 +458,10 @@ def cli_diff(lockfile: str, fmt: str, timeout: float, allow_exec: bool = False) 
                                                       if isinstance(v, dict)}, base, lockfile, allow_exec):
             return 2
         report = diff(lock, base, timeout)
+    except FileNotFoundError:
+        print(f"vibeaudit: no lockfile {lockfile}: pin the servers first with `vibeaudit mcp-pin --config .mcp.json`",
+              file=sys.stderr)
+        return 2
     except (OSError, ValueError) as e:
         print(f"vibeaudit: cannot read {lockfile}: {e}", file=sys.stderr)
         return 2

@@ -22,6 +22,16 @@ Every finding carries three separate fields, in the text output, JSON, SARIF (`p
   `dynamically_refuted` (`vibeaudit verify` showed the attack does not work) or `inconclusive` (a dynamic check ran but
   could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
 
+`confidences` (JSON, SARIF `properties`, HTML, `explain`) splits "how sure are we" into three answers that rest on
+different evidence. They are never merged into one score, each has a `basis` that says where it comes from, and each is
+`unknown` when there is no evidence for it:
+
+| Confidence | Question | Comes from |
+| --- | --- | --- |
+| `detection` | Is the finding real? | The `confidence` field; `high` once reproduced at runtime; `unknown` for external tools and plugins that state none. |
+| `exploitability` | Can an attacker use it? | Runtime confirmation or a credential the provider accepts: `high`. A traced flow or reachability from a request or model output, or a vulnerable dependency the project uses: `medium`, because reading code never gives more. Refuted at runtime, a rejected credential, an unused dependency or internal input only: `low`. |
+| `remediation` | Does the fix work? | [`vibeaudit fix`](#automatic-fixes-vibeaudit-fix): validated is `high`, a finding that is merely gone is `low` (`medium` with a passing test), a failed fix is `low`. A plain scan has checked no fix, so it says `unknown`; the fix report carries the result. |
+
 Each finding also says what is wrong (`message`), why it matters (`why`), its evidence (`snippet`, and `evidence`
 for data flows), the remediation (`fix`) and a `checklist` of steps to verify the finding and the fix.
 
@@ -67,7 +77,11 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit scan [PATH]` | Audit a project directory or single file (default: the current directory). |
 | `vibeaudit watch [PATH]` | Scan, then re-scan after every change and print the findings that appeared (`+`) or were fixed (`-`); see [Watch mode](#watch-mode). |
 | `vibeaudit review [PATH] --diff REV` | Pull request review comments, with suggested fixes, for the findings on changed lines; `--post` sends them to GitHub, `--max-comments N` caps them (see [Pull request review](#pull-request-review)). |
-| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it, `--prove` adds a regression test that must fail before the fix and pass after it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it, checks it and rolls it back on failure, `--prove` adds a regression test that must fail before the fix and pass after it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit compare A.json B.json` | New, fixed, moved and unchanged findings between two JSON reports (see [Comparing two reports](#comparing-two-reports-vibeaudit-compare)). |
+| `vibeaudit test-rule RULE SAMPLE` | Run one built-in or plugin rule on sample code and say whether it fires (see [Testing a rule](#testing-a-rule-vibeaudit-test-rule)). |
+| `vibeaudit validate [PATH]` | Check the configuration, the policy file, plugins and rule metadata without scanning (see [Checking the setup](#checking-the-setup-vibeaudit-validate)). |
+| `vibeaudit policy check [PATH or REPORT.json]` | Check a scan against a policy file: allowed severities, required rules and minimum coverage (see [Policy file](#policy-file-vibeaudit-policy-check)). |
 | `vibeaudit claims [PATH]` | Check the security claims in the README, SECURITY.md and docs against the code, tests and findings: supported, unsupported or contradicted (see [Security claims](#security-claims-vibeaudit-claims)). |
 | `vibeaudit studio [PATH]` | A local web UI: routes with auth and write badges, data flows, and the score by domain, category and rule (see [Studio](#studio)). |
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`; the server gets a minimal environment unless `--env NAME` or `--inherit-env` widen it) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
@@ -133,6 +147,10 @@ Every command has `--help`.
 | `-j`, `--jobs N` | Parallel worker processes for repos of 64 files or more (default: `0`, auto-selects up to 4 cores; `1` runs in one process). |
 | `--no-cache` | Do not read or write cached scan results, registry, vulnerability and LLM answers for this scan. |
 | `-q`, `--quiet` / `--no-color` | Print only the summary / plain text. |
+
+A scan in the terminal shows the why and fix of each critical or high rule once, and lists lower and preview findings with
+their location only; `vibeaudit explain` or a report has the rest. It ends with what matters most, what was not covered and one
+command to run next. `-q` prints the short list and the summary.
 
 Exit codes: `0` nothing at the `--fail-on` level (and at least one file scanned, unless `--allow-empty`), `1` findings at that level or zero files scanned, `2` usage error.
 
@@ -260,6 +278,23 @@ Each such finding also carries `trace` in JSON: the whole flow as `{"kind": "sou
 `vibeaudit explain` show it as one `source -> sink` line, and attack paths use a traced flow from model output
 to a sink in preference to pairing two unrelated findings.
 
+### Complete and incomplete scans
+
+Every report starts with the same coverage line, and an incomplete scan never reads like a clean one:
+
+```
+INCOMPLETE SCAN: 214 of 220 source files analyzed (97.2%); 4 in languages with no analyzer (.c 4); 1 could not be parsed; 1 could not be read or are too large
+  Coverage: partial (1 files skipped (size > 1000000 bytes))
+  Left out on purpose: 3 generated or minified files (checked for secrets only); 2 folders of dependencies, vendored code, build output or another repository (node_modules, vendor)
+```
+
+The numbers are in `coverage.summary` of the JSON report and in the run's `properties` in SARIF: the percentage of
+source files analyzed (rounded down), languages with no analyzer, files that could not be parsed or read, time limits,
+routes whose handler was not found, and what was left out on purpose. `coverage.unknown_surface` lists the files. What
+was left out on purpose does not make a scan incomplete. `--fail-on-partial` looks at `coverage.overall_status`, which
+is stricter about the scan (skipped files, stopped or failed analyzers) and silent about languages with no analyzer and
+files that do not parse; check `coverage.summary.complete` to fail on those too.
+
 ### Watch mode
 
 ```bash
@@ -344,7 +379,9 @@ Attack paths view.
 
 ```bash
 vibeaudit fix .                  # print a unified diff, change nothing
-vibeaudit fix . --apply --verify  # re-scan modified files and roll back automatically on regression
+vibeaudit fix . --apply          # write the fixes, check them and roll back on failure
+vibeaudit fix . --apply --test "pytest -q" --report fix.json   # also run the tests; write a JSON report
+vibeaudit fix . --apply --approve BE013   # write a high-impact fix too
 vibeaudit fix . --rule REL001    # only some rules (repeatable)
 vibeaudit fix . > fixes.patch && git apply fixes.patch
 ```
@@ -369,13 +406,35 @@ and rewrites the findings that have one obvious, deterministic repair:
 A file's change is kept only when the file still parses: `ast.parse` for Python; for JavaScript and TypeScript a
 tree-sitter parse of the whole fixed file with the JavaScript, TypeScript or TSX grammar when `vibeaudit[parse]` is
 installed. Without tree-sitter, or when the original file already has parse errors, only balanced brackets are
-checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). With `--verify`,
-`tsc --noEmit` also runs when the project root has a `tsconfig.json` and `tsc` is in `node_modules/.bin` or on
-PATH; it runs once before the fix as a baseline, and only type errors the fix added fail the check. The checks
-line lists every check that ran or was skipped (parse, rescan, type check, tests); any failure rolls the written
-files back. Files keep their line endings and byte order mark; files that are not UTF-8 or
+checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). Files keep their line endings and byte order mark; files that are not UTF-8 or
 mix line endings are left alone, and so is a file that changed on disk after it was read. Running `fix`
 twice changes nothing the second time. Every finding a codemod could not rewrite is listed with the reason.
+
+**After a fix.** `--apply` scans the whole project before and after writing (`--no-verify` skips this) and matches the
+two sets of findings, so a finding whose line was rewritten or moved is not mistaken for a new one. This comparison
+ignores the baseline, feedback and `min_severity`: nothing hidden can slip through. Each fix gets one verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `validated` | The finding is gone, no new finding appeared in any file, no other recorded path reaches the same sink, and code was run that shows it: either the `--test` command failed before this fix and passes after it (with one fix in the run, so there is no doubt which one the test saw), or the fix's own `--prove` test failed before and passes after and the `--test` command passes. |
+| `pattern-removed-only` | The same clean rescan, but nothing was run that shows the flaw is gone. The scanner no longer recognises it; that is not proof that it is fixed. Passing project tests alone do not change this. |
+| `failed` | The finding is still reported, another path to the same sink is open, a new finding appeared, the rescan could not read the file, or the type check or tests failed. Every file of the run is restored and the exit code is 1. |
+
+`tsc --noEmit` also runs when a JavaScript or TypeScript file changed and the project root has a `tsconfig.json`; it
+runs once before the fix, and only type errors the fix added fail it. A `tsc` in the project's `node_modules` is
+project code and needs `--allow-exec`; one on PATH does not. `--test CMD` runs before and after the fix. The checks line
+lists every check that ran or was skipped. An interrupted check also restores the files. A file you edited after the
+fix was written is never overwritten.
+
+**High-impact fixes need approval.** A wrong edit to authentication (AUTH011, BE016), the CORS policy (BE012), TLS
+verification (BE013) or money columns (DATA004) locks users out, opens the app or corrupts amounts. With `--apply`,
+vibeaudit shows the change and asks at a terminal; anywhere else it leaves these fixes out and says so, unless
+`--approve RULE` (repeatable) or `--approve all` is given. The other fixes in the same files are still written.
+
+**Fix report (`--report FILE`, `-` for stdout).** JSON described by
+[fix-report.schema.json](../src/vibeaudit/data/fix-report.schema.json): the outcome (the weakest verdict of the run), each
+fix with its status, reason and confidences, the findings that remained or appeared, the checks, what was not fixed and
+why, and for each file its diff and SHA-256 before and after. Without `--apply` the status is `proposed`.
 
 **Fix and prove (`--prove`).** For the rules below, `--prove` writes a regression test with each fix (pytest for
 Python; jest or vitest for JavaScript and TypeScript, whichever the project's package.json declares and
@@ -384,8 +443,7 @@ test: on the original code, where it must fail with its own assertion, and on th
 Each fix is reported as `proved`, `not-proved` (with the reason) or `no test template`. Without `--apply` the
 tests are printed as new files after the diff; with `--apply`, a fix that is not proved is not written (it shows
 up under "not fixed"), and each proved test is added to `tests/` or `test/` (`__tests__/` first for JavaScript),
-or the project root, unless a file of that name exists. With `--verify`, a fix that verification rolls back takes
-its test with it.
+or the project root, unless a file of that name exists. A fix that is rolled back takes its test with it.
 
 The test reads the fixed file and checks that the flaw is not in it (for Python, with `ast`); it does not import
 or run the code, so it guards against the flaw coming back, not against every way the control can fail. Use
@@ -531,6 +589,41 @@ comments on pull requests), `summary` (default `true`: the Markdown report on th
 (`true` keeps one summary comment of the findings on changed lines, updated on every push; needs
 `pull-requests: write`), `github-token` (default: the workflow token) and `parse` (`true`/`false`, install optional tree-sitter parsers for Go, Rust, Java, JavaScript and TypeScript).
 
+### Policy file (`vibeaudit policy check`)
+
+```toml
+# .vibeaudit-policy.toml
+allowed_severities = ["low", "info"]   # a gating finding of any other severity breaks the policy
+required_rules = ["BE001", "auth"]     # rules or whole categories that must have been switched on
+min_coverage = 95                      # percent of the files found that vibeaudit could read and analyze
+```
+
+```bash
+vibeaudit policy check .                                        # scan the project and check it
+vibeaudit policy check report.json --policy .vibeaudit-policy.toml   # check a report another step wrote
+```
+
+It exits 0 when the policy holds, 1 when it is broken (each violation is listed, `--format json` for machines) and 2 when
+the policy or the report cannot be read, so a typo never passes. Every key is optional, but at least one is needed.
+Preview findings count only when they gate, as for `--fail-on`. Files with no analyzer, over the size limit, that do not
+parse or that ran out of time lower the coverage, and a scan that timed out has none. A rule switched off by the
+configuration, a profile or the threat feed's kill switch breaks `required_rules`. A report made with `--min-severity`
+or `--baseline` has already lost the findings those hide. A pull request can edit the policy like any other file: protect
+it with CODEOWNERS, or pass `--policy` a copy from the base branch.
+
+### Comparing two reports (`vibeaudit compare`)
+
+```bash
+vibeaudit scan . --report json:before.json --fail-on none
+vibeaudit scan . --report json:after.json --fail-on none
+vibeaudit compare before.json after.json          # + new, - fixed, > moved; --format json lists unchanged ones too
+```
+
+A finding is the same when its rule and the flagged code are the same, so code that moved to another line or file is
+`moved`, not new. A flagged line whose text changed counts as one fixed and one new finding. `fixed` means no longer
+reported: the code may have been deleted. It always exits 0 when both reports can be read; to fail a build on new
+findings use `scan --baseline`, and for two git revisions `vibeaudit impact`.
+
 ### Pull request review
 
 With `review: "true"` the action also comments on the pull request: one review comment per finding on a
@@ -638,7 +731,7 @@ read-only:
 | `explain_rule` | What a rule means and how to fix it. |
 | `auto_repair` | The `vibeaudit fix` diff for a directory (optionally one `file` or some `rules`); it writes nothing. |
 | `fix_prompt` | A fix brief for one finding (by `fingerprint`): what is wrong, why, the code, the data flow and how to fix it. |
-| `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? |
+| `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? `status` is `pattern-removed-only` or `failed`: no code is run, so it never says validated. |
 | `regression_test` | A runnable regression test for one finding (by `fingerprint`): pytest or `node:test` that sends the attack request and fails while it succeeds. |
 
 ```json
@@ -746,6 +839,26 @@ def no_print(source_file):
 ```bash
 vibeaudit scan . --plugin org_rules.py
 ```
+
+#### Testing a rule (`vibeaudit test-rule`)
+
+```bash
+vibeaudit test-rule ORG002 bad.py --plugin org_rules.py                    # exits 0 when it fires, 1 when it does not
+vibeaudit test-rule ORG002 good.py --plugin org_rules.py --expect-silent   # the other way round, for code that must stay clean
+vibeaudit test-rule BE001 samples/flask_app --format json                  # a folder, for rules that need a whole project
+```
+
+Only the named rule is reported. The sample's configuration, baseline and feedback are ignored. When the rule stays
+silent the output says why, if it can tell: an inline ignore comment, a file that does not parse, a test file name. A
+rule that crashes exits 2.
+
+#### Checking the setup (`vibeaudit validate`)
+
+`vibeaudit validate [PATH] [--plugin FILE] [--config FILE] [--policy FILE]` checks what a scan would load, without scanning:
+unknown or wrong settings, disabled rules that do not exist, a missing baseline, the policy file, plugins that do not import,
+and rules without a title, reason, fix or valid severity, category, CWE or OWASP id. It exits 1 on an error; a plugin rule
+without its own `why` or `fix` is a warning. `--format json` gives `checked`, `errors` and `warnings`. Naming a plugin runs
+its code, as it does for `scan`.
 
 `rule(...)` registers a project-wide check that receives the project and the route table. Custom findings
 appear in every report format and can be suppressed and baselined like built-in ones. Plugins run Python

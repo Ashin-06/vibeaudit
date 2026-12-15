@@ -12,6 +12,8 @@ from .model import Finding, Route
 
 Emit = Callable[[Finding], None]
 
+# a requests call itself, on the module or a session; `requests.get(u).json().get(k)` ends in a dict's get
+REQUESTS_CALL = re.compile(r"requests\.(?:[Ss]ession\(\)\.)?(?:get|post|put|patch|delete|head|request|options)$")
 BLOCKING = ("time.sleep", "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete",
             "requests.request", "requests.head", "urllib.request.urlopen", "subprocess.run", "subprocess.call",
             "subprocess.check_output", "subprocess.check_call")
@@ -63,7 +65,7 @@ class ReliabilityScanner:
             if isinstance(node, ast.Call):
                 d = dotted(node.func)
                 kws = {k.arg for k in node.keywords}
-                if (d.startswith("requests.") and d.split(".")[-1] in ("get", "post", "put", "patch", "delete", "head", "request", "options")
+                if (REQUESTS_CALL.match(d)
                         or d in ("urllib.request.urlopen", "urlopen")) and "timeout" not in kws and None not in kws:
                     self.add(sf, "REL001", node.lineno, f"`{d}()` has no timeout; one slow upstream server can hang this worker forever.")
             elif isinstance(node, ast.AsyncFunctionDef):
