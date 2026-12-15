@@ -23,6 +23,9 @@ SKIP_DIRS = {
     ".terraform", ".serverless", "storybook-static", ".docusaurus", ".angular",
 }
 BUNDLE_DIRS = {"dist", "build", "out"}
+# skipped folders that hold no code anyone would expect in a scan: not worth a line in the coverage summary
+TOOL_DIRS = {".git", ".hg", ".svn", "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache",
+             ".cache", ".idea", ".turbo", ".parcel-cache", ".gradle"}
 BUNDLE_EXTS = {".js", ".mjs", ".cjs", ".html", ".htm"}
 BINARY_EXTS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff", ".avif", ".heic",
@@ -140,13 +143,21 @@ def untracked(fn: Callable[..., object], *args: object) -> object:
         READS = saved
 
 
+# Every value dependency of the scan that is running (Project.disk): what it learnt from the disk beyond the files
+# it lists (an excluded lockfile, an ignored .env). The scan cache and Project.refresh() check them again.
+DISK: Optional[Dict[tuple, Any]] = None
+
+
 def depend(key: tuple, value: object) -> None:
     if READS is not None:
         READS[key] = value
+    if DISK is not None:
+        DISK[key] = value
 
 
 def _disk(path: Path, what: str) -> bool:
-    return path.is_file() if what == "file" else path.is_dir() if what == "dir" else path.exists()
+    # os.path answers False where Path raises for a folder it may not look into
+    return os.path.isfile(path) if what == "file" else os.path.isdir(path) if what == "dir" else os.path.exists(path)
 
 
 def probe(path: Path, what: str) -> bool:
@@ -299,7 +310,8 @@ class SourceFile:
         self._lines: Optional[List[str]] = None
         self.is_client = False  # set by the JS scanner
         self.cache: Dict[Any, Any] = {}  # per-file scratch space for scanners
-        self.signature: Optional[tuple] = None  # (mtime_ns, size) when discovered; see Project.refresh
+        self.signature: Optional[tuple] = None  # (mtime_ns, size, inode) when discovered; see Project.refresh
+        self.changed = False  # edited, replaced or deleted between discovery and the moment it was read
         self.overlay: Optional[bytes] = None  # unsaved editor content used instead of the file (language server)
 
     @classmethod
@@ -318,12 +330,22 @@ class SourceFile:
             try:
                 if self.overlay is not None:
                     data = self.overlay
-                elif self.path.stat().st_size > self.max_bytes:
-                    self.skip_reason = "size_limit"
-                    return None
                 else:
-                    data = self.path.read_bytes()
-            except OSError:
+                    with open(self.path, "rb") as fh:
+                        sig = _stat_signature(os.fstat(fh.fileno()))
+                        if sig != self.signature:
+                            self.changed = self.signature is not None and sig[:2] != self.signature[:2]
+                            # another file than the one discovered: a link put in its place (or in place of one of
+                            # its folders) must not lead out of the project
+                            if not _inside(self.path, self.root.resolve()):
+                                self.skip_reason = "symlink_escape"
+                                return None
+                        if sig[1] > self.max_bytes:
+                            self.skip_reason = "size_limit"
+                            return None
+                        data = fh.read(self.max_bytes + 1)
+            except (OSError, ValueError) as e:
+                self.changed = isinstance(e, FileNotFoundError)
                 self.skip_reason = "read_error"
                 return None
             if len(data) > self.max_bytes:
@@ -381,7 +403,8 @@ def _git(root: Path, *args: str) -> Optional[str]:
         return None
     if out.returncode != 0:
         return None
-    return out.stdout.decode("utf-8", "replace")
+    # a file name that is not valid UTF-8 keeps its bytes (as os.fsdecode does), so the file can still be opened
+    return out.stdout.decode("utf-8", "surrogateescape")
 
 
 def _matches(rel: str, patterns: Iterable[str]) -> bool:
@@ -394,6 +417,10 @@ def _matches(rel: str, patterns: Iterable[str]) -> bool:
         if "/" not in p and any(fnmatch.fnmatch(part, p) for part in rel.split("/")):
             return True
     return False
+
+
+def _stat_signature(st: os.stat_result) -> Tuple[int, int, int]:
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -432,6 +459,13 @@ def gitignore_covers(root: Path, rel: str) -> bool:
     return ignored
 
 
+def _display(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 class Project:
     def __init__(self, root: Path, excludes: Iterable[str] = (), max_bytes: int = DEFAULT_MAX_BYTES,
                  outer: Optional[Tuple[str, List[str]]] = None, single_file: Optional[Path] = None,
@@ -456,6 +490,7 @@ class Project:
         self._by_rel: Dict[str, SourceFile] = {}
         self.skipped_files: List[Dict[str, str]] = []
         self.step_memo: Any = None  # a guard.StepMemo when a long-lived caller (vibeaudit watch) wants steps replayed
+        self.disk: Dict[tuple, Any] = {}  # value dependencies of the scans of this project (see DISK)
         self.overlays: Dict[str, bytes] = {}  # rel -> unsaved editor content, applied on the next refresh()
         self._pkg_cache: Dict[str, Optional[dict]] = {}
         self._venv_cache: Dict[str, bool] = {}
@@ -474,9 +509,17 @@ class Project:
         """Look at the files again and keep every file whose size and modification time are unchanged, with
         what scanners cached for it (text, parse trees, lexer views). Returns the paths that were added,
         changed or removed. Used by long-lived callers such as `vibeaudit watch`."""
-        old = self._by_rel
+        old, tracked, binary = self._by_rel, self.tracked, self.binary
         self._discover(old)
         changed = {rel for rel, sf in self._by_rel.items() if old.get(rel) is not sf} | (set(old) - set(self._by_rel))
+        changed |= binary ^ self.binary  # an image or a binary lockfile came or went
+        # `git add` and `git rm --cached` change no file, but a tracked .env is another finding than a local one
+        changed |= {rel for rel in tracked ^ self.tracked if rel in self._by_rel}
+        for key, value in self.disk.items():  # what the last scan read outside the listed files
+            now = VALUES[key[0]](self, *key[1:])
+            if now != value:
+                self.disk[key] = now
+                changed.add(_display(Path(key[1]), self.root))
         if set(old) != set(self._by_rel):
             self.__dict__.pop("_deps", None)  # deps.collect() looks for manifests among the files
         if self.step_memo is not None and (set(old) != set(self._by_rel) or any(
@@ -492,6 +535,8 @@ class Project:
         self.files, self._by_rel = [], {}
         self.skipped_files = []
         self.excluded_count = 0  # files the exclude patterns and .vibeauditignore left out
+        self.excluded_dirs: Set[str] = set()  # dependency, vendored and build folders left out by name
+        safe_dirs: Dict[str, bool] = {}
         self._pkg_cache, self._venv_cache = {}, {}
         self.is_git = False
         if self._prediscovered is not None:
@@ -526,7 +571,7 @@ class Project:
                 self.binary.add(rel)
                 return
             overlay = self.overlays.get(rel)
-            sig = (st.st_mtime_ns, st.st_size) if overlay is None else ("overlay", len(overlay), hash(overlay))
+            sig = _stat_signature(st) if overlay is None else ("overlay", len(overlay), hash(overlay))
             sf = previous.get(rel) if previous else None
             if sf is None or sf.signature != sig:
                 sf = SourceFile(self.root, rel, self.max_bytes)
@@ -546,10 +591,15 @@ class Project:
                     (self.untracked if entry[0] == "?" else self.tracked).add(entry[2:])
             rels = sorted(self.tracked | self.untracked)
         if not self.is_git:
-            for dirpath, dirnames, filenames in os.walk(self.root):
-                dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".egg-info")
-                               and not (Path(dirpath) / d / "pyvenv.cfg").exists()]
+            def unreadable(e: OSError) -> None:  # os.walk leaves the folder out without a word
+                self.skipped_files.append({"file": _display(Path(e.filename or self.root), self.root), "reason": "read_error"})
+
+            for dirpath, dirnames, filenames in os.walk(self.root, onerror=unreadable):
                 base = Path(dirpath).relative_to(self.root).as_posix()
+                kept = [d for d in dirnames if d not in SKIP_DIRS and not d.endswith(".egg-info")
+                        and not os.path.exists(os.path.join(dirpath, d, "pyvenv.cfg"))]  # False when not allowed to look
+                self.excluded_dirs |= {d if base == "." else f"{base}/{d}" for d in set(dirnames) - set(kept) - TOOL_DIRS}
+                dirnames[:] = kept
                 for fn in filenames:
                     rels.append(fn if base == "." else base + "/" + fn)
             rels.sort()
@@ -560,6 +610,9 @@ class Project:
             bundle = bool(skipped) and skipped <= BUNDLE_DIRS and self.is_git and rel in self.tracked \
                 and os.path.splitext(rel)[1].lower() in BUNDLE_EXTS
             if (skipped and not bundle) or self._in_venv(parts):
+                top = next((i for i, p in enumerate(parts[:-1]) if p in SKIP_DIRS), None)
+                if top is not None and parts[top] not in TOOL_DIRS:
+                    self.excluded_dirs.add("/".join(parts[:top + 1]))
                 continue
             if _matches(rel, self.excludes) or (self._outer is not None and _matches(self._outer[0] + rel, self._outer[1])):
                 self.excluded_count += 1
@@ -570,6 +623,12 @@ class Project:
             if not self.is_git and ENV_FILE_RE.search(rel) and gitignore_covers(self.root, rel):
                 continue  # a local, ignored .env is how secrets are supposed to live
             path = self.root / rel
+            folder = rel.rpartition("/")[0]
+            if folder not in safe_dirs:  # git still lists the files of a folder that a link has replaced
+                safe_dirs[folder] = not folder or _inside(path.parent, self.root)
+            if not safe_dirs[folder]:
+                self.skipped_files.append({"file": rel, "reason": "symlink_escape"})
+                continue
             try:
                 st = os.lstat(path)  # one system call per file; a second one only for links
                 if stat.S_ISLNK(st.st_mode):
@@ -577,12 +636,17 @@ class Project:
                         self.skipped_files.append({"file": rel, "reason": "symlink_escape"})
                         continue  # a link out of the repository (for example to ~/.ssh) is not part of the project
                     st = os.stat(path)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # deleted but still in the git index, or a link to nothing
             except OSError:
+                self.skipped_files.append({"file": rel, "reason": "read_error"})
                 continue
             if not stat.S_ISREG(st.st_mode):
+                if stat.S_ISDIR(st.st_mode) and self.is_git:
+                    self.excluded_dirs.add(rel.rstrip("/"))  # a submodule or a nested repository: scan it on its own
                 continue
             overlay = self.overlays.get(rel)
-            sig = (st.st_mtime_ns, st.st_size) if overlay is None else ("overlay", len(overlay), hash(overlay))
+            sig = _stat_signature(st) if overlay is None else ("overlay", len(overlay), hash(overlay))
             sf = previous.get(rel) if previous else None
             if sf is None or sf.signature != sig or sf.secrets_only != bundle:
                 sf = SourceFile(self.root, rel, self.max_bytes)
@@ -613,7 +677,7 @@ class Project:
         for depth in range(1, len(parts)):
             d = "/".join(parts[:depth])
             if d not in self._venv_cache:
-                self._venv_cache[d] = (self.root / d / "pyvenv.cfg").is_file()
+                self._venv_cache[d] = os.path.isfile(self.root / d / "pyvenv.cfg")
             if self._venv_cache[d]:
                 return True
         return False

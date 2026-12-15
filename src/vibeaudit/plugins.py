@@ -21,9 +21,9 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from .files import Project, SourceFile
+from .files import Project, SourceFile, not_relative
 from .model import SEVERITIES, Finding, Route
 from .rules import CATEGORIES, RULES, Rule
 
@@ -122,22 +122,53 @@ def load(spec: str) -> None:
         importlib.import_module(spec)
 
 
+def _check(f: Finding) -> None:
+    """Raise ValueError for a finding no report could show: a wrong type would stop the whole scan later on."""
+    for name in ("file", "message", "snippet", "title", "category", "why", "fix", "cwe", "owasp", "asi", "fingerprint",
+                 "context", "reachable", "dependency_reachability", "memory", "priority"):
+        value = getattr(f, name)
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be a string, got {type(value).__name__}")
+        value.encode("utf-8", "surrogateescape")  # UnicodeEncodeError is a ValueError
+    if not f.file or not_relative(f.file):
+        raise ValueError(f"file must be a path relative to the project, got {f.file[:80]!r}")
+    if isinstance(f.line, bool) or not isinstance(f.line, int) or f.line < 0:
+        raise ValueError(f"line must be a number from 0, got {f.line!r:.80}")
+    if f.severity not in ("", *SEVERITIES):
+        raise ValueError(f"severity must be one of {', '.join(SEVERITIES)}, got {f.severity!r:.80}")
+    if f.confidence not in ("high", "medium", "low"):
+        raise ValueError(f"confidence must be high, medium or low, got {f.confidence!r:.80}")
+    if f.evidence is not None and not isinstance(f.evidence, dict):
+        raise ValueError(f"evidence must be a dict, got {type(f.evidence).__name__}")
+
+
+def _finding(ctx: Context, item: Any) -> Finding:
+    if isinstance(item, Finding):
+        return item
+    if isinstance(item, dict):
+        return ctx.finding(str(item.get("file", "")), int(item.get("line", 0)), str(item.get("message", "")),
+                           str(item.get("severity", "")))
+    file, line, message = item
+    return ctx.finding(str(file), int(line), str(message))
+
+
 def run(project: Project, routes: List[Route], emit: Callable[[Finding], None]) -> None:
     from .guard import GUARD
 
     ctx = Context(project, routes)
     for rule_id, fn in list(REGISTRY.items()):
         def one(rule_id: str = rule_id, fn: CheckFn = fn) -> None:
-            for item in fn(ctx) or ():
-                if isinstance(item, Finding):
-                    f = item
-                elif isinstance(item, dict):
-                    f = ctx.finding(str(item.get("file", "")), int(item.get("line", 0)), str(item.get("message", "")),
-                                    str(item.get("severity", "")))
-                else:
-                    file, line, message = item
-                    f = ctx.finding(str(file), int(line), str(message))
-                f.rule_id = rule_id
-                f.source = "plugin"
-                emit(f)
+            try:
+                for n, item in enumerate(fn(ctx) or (), 1):
+                    try:
+                        f = _finding(ctx, item)
+                        _check(f)
+                    except (TypeError, ValueError, OverflowError) as e:  # this one is dropped and reported, the rest stay
+                        GUARD.internal_errors.append(f"<plugin>: custom rule {rule_id}: finding {n} is malformed: {str(e)[:200]}")
+                        continue
+                    f.rule_id = rule_id
+                    f.source = "plugin"
+                    emit(f)
+            except SystemExit as e:  # a plugin must not end the scan with a passing exit code
+                raise RuntimeError(f"the plugin called sys.exit({e.code!r})") from None
         GUARD.run("<plugin>", f"custom rule {rule_id}", one)
