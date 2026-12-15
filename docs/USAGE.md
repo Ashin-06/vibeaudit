@@ -264,7 +264,7 @@ Every report starts with the same coverage line, and an incomplete scan never re
 
 ```
 INCOMPLETE SCAN: 214 of 220 source files analyzed (97.2%); 4 in languages with no analyzer (.c 4); 1 could not be parsed; 1 could not be read or are too large
-  Incomplete because: 1 files skipped (size > 1000000 bytes)
+  Coverage: partial (1 files skipped (size > 1000000 bytes))
   Left out on purpose: 3 generated or minified files (checked for secrets only); 2 folders of dependencies, vendored code, build output or another repository (node_modules, vendor)
 ```
 

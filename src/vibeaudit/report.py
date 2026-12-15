@@ -92,11 +92,9 @@ def _incomplete(res: "Result") -> bool:
 def _coverage_lines(res: "Result") -> List[str]:
     """The same coverage summary for every human-readable report: the headline, the causes, what was left out."""
     s = _cov(res)
-    if not s:
-        return []
     reasons = (res.meta.get("coverage") or {}).get("incomplete_reasons") or []
-    left = coverage.left_out(s)
-    return [s["headline"]] + (["Incomplete because: " + "; ".join(reasons)] if reasons else []) + (
+    left = coverage.left_out(s) if s else ""
+    return ([s["headline"]] if s else []) + ([f"Coverage: partial ({'; '.join(reasons)})"] if reasons else []) + (
         ["Left out on purpose: " + left] if left else [])
 
 
@@ -343,10 +341,6 @@ def render_text(res: Result, color: bool, verbose: bool = True) -> str:
         out.append(f"  Score: {res.score}/100  Grade: {res.grade}{model_note}{trend_note}{pen_note}"
                    + ("  (incomplete scan: the score covers only what was analyzed)" if _incomplete(res) else ""))
         out.append("  Domains: " + "  ".join(f"{k} {v}" for k, v in res.domain_scores.items()))
-    cov = res.meta.get("coverage")
-    if isinstance(cov, dict) and cov.get("overall_status") == "partial" and not _cov(res):
-        reasons = "; ".join(cov.get("incomplete_reasons") or ["incomplete checks"])
-        out.append(f"  Coverage: partial ({reasons})")
     if _unknown_surface(res):
         out.append("  " + _unknown_surface(res))
     if res.findings:
