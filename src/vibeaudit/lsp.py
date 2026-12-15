@@ -12,6 +12,7 @@ answered rather than raised, and only file: URIs inside the workspace root are a
 from __future__ import annotations
 
 import difflib
+import functools
 import json
 import os
 import queue
@@ -295,7 +296,8 @@ class Server:
         if path is not None and path.is_dir():
             self.root = path.resolve()
             try:
-                self.watcher = Watcher(str(self.root), main_options(str(self.root), None, [], None))
+                options = functools.partial(main_options, str(self.root), None, [], None)
+                self.watcher = Watcher(str(self.root), options(), options)
             except Exception as e:  # noqa: BLE001 - a broken config file: run without diagnostics, say why
                 self.log(f"cannot scan {self.root}: {e}")
                 self.watcher = None

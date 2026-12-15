@@ -57,6 +57,8 @@ Not goals:
 - **FR-11** `--history` finds provider keys in recent git history.
 - **FR-12** `--verify-secrets` asks a provider whether a committed key is active, only when given on the command line.
 - **FR-13** `--plugin` loads the user's own rules, and only from the command line.
+- **FR-14** Lockfiles, install scripts and workflow pins are checked for signs of tampering without running anything;
+  publisher and provenance risk signals need `--risk-signals` and are never called vulnerabilities.
 
 ### Reports
 
@@ -95,6 +97,11 @@ Not goals:
   to a machine without network.
 - **FR-50** `feedback` records a verdict on a finding, and cannot hide a critical one.
 - **FR-51** `rules` lists every rule with its maturity and limitations, and the published catalogue matches it.
+- **FR-52** `sbom` lists direct and transitive dependencies as valid CycloneDX or SPDX JSON, the same bytes for the same
+  files, marks a version it cannot resolve, and names vulnerabilities only when OSV was asked.
+- **FR-53** `sbom diff` reports what changed between two SBOMs and exits 1 on the kinds of change asked for.
+- **FR-54** `cbom` lists algorithms, protocols, certificates and crypto libraries with file and line, and never writes
+  key material.
 
 ### Packaging and integrations
 
@@ -198,6 +205,7 @@ missing. *not yet verified*: no automated check, or the requirement is known not
 | FR-11 | verified | `test_v017_features.py::test_git_history_secret_scanning_finds_deleted_provider_key_and_masks_snippet` |
 | FR-12 | partly | `test_verify_secrets.py::test_off_by_default_and_cli_only`, `test_verify_secrets.py::test_statuses_from_mocked_providers`; the providers are mocked, not called |
 | FR-13 | verified | `test_plugins.py::test_plugin_file_via_cli`, `security/test_adversarial_security.py::test_threat_8_untrusted_repo_plugin_key_rejected_and_code_not_executed` |
+| FR-14 | verified | `test_supply_chain.py::test_vulnerable_sample`, `test_supply_chain.py::test_repaired_sample_is_clean`, `test_supply_chain.py::test_risk_signals_are_opt_in_and_never_offline` |
 | FR-20 | verified | `test_parallel_cache_ext.py::test_json_report_matches_shipped_schema`, `ci.yml#package` |
 | FR-21 | partly | `test_reports_cli.py::test_sarif_structure`, `ci.yml#code-scanning`; not validated against the OASIS schema |
 | FR-22 | verified | `ci.yml#clean-install`, `test_first_run.py::test_the_install_smoke_test_covers_every_report_format`, `test_v017_features.py::test_aibom_report_emits_valid_cyclonedx_16` |
@@ -224,6 +232,9 @@ missing. *not yet verified*: no automated check, or the requirement is known not
 | FR-49 | verified | `test_self_update.py::test_update_rejects_bad_signature_and_keeps_current`, `test_self_update.py::test_rollback_restores_previous_and_freezes`, `test_offline.py::test_cli_export_import` |
 | FR-50 | verified | `test_learning_update.py::test_feedback_hides_false_positives_and_survives_line_moves`, `test_fourth_audit.py::test_va01_feedback_cannot_hide_critical_findings` |
 | FR-51 | verified | `test_rule_maturity.py::test_rules_json_exposes_maturity_confidence_and_limitations`, `test_docs.py::test_rule_counts_and_catalogue_are_current` |
+| FR-52 | verified | `test_sbom.py::test_lockfile_format`, `test_sbom.py::test_same_input_same_bytes`, `test_sbom.py::test_unresolved_versions_are_marked_not_guessed`, `test_sbom.py::test_vulnerabilities_only_when_osv_was_asked` |
+| FR-53 | verified | `test_sbom.py::test_diff`, `test_sbom.py::test_diff_refuses_what_it_cannot_check` |
+| FR-54 | verified | `test_cbom.py::test_language`, `test_cbom.py::test_certificates`, `test_cbom.py::test_no_key_material_in_the_output` |
 | FR-60 | verified | `ci.yml#clean-install`, `ci.yml#package` |
 | FR-61 | verified | `ci.yml#clean-install`, `test_docs.py::test_npm_wrapper_matches_the_python_version` |
 | FR-62 | verified | `ci.yml#package` |

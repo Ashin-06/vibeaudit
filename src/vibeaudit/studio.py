@@ -50,11 +50,11 @@ HEADERS = {
 class Studio:
     """The scanned project and the API answers built from it."""
 
-    def __init__(self, path: str, opts):
+    def __init__(self, path: str, opts, options=None):
         from .watch import Watcher
 
         self.path = path
-        self.watcher = Watcher(path, opts)
+        self.watcher = Watcher(path, opts, options)
         self.lock = threading.RLock()  # triage holds it across its write and the rescan
         self.data: Dict[str, Any] = {}
         self.rescan()
@@ -145,8 +145,10 @@ def build(res, project) -> Dict[str, Any]:
         domains.append({"domain": name, "score": max(0, 100 - sum(WEIGHTS[f.severity] for f in mine)),
                         "categories": sorted(({**c, "rules": sorted(c["rules"].values(), key=lambda r: -r["points"])}
                                               for c in categories.values()), key=lambda c: -c["points"])})
+    summary = (res.meta.get("coverage") or {}).get("summary")
+    notes = ([summary["headline"]] if summary and not summary["complete"] else []) + res.meta.get("notes", [])
     return {"version": __version__, "root": res.root, "score": res.score, "grade": res.grade, "counts": res.counts,
-            "files_scanned": res.meta.get("files_scanned"), "notes": res.meta.get("notes", []),
+            "files_scanned": res.meta.get("files_scanned"), "coverage": summary, "notes": notes,
             "findings": findings, "routes": routes, "flows": flows, "domains": domains,
             "attack_paths": (res.meta.get("attack_graph") or {}).get("paths", []),
             "code_associations": (res.meta.get("attack_graph") or {}).get("associations", [])}
@@ -277,9 +279,9 @@ def make_server(studio: Studio, port: int = 0, token: Optional[str] = None) -> T
     return server
 
 
-def main(path: str, opts, port: int, open_browser: bool) -> int:
+def main(path: str, opts, port: int, open_browser: bool, options=None) -> int:
     print("vibeaudit studio: scanning ...", file=sys.stderr)
-    studio = Studio(path, opts)
+    studio = Studio(path, opts, options)
     server = make_server(studio, port)
     url = f"http://{HOST}:{server.server_address[1]}/#token={server.RequestHandlerClass.token}"  # type: ignore[attr-defined]
     print(f"vibeaudit studio: {url}\n(only this computer can open it; press Ctrl+C to stop)", file=sys.stderr)

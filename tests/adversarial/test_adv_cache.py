@@ -6,6 +6,7 @@ import json
 import pytest
 
 from vibeaudit import scancache, store
+from vibeaudit.files import Project
 from vibeaudit.model import Finding, Route
 
 GOOD = Finding("BE002", "app.py", 3, "m", "high", fingerprint="a" * 32)
@@ -18,8 +19,15 @@ def cache(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "cache_dir", lambda: tmp_path / "cache")
     root = tmp_path / "proj"
     root.mkdir()
-    scancache.save_snapshot(root, "fp", [GOOD], [Route("app.py", 1, "/x", ["GET"], "", "flask", "py")])
+    (root / ".dockerignore").write_text(".env\n")
+    project = Project(root)
+    project.disk = {("disk", str(root / "poetry.lock"), "exists"): False}
+    scancache.save_snapshot_info(project, "fp", [GOOD], [Route("app.py", 1, "/x", ["GET"], "", "flask", "py")])
     return root
+
+
+def load(root):
+    return scancache.load_snapshot_info(Project(root), "fp")
 
 
 def poison(root, **finding):
@@ -30,7 +38,7 @@ def poison(root, **finding):
 
 
 def test_clean_cache_round_trips(cache):
-    got = scancache.load_snapshot(cache, "fp")
+    got = load(cache)[0]
     assert got is not None and got[0][0].file == "app.py" and got[0][0].verification_status == "static"
 
 
@@ -40,13 +48,13 @@ def test_clean_cache_round_trips(cache):
 ])
 def test_poisoned_entries_are_rejected(cache, bad):
     poison(cache, **bad)
-    loaded, info = scancache.load_snapshot_info(cache, "fp")
+    loaded, info = load(cache)
     assert loaded is None and info["reason"] == "corrupt"
 
 
 def test_cache_can_never_claim_dynamic_confirmation(cache):
     poison(cache, confirmed="HTTP 200 for an unauthenticated request")
-    got = scancache.load_snapshot(cache, "fp")
+    got = load(cache)[0]
     assert got is not None and got[0][0].confirmed is None and got[0][0].verification_status == "static"
 
 
@@ -55,4 +63,23 @@ def test_route_flags_must_be_booleans(cache):
     doc = json.loads(path.read_text())
     doc["routes"][0]["has_auth"] = "yes"
     path.write_text(json.dumps(doc))
-    assert scancache.load_snapshot(cache, "fp") is None
+    assert load(cache)[0] is None
+
+
+def test_a_changed_disk_fact_is_a_miss(cache):
+    (cache / "poetry.lock").write_text("")
+    loaded, info = load(cache)
+    assert loaded is None and info["reason"] == "disk_changed"
+
+
+@pytest.mark.parametrize("bad", [
+    ["disk", "//attacker.invalid/share/x", "exists", False], ["disk", "\\\\attacker.invalid\\share", "exists", False],
+    ["disk", "C:/Windows", "dir", True], ["run", "x", False], ["disk", 5, "exists", False], ["disk"], "x", None,
+])
+def test_poisoned_disk_facts_are_rejected_before_the_disk_is_touched(cache, bad):
+    path = scancache._snapshot_path(cache)
+    doc = json.loads(path.read_text())
+    doc["disk"] = [bad] if bad is not None else None
+    path.write_text(json.dumps(doc))
+    loaded, info = load(cache)
+    assert loaded is None and info["reason"] == "corrupt"

@@ -127,6 +127,13 @@ vibeaudit probe --mcp-cmd "npx -y @example/mcp-server" --format json
 vibeaudit probe --mcp-cmd "python server.py" --pin-hash <manifest_sha256>
 ```
 
+This reads what the server says about itself. To see what your own server's tools really do, call them in a temporary
+folder with `vibeaudit mcp-test` (see [USAGE.md](USAGE.md#testing-your-own-mcp-server-vibeaudit-mcp-test)):
+
+```bash
+vibeaudit mcp-test --allow-exec -- python server.py
+```
+
 ## Available read-only tools
 
 | Tool | Purpose |

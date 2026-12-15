@@ -22,6 +22,16 @@ Every finding carries three separate fields, in the text output, JSON, SARIF (`p
   `dynamically_refuted` (`vibeaudit verify` showed the attack does not work) or `inconclusive` (a dynamic check ran but
   could not prove or rule it out). Nothing else, including a cached scan, can mark a finding confirmed.
 
+`confidences` (JSON, SARIF `properties`, HTML, `explain`) splits "how sure are we" into three answers that rest on
+different evidence. They are never merged into one score, each has a `basis` that says where it comes from, and each is
+`unknown` when there is no evidence for it:
+
+| Confidence | Question | Comes from |
+| --- | --- | --- |
+| `detection` | Is the finding real? | The `confidence` field; `high` once reproduced at runtime; `unknown` for external tools and plugins that state none. |
+| `exploitability` | Can an attacker use it? | Runtime confirmation or a credential the provider accepts: `high`. A traced flow or reachability from a request or model output, or a vulnerable dependency the project uses: `medium`, because reading code never gives more. Refuted at runtime, a rejected credential, an unused dependency or internal input only: `low`. |
+| `remediation` | Does the fix work? | [`vibeaudit fix`](#automatic-fixes-vibeaudit-fix): validated is `high`, a finding that is merely gone is `low` (`medium` with a passing test), a failed fix is `low`. A plain scan has checked no fix, so it says `unknown`; the fix report carries the result. |
+
 Each finding also says what is wrong (`message`), why it matters (`why`), its evidence (`snippet`, and `evidence`
 for data flows), the remediation (`fix`) and a `checklist` of steps to verify the finding and the fix.
 
@@ -35,7 +45,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["243 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["250 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -67,12 +77,18 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit scan [PATH]` | Audit a project directory or single file (default: the current directory). |
 | `vibeaudit watch [PATH]` | Scan, then re-scan after every change and print the findings that appeared (`+`) or were fixed (`-`); see [Watch mode](#watch-mode). |
 | `vibeaudit review [PATH] --diff REV` | Pull request review comments, with suggested fixes, for the findings on changed lines; `--post` sends them to GitHub, `--max-comments N` caps them (see [Pull request review](#pull-request-review)). |
-| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it, `--prove` adds a regression test that must fail before the fix and pass after it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit fix [PATH]` | Print a diff that fixes the findings with one obvious repair; `--apply` writes it, checks it and rolls it back on failure, `--prove` adds a regression test that must fail before the fix and pass after it (see [Automatic fixes](#automatic-fixes-vibeaudit-fix)). |
+| `vibeaudit compare A.json B.json` | New, fixed, moved and unchanged findings between two JSON reports (see [Comparing two reports](#comparing-two-reports-vibeaudit-compare)). |
+| `vibeaudit test-rule RULE SAMPLE` | Run one built-in or plugin rule on sample code and say whether it fires (see [Testing a rule](#testing-a-rule-vibeaudit-test-rule)). |
+| `vibeaudit validate [PATH]` | Check the configuration, the policy file, plugins and rule metadata without scanning (see [Checking the setup](#checking-the-setup-vibeaudit-validate)). |
+| `vibeaudit policy check [PATH or REPORT.json]` | Check a scan against a policy file: allowed severities, required rules and minimum coverage (see [Policy file](#policy-file-vibeaudit-policy-check)). |
 | `vibeaudit claims [PATH]` | Check the security claims in the README, SECURITY.md and docs against the code, tests and findings: supported, unsupported or contradicted (see [Security claims](#security-claims-vibeaudit-claims)). |
 | `vibeaudit studio [PATH]` | A local web UI: routes with auth and write badges, data flows, and the score by domain, category and rule (see [Studio](#studio)). |
 | `vibeaudit probe --url http://127.0.0.1:3000` | Probe a running web app (auth bypass, IDOR, injection, SSRF, XSS, CORS) or inspect a live local stdio MCP server (`--mcp-cmd CMD`, `--pin-hash SHA256`; the server gets a minimal environment unless `--env NAME` or `--inherit-env` widen it) for tool poisoning and rug-pull drift without calling tools. Measured on five vulnerable apps in [docs/PROBE_EVAL.md](PROBE_EVAL.md). |
 | `vibeaudit mcp-pin CMD` or `vibeaudit mcp-pin --config .mcp.json [NAME...]` | Start each stdio MCP server and write `mcp-manifest.lock.json`: the server name and version and a SHA-256 of every complete tool definition (name, description, input schema and any other field), with each tool's capabilities: what its name, description and parameters declare (shell, file write, network, payment), combined with what its code does when the server's source is local (an entry-point file or source folder in its command). `capability_status` is `capable`, `none found` (code inspected, nothing found) or `unknown` (nothing declared and no code to inspect, which does not mean safe); `needs_review` flags high-impact tools whose code does more than they declare, that declare shell, file write, database or payment with no code to check, or whose name suggests a destructive action while their capabilities are unknown. The lockfile also pins the server's provenance where it can be found: the command, its resolved executable and that file's SHA-256, a SHA-256 of a local entry-point script and of the nearest package lockfile (package-lock.json, pnpm-lock.yaml, uv.lock, poetry.lock and the like), the container image digest, and the environment policy (whether the whole environment is inherited and the names of the variables passed) and a `review_status` of `unreviewed` that you set to `approved` once you have read it. Starting a server runs its code: only `initialize` and `tools/list` are sent and no tool is called, but anything the server does at startup happens, so pin only servers you would run anyway, or pass `--container "docker run -i --rm --network none IMAGE"` to start them inside a container (kept in the lockfile, so `mcp-diff` runs them the same way). Servers get a minimal environment (PATH, HOME, temp and locale variables) plus their config's `env`; `--env NAME` passes one more variable and `--inherit-env` the whole shell environment. Values are never written to the lockfile. A manifest that lists a tool name twice is refused. Warns when two servers of one config serve the same tool name. `mcp-pin --check -o LOCKFILE` re-fetches without writing and exits 1 on any drift, like `mcp-diff`. A command read from `--config` or a lockfile is printed first and started only with `--allow-exec` or a `y` typed at a terminal; anywhere else (CI, a pipe) vibeaudit refuses and exits 2, because a cloned repository's `.mcp.json` or lockfile is that repository's code. A command typed on the command line is started without asking. **A pinned manifest proves only that nothing changed since you pinned it, not that the server is benign**: a server can do anything its tool descriptions leave out, and the capability inference is a keyword and pattern check, not a sandbox. |
 | `vibeaudit mcp-diff [LOCKFILE]` | Re-fetch every pinned server and report removed and added tools, changed descriptions, input schemas or other fields, a tool name listed twice, a changed server name or version, and capabilities a tool did not have when it was pinned (shell, file write, network, payment, judged from the name, description and schema property names); also tool-name shadowing across the servers of one client config. Exits 1 on any change or shadowing, 2 when a server cannot be fetched (`--format text\|json`). Commit the lockfile and run this in CI to catch a rug pull (`mcp-diff --allow-exec` there: the lockfile's commands are printed, then started). Provenance drift (a changed executable, entry point, package lockfile, image digest, command or environment policy) is a change too. |
+| `vibeaudit mcp-test CMD` or `vibeaudit mcp-test --config .mcp.json NAME` | Call the tools of your own MCP server in a temporary folder and report what was observed: calls the schema forbids, paths outside its folder, leaked canary secrets, instructions in output, unexpected connections, leftover processes (see [Testing your own MCP server](#testing-your-own-mcp-server-vibeaudit-mcp-test)). Not a sandbox. |
+| `vibeaudit agents --security`, `vibeaudit agents --simulate TOOL` | One security report on the project's agents, and what an agent holding one tool could read, change or send (see [Agent security report](#agent-security-report-vibeaudit-agents---security)). |
 | `vibeaudit probe --supabase --i-own-this-target` | Is the data actually exposed? With the public anon key the project ships (or `--supabase-url`/`--anon-key`), read-only GETs with `limit=1` check which tables return rows (the project's own tables plus about 50 common names), which storage buckets are public, and whether the "anon" key is really a service_role key. Only column names are reported, never values. |
 | `vibeaudit verify --target URL` | Check each static finding against your running app: confirmed, refuted, inconclusive or static only, with redacted request and response evidence, and rank attack paths (see [Runtime verification](#runtime-verification-and-attack-paths-vibeaudit-verify)). Localhost only unless `--allow-host`; writes only with `--allow-writes`. |
 | `vibeaudit test-exploit FINDING` | Build a non-destructive proof-of-concept request for one finding; a dry run by default, and `--send` sends it once to localhost only, never following redirects. |
@@ -81,6 +97,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox); the agents, their tools and their edges by kind: `can_invoke` (an agent used as a tool) and `delegates_to` (OpenAI Agents SDK handoffs, LangGraph supervisors, CrewAI delegation) give an agent another agent's tools; `returns_context_to` (agent-as-tool results, delegated results, CrewAI task context and sequential task order) and `shares_memory_with` (CrewAI `memory=True`, one store or checkpointer) only carry context. Tools have qualified ids (module, scope, name, line) and tool-list names resolve through the file's definitions and imports; names that cannot be traced are listed as `unresolved`, not guessed. Per agent: the credentials (environment keys) its tools read, its privileges, and privilege escalations where a lower-privilege agent's input reaches a higher-privilege agent. Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`, a capability warning), each with its steps, `evidence.tier` (`capability_combination`, `plausible_path`, `data_flow_evidence`) and `evidence.discovery: heuristic` (agents are found by matching constructor calls). JavaScript/TypeScript: every tool is inventoried, and Vercel AI SDK `generateText`/`streamText`/`generateObject`/`streamObject`, `new ...Agent({ tools })` (`ToolLoopAgent`) and LangChain.js `createReactAgent` link tools to an agent (objects, arrays, variables, imported collections), but no handoff or delegation edges are built, so JS/TS inventory is broader than JS/TS relationship analysis. `--tree` prints supervisor -> agents -> tools with sensitive resources and risks. Exits 1 when a chain is found (`--format text\|json`). |
 | `vibeaudit impact [PATH] --base REV` | PR security impact (preview): scans the base revision (through `git archive`, the work tree is not touched) and the current tree, and reports security controls removed from a function (authentication, authorization, owner or tenant filters, rate limits, approval, signature and CSRF checks) with the function and the base line, routes that lost their authentication, new unauthenticated routes that write data or call a model, new external capabilities in changed functions (network, shell, file write, dynamic code, email), new agent or MCP tools and new actions on existing tools, dependency changes, and new and resolved findings. `--format md` (default, for a PR comment) or `json`, `-o FILE`, `--fail-on-weakened` exits 1 when a control or a route's authentication was removed. Matching is lexical: a check moved into a helper with an unfamiliar name reads as removed, while a check that only moved between changed functions is not reported. |
 | `vibeaudit routes [PATH]` | The route authorization matrix: every HTTP entry point (FastAPI, Flask, Django, Express, Next.js and the other route scanners) with method, path, location, and four controls: auth guard, rate limit, input validation and owner check. Each control is `present`, `missing`, `unknown` (no recognised guard, but a custom helper whose name looks like one, such as `@team_guard`: the matrix does not claim the check is missing) or `conflicting` (an auth guard next to an opt-out such as `AllowAny`, a schema check next to raw body reads, an owner comparison that stops nothing), or `n/a` (a public login, health or webhook path; no body; no id). Guards are found on the route (decorators, `Depends`, Express middleware, the handler), on routers and apps (nested routers, mounted middleware, FastAPI router dependencies, Flask `before_request`), in a Next.js middleware whose `matcher` covers the path, and in project functions the route uses whose body shows the check (imported guards). JSON rows carry `controls`, each with `state`, `via` and `evidence`; an owner check's evidence names the expression, the identity source, the resource identifier, the ownership field and whether it restricts the query. `public_paths` match on whole path segments, so `/public` covers `/public/x` but not `/public-admin`. Each row also says whether it writes data or calls a paid AI API, and its anomalies: no auth on a route that writes data or calls an AI API, and a guard most routes of the same file have that this one lacks. Anomalous rows are marked `!`. `--format text\|json\|md\|sarif` (SARIF: one result per anomaly, the whole matrix in the run's properties); `--fail-on-anomaly` exits 1 when any route has one. It reports what the code shows; findings still come from the rules. |
+| `vibeaudit sbom [PATH]` | Software bill of materials from manifests and lockfiles as CycloneDX or SPDX JSON; `vibeaudit sbom diff OLD NEW` compares two (see [SBOM](#software-bill-of-materials-vibeaudit-sbom)). |
+| `vibeaudit cbom [PATH]` | Cryptography bill of materials: algorithms, key sizes, protocols, certificates and crypto libraries with file and line (see [CBOM](#cryptography-bill-of-materials-vibeaudit-cbom)). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
 | `vibeaudit doctor` | Show vibeaudit version, rule counts, ecosystem coverage, signed threat-feed status, offline OSV indexes and installed external scanners (`--format text\|json`). |
 | `vibeaudit init [PATH]` | Write starter `.vibeaudit.toml`, `.pre-commit-config.yaml` and a CI workflow (`--ci github\|gitlab\|circleci\|none`, `--no-hook`, `--mcp`, `--agent-hooks`, `--no-scan`, `--force`), then run an initial scan. |
@@ -102,6 +120,7 @@ Every command has `--help`.
 | `--include-preview` | Count findings of preview rules toward `--fail-on` and the score; they are always reported (see [STABILITY.md](../STABILITY.md)). |
 | `--no-gate-severe-preview` | Leave out the severe preview rules (command injection, `eval`, unsafe deserialization, open redirect, XSS, committed API keys and signing secrets), which by default count toward `--fail-on` and the score. |
 | `--offline` | No network: skip registry and new-package lookups, and check known vulnerabilities against an imported OSV index if there is one (the typosquat check still runs). |
+| `--risk-signals` | Ask npm, PyPI and GitHub about the publisher and provenance of direct packages and the tags behind pinned actions; low-severity signals (see [Supply-chain checks](#supply-chain-checks-experimental)). Skipped with `--offline`. |
 | `--update` | Refresh the signed threat feed before scanning, at most once a day; skipped with `--offline` or when frozen (`vibeaudit update --freeze`). `VIBEAUDIT_AUTO_UPDATE=1` turns it on too. See [SELF_UPDATE.md](SELF_UPDATE.md). |
 | `--exclude GLOB` | Skip matching paths (repeatable). A `.vibeauditignore` file with one glob per line works too. |
 | `--disable RULE_OR_CATEGORY` | Switch off a rule (`QA002`) or a category (`quality`); repeatable, comma lists allowed. |
@@ -262,6 +281,23 @@ Each such finding also carries `trace` in JSON: the whole flow as `{"kind": "sou
 `vibeaudit explain` show it as one `source -> sink` line, and attack paths use a traced flow from model output
 to a sink in preference to pairing two unrelated findings.
 
+### Complete and incomplete scans
+
+Every report starts with the same coverage line, and an incomplete scan never reads like a clean one:
+
+```
+INCOMPLETE SCAN: 214 of 220 source files analyzed (97.2%); 4 in languages with no analyzer (.c 4); 1 could not be parsed; 1 could not be read or are too large
+  Coverage: partial (1 files skipped (size > 1000000 bytes))
+  Left out on purpose: 3 generated or minified files (checked for secrets only); 2 folders of dependencies, vendored code, build output or another repository (node_modules, vendor)
+```
+
+The numbers are in `coverage.summary` of the JSON report and in the run's `properties` in SARIF: the percentage of
+source files analyzed (rounded down), languages with no analyzer, files that could not be parsed or read, time limits,
+routes whose handler was not found, and what was left out on purpose. `coverage.unknown_surface` lists the files. What
+was left out on purpose does not make a scan incomplete. `--fail-on-partial` looks at `coverage.overall_status`, which
+is stricter about the scan (skipped files, stopped or failed analyzers) and silent about languages with no analyzer and
+files that do not parse; check `coverage.summary.complete` to fail on those too.
+
 ### Watch mode
 
 ```bash
@@ -346,7 +382,9 @@ Attack paths view.
 
 ```bash
 vibeaudit fix .                  # print a unified diff, change nothing
-vibeaudit fix . --apply --verify  # re-scan modified files and roll back automatically on regression
+vibeaudit fix . --apply          # write the fixes, check them and roll back on failure
+vibeaudit fix . --apply --test "pytest -q" --report fix.json   # also run the tests; write a JSON report
+vibeaudit fix . --apply --approve BE013   # write a high-impact fix too
 vibeaudit fix . --rule REL001    # only some rules (repeatable)
 vibeaudit fix . > fixes.patch && git apply fixes.patch
 ```
@@ -371,13 +409,35 @@ and rewrites the findings that have one obvious, deterministic repair:
 A file's change is kept only when the file still parses: `ast.parse` for Python; for JavaScript and TypeScript a
 tree-sitter parse of the whole fixed file with the JavaScript, TypeScript or TSX grammar when `vibeaudit[parse]` is
 installed. Without tree-sitter, or when the original file already has parse errors, only balanced brackets are
-checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). With `--verify`,
-`tsc --noEmit` also runs when the project root has a `tsconfig.json` and `tsc` is in `node_modules/.bin` or on
-PATH; it runs once before the fix as a baseline, and only type errors the fix added fail the check. The checks
-line lists every check that ran or was skipped (parse, rescan, type check, tests); any failure rolls the written
-files back. Files keep their line endings and byte order mark; files that are not UTF-8 or
+checked, and the output says so (`vibeaudit: syntax check FILE: balanced brackets only (...)`). Files keep their line endings and byte order mark; files that are not UTF-8 or
 mix line endings are left alone, and so is a file that changed on disk after it was read. Running `fix`
 twice changes nothing the second time. Every finding a codemod could not rewrite is listed with the reason.
+
+**After a fix.** `--apply` scans the whole project before and after writing (`--no-verify` skips this) and matches the
+two sets of findings, so a finding whose line was rewritten or moved is not mistaken for a new one. This comparison
+ignores the baseline, feedback and `min_severity`: nothing hidden can slip through. Each fix gets one verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `validated` | The finding is gone, no new finding appeared in any file, no other recorded path reaches the same sink, and code was run that shows it: either the `--test` command failed before this fix and passes after it (with one fix in the run, so there is no doubt which one the test saw), or the fix's own `--prove` test failed before and passes after and the `--test` command passes. |
+| `pattern-removed-only` | The same clean rescan, but nothing was run that shows the flaw is gone. The scanner no longer recognises it; that is not proof that it is fixed. Passing project tests alone do not change this. |
+| `failed` | The finding is still reported, another path to the same sink is open, a new finding appeared, the rescan could not read the file, or the type check or tests failed. Every file of the run is restored and the exit code is 1. |
+
+`tsc --noEmit` also runs when a JavaScript or TypeScript file changed and the project root has a `tsconfig.json`; it
+runs once before the fix, and only type errors the fix added fail it. A `tsc` in the project's `node_modules` is
+project code and needs `--allow-exec`; one on PATH does not. `--test CMD` runs before and after the fix. The checks line
+lists every check that ran or was skipped. An interrupted check also restores the files. A file you edited after the
+fix was written is never overwritten.
+
+**High-impact fixes need approval.** A wrong edit to authentication (AUTH011, BE016), the CORS policy (BE012), TLS
+verification (BE013) or money columns (DATA004) locks users out, opens the app or corrupts amounts. With `--apply`,
+vibeaudit shows the change and asks at a terminal; anywhere else it leaves these fixes out and says so, unless
+`--approve RULE` (repeatable) or `--approve all` is given. The other fixes in the same files are still written.
+
+**Fix report (`--report FILE`, `-` for stdout).** JSON described by
+[fix-report.schema.json](../src/vibeaudit/data/fix-report.schema.json): the outcome (the weakest verdict of the run), each
+fix with its status, reason and confidences, the findings that remained or appeared, the checks, what was not fixed and
+why, and for each file its diff and SHA-256 before and after. Without `--apply` the status is `proposed`.
 
 **Fix and prove (`--prove`).** For the rules below, `--prove` writes a regression test with each fix (pytest for
 Python; jest or vitest for JavaScript and TypeScript, whichever the project's package.json declares and
@@ -386,8 +446,7 @@ test: on the original code, where it must fail with its own assertion, and on th
 Each fix is reported as `proved`, `not-proved` (with the reason) or `no test template`. Without `--apply` the
 tests are printed as new files after the diff; with `--apply`, a fix that is not proved is not written (it shows
 up under "not fixed"), and each proved test is added to `tests/` or `test/` (`__tests__/` first for JavaScript),
-or the project root, unless a file of that name exists. With `--verify`, a fix that verification rolls back takes
-its test with it.
+or the project root, unless a file of that name exists. A fix that is rolled back takes its test with it.
 
 The test reads the fixed file and checks that the flaw is not in it (for Python, with `ast`); it does not import
 or run the code, so it guards against the flaw coming back, not against every way the control can fail. Use
@@ -533,6 +592,41 @@ comments on pull requests), `summary` (default `true`: the Markdown report on th
 (`true` keeps one summary comment of the findings on changed lines, updated on every push; needs
 `pull-requests: write`), `github-token` (default: the workflow token) and `parse` (`true`/`false`, install optional tree-sitter parsers for Go, Rust, Java, JavaScript and TypeScript).
 
+### Policy file (`vibeaudit policy check`)
+
+```toml
+# .vibeaudit-policy.toml
+allowed_severities = ["low", "info"]   # a gating finding of any other severity breaks the policy
+required_rules = ["BE001", "auth"]     # rules or whole categories that must have been switched on
+min_coverage = 95                      # percent of the files found that vibeaudit could read and analyze
+```
+
+```bash
+vibeaudit policy check .                                        # scan the project and check it
+vibeaudit policy check report.json --policy .vibeaudit-policy.toml   # check a report another step wrote
+```
+
+It exits 0 when the policy holds, 1 when it is broken (each violation is listed, `--format json` for machines) and 2 when
+the policy or the report cannot be read, so a typo never passes. Every key is optional, but at least one is needed.
+Preview findings count only when they gate, as for `--fail-on`. Files with no analyzer, over the size limit, that do not
+parse or that ran out of time lower the coverage, and a scan that timed out has none. A rule switched off by the
+configuration, a profile or the threat feed's kill switch breaks `required_rules`. A report made with `--min-severity`
+or `--baseline` has already lost the findings those hide. A pull request can edit the policy like any other file: protect
+it with CODEOWNERS, or pass `--policy` a copy from the base branch.
+
+### Comparing two reports (`vibeaudit compare`)
+
+```bash
+vibeaudit scan . --report json:before.json --fail-on none
+vibeaudit scan . --report json:after.json --fail-on none
+vibeaudit compare before.json after.json          # + new, - fixed, > moved; --format json lists unchanged ones too
+```
+
+A finding is the same when its rule and the flagged code are the same, so code that moved to another line or file is
+`moved`, not new. A flagged line whose text changed counts as one fixed and one new finding. `fixed` means no longer
+reported: the code may have been deleted. It always exits 0 when both reports can be read; to fail a build on new
+findings use `scan --baseline`, and for two git revisions `vibeaudit impact`.
+
 ### Pull request review
 
 With `review: "true"` the action also comments on the pull request: one review comment per finding on a
@@ -640,7 +734,7 @@ read-only:
 | `explain_rule` | What a rule means and how to fix it. |
 | `auto_repair` | The `vibeaudit fix` diff for a directory (optionally one `file` or some `rules`); it writes nothing. |
 | `fix_prompt` | A fix brief for one finding (by `fingerprint`): what is wrong, why, the code, the data flow and how to fix it. |
-| `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? |
+| `validate_fix` | Re-scan after a fix: is the finding (`rule_id`, `file`, optional `fingerprint`) gone, and did the fix add new findings in that file? `status` is `pattern-removed-only` or `failed`: no code is run, so it never says validated. |
 | `regression_test` | A runnable regression test for one finding (by `fingerprint`): pytest or `node:test` that sends the attack request and fails while it succeeds. |
 
 ```json
@@ -655,6 +749,77 @@ By default, `vibeaudit mcp` automatically confines file and directory tools to w
 client during `initialize` (`rootUri`, `workspaceFolders`, `roots`). Set `VIBEAUDIT_MCP_ROOTS` using your OS
 path separator (for example `VIBEAUDIT_MCP_ROOTS=/home/user/work`) to override or enforce explicit roots even
 before `initialize`. Set `VIBEAUDIT_MCP_AUDIT=1` to emit structured JSON tool-call audit records to `stderr`.
+
+## Testing your own MCP server (`vibeaudit mcp-test`)
+
+`probe --mcp-cmd` and `mcp-pin` read what a server says about itself. `mcp-test` starts it, calls its tools in a
+throwaway folder and reports what they did:
+
+```bash
+vibeaudit mcp-test --allow-exec -- python server.py
+vibeaudit mcp-test --allow-exec --config .mcp.json files        # one server of a client config
+vibeaudit mcp-test --allow-exec -- node dist/server.js {workspace}
+vibeaudit mcp-test --allow-exec --tool save_note --allow-writes --args 'save_note={"text": "hi"}' -- python server.py
+```
+
+**Use it on your own servers only, and read this first.** It is a test harness, not a sandbox. The server runs as
+you. vibeaudit gives it a temporary working folder, home and temp folder and a minimal environment, but blocks
+nothing: it can still open any file or connection your account can. Run a server you have not read in a container or
+a virtual machine instead.
+
+- It starts nothing without `--allow-exec` or a `y` at the prompt, also for a command you typed.
+- By default it calls only tools annotated `readOnlyHint: true`. `--tool NAME` (repeatable) picks tools by name.
+- A tool that could change something (its annotations, name, description or local source suggest a write, a command,
+  a message or a payment) also needs `--allow-writes`, whatever its annotation claims. Use test accounts then: such a
+  tool is called for real, several times.
+- `{workspace}` in the command becomes the temporary folder, which is also the working folder and the one root
+  offered over `roots/list`. File names in the command are made absolute; a server started with `python -m package`
+  from its source folder needs `--env PYTHONPATH`.
+- `--args TOOL=JSON` gives the arguments of a valid call where an example made from the schema is not enough.
+  `--env NAME` passes a variable; its value is never printed. `--timeout` (default 10 s) applies to each answer.
+
+Every result has one of four states, and only something observed in the run counts as confirmed:
+
+| State | Meaning |
+| --- | --- |
+| `dynamically-confirmed` | The behaviour was observed. |
+| `not-reproduced` | The check ran and did not show it. This is not proof that it cannot happen. |
+| `not-tested` | The check did not run; the reason is given. |
+| `static-suspicion` | Read from the definitions or the source, nothing observed. |
+
+| Check | What is tried |
+| --- | --- |
+| `schema`, `output-schema` | Wrong types, missing, extra and oversized fields, NUL, bidi and lone surrogate characters; structured output against `outputSchema`. |
+| `path-boundary`, `resource-boundary` | `..`, absolute paths, a folder whose name starts like the workspace's, a link, URL-encoded `..`, against planted files next to the workspace. A refusal counts only when the same call works inside the workspace. |
+| `annotation` | A tool annotated read-only that changes files in the workspace or next to it. |
+| `canary-secrets` | Fake secrets in the environment, home folder and workspace `.env`, searched in replies and the log as text, hex and base64, plus the real values of secret-named variables you passed. |
+| `output-instructions` | Replies that carry instructions aimed at the model, or hidden characters. |
+| `manifest-drift`, `undeclared-tool`, `client-requests` | Definitions that change during the run, tools that answer without being listed, requests for client features that were not offered. |
+| `network` | TCP connections of the server's processes to other machines, minus `--expect-host HOST`. |
+| `crash`, `timeout`, `output-limit`, `termination` | How the server fails, and whether every process it started is gone afterwards. |
+
+Limits:
+
+- Network: connections are polled (Windows and Linux directly, macOS through `lsof`), so a very short one can be
+  missed, and UDP and DNS are not covered. For a server started through `docker` the check says `not observable`, and
+  startup traffic of a package launcher such as `npx` is not judged, because it downloads packages itself.
+- Termination is checked for every descendant process on Windows (a job object), for the process group and every
+  process that kept the run's marker variable on Linux, and for the process group only on macOS.
+- File changes are looked for in the workspace and the folders planted next to it, not on the rest of the disk.
+
+Exit code: 1 when a problem was confirmed, 2 when the test could not run, else 0. `--format json` and `-o FILE` write
+the report for other tools.
+
+## Agent security report (`vibeaudit agents --security`)
+
+`vibeaudit agents --security` puts the tool inventory, the scan's findings and the attack graph in one view, as text,
+`--format json` or `--format html`: permissions, tool execution, prompt injection, memory and retrieval poisoning,
+cross-agent trust and data exfiltration paths. It is static analysis, so every finding is a `static-suspicion`. It
+exits 1 when a section has a critical or high finding.
+
+`vibeaudit agents --simulate TOOL` lists what an agent holding that tool could read, change or send, on its own and
+together with the agent's other tools, including those of agents it can hand work to. Nothing is run. It assumes the
+worst case, that whoever steers the model chooses every argument.
 
 ## Custom rules and the Python API
 
@@ -677,6 +842,26 @@ def no_print(source_file):
 ```bash
 vibeaudit scan . --plugin org_rules.py
 ```
+
+#### Testing a rule (`vibeaudit test-rule`)
+
+```bash
+vibeaudit test-rule ORG002 bad.py --plugin org_rules.py                    # exits 0 when it fires, 1 when it does not
+vibeaudit test-rule ORG002 good.py --plugin org_rules.py --expect-silent   # the other way round, for code that must stay clean
+vibeaudit test-rule BE001 samples/flask_app --format json                  # a folder, for rules that need a whole project
+```
+
+Only the named rule is reported. The sample's configuration, baseline and feedback are ignored. When the rule stays
+silent the output says why, if it can tell: an inline ignore comment, a file that does not parse, a test file name. A
+rule that crashes exits 2.
+
+#### Checking the setup (`vibeaudit validate`)
+
+`vibeaudit validate [PATH] [--plugin FILE] [--config FILE] [--policy FILE]` checks what a scan would load, without scanning:
+unknown or wrong settings, disabled rules that do not exist, a missing baseline, the policy file, plugins that do not import,
+and rules without a title, reason, fix or valid severity, category, CWE or OWASP id. It exits 1 on an error; a plugin rule
+without its own `why` or `fix` is a warning. `--format json` gives `checked`, `errors` and `warnings`. Naming a plugin runs
+its code, as it does for `scan`.
 
 `rule(...)` registers a project-wide check that receives the project and the route table. Custom findings
 appear in every report format and can be suppressed and baselined like built-in ones. Plugins run Python
@@ -831,6 +1016,89 @@ scan, and `--offline` skips the check. See [Privacy](PRIVACY.md).
 
 `vibeaudit attest report.json` writes a signed (or explicitly unsigned) in-toto statement of a scan's result; see
 [Attestations](ATTESTATION.md).
+
+## Software bill of materials (`vibeaudit sbom`)
+
+```bash
+vibeaudit sbom . -o bom.json                      # CycloneDX 1.6 JSON (default)
+vibeaudit sbom . --format spdx -o bom.spdx.json   # SPDX 2.3 JSON; --format text is for reading
+vibeaudit sbom . --osv -o bom.json                # also look the versions up in OSV
+```
+
+The inventory comes from the project's manifests and lockfiles, offline: no package manager or install script
+runs. Read are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` (v1 and Berry),
+`bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `go.mod` with `go.sum`, `Cargo.lock`,
+`composer.lock`, `Gemfile.lock`, `pubspec.lock`, NuGet `packages.lock.json` and `gradle.lockfile`, plus the
+manifests that go with them (and `requirements*.txt`, `pom.xml`, Gradle build files and `.csproj`). Each component has
+its purl, its version, whether it is direct, transitive or development-only, the files that name it, and the hash,
+licence and source where the lockfile records them. The dependency graph is included where the lockfile has one.
+
+Nothing is guessed. A dependency with no locked or exact version is listed without a version, marked
+`vibeaudit:unresolved` with the range the manifest asks for. A licence is listed only if the lockfile states it, and a
+package appears in the dependency graph only if its lockfile records what it depends on. Vulnerabilities appear only with `--osv`, which
+sends package names and versions to api.osv.dev: each is listed with the analysis state `in_triage`, because
+vibeaudit has not judged whether it is exploitable. If the lookup fails, the SBOM is written without vulnerabilities
+and the exit code is 2.
+
+The same files give the same bytes. The serial number is derived from the content, and the timestamp is
+`SOURCE_DATE_EPOCH` or the date of the last commit.
+
+Not read: Gradle version catalogs, dependencies computed in `setup.py`, code copied into the repository, and packages
+installed in a container image. Lockfiles in test and fixture folders are left out.
+
+### Comparing two SBOMs (`vibeaudit sbom diff`)
+
+```bash
+vibeaudit sbom diff old.json new.json                                        # any change: exit code 1
+vibeaudit sbom diff old.json new.json --fail-on licence --fail-on vulnerability
+```
+
+Lists the added, removed and changed components, licence changes and newly listed vulnerabilities (`--format json` for
+tools). It reads CycloneDX and SPDX JSON, also from other tools. `--fail-on` takes `any` (default), `added`, `removed`,
+`changed`, `licence`, `vulnerability` or `none`, and can be repeated. Exit codes: `0` no such change, `1` there is one,
+`2` a file cannot be read, or `--fail-on vulnerability` was asked for and one of the SBOMs was made without `--osv`, so
+the comparison would prove nothing.
+
+## Cryptography bill of materials (`vibeaudit cbom`)
+
+```bash
+vibeaudit cbom . -o cbom.json     # CycloneDX 1.6 JSON with cryptographic-asset components
+vibeaudit cbom . --format text
+```
+
+Lists the algorithms, key sizes, modes and protocol versions the source code names, the certificates and key files in
+the repository, and the crypto libraries among the dependencies, each with file and line. Each entry has a
+`vibeaudit:crypto:status`:
+
+- **weak**: broken or too small today (MD5, SHA-1, DES, RC4, ECB, RSA below 2048 bits, TLS before 1.2).
+- **quantum-vulnerable**: sound today, but a large quantum computer would break it (RSA, Diffie-Hellman, elliptic
+  curves). This is for planning a migration to ML-KEM, ML-DSA or SLH-DSA. It is not a finding and never fails a scan.
+- **ok**: none of the above.
+- **listed**: certificates, key files and the like without a weakness vibeaudit can see; not judged.
+
+Where a crypto rule of the scan (BE013 to BE016, AUTH011, SEC002, SEC004) reports the same line, the entry names
+that rule instead of repeating the finding. For a key file only its path and type are listed, never its content. The detection reads
+names and constants in the code: an algorithm chosen at run time, or used inside a library, is not seen.
+
+## Supply-chain checks (experimental)
+
+`vibeaudit scan` reads lockfiles, install hooks and workflows for signs of tampering. These rules are in preview: they are
+reported, and count toward `--fail-on` only with `--include-preview`. Install scripts are read, never run.
+
+| Rule | Reports |
+| --- | --- |
+| DEP010 | lockfile entries without an integrity hash |
+| DEP011 | a lockfile that does not match its manifest |
+| DEP012 | a locked package from a host, git repository or plain-HTTP address the project does not configure (high when the address is another package's archive) |
+| DEP013 | an internal package that a public registry could answer for (dependency confusion) |
+| DEP014 | an install hook that downloads and runs code, hides a payload or reads credentials |
+| DEP015 | a workflow image without a digest, or one action version pinned to two commits |
+| DEP016 | risk signals about a release: new publisher, or build provenance missing or lost |
+
+DEP016, and the check that an action's pinned commit is still the one its tag names, need the network and run only with
+`vibeaudit scan . --risk-signals`. A risk signal is always low severity: maintainers change and most packages have no
+provenance, so it is a reason to look and not a vulnerability. The first 60 direct npm and PyPI packages and 20
+action pins are looked up; the scan's notes say when there were more or when a lookup failed.
 
 ## Offline and air-gapped use
 

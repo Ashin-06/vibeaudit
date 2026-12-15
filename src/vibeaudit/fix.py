@@ -4,8 +4,12 @@ Every codemod works on one finding and returns text edits against the original f
 findings in one file never shift each other. A file's edits are kept only when the result still parses
 (`ast.parse` for Python; for JavaScript and TypeScript a tree-sitter parse of the whole file when
 `vibeaudit[parse]` is installed, balanced brackets otherwise, and every change says which check ran).
-With `--verify`, `tsc --noEmit` also runs when the project has a tsconfig.json and tsc. Nothing is written unless the
-caller asks for it (`Plan.apply`); the default output is a unified diff.
+Nothing is written unless the caller asks for it (`Plan.apply`); the default output is a unified diff.
+
+A written fix is then checked (`verify_plan`): the findings of the whole project before and after are matched, and
+the files are rolled back when the finding is still there, another path to its sink is open, anything new appeared, or
+`tsc --noEmit` or the project's tests fail. A finding that is merely gone is `pattern-removed-only`; only a check that
+ran code makes it `validated`. `report()` writes the result as JSON (data/fix-report.schema.json).
 
 A finding without a codemod, or whose code does not have the expected shape, is reported as skipped with the
 reason. `patches()` can ask the optional LLM layer for a patch for those; it only ever writes a .patch file.
@@ -14,16 +18,18 @@ from __future__ import annotations
 
 import ast
 import difflib
+import hashlib
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from .files import not_relative
 from .lexer import js_views, match_close, py_views, split_args, stmt_end
 from .model import SEVERITY_RANK, Finding
 from .pyscan import LC_CTORS, TOKEN_LIMIT_CALLS, dotted, last_name
+from .relscan import REQUESTS_CALL
 
 Edit = Tuple[int, int, str]  # replace text[start:end] with the string
 Result = Union[List[Edit], str]  # edits, or the reason no fix was made
@@ -219,7 +225,7 @@ def fix_timeout(ctx: FileCtx, f: Finding) -> Result:
         return _rust_timeout(ctx, f)
     if ctx.kind != "py":
         return "only Python requests/urlopen, Go net/http, Java HttpClient and Rust reqwest calls are rewritten"
-    calls = py_calls_on_line(ctx, f.line, lambda c, d: (d.startswith("requests.") or d.endswith("urlopen")) and not any(
+    calls = py_calls_on_line(ctx, f.line, lambda c, d: (REQUESTS_CALL.match(d) is not None or d.endswith("urlopen")) and not any(
         k.arg in (None, "timeout") for k in c.keywords))
     if not calls:
         return "no call without a timeout on this line"
@@ -800,9 +806,10 @@ def js_check(rel: str, before: str, after: str, edits: List[Edit]) -> Tuple[bool
 TSC_DIAG = re.compile(r"^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$")
 
 
-def typecheck(root: Path) -> Tuple[str, Optional[Dict[Tuple[str, str, str], int]]]:
+def typecheck(root: Path, allow_exec: bool = True) -> Tuple[str, Optional[Dict[Tuple[str, str, str], int]]]:
     """Run `tsc --noEmit` for a project with a tsconfig.json. Returns (status, errors keyed by file, code and
-    message without positions, since a fix moves lines), or (reason it did not run, None)."""
+    message without positions, since a fix moves lines), or (reason it did not run, None). A tsc in node_modules is code
+    of the project, so without `allow_exec` only a tsc on PATH is run."""
     import shutil
     import subprocess
     from collections import Counter
@@ -811,7 +818,9 @@ def typecheck(root: Path) -> Tuple[str, Optional[Dict[Tuple[str, str, str], int]
     if not cfg.is_file():
         return "skipped (no tsconfig.json at the project root)", None
     local = root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
-    tsc = str(local) if local.is_file() else shutil.which("tsc")
+    tsc = str(local) if local.is_file() and allow_exec else shutil.which("tsc")
+    if not tsc and local.is_file():
+        return "skipped (tsc is in the project's node_modules, which is project code: pass --allow-exec to run it)", None
     if not tsc:
         return "skipped (tsc not found in node_modules/.bin or on PATH)", None
     try:
@@ -880,6 +889,12 @@ class Plan:
     changes: List[Change] = field(default_factory=list)
     skipped: List[Tuple[Finding, str]] = field(default_factory=list)
     written: List[Change] = field(default_factory=list)  # changes `apply()` actually wrote
+    before: Optional[List[Finding]] = None  # the project's findings before the fix, for `verify_plan`
+    scan_opts: Any = None  # the options `before` was scanned with, when not the caller's own
+    project: Any = None
+    max_tokens: int = MAX_OUTPUT_TOKENS
+    tsc_before: Optional[Dict[Tuple[str, str, str], int]] = None  # type errors before the fix: only new ones fail it
+    tests_before: Optional[bool] = None  # whether the --test command passed before the fix; None when it was not run
 
     def diff(self) -> str:
         return "".join(c.diff() for c in self.changes)
@@ -903,6 +918,15 @@ class Plan:
             if write_atomic(c.path, c.encoded()):
                 self.written.append(c)
         return [c.file for c in self.written]
+
+    def hold(self, rules: AbstractSet[str], reason: str) -> None:
+        """Take every fix of `rules` out of the plan, keeping the other fixes in the same files."""
+        held = [f for f in self.fixed if f.rule_id in rules]
+        if held:
+            again = plan_findings(self.root, [f for f in self.fixed if f.rule_id not in rules], self.project,
+                                  max_tokens=self.max_tokens)
+            self.changes = again.changes
+            self.skipped += again.skipped + [(f, reason) for f in held]
 
 
 def read_text(path: Path) -> Union[Tuple[str, str, bool], str]:
@@ -1006,85 +1030,248 @@ def plan(root: str, rules: Sequence[str] = (), opts=None, max_tokens: int = MAX_
     wanted = {r.upper() for r in rules}
     findings = [f for f in res.findings if not wanted or f.rule_id in wanted]
     findings.sort(key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.file, f.line))
-    out = plan_findings(Path(root), findings, Project(Path(root), opts.excludes, opts.max_file_bytes), max_tokens=max_tokens)
-    out._pre_scan_fps = {f.fingerprint for f in res.findings}  # type: ignore[attr-defined]
+    out_project = Project(Path(root), opts.excludes, opts.max_file_bytes)
+    out = plan_findings(Path(root), findings, out_project, max_tokens=max_tokens)
+    out.before, out.project, out.max_tokens = res.findings, out_project, max_tokens
     return out
 
 
-def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Optional[str] = None) -> dict:
-    """Re-scan after `applied_plan.apply()` to verify fixed findings cleared and no new findings appeared;
-    rolls back the files it wrote when verification fails, unless they were edited again since."""
+# ------------------------------------------------------------------ after the fix
+# a wrong edit here locks users out, opens the app or corrupts money: written only with --approve or a yes at the prompt
+HIGH_IMPACT = {"AUTH011": "authentication", "BE016": "authentication", "BE012": "CORS policy",
+               "BE013": "TLS verification", "DATA004": "money columns"}
+STATUSES = ("validated", "pattern-removed-only", "failed")
+
+
+def refused(proposed: Plan, approved: Sequence[str]) -> List[str]:
+    """The high-impact rules in `proposed` that may not be written: not in `approved` (rule ids, or "all") and, at a
+    terminal, not answered with yes."""
+    import sys
+
+    said = {r.strip().upper() for spec in approved for r in spec.split(",") if r.strip()}
+    out = []
+    for rule in sorted({f.rule_id for f in proposed.fixed} & set(HIGH_IMPACT)):
+        if rule in said or "ALL" in said:
+            continue
+        if not (sys.stdin and sys.stdin.isatty()):
+            out.append(rule)
+            continue
+        for c in proposed.changes:
+            if any(f.rule_id == rule for f in c.fixed):
+                sys.stderr.write(c.diff())
+        places = ", ".join(f"{f.file}:{f.line}" for f in proposed.fixed if f.rule_id == rule)
+        sys.stderr.write(f"{rule} changes {HIGH_IMPACT[rule]} at {places}. Write it? [y/N] ")
+        sys.stderr.flush()
+        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+            out.append(rule)
+    return out
+
+
+def snapshot(applied_plan: Plan, opts) -> None:
+    """Scan once more before writing, with nothing hidden: a finding in the baseline, below --min-severity or marked a
+    false positive must not look new after the fix rewrites its line, and a path still open must not stay hidden."""
+    from dataclasses import replace
+
+    from .scanner import scan
+
+    applied_plan.scan_opts = replace(opts, baseline=None, feedback=False, min_severity="info", changes=None)
+    applied_plan.before = scan(str(applied_plan.root), applied_plan.scan_opts).findings
+
+
+def run_tests(root: Path, cmd: str) -> Tuple[bool, str]:
+    """(the command exited 0, what happened). The user typed the command, so it needs no further consent."""
+    import shlex
+    import subprocess
+
+    try:
+        run = subprocess.run(cmd if os.name == "nt" else shlex.split(cmd), cwd=root, capture_output=True,  # noqa: S603 - the user passes --test
+                             text=True, encoding="utf-8", errors="replace", timeout=1800)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return False, f"failed to run: {e}"
+    return run.returncode == 0, "passed" if run.returncode == 0 else f"failed (exit {run.returncode})"
+
+
+def rollback(changes: Sequence[Change]) -> List[str]:
+    """Restore every file that still holds exactly what the fix wrote; returns the files restored."""
     from .store import write_atomic
+
+    done = []
+    for c in changes:
+        try:
+            if c.path.is_symlink() or c.path.read_bytes() != c.encoded():
+                continue  # edited after the fix was written or turned into a symlink: keep untouched
+        except OSError:
+            continue
+        if write_atomic(c.path, c.original):
+            done.append(c.file)
+    return done
+
+
+def _sink(f: Finding) -> Optional[Tuple[str, int]]:
+    snk = (f.evidence or {}).get("sink")
+    return (str(snk.get("file")), int(snk.get("line") or 0)) if isinstance(snk, dict) else None
+
+
+def _unread(res) -> Dict[str, str]:
+    """Files the rescan could not analyze: a finding missing from one of them says nothing."""
+    cov = (getattr(res, "meta", None) or {}).get("coverage") or {}
+    out = {u["file"]: u["reason"] for u in (cov.get("unknown_surface") or {}).get("files") or []}
+    for info in (cov.get("scanners") or {}).values():
+        out.update({rel: "its checks did not finish" for rel in (info.get("skipped_files") or []) + (info.get("errors") or [])})
+    return out
+
+
+def verify_plan(root: Path, applied_plan: Plan, opts, scan_fn=None, test_cmd: Optional[str] = None,
+                proved: AbstractSet[Tuple[str, str]] = frozenset(), allow_exec: bool = True) -> dict:
+    """Check the fixes `applied_plan.apply()` wrote and roll its files back when any check fails.
+
+    Every fixed finding gets a status. `failed`: it is still reported, another path reaches the same sink, or the plan
+    was rolled back. `pattern-removed-only`: the rescan is clean and nothing more is known. `validated`: the rescan is
+    clean and code was run that shows it: the `--test` command failed before this one fix and passes after it, or the
+    fix's own `--prove` test (`proved`: file and rule) failed before and passes after and the `--test` command passes."""
+    try:
+        return _verify(root, applied_plan, opts, scan_fn, test_cmd, proved, allow_exec)
+    except BaseException:  # an interrupted or crashed check must not leave an unchecked fix behind
+        rollback(applied_plan.written)
+        raise
+
+
+def _verify(root: Path, applied_plan: Plan, opts, scan_fn, test_cmd: Optional[str],
+            proved: AbstractSet[Tuple[str, str]], allow_exec: bool) -> dict:
+    from .compare import edited_places, match
 
     if scan_fn is None:
         from .scanner import scan as scan_fn
 
-    after = scan_fn(str(root), opts)
+    after = scan_fn(str(root), applied_plan.scan_opts or opts)
     written = applied_plan.written  # skipped files were never changed, so they are neither checked nor restored
     fixed = [f for c in written for f in c.fixed]
-    touched = {c.file for c in written}
-    after_fps = {f.fingerprint for f in after.findings}
-    remaining = [
-        {"rule_id": f.rule_id, "file": f.file, "line": f.line}
-        for f in fixed if f.fingerprint in after_fps
-    ]
-    pre_res = getattr(applied_plan, "_pre_scan_fps", None)
-    if pre_res is None:
-        introduced = []
-    else:
-        before_all = set(pre_res)
-        introduced = [
-            {"rule_id": f.rule_id, "file": f.file, "line": f.line}
-            for f in after.findings if f.file in touched and f.fingerprint not in before_all
-        ]
+    unread = _unread(after)
+    where = edited_places({c.file: (c.before, c.after) for c in written})
+    # the plan's own finding objects may come from another scan than `before`: find them there by fingerprint
+    known = applied_plan.before
+    twin = {f.fingerprint: f for f in known or [] if f.fingerprint}
+    target = {id(f): twin.get(f.fingerprint, f) for f in fixed}
+    pairs, _gone, new = match([*(known or []), *(t for t in target.values() if t.fingerprint not in twin)], after.findings, where)
+    still = {id(a): b for a, b in pairs}
+    if known is None:
+        new = []
+
+    def brief(f: Finding) -> dict:
+        return {"rule_id": f.rule_id, "file": f.file, "line": f.line, "message": f.message}
+
+    def open_paths(f: Finding) -> List[dict]:
+        """Findings of the same rule or weakness whose recorded flow ends in the same sink."""
+        sink = _sink(f)
+        if sink is None:
+            return []
+        at = where(Finding("", sink[0], sink[1], ""), False)
+        return [brief(g) for g in after.findings if g is not still.get(id(target[id(f)]))
+                and (g.rule_id == f.rule_id or (f.cwe and g.cwe == f.cwe)) and (s := _sink(g)) is not None
+                and s[0] == sink[0] and where(Finding("", s[0], s[1], ""), True) == at]
+
+    problems: Dict[int, str] = {}
+    paths: Dict[int, List[dict]] = {}
+    for f in fixed:
+        paths[id(f)] = open_paths(f)
+        if id(target[id(f)]) in still:
+            problems[id(f)] = "the finding is still reported after the fix"
+        elif paths[id(f)]:
+            problems[id(f)] = "another path to the same sink is still open"
+        elif f.file in unread:
+            problems[id(f)] = f"the rescan could not analyze the file ({unread[f.file]})"
+    remaining = [brief(still[id(target[id(f)])]) for f in fixed if id(target[id(f)]) in still]
+    introduced = [brief(f) for f in new]
+    clean = not problems and not introduced
     checks = {"parse": "passed (" + "; ".join(f"{c.file}: {c.check}" for c in written) + ")",
-              "rescan": "passed" if not remaining and not introduced else "failed",
+              "rescan": "passed" if clean else "failed",
               "type check": "skipped (no JavaScript or TypeScript file was changed)",
               "tests": "skipped (pass --test CMD to run the project's tests)",
               "build, authorization behaviour": "not run by vibeaudit"}
     types_ok = True
     if any(c.file.lower().endswith(JS_FIX_EXTS) for c in written):
-        status, errs = typecheck(root)
+        status, errs = typecheck(root, allow_exec)
         if errs is None:
             checks["type check"] = f"tsc --noEmit {status}"
         else:
-            before = getattr(applied_plan, "_tsc_before", None) or {}
-            new = sum(max(0, n - before.get(k, 0)) for k, n in errs.items())
-            types_ok = not new
+            before = applied_plan.tsc_before or {}
+            added = sum(max(0, n - before.get(k, 0)) for k, n in errs.items())
+            types_ok = not added
             checks["type check"] = "tsc --noEmit passed" + (f" (no new errors; {status} already there)" if errs else "") \
-                if types_ok else f"tsc --noEmit failed ({new} new errors)"
-    tests_ok = True
-    if test_cmd and checks["rescan"] == "passed" and types_ok:
-        import shlex
-        import subprocess
-
-        try:
-            run = subprocess.run(test_cmd if os.name == "nt" else shlex.split(test_cmd), cwd=root, capture_output=True,  # noqa: S603 - the user passes --test
-                                 text=True, timeout=1800)
-            tests_ok = run.returncode == 0
-            checks["tests"] = "passed" if tests_ok else f"failed (exit {run.returncode})"
-        except (OSError, subprocess.SubprocessError, ValueError) as e:
-            tests_ok = False
-            checks["tests"] = f"failed to run: {e}"
-    ok = not remaining and not introduced and tests_ok and types_ok
-    rolled_back = []
-    if not ok:
-        for c in written:
-            try:
-                if c.path.is_symlink() or c.path.read_bytes() != c.encoded():
-                    continue  # edited after the fix was written or turned into a symlink: keep untouched
-            except OSError:
-                continue
-            if write_atomic(c.path, c.original):
-                rolled_back.append(c.file)
+                if types_ok else f"tsc --noEmit failed ({added} new errors)"
+    tests_ok: Optional[bool] = None
+    if test_cmd and clean and types_ok:
+        tests_ok, checks["tests"] = run_tests(root, test_cmd)
+    ok = clean and types_ok and tests_ok is not False
+    rolled_back = [] if ok else rollback(written)
+    results = []
+    for f in fixed:
+        proof = (f.file, f.rule_id) in proved
+        if not ok:
+            status = "failed"
+            reason = problems.get(id(f)) or "rolled back with the other fixes: " + (
+                "the fix introduced new findings" if introduced else "another fix in this run failed" if problems else
+                "the type check failed" if not types_ok else "the tests failed")
+        elif tests_ok and applied_plan.tests_before is False and len(fixed) == 1:
+            status, reason = "validated", "the test command failed before the fix and passes after it"
+        elif tests_ok and proof:
+            status, reason = "validated", "its regression test fails before the fix and passes after it, and the test command passes"
+        else:
+            status = "pattern-removed-only"
+            reason = "the rescan no longer reports it and nothing new appeared; " + (
+                "no test shows that the flaw is gone" if tests_ok else
+                "its regression test only reads the code, and the project's tests were not run" if proof else
+                "no code was run to check the behaviour")
+        f.fix_validation = {"status": status, "reason": reason, "proved": proof, "tests": tests_ok}
+        results.append({"finding": f, "status": status, "reason": reason, "open_paths": paths[id(f)]})
+    found = {r["status"] for r in results}
     return {
         "ok": ok,
+        "outcome": next((s for s in reversed(STATUSES) if s in found), "failed" if not ok else "pattern-removed-only"),
         "rolled_back": not ok,
         "rolled_back_files": rolled_back,
-        "resolved": len(fixed) - len(remaining),
+        "results": results,
         "remaining": remaining,
         "introduced": introduced,
+        "findings_before": None if known is None else len(known),
+        "findings_after": len(after.findings),
         "checks": checks,
+    }
+
+
+def report(result: Plan, verified: Optional[dict] = None, applied: bool = False) -> Dict[str, Any]:
+    """The machine-readable result of one `vibeaudit fix` run (data/fix-report.schema.json)."""
+    from . import __version__
+
+    def row(f: Finding, **more: Any) -> Dict[str, Any]:
+        return {"rule_id": f.rule_id, "severity": f.severity, "file": f.file, "line": f.line, "message": f.message,
+                "fingerprint": f.fingerprint, "high_impact": HIGH_IMPACT.get(f.rule_id), **more}
+
+    checked = {id(r["finding"]): r for r in (verified or {}).get("results", [])}
+    written: Set[str] = {c.file for c in result.written}
+    fixes = []
+    for c in result.changes:
+        for f in c.fixed:
+            r = checked.get(id(f))
+            status = r["status"] if r else "proposed" if not applied else "unverified" if c.file in written else "not-written"
+            reason = r["reason"] if r else {"proposed": "shown as a diff, not written", "unverified": "written without a check (--no-verify)",
+                                            "not-written": "the file changed on disk after it was read"}[status]
+            fixes.append(row(f, status=status, reason=reason, open_paths=r["open_paths"] if r else [], confidences=f.confidences))
+    v = verified or {}
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    return {
+        "tool": "vibeaudit", "version": __version__, "schema_version": 1, "root": str(result.root), "applied": applied,
+        "outcome": v.get("outcome") or ("nothing-to-fix" if not fixes else "proposed" if not applied else "unverified"),
+        "fixes": fixes,
+        "not_fixed": [row(f, reason=r) for f, r in result.skipped if f.rule_id in FIXERS],
+        "no_codemod": sum(f.rule_id not in FIXERS for f, _r in result.skipped),
+        "files": [{"file": c.file, "written": c.file in written, "rolled_back": c.file in v.get("rolled_back_files", []),
+                   "syntax_check": c.check, "sha256_before": sha(c.original), "sha256_after": sha(c.encoded()), "diff": c.diff()}
+                  for c in result.changes],
+        "comparison": {"findings_before": v["findings_before"], "findings_after": v["findings_after"],
+                       "remaining": v["remaining"], "introduced": v["introduced"]} if v else None,
+        "checks": v.get("checks", {}),
+        "rolled_back": bool(v.get("rolled_back")),
     }
 
 

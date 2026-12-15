@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import ast
+import math
 import os
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from .files import Project, SourceFile
+from .store import loads_json, loads_toml
 
 LANG_EXTS: Dict[str, Tuple[str, ...]] = {
     "python": (".py",),
@@ -80,9 +83,29 @@ NO_ANALYZER_EXTS = frozenset((
 UNKNOWN_LISTED = 200  # the list is capped, the count is not
 
 
+SOURCE_EXTS = frozenset(e for exts in LANG_EXTS.values() for e in exts) | NO_ANALYZER_EXTS
+
+
+def _bad_manifest(sf: SourceFile) -> bool:
+    """A package.json or pyproject.toml nobody can read: its dependencies and settings go unchecked."""
+    name = sf.rel.rsplit("/", 1)[-1]
+    if name not in ("package.json", "pyproject.toml") or sf.text is None or sf.is_test:
+        return False
+    try:
+        (loads_json if name == "package.json" else loads_toml)(sf.text)
+    except ValueError:
+        return True
+    return False
+
+
 def unknown_surface(project: Project, timed_out: bool = False, guard_skipped: Any = ()) -> Dict[str, Any]:
     """Files the scanner could not read, parse or understand, or whose checks ran out of their time budget:
     counted and listed, never skipped silently."""
+    files = _unknown_files(project, timed_out, guard_skipped)
+    return {"count": len(files), "files": files[:UNKNOWN_LISTED]}
+
+
+def _unknown_files(project: Project, timed_out: bool, guard_skipped: Any) -> List[Dict[str, str]]:
     over_budget = set()
     for entry in guard_skipped:
         rel, _sep, rest = str(entry).partition(": ")
@@ -93,8 +116,10 @@ def unknown_surface(project: Project, timed_out: bool = False, guard_skipped: An
         reason = "timed_out" if sf.rel in over_budget else ""
         if reason:
             pass
-        elif sf.skip_reason in ("size_limit", "read_error"):
+        elif sf.skip_reason in ("size_limit", "read_error", "symlink_escape"):
             reason = sf.skip_reason
+        elif sf.skip_reason == "binary" and _ext(sf.rel) in SOURCE_EXTS:
+            reason = "binary_content"  # a NUL byte in a .js file: the runtime still runs it
         elif _ext(sf.rel) in NO_ANALYZER_EXTS:
             reason = "no_analyzer"
         elif sf.kind == "py" and sf.text is not None and not sf.secrets_only:
@@ -105,9 +130,82 @@ def unknown_surface(project: Project, timed_out: bool = False, guard_skipped: An
                     sf.cache["unparsed"] = True
             if sf.cache.get("unparsed"):
                 reason = "parse_error"
+        elif _bad_manifest(sf):
+            reason = "parse_error"
         if reason:
             files.append({"file": sf.rel, "reason": reason})
-    return {"count": len(files), "files": files[:UNKNOWN_LISTED]}
+    for item in project.skipped_files:  # a folder or a file discovery was not allowed to read
+        if item.get("reason") == "read_error":
+            files.append({"file": item["file"], "reason": "read_error"})
+    return files
+
+
+def summarize(project: Project, unknown: List[Dict[str, str]], guard_entries: List[Any], routes: List[Any],
+              reasons: List[str], code_checked: bool) -> Dict[str, Any]:
+    """How much of the project this scan looked at, in the numbers every report shows. `code_checked` is False when
+    the scan's time limit cut the code checks short: then no file was fully analyzed."""
+    source = [sf for sf in project.files if _ext(sf.rel) in SOURCE_EXTS and sf.skip_reason != "generated_bundle"]
+    why = Counter(u["reason"] for u in unknown)
+    stopped = {rel for rel, _step in map(_parse_guard, guard_entries)}
+    missed = {u["file"] for u in unknown} | stopped
+    analyzed = sum(1 for sf in source if sf.rel not in missed) if code_checked else 0
+    unsupported = Counter(_ext(u["file"]) for u in unknown if u["reason"] == "no_analyzer")
+    out: Dict[str, Any] = {
+        "complete": not (reasons or unknown),
+        "source_files": len(source),
+        "source_files_analyzed": analyzed,
+        # rounded down: 100 means every file
+        "percent_analyzed": math.floor(1000 * analyzed / len(source)) / 10 if source else None,
+        "unsupported_files": why["no_analyzer"],
+        "unsupported_types": dict(sorted(unsupported.items())),
+        "parser_failures": why["parse_error"],
+        "timeouts": len({sf.rel for sf in project.files} & stopped),
+        "unreadable_files": sum(why[r] for r in ("size_limit", "read_error", "symlink_escape", "binary_content")),
+        "generated_files": sum(1 for sf in project.files if sf.skip_reason == "generated_bundle"),
+        "excluded_folders": sorted(project.excluded_dirs)[:UNKNOWN_LISTED],
+        "excluded_files": project.excluded_count,
+        "links_out_of_project": sum(1 for item in project.skipped_files if item.get("reason") == "symlink_escape"),
+        "routes_found": len(routes),
+        "routes_not_analyzed": sum(1 for r in routes if not r.resolved or r.file in stopped),
+    }
+    out["complete"] = out["complete"] and not out["routes_not_analyzed"]
+    out["headline"] = headline(out)
+    return out
+
+
+def _n(count: int, what: str) -> str:
+    return f"{count} {what}{'' if count == 1 else 's'}"
+
+
+def headline(s: Dict[str, Any]) -> str:
+    """One line for every report. A complete and an incomplete scan never start with the same words."""
+    if s["source_files"]:
+        share = f"{s['source_files_analyzed']} of {_n(s['source_files'], 'source file')} analyzed ({s['percent_analyzed']:g}%)"
+    else:
+        share = "no source files found"
+    if s["complete"]:
+        return f"Complete scan: {share}"
+    types = ", ".join(f"{ext} {n}" for ext, n in s["unsupported_types"].items())
+    parts = [text for count, text in (
+        (s["unsupported_files"], f"{s['unsupported_files']} in languages with no analyzer ({types})"),
+        (s["parser_failures"], f"{s['parser_failures']} could not be parsed"),
+        (s["unreadable_files"], f"{s['unreadable_files']} could not be read or are too large"),
+        (s["timeouts"], f"{s['timeouts']} stopped by a time or nesting limit"),
+        (s["routes_not_analyzed"], f"{_n(s['routes_not_analyzed'], 'route')} with a handler that was not analyzed"),
+    ) if count]
+    return "; ".join([f"INCOMPLETE SCAN: {share}", *parts])
+
+
+def left_out(s: Dict[str, Any]) -> str:
+    """What was left out on purpose: not a gap, but a reader should see it. Empty when nothing was."""
+    folders = s["excluded_folders"]
+    return "; ".join(text for count, text in (
+        (s["generated_files"], f"{_n(s['generated_files'], 'generated or minified file')} (checked for secrets only)"),
+        (len(folders), f"{_n(len(folders), 'folder')} of dependencies, vendored code, build output or another repository "
+                       f"({', '.join(folders[:5])}{', ...' if len(folders) > 5 else ''})"),
+        (s["excluded_files"], f"{_n(s['excluded_files'], 'file')} by exclude patterns"),
+        (s["links_out_of_project"], f"{_n(s['links_out_of_project'], 'file')} behind a link out of the project"),
+    ) if count)
 
 
 def _parse_guard(entry: Any) -> Tuple[str, str]:
@@ -132,6 +230,8 @@ def build(
     history_info: Optional[Dict[str, Any]],
     scan_timed_out: bool = False,
     external_status: Optional[Dict[str, Dict[str, str]]] = None,
+    routes: Optional[list] = None,
+    code_checked: bool = True,
 ) -> Dict[str, Any]:
     """Summarize exact analyzer coverage, skipped inputs, errors, and incomplete reasons."""
     skipped_size = [sf.rel for sf in project.files if sf.skip_reason == "size_limit"]
@@ -209,11 +309,16 @@ def build(
             "bytes_scanned": history_info.get("bytes_scanned", 0),
         }
 
+    unlisted = sum(1 for item in project.skipped_files if item.get("reason") == "read_error")
+    replaced = sum(1 for sf in project.files if sf.skip_reason == "symlink_escape")
+
     incomplete_reasons: List[str] = []
     if skipped_size:
         incomplete_reasons.append(f"{len(skipped_size)} files skipped (size > {opts.max_file_bytes} bytes)")
-    if skipped_read:
-        incomplete_reasons.append(f"{len(skipped_read)} files unreadable (OS I/O error)")
+    if skipped_read or unlisted:
+        incomplete_reasons.append(f"{len(skipped_read) + unlisted} files unreadable (OS I/O error)")
+    if replaced:
+        incomplete_reasons.append(f"{replaced} files replaced during the scan by a link out of the project")
     if guard_skipped:
         incomplete_reasons.append(f"{len(guard_skipped)} analyzer steps skipped (timeout or recursion guard)")
     if guard_errors:
@@ -227,8 +332,12 @@ def build(
         if info.get("isolation") == "partial":
             detail = info.get("detail") or "repo ignore files may apply"
             incomplete_reasons.append(f"{tool_name} partially isolated under --no-config ({detail})")
+        elif info.get("status") == "failed":
+            incomplete_reasons.append(f"{tool_name} {info.get('detail') or 'failed'}")
 
+    unknown = _unknown_files(project, scan_timed_out, guard_skipped)
     return {
+        "summary": summarize(project, unknown, [*guard_skipped, *guard_errors], routes or [], incomplete_reasons, code_checked),
         "overall_status": "partial" if incomplete_reasons else "complete",
         "config_mode": "ignored (--no-config)" if getattr(opts, "no_config", False) else "project",
         "files_discovered": len(project.files),
@@ -243,5 +352,5 @@ def build(
         "incomplete_reasons": incomplete_reasons,
         "scanners": scanners,
         "external": ext_map,
-        "unknown_surface": unknown_surface(project, scan_timed_out, guard_skipped),
+        "unknown_surface": {"count": len(unknown), "files": unknown[:UNKNOWN_LISTED]},
     }

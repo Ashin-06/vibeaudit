@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, routematrix, slopscan, storagescan, trustscan, voicescan
+from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, routematrix, slopscan, storagescan, supplychain, trustscan, voicescan
 from .guard import GUARD, finditer
-from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, Project, SourceFile, read_ignore_file, _matches
+from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, VALUES, Project, SourceFile, depend, probe, read_ignore_file, _matches
 from .lexer import py_views
 from .phpscan import php_views
 from .rustscan import rust_views
@@ -150,6 +150,21 @@ def _git_root(root: Path) -> Optional[Path]:
     return top
 
 
+def copied_env(ctx: Path) -> str:
+    """The first .env file in a Docker build context that `COPY .` puts in the image, or "". Only files that set a
+    value count (not `use flake` in .envrc, not `TOKEN=` left empty)."""
+    try:
+        envs = [p.name for p in sorted(ctx.glob(".env*")) if p.is_file() and not ENV_EXAMPLE_RE.search(p.name)
+                and env_has_secret(p.read_text(encoding="utf-8", errors="replace")[:100000])]
+    except OSError:  # deleted while it was read
+        return ""
+    ignore = [p for p in read_ignore_file(ctx / ".dockerignore") if not p.startswith("!")]
+    return envs[0] if envs and not any(_matches(e, ignore) for e in envs) else ""
+
+
+VALUES["copied_env"] = lambda project, ctx: copied_env(Path(ctx))
+
+
 def outer_repo_state(root: Path) -> str:
     """What QA001/QA002 read outside a subfolder scan (tests and CI at the enclosing git root), for cache keys."""
     top = _git_root(root)
@@ -255,7 +270,7 @@ class ProjectScanner:
         for sf in self.p.files:
             if sf.text is not None:
                 GUARD.run(sf.rel, "configuration checks", self._file, sf)
-        for step in (self.supabase_sql, self.env_files, self.lockfiles, self.tests_and_ci, self.express_headers, self.route_checks, self.api_checks):
+        for step in (self.supabase_sql, self.env_files, self.lockfiles, self.supply_chain, self.tests_and_ci, self.express_headers, self.route_checks, self.api_checks):
             GUARD.run("<project>", step.__name__.replace("_", " "), step)
 
     def _file(self, sf: SourceFile) -> None:
@@ -319,13 +334,10 @@ class ProjectScanner:
             if m and SECRET_ENV_NAME.search(m.group(1)) and not H.PLACEHOLDER.search(m.group(3)) and len(m.group(3)) >= 6:
                 self.add(sf, i, "CFG003", f"{m.group(1)} is baked into the image.")
             if re.match(r"(?i)^(?:COPY|ADD)\s+(?:--\S+\s+)*\.\s+\S+", line):
-                ctx = sf.path.parent
-                # only env files that set a value (not `use flake` in .envrc, not `TOKEN=` left empty)
-                envs = [p for p in ctx.glob(".env*") if p.is_file() and not ENV_EXAMPLE_RE.search(p.name)
-                        and env_has_secret(p.read_text(encoding="utf-8", errors="replace")[:100000])]
-                ignore = read_ignore_file(ctx / ".dockerignore")
-                if envs and not any(_matches(e.name, [p for p in ignore if not p.startswith("!")]) for e in envs):
-                    self.add(sf, i, "CFG009", f"`{line[:60]}` copies {envs[0].name} into the image (no .dockerignore entry).")
+                env = copied_env(sf.path.parent)
+                depend(("copied_env", str(sf.path.parent)), env)  # a local .env is git-ignored: not a listed file
+                if env:
+                    self.add(sf, i, "CFG009", f"`{line[:60]}` copies {env} into the image (no .dockerignore entry).")
         image_line = lines[last_from - 1] if last_from else ""
         if last_from and not has_user and not re.search(r"(?i)nonroot|distroless.*:nonroot|scratch", image_line):
             self.add(sf, last_from, "CFG001", "The final image never switches to a non-root USER.")
@@ -515,32 +527,20 @@ class ProjectScanner:
             return
         for key in ("preinstall", "install", "postinstall", "prepare"):
             val = str(scripts.get(key, ""))
-            if re.search(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b", val) and re.search(r"\|\s*(?:ba|z)?sh\b|\|\s*node\b|\biex\b|eval", val):
+            if supplychain.downloads_and_runs(val):
                 line = next((i for i, ln in enumerate(sf.lines, 1) if f'"{key}"' in ln), 1)
                 self.add(sf, line, "DEP006", f"`{key}` script downloads and executes remote code.")
 
     # ---------------------------------------------------------- env files
     def env_files(self) -> None:
-        root = self.p.root
-        candidates = set()
-        for f in self.p.files:
-            if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel):
-                candidates.add(f.rel)
-        if not self.p.is_git:
-            for path in root.glob("**/.env*"):
-                rel = path.relative_to(root).as_posix()
-                if path.is_file() and ENV_FILE_RE.search(rel) and not ENV_EXAMPLE_RE.search(rel) and "node_modules" not in rel:
-                    candidates.add(rel)
-        for rel in sorted(candidates):
+        for rel in sorted(f.rel for f in self.p.files if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel)):
             if self.p.is_git:
                 if rel in self.p.tracked and self._has_secret_value(rel):
                     self.add(rel, 0, "SEC006", f"{rel} is tracked by git and contains secret values.")
                 elif rel in self.p.untracked:
                     self.add(rel, 0, "SEC007", f"{rel} is not covered by .gitignore.")
-            else:
-                from .files import gitignore_covers
-                if not gitignore_covers(root, rel):
-                    self.add(rel, 0, "SEC007", f"{rel} is not covered by .gitignore.")
+            else:  # outside a repository, discovery already left out the files .gitignore covers
+                self.add(rel, 0, "SEC007", f"{rel} is not covered by .gitignore.")
 
     def _has_secret_value(self, rel: str) -> bool:
         """Committed .env templates with empty or placeholder values are fine; real values are not."""
@@ -567,14 +567,17 @@ class ProjectScanner:
                 deps = data.get("dependencies") if isinstance(data, dict) else None
                 # a published library (it lists the files it ships and is not private) leaves the lockfile out on purpose
                 library = isinstance(data, dict) and not data.get("private") and isinstance(data.get("files"), list)
-                if isinstance(deps, dict) and deps and not library and not any((d / lk).exists() for lk in LOCKS):
-                    if not any((p / lk).exists() for p in d.parents for lk in LOCKS if self.p.root in (p, *p.parents)):
+                if isinstance(deps, dict) and deps and not library and not any(probe(d / lk, "exists") for lk in LOCKS):
+                    if not any(probe(p / lk, "exists") for p in d.parents for lk in LOCKS if self.p.root in (p, *p.parents)):
                         self.add(f, 1, "DEP005", "package.json has dependencies but no lockfile is committed.")
             elif re.fullmatch(r"requirements[\w.-]*\.txt", name) and not f.is_test and not re.search(r"(?:^|/)docs?/", f.rel):
                 reqs = [ln.strip() for ln in f.lines if ln.strip() and not ln.strip().startswith(("#", "-"))]
                 unpinned = [r for r in reqs if "==" not in r and "@" not in r]
-                if reqs and len(unpinned) * 2 > len(reqs) and not any((d / lk).exists() for lk in PY_LOCKS):
+                if reqs and len(unpinned) * 2 > len(reqs) and not any(probe(d / lk, "exists") for lk in PY_LOCKS):
                     self.add(f, 1, "DEP005", f"{len(unpinned)} of {len(reqs)} requirements are not pinned to an exact version.")
+
+    def supply_chain(self) -> None:
+        supplychain.SupplyChain(self.p, self.add).run()
 
     def tests_and_ci(self) -> None:
         sources = [f for f in self.p.files if f.kind in ("py", "js") and not f.is_test and not re.search(r"\.config\.[cm]?[jt]s$|(?:^|/)(?:setup|conftest|manage)\.py$", f.rel)]

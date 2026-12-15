@@ -19,7 +19,7 @@ This document summarizes everything implemented across the entire repository as 
 | RPC & IaC coverage | tRPC, GraphQL, gRPC; Dockerfile, Docker Compose, Kubernetes, GitHub Actions, Terraform (AWS, GCP, Azure), AWS CloudFormation, Firebase/Supabase rules |
 | Package ecosystems | `9`: `PyPI`, `npm`, `Go`, `Maven`, `crates.io`, `NuGet`, `Packagist`, `Pub`, `RubyGems` |
 | CLI subcommands | `16`: `scan`, `routes`, `watch`, `review`, `fix`, `mcp`, `lsp`, `studio`, `explain`, `test-exploit`, `probe`, `rules`, `doctor`, `init`, `update`, `feedback` |
-| Deterministic codemods | `12` auto-fix rules (`AUTH011`, `BE011`, `BE012`, `BE013`, `BE016`, `CSHARP003`, `DATA004`, `DATA013`, `GO002`, `LLM003`, `LLM011`, `REL001`) + `--verify` rollback |
+| Deterministic codemods | `12` auto-fix rules (`AUTH011`, `BE011`, `BE012`, `BE013`, `BE016`, `CSHARP003`, `DATA004`, `DATA013`, `GO002`, `LLM003`, `LLM011`, `REL001`) + a checked `--apply` with rollback |
 | Report & IDE outputs | `16` renderer keys across `15` formats (`json`, `sarif`, `md`/`markdown`, `html`, `prompt`, `badge`, `junit`, `codeclimate`, `aibom`, `compliance:*`), LSP + VS Code/Cursor extension, Studio local web UI, `10` MCP tools |
 | Test & benchmark suite | `93` test files (`tests/test_*.py`), `15` utility scripts (`tools/*.py`), `6` GitHub Actions workflows, `142`-repo precision benchmark + `255` GHSA advisories + `17` pinned advisory locations |
 
@@ -40,7 +40,7 @@ flowchart TD
     Fin --> Pipe["Dedup -> Preview/Severe Gate -> Suppressions -> Baseline -> Feedback Suppression/Demotion"]
     Pipe --> Corr["Attack-Path Correlation & AI Risk Profile (correlate.py)"]
     Corr --> OptLLM["Optional Redacted LLM Triage/Review or --privacy-report (llm.py)"]
-    OptLLM --> Out["Outputs: CLI/HTML/SARIF/JSON/JUnit/Compliance (report.py), Fix --verify (fix.py), Review (review.py), LSP/VS Code (lsp.py), MCP (mcp_server.py), Studio (studio.py)"]
+    OptLLM --> Out["Outputs: CLI/HTML/SARIF/JSON/JUnit/Compliance (report.py), Fix (fix.py), Review (review.py), LSP/VS Code (lsp.py), MCP (mcp_server.py), Studio (studio.py)"]
     Root --> Dyn["Dynamic Verification: probe.py, exploit.py, runtime.py"]
 ```
 
@@ -135,7 +135,7 @@ flowchart TD
 | Module | Lines | Purpose |
 | --- | --- | --- |
 | `correlate.py` | 85 | Correlates individual findings/routes into high-severity multi-step `attack_paths` (`unauthenticated-exploit-chain`, `agentic-prompt-to-action`, `client-to-backend-privilege`) and computes `ai_risk_profile` counts. |
-| `fix.py` | 1,022 | Deterministic AST/lexer codemods (`Plan`, `plan_findings`, `FIXERS` for `12` rules), parse/balance guards, line-ending/BOM preservation, `--verify` re-scan with automatic rollback (`verify_plan`), and optional `--llm` `.patch` export. |
+| `fix.py` | 1,022 | Deterministic AST/lexer codemods (`Plan`, `plan_findings`, `FIXERS` for `12` rules), parse/balance guards, line-ending/BOM preservation, before/after check of the whole project with a verdict per fix and automatic rollback (`verify_plan`), approval for high-impact rules, and optional `--llm` `.patch` export. |
 | `explain.py` | 352 | Data-flow path explainer (`vibeaudit explain FILE:LINE`) tracing how tainted input entered and reached a sink across calls. |
 | `llm.py` | 300 | Optional stdlib-HTTP LLM triage/review (`gemini`, `openai`, `openrouter`, `anthropic`) with defaults loaded from `data/llm_models.json`, aggressive `redact()` secret masking, verdict caching, untrusted-code prompt hardening, and zero-network `--privacy-report`. |
 | `feedback.py` | 206 | Per-repo feedback store (`.vibeaudit/feedback.json`): records confirmed/false-positive verdicts, hides reviewed false positives, auto-demotes noisy rules (`>30%` FP over `>=3` verdicts), exports pytest regression suites (`feedback export`), and proposes `.vibeaudit.toml` `auth-helpers` diffs (`feedback suggest-helpers`). |
@@ -191,7 +191,7 @@ Rather than treating every finding in isolation, `correlate.py` deterministicall
 
 ### 4.3 Deterministic Remediation (`fix.py`) & Post-Fix Verification
 - All `12` built-in codemods (`AUTH011`, `BE011`, `BE012`, `BE013`, `BE016`, `CSHARP003`, `DATA004`, `DATA013`, `GO002`, `LLM003`, `LLM011`, `REL001`) generate offset-based text edits validated by `ast.parse()` (Python) or balanced brackets (JS/TS), preserve BOM and CRLF/LF line endings, and verify files did not change on disk before writing.
-- Running `vibeaudit fix . --apply --verify` re-scans the project after applying fixes (`verify_plan`), confirms every fixed fingerprint is resolved and zero new findings were introduced in edited files, and **automatically rolls back** all edited files on failure.
+- Running `vibeaudit fix . --apply` re-scans the project after applying fixes (`verify_plan`), matches the findings before and after (`compare.py`), gives each fix a verdict (`validated`, `pattern-removed-only` or `failed`) and **automatically rolls back** all edited files on failure.
 - Adding `--llm PROVIDER` never auto-edits files; it writes reviewed patches to `vibeaudit-fix.patch` only when syntax checks pass and no redacted placeholders leaked into the patch.
 
 ### 4.4 Supply Chain & Signed Threat Feed (`deps.py`, `feed.py`, `updater.py`, `bundle.py`)
@@ -225,7 +225,7 @@ Rather than treating every finding in isolation, `correlate.py` deterministicall
 
 ## 6. Developer, CI/CD & Agent Interfaces
 
-- **CLI (`cli.py`)**: `scan`, `routes`, `watch`, `review`, `fix`, `mcp`, `lsp`, `studio`, `explain`, `test-exploit`, `probe`, `rules`, `doctor`, `init`, `update`, `feedback`. Supports `--privacy-report` on `scan` and `--verify` on `fix --apply`.
+- **CLI (`cli.py`)**: `scan`, `routes`, `watch`, `review`, `fix`, `mcp`, `lsp`, `studio`, `explain`, `compare`, `test-rule`, `validate`, `policy check`, `test-exploit`, `probe`, `rules`, `doctor`, `init`, `update`, `feedback`. Supports `--privacy-report` on `scan`.
 - **Report Formats (`report.py`, `compliance.py`)**: Terminal text, JSON, SARIF 2.1.0, Markdown (`md`/`markdown`), standalone HTML (`html`), AI fix prompt (`prompt`), SVG score badge (`badge`), JUnit XML (`junit`), GitLab Code Quality (`codeclimate`), and `6` compliance HTML aids (`compliance:owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`).
 - **Editors & Coding Agents**:
   - `vibeaudit lsp` + bundled VS Code / Cursor extension (`editors/vscode/`, published to VS Code Marketplace & Open VSX covering Python, JS/TS/Vue/Svelte, Go, Java, Kotlin, C#, Rust, PHP, Ruby, Dart, Swift, Elixir).

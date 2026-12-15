@@ -225,7 +225,7 @@ def test_fix_verify_passes_and_rolls_back_on_regression(tmp_path: Path, capsys):
     assert cli_main(["fix", str(tmp_path), "--verify"]) == 2
 
     # Valid fix + --verify succeeds and persists edit
-    rc = cli_main(["fix", str(tmp_path), "--apply", "--verify"])
+    rc = cli_main(["fix", str(tmp_path), "--apply", "--verify", "--approve", "BE013"])
     assert rc == 0
     assert "verify=True" in target.read_text(encoding="utf-8")
 

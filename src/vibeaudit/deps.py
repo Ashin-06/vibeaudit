@@ -616,10 +616,11 @@ def _fixed_versions(vuln: dict, name: str, ecosystem: str = "") -> List[str]:
 
 # ------------------------------------------------------------------ checks
 class DepScanner:
-    def __init__(self, project: Project, emit: Emit, offline: bool):
+    def __init__(self, project: Project, emit: Emit, offline: bool, risk_signals: bool = False):
         self.p = project
         self.emit = emit
         self.offline = offline
+        self.risk_signals = risk_signals and not offline
         self.notes: List[str] = []
 
     def add(self, dep: Dep, rule: str, msg: str, sev: str = "", confidence: str = "", reach: str = "") -> None:
@@ -704,6 +705,12 @@ class DepScanner:
                          "low" if old else "", confidence="low" if old else "high")
             if first is not None and (now - first).days < NEW_PACKAGE_DAYS:
                 self.add(d, "DEP003", f"`{d.name}` was first published {max(0, (now - first).days)} days ago.")
+        from . import supplychain
+
+        supplychain.private_names(deps, infos, self.add)
+        if self.risk_signals:
+            self.notes += supplychain.risk_signals(self.p, deps, self.add, lambda sf, line, rule, msg: self.emit(
+                Finding(rule, sf.rel, line, msg, "", sf.line(line).strip()[:200])))
         try:
             vulns = osv_lookup(deps)
         except ConnectionError:
@@ -1112,7 +1119,7 @@ def go_requires(text: str) -> List[Tuple[str, str, int, bool]]:
 POM_DEP = re.compile(r"<dependency>(.*?)</dependency>", re.S)
 POM_PROP = re.compile(r"<properties>(.*?)</properties>", re.S)
 GRADLE_DEP = re.compile(
-    r"""^[ \t]*(implementation|api|compile|runtimeOnly|compileOnly|kapt|annotationProcessor)[ \t]*\(?[ \t]*["']([\w.\-]+):([\w.\-]+):([\w.\-]+)["']""",
+    r"""^[ \t]*(implementation|api|compile|runtimeOnly|compileOnly|kapt|annotationProcessor|testImplementation)[ \t]*\(?[ \t]*["']([\w.\-]+):([\w.\-]+)(?::([\w.\-+]+))?["']""",
     re.M)
 
 
@@ -1121,44 +1128,59 @@ def _tag(block: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
-def maven_dependencies(name: str, text: str) -> List[Tuple[str, str, int]]:
-    """(group:artifact, version, line) of the pinned, non-test dependencies of a pom.xml or build.gradle(.kts).
-    Versions from ${properties} are resolved; managed versions (from a BOM or a parent) are left out."""
-    out: List[Tuple[str, str, int]] = []
+def maven_declared(name: str, text: str) -> List[Tuple[str, str, int, bool]]:
+    """(group:artifact, version as written, line, test or provided) of every dependency of a pom.xml or build.gradle(.kts).
+    ${properties} are resolved; a managed version (from a BOM or a parent) is empty, an unknown property stays `${...}`."""
+    out: List[Tuple[str, str, int, bool]] = []
     if name == "pom.xml":
         props: Dict[str, str] = {}
         for pm in POM_PROP.finditer(text):
             props.update({k: v.strip() for k, v in re.findall(r"<([\w.\-]+)>([^<]{1,100})</\1>", pm.group(1))})
         for m in POM_DEP.finditer(text):
             block = m.group(1)
-            if _tag(block, "scope") in ("test", "provided", "system"):
-                continue
             group, artifact, version = _tag(block, "groupId"), _tag(block, "artifactId"), _tag(block, "version")
             version = re.sub(r"\$\{([\w.\-]+)\}", lambda x: props.get(x.group(1), x.group(0)), version)
-            if group and artifact and re.match(r"\d", version) and "${" not in version:
-                out.append((f"{group}:{artifact}", version, text.count("\n", 0, m.start()) + 1))
+            if group and artifact:
+                out.append((f"{group}:{artifact}", version, text.count("\n", 0, m.start()) + 1,
+                            _tag(block, "scope") in ("test", "provided", "system")))
         return out
     for m in GRADLE_DEP.finditer(text):
-        if re.match(r"\d", m.group(4)):
-            out.append((f"{m.group(2)}:{m.group(3)}", m.group(4), text.count("\n", 0, m.start()) + 1))
+        out.append((f"{m.group(2)}:{m.group(3)}", m.group(4) or "", text.count("\n", 0, m.start()) + 1, "test" in m.group(1).lower()))
     return out
+
+
+def maven_dependencies(name: str, text: str) -> List[Tuple[str, str, int]]:
+    """(group:artifact, version, line) of the pinned, non-test dependencies of a pom.xml or build.gradle(.kts).
+    Versions from ${properties} are resolved; managed versions (from a BOM or a parent) are left out."""
+    return [(mod, version, line) for mod, version, line, dev in maven_declared(name, text)
+            if not dev and re.match(r"\d", version) and "${" not in version]
 
 
 # ------------------------------------------------------------------ NuGet (C#)
 NUGET_REF = re.compile(r"<Package(?:Reference|Version)\s+([^>]{0,400}?)(?:/>|>(.{0,400}?)</Package(?:Reference|Version)>)", re.S)
 
 
-def nuget_dependencies(text: str) -> List[Tuple[str, str, int]]:
-    """(package, version, line) of the pinned PackageReference / PackageVersion items of a .csproj or
-    Directory.Packages.props. Floating (1.*) and range versions are left out."""
+NUGET_CONFIG = re.compile(r"<package\s+id=\"([\w.\-]{1,200})\"\s+version=\"([^\"]{1,60})\"")
+
+
+def nuget_declared(text: str) -> List[Tuple[str, str, int]]:
+    """(package, version as written or "", line) of every PackageReference, PackageVersion and packages.config item."""
     out: List[Tuple[str, str, int]] = []
     for m in NUGET_REF.finditer(text):
         attrs, body = m.group(1), m.group(2) or ""
         pkg = re.search(r"\bInclude\s*=\s*\"([\w.\-]{1,200})\"", attrs)
         version = re.search(r"\bVersion\s*=\s*\"([^\"]{1,60})\"", attrs) or re.search(r"<Version>\s*([^<]{1,60}?)\s*</Version>", body)
-        if pkg and version and re.fullmatch(r"\[?\d[\w.\-+]{0,50}\]?", version.group(1)):
-            out.append((pkg.group(1), version.group(1).strip("[]"), text.count("\n", 0, m.start()) + 1))
+        if pkg:
+            out.append((pkg.group(1), version.group(1) if version else "", text.count("\n", 0, m.start()) + 1))
+    out += [(m.group(1), m.group(2), text.count("\n", 0, m.start()) + 1) for m in NUGET_CONFIG.finditer(text)]
     return out
+
+
+def nuget_dependencies(text: str) -> List[Tuple[str, str, int]]:
+    """(package, version, line) of the pinned PackageReference / PackageVersion items of a .csproj or
+    Directory.Packages.props. Floating (1.*) and range versions are left out."""
+    return [(pkg, version.strip("[]"), line) for pkg, version, line in nuget_declared(text)
+            if re.fullmatch(r"\[?\d[\w.\-+]{0,50}\]?", version)]
 
 
 # ------------------------------------------------------------------ Pub (Flutter / Dart)

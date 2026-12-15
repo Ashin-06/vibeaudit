@@ -1759,7 +1759,7 @@ class JsScanner:
             file=sf.rel, line=sf.line_at(off), path=path, methods=methods, body=middleware + "\n" + body,
             framework=framework, lang="js", has_auth=auth, calls_llm=known and self.calls_llm(body),
             reads_body=bool(re.search(r"\b(?:req|request)\s*\.\s*body\b|\b(?:req|request)\s*\.\s*(?:json|formData)\s*\(|\bc\s*\.\s*req\s*\.\s*(?:json|parseBody)\s*\(|\bevent\s*\.\s*body\b", body)),
-            params=[next(x for x in p if x) for p in params],
+            params=[next(x for x in p if x) for p in params], resolved=known,
         ))
 
     def extract_routes(self, fs: FileState) -> None:

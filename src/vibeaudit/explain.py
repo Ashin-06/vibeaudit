@@ -336,6 +336,7 @@ def explain(f: Finding, text: str) -> dict:
     rule_url = f"{TOOL_URL}/blob/main/docs/RULES.md#{f.rule_id.lower()}"
     return {"rule_id": f.rule_id, "title": f.title, "severity": f.severity,
             "confidence": getattr(f, "confidence", "high"),
+            "confidences": f.confidences,
             "verification_status": f.verification_status, "confirmed": f.confirmed, "checklist": f.checklist(),
             "context": getattr(f, "context", "production"),
             "reachable": getattr(f, "reachable", "unknown"),
@@ -398,6 +399,7 @@ def render(e: dict) -> str:
            + (" (preview)" if e["preview"] else "") + gate_s,
            f"  {e['message']}",
            f"  Severity: {e['severity']} | Confidence: {e.get('confidence') or 'high'} | Verification: {e.get('verification_status', 'static')}",
+           *(f"  {name.capitalize()} confidence: {c['level']} ({c['basis']})" for name, c in (e.get("confidences") or {}).items()),
            "", f"Why: {e['why']}", f"Fix: {e['fix']}"]
     out += ["Verify:"] + [f"  - {c}" for c in e.get("checklist") or []]
     summary = evidence_summary(e.get("evidence"))

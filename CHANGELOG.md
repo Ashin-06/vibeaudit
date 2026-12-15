@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `vibeaudit sbom`: a software bill of materials from manifests and lockfiles (npm, pnpm, Yarn, Bun, PyPI, Go, Cargo,
+  Composer, RubyGems, Pub, NuGet, Gradle, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
+  dependency graph where the lockfile has them. Offline and reproducible; unresolved versions are marked, not guessed.
+  `--osv` adds known vulnerabilities.
+- `vibeaudit sbom diff OLD NEW`: added, removed and changed components, licence changes and new vulnerabilities, with
+  `--fail-on` for CI.
+- `vibeaudit cbom`: a cryptography bill of materials in CycloneDX 1.6, with weak and quantum-vulnerable use marked for
+  migration planning. It never contains key material.
+- Supply-chain rules, experimental: DEP010 lockfile without integrity hashes, DEP011 lockfile out of step with the
+  manifest, DEP012 locked package from an unexpected source, DEP013 dependency confusion, DEP014 suspicious install
+  script, DEP015 unpinned workflow image or changed action pin, and DEP016 publisher and provenance risk signals (only
+  with the new `scan --risk-signals`, which uses the network).
 - `docs/SRS.md`: the requirements for every command and output, with the test or CI job behind each one and the gaps
   named. `docs/COMPATIBILITY.md`: what is stable, how something is deprecated, and supported Python and OS versions.
   `docs/READINESS.md`: the release checklist with evidence and open items. Tests fail when cited evidence is gone.
@@ -14,6 +26,30 @@ All notable changes to this project are documented here. The format follows
   first scan, every report format and the exit codes (`tools/smoke_install.py`); the container image gets the same checks.
 - `tests/public_contract.json` records the public commands, flags, rule IDs, report formats, configuration keys and JSON
   fields; a test fails when one disappears. `python tools/public_contract.py --write` extends it at each release.
+- One coverage summary in every report (terminal, JSON, SARIF, HTML, Markdown, prompt, JUnit, compliance, studio and MCP):
+  percent of source files analyzed, unsupported file types, parser failures, time limits, unreadable files, routes whose
+  handler was not found, and generated, vendored or excluded files. In JSON it is `coverage.summary`, also in the shipped
+  schema. An incomplete scan never prints the same headline, "No findings" line or green badge as a complete one.
+- `handler_resolved` on every route in JSON: false when the handler's code was not found.
+- A source file with a NUL byte, a `package.json` or `pyproject.toml` that does not parse and a folder that cannot be
+  listed are unknown surface now; they were skipped without a word. A failed external scanner makes the coverage partial.
+- `vibeaudit fix` says how far each written fix was checked: `validated` (the finding is gone and code was run that shows it), `pattern-removed-only` (the scanner no longer reports it, nothing more is known) or `failed` (rolled back). It compares the findings of the whole project before and after: the finding must be gone, nothing new may appear in any file, and no other recorded path may reach the same sink. `--test` also runs before the fix.
+- `vibeaudit fix --report FILE`: the result of the run as JSON (`src/vibeaudit/data/fix-report.schema.json`).
+- `confidences` on every finding in JSON, SARIF, HTML and `vibeaudit explain`: detection, exploitability and remediation, each with its basis, `unknown` without evidence and never merged. `confidence` is unchanged.
+- `vibeaudit compare A.json B.json`: new, fixed, moved and unchanged findings between two reports.
+- `vibeaudit test-rule RULE SAMPLE`: whether one built-in or plugin rule fires on sample code.
+- `vibeaudit validate`: checks the configuration, policy file, plugins and rule metadata without scanning.
+- `vibeaudit policy check`: checks a project or a report against `.vibeaudit-policy.toml` (allowed severities, required rules, minimum coverage) and exits 1 when it is broken.
+- A behaviour test for every fixer: a small app runs before and after its fix and must do the same thing.
+- `vibeaudit mcp-test`: starts your own stdio MCP server in a temporary folder with a minimal environment, calls its
+  read-only tools (others only with `--tool` and, if they could write, `--allow-writes`) and reports schema
+  violations, path and resource boundary escapes, planted fake secrets in output, instructions aimed at the model,
+  unexpected TCP connections, crashes, hangs and leftover processes. Each result is `dynamically-confirmed`,
+  `not-reproduced`, `not-tested` or `static-suspicion`. It is a test harness, not a sandbox.
+- `vibeaudit agents --security`: one report on permissions, tool execution, prompt injection, memory and retrieval
+  poisoning, cross-agent trust and exfiltration paths, as text, JSON or HTML. `vibeaudit agents --simulate TOOL` lists
+  what an agent holding that tool could read, change or send.
+- The tools of `vibeaudit mcp` carry `readOnlyHint: true`.
 
 ### Changed
 - A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
@@ -23,8 +59,19 @@ All notable changes to this project are documented here. The format follows
 - `vibeaudit init` writes a GitHub workflow that runs the pinned PyPI release with pipx. The earlier one used the action
   by tag, which vibeaudit's own CFG010 reported in the first scan.
 - README quickstart: three commands to a first result, with the fix for `externally-managed-environment`.
+- `vibeaudit watch`, the language server and studio read the settings again when the config file changes. `watch` also
+  re-scans after `git add` and `git rm --cached`, and when an ignored `.env` or an excluded lockfile it looked at changes.
+- Outside a git repository, `.env` files in excluded, dependency and build folders are no longer reported (as in one).
+- File paths in SARIF are percent-encoded, as the format requires (`app/%5Bid%5D/page.tsx`).
+- `vibeaudit fix --apply` checks what it wrote and rolls back on failure without `--verify`, so it can now exit 1. `--no-verify` gives the old behaviour.
+- `vibeaudit fix --apply` asks before writing a high-impact fix (AUTH011, BE016, BE012, BE013, DATA004) and leaves it out where there is no terminal. Scripts that relied on these being written need `--approve RULE` or `--approve all`.
+- The type check after a fix runs the project's own `tsc` from `node_modules` only with `--allow-exec`.
+- The MCP probe, `mcp-pin` and `mcp-diff` give a server half a second to exit after its input closes before ending it.
+  On Windows a server named without a path or extension, such as `npx`, is now found.
 
 ### Fixed
+- The AI-BOM (`-r aibom`) is valid CycloneDX again: MCP servers are listed under `services`. It is also reproducible, and
+  names the project folder instead of its absolute path.
 - Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
 - Errors for a missing path, an unknown flag, an unknown rule in `explain`, a missing MCP lockfile and `--diff` outside a
   git repository say what to do next.
@@ -35,6 +82,31 @@ All notable changes to this project are documented here. The format follows
   that passes request data sanitizes it first; and AUTH001 stays quiet on a Next.js route when the app's middleware covers
   the path and turns every caller without a session away.
 - Commands suggested by a scan work for people who run vibeaudit through `npx`.
+- The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
+  from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
+  resolves to, refreshed package or model lists.
+- A folder replaced by a link out of the project, before or during the scan, was read through the link.
+- Workers that read different versions of a file edited during a parallel scan mixed them in one report; the files are
+  scanned again in one process.
+- Monorepo mode reported the coverage of its first package only, so `--fail-on-partial` missed gaps in the others.
+- A plugin returning a malformed finding, or calling `sys.exit()`, ended the whole scan. The finding is dropped and
+  reported as an internal error.
+- File names and code with escape sequences or line breaks could recolor, clear or forge lines of the terminal, text,
+  Word, PDF and prompt reports, and break Markdown. In a git repository, files whose names are not UTF-8 were not scanned.
+- A folder the user may not open stopped the whole scan on Linux and macOS.
+- Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
+- The REL001 fix broke `requests.get(u).json()` by adding `timeout=10` to `.json()` as well, and REL001 reported `.get()` on the decoded response as a request without a timeout.
+- `vibeaudit fix --verify` rolled a good fix back when another finding sat on the line it rewrote.
+- `vibeaudit mcp` ended when a client sent a malformed root (`file://[x`, `~nosuchuser`, an overlong path) or, on
+  Linux and macOS, a byte that is not UTF-8. On Windows, paths with non-ASCII characters sent as UTF-8 were misread.
+  Overlong paths and unsaved content with lone surrogates returned an internal error.
+- The MCP probe, `mcp-pin` and `mcp-diff` read only the first page of `tools/list`, so a server could hide tools on the
+  next one. A server with more than one page needs to be pinned again.
+- The MCP probe missed instructions in a tool's title, annotations or output schema, in the server's `instructions`,
+  and after the first 100 schema properties.
+- A child process that outlived its MCP server kept the probe waiting until it ended; on Windows it was never stopped,
+  nor was a child in its own session on Linux.
+- Escape sequences and line breaks in an MCP server's tool names, descriptions and errors are no longer printed raw.
 
 ## [0.32.0] - 2026-12-15
 
