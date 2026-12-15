@@ -6,10 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-15
+
 ### Added
 - Per-route authorization model (`src/vibeaudit/authzmodel.py`, experimental): for each route handler (FastAPI, Flask, Django function views, Express, Next.js route handlers, Go/Gin with GORM) the records it loads or changes by a request id, whether the query is scoped to the caller or a tenant, and the role and ownership checks that guard it; shown as the `authz` column of `vibeaudit routes`. Three rules report its inconsistencies with evidence lines: AUTH030 a record reached by a request id without the owner or tenant scope that sibling handlers on the same model use, AUTH031 ownership checked on one record while a record of another model is changed, AUTH032 a delete handler without the role check most sibling actions on the model have.
 - Flow traces: every data-flow finding carries its full source -> propagation -> sink trace, as `trace` in JSON, `codeFlows` in SARIF (with `kinds` per step) and a list in the HTML report. Python records assignments, container adds, loops and calls in its taint engine; the regex engines (JavaScript and TypeScript, Go, PHP and others) get a backward slice over the enclosing function's assignments.
 - `tools/benchmark.py report` and `tools/heldout.py` count a trace-hit column beside the strict sink-line recall: a labelled location also counts when it lies on a matching finding's trace. Strict stays the headline number.
+
+### Changed
+- Large repositories scan 2-5x faster: each Python file is parsed once and shared between analyzers, regexes skip
+  files that cannot match, files are read in parallel and project checks are split across workers.
+- `--jobs` now defaults to auto (up to 4 processes).
+- The PHP request-helper step and the JavaScript LLM-call check look names up instead of running one regex per name.
+  A full dolibarr scan went from 2,776 s to 386 s.
+
+### Fixed
+- Big scans silently dropped findings: per-file time limits shared one 30 s deadline, so files late in a step were
+  skipped. Every file now has its own budget, project steps get a budget that grows with the repository, and a file that
+  still runs over is listed as `unknown surface: timed out`. Large repositories can report more findings than in 0.31.0.
+- TRUST001, TRUST002, TRUST004 and TRUST005 false positives found by scanning the full clean corpus: routes guarded by
+  middleware or a Next.js `proxy` matcher, guard-named dependencies, printed operator tokens, local variables and
+  browser-side code.
+- QA005 reported extra findings in parallel scans compared with a single-process scan.
 
 ## [0.31.0] - 2026-12-14
 
