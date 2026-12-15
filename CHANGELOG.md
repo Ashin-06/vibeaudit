@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `vibeaudit sbom`: a software bill of materials from manifests and lockfiles (npm, pnpm, Yarn, Bun, PyPI, Go, Cargo,
+  Composer, RubyGems, Pub, NuGet, Gradle, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
+  dependency graph where the lockfile has them. Offline and reproducible; unresolved versions are marked, not guessed.
+  `--osv` adds known vulnerabilities.
+- `vibeaudit sbom diff OLD NEW`: added, removed and changed components, licence changes and new vulnerabilities, with
+  `--fail-on` for CI.
+- `vibeaudit cbom`: a cryptography bill of materials in CycloneDX 1.6, with weak and quantum-vulnerable use marked for
+  migration planning. It never contains key material.
+- Supply-chain rules, experimental: DEP010 lockfile without integrity hashes, DEP011 lockfile out of step with the
+  manifest, DEP012 locked package from an unexpected source, DEP013 dependency confusion, DEP014 suspicious install
+  script, DEP015 unpinned workflow image or changed action pin, and DEP016 publisher and provenance risk signals (only
+  with the new `scan --risk-signals`, which uses the network).
+
+### Fixed
+- The AI-BOM (`-r aibom`) is valid CycloneDX again: MCP servers are listed under `services`. It is also reproducible, and
+  names the project folder instead of its absolute path.
+
 ## [0.32.0] - 2026-12-15
 
 ### Added

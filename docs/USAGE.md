@@ -35,7 +35,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["243 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["250 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -81,6 +81,8 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox); the agents, their tools and their edges by kind: `can_invoke` (an agent used as a tool) and `delegates_to` (OpenAI Agents SDK handoffs, LangGraph supervisors, CrewAI delegation) give an agent another agent's tools; `returns_context_to` (agent-as-tool results, delegated results, CrewAI task context and sequential task order) and `shares_memory_with` (CrewAI `memory=True`, one store or checkpointer) only carry context. Tools have qualified ids (module, scope, name, line) and tool-list names resolve through the file's definitions and imports; names that cannot be traced are listed as `unresolved`, not guessed. Per agent: the credentials (environment keys) its tools read, its privileges, and privilege escalations where a lower-privilege agent's input reaches a higher-privilege agent. Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`, a capability warning), each with its steps, `evidence.tier` (`capability_combination`, `plausible_path`, `data_flow_evidence`) and `evidence.discovery: heuristic` (agents are found by matching constructor calls). JavaScript/TypeScript: every tool is inventoried, and Vercel AI SDK `generateText`/`streamText`/`generateObject`/`streamObject`, `new ...Agent({ tools })` (`ToolLoopAgent`) and LangChain.js `createReactAgent` link tools to an agent (objects, arrays, variables, imported collections), but no handoff or delegation edges are built, so JS/TS inventory is broader than JS/TS relationship analysis. `--tree` prints supervisor -> agents -> tools with sensitive resources and risks. Exits 1 when a chain is found (`--format text\|json`). |
 | `vibeaudit impact [PATH] --base REV` | PR security impact (preview): scans the base revision (through `git archive`, the work tree is not touched) and the current tree, and reports security controls removed from a function (authentication, authorization, owner or tenant filters, rate limits, approval, signature and CSRF checks) with the function and the base line, routes that lost their authentication, new unauthenticated routes that write data or call a model, new external capabilities in changed functions (network, shell, file write, dynamic code, email), new agent or MCP tools and new actions on existing tools, dependency changes, and new and resolved findings. `--format md` (default, for a PR comment) or `json`, `-o FILE`, `--fail-on-weakened` exits 1 when a control or a route's authentication was removed. Matching is lexical: a check moved into a helper with an unfamiliar name reads as removed, while a check that only moved between changed functions is not reported. |
 | `vibeaudit routes [PATH]` | The route authorization matrix: every HTTP entry point (FastAPI, Flask, Django, Express, Next.js and the other route scanners) with method, path, location, and four controls: auth guard, rate limit, input validation and owner check. Each control is `present`, `missing`, `unknown` (no recognised guard, but a custom helper whose name looks like one, such as `@team_guard`: the matrix does not claim the check is missing) or `conflicting` (an auth guard next to an opt-out such as `AllowAny`, a schema check next to raw body reads, an owner comparison that stops nothing), or `n/a` (a public login, health or webhook path; no body; no id). Guards are found on the route (decorators, `Depends`, Express middleware, the handler), on routers and apps (nested routers, mounted middleware, FastAPI router dependencies, Flask `before_request`), in a Next.js middleware whose `matcher` covers the path, and in project functions the route uses whose body shows the check (imported guards). JSON rows carry `controls`, each with `state`, `via` and `evidence`; an owner check's evidence names the expression, the identity source, the resource identifier, the ownership field and whether it restricts the query. `public_paths` match on whole path segments, so `/public` covers `/public/x` but not `/public-admin`. Each row also says whether it writes data or calls a paid AI API, and its anomalies: no auth on a route that writes data or calls an AI API, and a guard most routes of the same file have that this one lacks. Anomalous rows are marked `!`. `--format text\|json\|md\|sarif` (SARIF: one result per anomaly, the whole matrix in the run's properties); `--fail-on-anomaly` exits 1 when any route has one. It reports what the code shows; findings still come from the rules. |
+| `vibeaudit sbom [PATH]` | Software bill of materials from manifests and lockfiles as CycloneDX or SPDX JSON; `vibeaudit sbom diff OLD NEW` compares two (see [SBOM](#software-bill-of-materials-vibeaudit-sbom)). |
+| `vibeaudit cbom [PATH]` | Cryptography bill of materials: algorithms, key sizes, protocols, certificates and crypto libraries with file and line (see [CBOM](#cryptography-bill-of-materials-vibeaudit-cbom)). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
 | `vibeaudit doctor` | Show vibeaudit version, rule counts, ecosystem coverage, signed threat-feed status, offline OSV indexes and installed external scanners (`--format text\|json`). |
 | `vibeaudit init [PATH]` | Write starter `.vibeaudit.toml`, `.pre-commit-config.yaml` and a CI workflow (`--ci github\|gitlab\|circleci\|none`, `--no-hook`, `--mcp`, `--agent-hooks`, `--no-scan`, `--force`), then run an initial scan. |
@@ -102,6 +104,7 @@ Every command has `--help`.
 | `--include-preview` | Count findings of preview rules toward `--fail-on` and the score; they are always reported (see [STABILITY.md](../STABILITY.md)). |
 | `--no-gate-severe-preview` | Leave out the severe preview rules (command injection, `eval`, unsafe deserialization, open redirect, XSS, committed API keys and signing secrets), which by default count toward `--fail-on` and the score. |
 | `--offline` | No network: skip registry and new-package lookups, and check known vulnerabilities against an imported OSV index if there is one (the typosquat check still runs). |
+| `--risk-signals` | Ask npm, PyPI and GitHub about the publisher and provenance of direct packages and the tags behind pinned actions; low-severity signals (see [Supply-chain checks](#supply-chain-checks-experimental)). Skipped with `--offline`. |
 | `--update` | Refresh the signed threat feed before scanning, at most once a day; skipped with `--offline` or when frozen (`vibeaudit update --freeze`). `VIBEAUDIT_AUTO_UPDATE=1` turns it on too. See [SELF_UPDATE.md](SELF_UPDATE.md). |
 | `--exclude GLOB` | Skip matching paths (repeatable). A `.vibeauditignore` file with one glob per line works too. |
 | `--disable RULE_OR_CATEGORY` | Switch off a rule (`QA002`) or a category (`quality`); repeatable, comma lists allowed. |
@@ -827,6 +830,89 @@ scan, and `--offline` skips the check. See [Privacy](PRIVACY.md).
 
 `vibeaudit attest report.json` writes a signed (or explicitly unsigned) in-toto statement of a scan's result; see
 [Attestations](ATTESTATION.md).
+
+## Software bill of materials (`vibeaudit sbom`)
+
+```bash
+vibeaudit sbom . -o bom.json                      # CycloneDX 1.6 JSON (default)
+vibeaudit sbom . --format spdx -o bom.spdx.json   # SPDX 2.3 JSON; --format text is for reading
+vibeaudit sbom . --osv -o bom.json                # also look the versions up in OSV
+```
+
+The inventory comes from the project's manifests and lockfiles, offline: no package manager or install script
+runs. Read are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` (v1 and Berry),
+`bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `go.mod` with `go.sum`, `Cargo.lock`,
+`composer.lock`, `Gemfile.lock`, `pubspec.lock`, NuGet `packages.lock.json` and `gradle.lockfile`, plus the
+manifests that go with them (and `requirements*.txt`, `pom.xml`, Gradle build files and `.csproj`). Each component has
+its purl, its version, whether it is direct, transitive or development-only, the files that name it, and the hash,
+licence and source where the lockfile records them. The dependency graph is included where the lockfile has one.
+
+Nothing is guessed. A dependency with no locked or exact version is listed without a version, marked
+`vibeaudit:unresolved` with the range the manifest asks for. A licence is listed only if the lockfile states it, and a
+package appears in the dependency graph only if its lockfile records what it depends on. Vulnerabilities appear only with `--osv`, which
+sends package names and versions to api.osv.dev: each is listed with the analysis state `in_triage`, because
+vibeaudit has not judged whether it is exploitable. If the lookup fails, the SBOM is written without vulnerabilities
+and the exit code is 2.
+
+The same files give the same bytes. The serial number is derived from the content, and the timestamp is
+`SOURCE_DATE_EPOCH` or the date of the last commit.
+
+Not read: Gradle version catalogs, dependencies computed in `setup.py`, code copied into the repository, and packages
+installed in a container image. Lockfiles in test and fixture folders are left out.
+
+### Comparing two SBOMs (`vibeaudit sbom diff`)
+
+```bash
+vibeaudit sbom diff old.json new.json                                        # any change: exit code 1
+vibeaudit sbom diff old.json new.json --fail-on licence --fail-on vulnerability
+```
+
+Lists the added, removed and changed components, licence changes and newly listed vulnerabilities (`--format json` for
+tools). It reads CycloneDX and SPDX JSON, also from other tools. `--fail-on` takes `any` (default), `added`, `removed`,
+`changed`, `licence`, `vulnerability` or `none`, and can be repeated. Exit codes: `0` no such change, `1` there is one,
+`2` a file cannot be read, or `--fail-on vulnerability` was asked for and one of the SBOMs was made without `--osv`, so
+the comparison would prove nothing.
+
+## Cryptography bill of materials (`vibeaudit cbom`)
+
+```bash
+vibeaudit cbom . -o cbom.json     # CycloneDX 1.6 JSON with cryptographic-asset components
+vibeaudit cbom . --format text
+```
+
+Lists the algorithms, key sizes, modes and protocol versions the source code names, the certificates and key files in
+the repository, and the crypto libraries among the dependencies, each with file and line. Each entry has a
+`vibeaudit:crypto:status`:
+
+- **weak**: broken or too small today (MD5, SHA-1, DES, RC4, ECB, RSA below 2048 bits, TLS before 1.2).
+- **quantum-vulnerable**: sound today, but a large quantum computer would break it (RSA, Diffie-Hellman, elliptic
+  curves). This is for planning a migration to ML-KEM, ML-DSA or SLH-DSA. It is not a finding and never fails a scan.
+- **ok**: none of the above.
+- **listed**: certificates, key files and the like without a weakness vibeaudit can see; not judged.
+
+Where a crypto rule of the scan (BE013 to BE016, AUTH011, SEC002, SEC004) reports the same line, the entry names
+that rule instead of repeating the finding. For a key file only its path and type are listed, never its content. The detection reads
+names and constants in the code: an algorithm chosen at run time, or used inside a library, is not seen.
+
+## Supply-chain checks (experimental)
+
+`vibeaudit scan` reads lockfiles, install hooks and workflows for signs of tampering. These rules are in preview: they are
+reported, and count toward `--fail-on` only with `--include-preview`. Install scripts are read, never run.
+
+| Rule | Reports |
+| --- | --- |
+| DEP010 | lockfile entries without an integrity hash |
+| DEP011 | a lockfile that does not match its manifest |
+| DEP012 | a locked package from a host, git repository or plain-HTTP address the project does not configure (high when the address is another package's archive) |
+| DEP013 | an internal package that a public registry could answer for (dependency confusion) |
+| DEP014 | an install hook that downloads and runs code, hides a payload or reads credentials |
+| DEP015 | a workflow image without a digest, or one action version pinned to two commits |
+| DEP016 | risk signals about a release: new publisher, or build provenance missing or lost |
+
+DEP016, and the check that an action's pinned commit is still the one its tag names, need the network and run only with
+`vibeaudit scan . --risk-signals`. A risk signal is always low severity: maintainers change and most packages have no
+provenance, so it is a reason to look and not a vulnerability. The first 60 direct npm and PyPI packages and 20
+action pins are looked up; the scan's notes say when there were more or when a lookup failed.
 
 ## Offline and air-gapped use
 
