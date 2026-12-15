@@ -109,6 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="opt in: send each committed GitHub, OpenAI, Stripe, Slack or AWS key to that provider's own API "
                         "(one read-only identity call each, rate-limited) and report active, inactive or unknown with "
                         "rotation steps. Off by default; command line only; skipped with --offline")
+    s.add_argument("--risk-signals", action="store_true", default=False,
+                   help="opt in: ask npm, PyPI and GitHub about the publisher and build provenance of each direct package and the "
+                        "tag behind each pinned action, and report changes as low-severity risk signals (DEP015, DEP016). "
+                        "Command line only; skipped with --offline")
     s.add_argument("--history-commits", type=int, default=200, metavar="N",
                    help="maximum commits to inspect when --history is set (default: 200)")
     s.add_argument("--require-ignore-reason", action="store_true", default=None,
@@ -1344,6 +1348,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
                    gate_severe_preview=False if a.no_gate_severe_preview else bool(cfg.get("gate_severe_preview", True)),
                    history=bool(a.history), history_commits=max(1, int(a.history_commits)),
                    verify_secrets=bool(a.verify_secrets),
+                   risk_signals=bool(a.risk_signals),
                    no_config=bool(a.no_config),
                    score_model=str(pick(a.score_model, "score_model", "diminishing-v2")),
                    jobs=jobs_raw,

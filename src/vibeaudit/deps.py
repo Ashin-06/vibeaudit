@@ -616,10 +616,11 @@ def _fixed_versions(vuln: dict, name: str, ecosystem: str = "") -> List[str]:
 
 # ------------------------------------------------------------------ checks
 class DepScanner:
-    def __init__(self, project: Project, emit: Emit, offline: bool):
+    def __init__(self, project: Project, emit: Emit, offline: bool, risk_signals: bool = False):
         self.p = project
         self.emit = emit
         self.offline = offline
+        self.risk_signals = risk_signals and not offline
         self.notes: List[str] = []
 
     def add(self, dep: Dep, rule: str, msg: str, sev: str = "", confidence: str = "", reach: str = "") -> None:
@@ -704,6 +705,12 @@ class DepScanner:
                          "low" if old else "", confidence="low" if old else "high")
             if first is not None and (now - first).days < NEW_PACKAGE_DAYS:
                 self.add(d, "DEP003", f"`{d.name}` was first published {max(0, (now - first).days)} days ago.")
+        from . import supplychain
+
+        supplychain.private_names(deps, infos, self.add)
+        if self.risk_signals:
+            self.notes += supplychain.risk_signals(self.p, deps, self.add, lambda sf, line, rule, msg: self.emit(
+                Finding(rule, sf.rel, line, msg, "", sf.line(line).strip()[:200])))
         try:
             vulns = osv_lookup(deps)
         except ConnectionError:

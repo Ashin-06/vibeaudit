@@ -255,7 +255,8 @@ def _npm(lock: Lock, text: str) -> None:
             resolved, version = resolved or version, ""
         lock.add(Pkg(path, _s(e.get("name")) or path.rsplit("node_modules/", 1)[-1], version, line(where.get(path, 0)),
                      bool(e.get("dev")), bool(e.get("optional") or e.get("devOptional")), sri(e.get("integrity")),
-                     _s(lic) or _s(_d(lic).get("type")), resolved, source_kind(resolved), local, keys))
+                     _s(lic) or _s(_d(lic).get("type")), resolved, source_kind(resolved), local, keys,
+                     "bundled" if e.get("inBundle") or e.get("bundled") else ""))
         if v1 and path.count("node_modules/") == 1:
             lock.by_spec["|" + path[len("node_modules/"):]] = path
         for section in ("dependencies", "devDependencies", "optionalDependencies") if local else ():
@@ -344,6 +345,7 @@ def _yarn_v1(text: str) -> Map:
 
 def _yarn(lock: Lock, text: str) -> None:
     berry = bool(re.search(r"(?m)^__metadata:", text))
+    lock.has_hashes = not berry  # its checksums are of yarn's own archives, and left out for optional platforms
     blocks: List[Tuple[Pkg, dict]] = []
     for head, e in (mini_yaml(text) if berry else _yarn_v1(text)).items():
         m = YARN_HEAD.match(head)
@@ -645,6 +647,21 @@ def find(project: Project) -> List[str]:
             key = (folder, PARSERS[name][0])
             best[key] = min(best.get(key, len(order)), order.index(name))
     return sorted(f"{folder}/{order[i]}" if folder else order[i] for (folder, _eco), i in best.items())
+
+
+def resolve(locks: Dict[Tuple[str, str], Lock], d: Decl) -> List[Tuple[str, str]]:
+    """(lockfile, package key) a declaration resolves to, in the lockfile of its folder or of the workspace above it."""
+    folder = d.file.rpartition("/")[0]
+    at = folder
+    while True:
+        lk = locks.get((at, d.ecosystem))
+        if lk is not None:
+            keys = lk.find(d, folder[len(at):].strip("/"))
+            if keys or at == folder:
+                return [(lk.rel, k) for k in keys]
+        if not at:
+            return []
+        at = at.rpartition("/")[0]
 
 
 # ------------------------------------------------------------------ manifests

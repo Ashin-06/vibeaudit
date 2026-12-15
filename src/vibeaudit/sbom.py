@@ -108,7 +108,7 @@ def collect(project: Project) -> Inventory:
     extras: Dict[Tuple[str, str], bool] = {}  # every declaration of it is optional
     loose: List[lockfiles.Decl] = []
     for d in decls:
-        hit = resolve(by_folder, d)
+        hit = lockfiles.resolve(by_folder, d)
         for rel, key in hit:
             roots[rel][key] = roots[rel].get(key, False) or not d.dev
             extras[rel, key] = extras.get((rel, key), True) and d.optional
@@ -143,21 +143,6 @@ def collect(project: Project) -> Inventory:
     name, version = _identity(project)
     files = sorted(set(locks) | {d.file for d in decls})
     return Inventory(name, version, dict(sorted(out.items())), files, timestamp(project.root))
-
-
-def resolve(locks: Dict[Tuple[str, str], lockfiles.Lock], d: lockfiles.Decl) -> List[Tuple[str, str]]:
-    """(lockfile, package key) a declaration resolves to, in the lockfile of its folder or of the workspace above it."""
-    folder = d.file.rpartition("/")[0]
-    at = folder
-    while True:
-        lk = locks.get((at, d.ecosystem))
-        if lk is not None:
-            keys = lk.find(d, folder[len(at):].strip("/"))
-            if keys or at == folder:
-                return [(lk.rel, k) for k in keys]
-        if not at:
-            return []
-        at = at.rpartition("/")[0]
 
 
 def _dev_only(lk: lockfiles.Lock, roots: Dict[str, bool]) -> Set[str]:
@@ -282,7 +267,7 @@ def cyclonedx(inv: Inventory) -> str:
             kind = license_kind(c.license)
             e["licenses"] = [{"expression": c.license}] if kind == "expression" else [{"license": {kind: c.license}}]
         e["purl"] = c.purl
-        refs = [{"type": "vcs" if c.source == "git" else "distribution", "url": c.url}] if c.url else []
+        refs: List[Dict[str, Any]] = [{"type": "vcs" if c.source == "git" else "distribution", "url": c.url}] if c.url else []
         refs += [{"type": "distribution", "url": (location(w) or urllib.parse.quote(w)) if w else c.purl,
                   "hashes": [{"alg": CDX_HASH[a], "content": digest} for a, digest, _w in hs]} for w, hs in per.items()]
         if refs:

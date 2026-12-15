@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, slopscan, storagescan, trustscan, voicescan
+from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, slopscan, storagescan, supplychain, trustscan, voicescan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, Project, SourceFile, read_ignore_file, _matches
 from .lexer import py_views
@@ -251,7 +251,7 @@ class ProjectScanner:
         for sf in self.p.files:
             if sf.text is not None:
                 GUARD.run(sf.rel, "configuration checks", self._file, sf)
-        for step in (self.supabase_sql, self.env_files, self.lockfiles, self.tests_and_ci, self.express_headers, self.route_checks, self.api_checks):
+        for step in (self.supabase_sql, self.env_files, self.lockfiles, self.supply_chain, self.tests_and_ci, self.express_headers, self.route_checks, self.api_checks):
             GUARD.run("<project>", step.__name__.replace("_", " "), step)
 
     def _file(self, sf: SourceFile) -> None:
@@ -511,7 +511,7 @@ class ProjectScanner:
             return
         for key in ("preinstall", "install", "postinstall", "prepare"):
             val = str(scripts.get(key, ""))
-            if re.search(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b", val) and re.search(r"\|\s*(?:ba|z)?sh\b|\|\s*node\b|\biex\b|eval", val):
+            if supplychain.downloads_and_runs(val):
                 line = next((i for i, ln in enumerate(sf.lines, 1) if f'"{key}"' in ln), 1)
                 self.add(sf, line, "DEP006", f"`{key}` script downloads and executes remote code.")
 
@@ -571,6 +571,9 @@ class ProjectScanner:
                 unpinned = [r for r in reqs if "==" not in r and "@" not in r]
                 if reqs and len(unpinned) * 2 > len(reqs) and not any((d / lk).exists() for lk in PY_LOCKS):
                     self.add(f, 1, "DEP005", f"{len(unpinned)} of {len(reqs)} requirements are not pinned to an exact version.")
+
+    def supply_chain(self) -> None:
+        supplychain.SupplyChain(self.p, self.add).run()
 
     def tests_and_ci(self) -> None:
         sources = [f for f in self.p.files if f.kind in ("py", "js") and not f.is_test and not re.search(r"\.config\.[cm]?[jt]s$|(?:^|/)(?:setup|conftest|manage)\.py$", f.rel)]

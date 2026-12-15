@@ -64,6 +64,7 @@ NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP ser
 NEW_IN_AUTHZ = "New in 0.29.0 (object-level authorization and RAG isolation): not yet measured on held-out repos."
 NEW_TRUST = "New with the trust-boundary rules: measured on unit fixtures and the voice ground-truth set only, not yet on held-out repos."
 NEW_VOICE = "New with the voice-AI rules: measured on unit fixtures and an external voice set labelled by one person, not yet independently re-labelled."
+NEW_SUPPLY = "New with the SBOM and supply-chain checks: measured on unit fixtures only, not yet on held-out repos."
 NEW_LOGIC = "New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos."
 NEW_REVIEW = "New with the review-gap rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_IN_0160 ="New in 0.16.0: not yet measured on enough held-out findings in the benchmark."
@@ -198,6 +199,42 @@ _R = [
          "Update the direct dependency that pulls it in, or pin a fixed version with an override (npm "
          "`overrides`, pnpm or yarn `resolutions`, a constraint file for Python).", "CWE-1395", "A06:2021",
          preview=True, preview_reason=NEW_IN_085),
+    Rule("DEP010", "Lockfile without integrity hashes", "supply-chain", "low",
+         "An integrity hash in the lockfile is what makes an install fail when the registry, a mirror or a proxy hands "
+         "out different bytes than the ones that were reviewed. Entries without one are accepted as they come.",
+         "Regenerate the lockfile with the current package manager and the default registry, and commit go.sum for Go.",
+         "CWE-353", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP011", "Lockfile out of step with the manifest", "supply-chain", "low",
+         "When the manifest changed and the lockfile did not, the next install resolves the difference by itself, so what "
+         "runs is not what was reviewed, and strict installs (`npm ci`, `uv sync --locked`) fail.",
+         "Run the package manager's lock command, commit both files together, and install in CI with the strict command.",
+         "CWE-1357", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP012", "Locked package from an unexpected source", "supply-chain", "medium",
+         "Reviewers rarely read lockfile diffs, so an edited `resolved` URL is a way to swap a package for another one "
+         "(lockfile injection). A git repository or a plain-HTTP address can also change after the review.",
+         "Check where the entry came from. Regenerate the lockfile from the manifest, or name the private registry in the "
+         "package manager's settings file.", "CWE-494", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP013", "Internal package open to dependency confusion", "supply-chain", "medium",
+         "An internal package asked for by a plain name is taken from whichever source has it. Anyone can publish that name "
+         "on the public registry with a higher version, and the next install runs their code.",
+         "Refer to packages of the same repository with `workspace:`, give internal packages a scope mapped to your "
+         "registry, and tie each source to its packages (uv and Poetry `explicit`, NuGet packageSourceMapping).",
+         "CWE-427", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP014", "Suspicious install script", "supply-chain", "high",
+         "Install hooks run on every developer machine and CI runner before anyone looks at the code. Fetching and running "
+         "unchecked files, hiding a payload in base64, or reading credentials there is how npm and PyPI malware works.",
+         "Remove the hook. If a binary has to be downloaded, pin its URL and compare its SHA-256 before running it.",
+         "CWE-506", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP015", "Workflow step image unpinned, or action pin changed", "supply-chain", "medium",
+         "A container image tag can be moved to other code at any time, and so can a release tag. One version pinned to two "
+         "commits, or a pin its tag no longer points to, means one of them is not the release the comment names.",
+         "Use `docker://image@sha256:...`, and look up the commit of the release tag before pinning it.",
+         "CWE-829", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
+    Rule("DEP016", "Package risk signal: publisher or provenance", "supply-chain", "low",
+         "A first release by a new publisher, or a release that lost the build provenance earlier ones had, precedes many "
+         "package takeovers. Most such changes are harmless: this is a reason to look, not a vulnerability.",
+         "Read the release notes and the diff of that version before taking it, or stay on the version before.",
+         "CWE-1357", "A08:2021", preview=True, preview_reason=NEW_SUPPLY),
     # ---------------------------------------------------------------- backend
     Rule("BE001", "SQL injection", "backend", "high",
          "Building SQL with string formatting lets an attacker change the query: read other users' data, "
