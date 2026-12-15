@@ -314,7 +314,7 @@ HUSKY = re.compile(r"require\(['\"]child_process['\"]\)\.exec(?:Sync)?\(\s*['\"]
 INLINE_WHY = {"encoded": "decodes and runs a hidden command at install time", "fetch": "downloads a file and runs it at install time",
               "code": "runs inline code that reaches the network or starts processes at install time"}
 FETCH = re.compile(r"\bhttps?\.(?:get|request)\(|\bfetch\(|\baxios\b|\bgot\(|\burlopen\(|\burlretrieve\(|\brequests\.(?:get|post)\(|\b(?:curl|wget)\s+-?|\bnet\.connect\(|\bInvoke-WebRequest\b")
-EXEC = re.compile(r"\bexec(?:Sync|File|FileSync)?\(|\bspawn(?:Sync)?\(|\beval\(|\bnew Function\(|\bos\.system\(|\bsubprocess\.\w+\(|\bvm\.runIn|\bchmod\s+\+x|(?m:^\s*(?:ba)?sh\s)")
+EXEC = re.compile(r"\bexec(?:Sync|File|FileSync)?\(|\bspawn(?:Sync)?\(|\beval\(|\bnew Function\(|\bos\.system\(|\bsubprocess\.\w+\(|\bvm\.runIn|\bchmod\s+\+x|(?m:^[ \t]*(?:ba)?sh\s)")
 HIDDEN = re.compile(r"\bBuffer\.from\([^)\n]{1,2000}['\"]base64['\"]|\batob\(|\bb64decode\(|\bString\.fromCharCode\((?:\s*\d+\s*,){8}|(?:\\x[0-9a-fA-F]{2}){12}|\bbase64\s+(?:-d|--decode)\b")
 SECRETS = re.compile(r"\bJSON\.stringify\(\s*process\.env\s*\)|\bdict\(os\.environ\)|\.aws/credentials|\.ssh/id_|\bid_rsa\b|[\"'/~]\.npmrc\b|\bNPM_TOKEN\b|\bGITHUB_TOKEN\b")
 CHECKED = re.compile(r"(?i)createHash|hashlib|sha-?256|sha-?512|checksum|integrity|\bgpg\b|cosign")

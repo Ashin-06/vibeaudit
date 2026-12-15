@@ -20,7 +20,7 @@ from .files import Project, SourceFile, file_signature
 
 HASH_HEX = {"md5": 32, "sha1": 40, "sha256": 64, "sha384": 96, "sha512": 128}
 EXACT = re.compile(r"v?\d[\w.+-]*")
-SEMVER = re.compile(r"v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
+SEMVER = re.compile(r"v?\d{1,20}\.\d{1,20}\.\d{1,20}(?:[-+][\w.+-]+)?")
 Hash = Tuple[str, str, str]  # (algorithm, hex digest, artifact file name or URL, or "")
 
 
