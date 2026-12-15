@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- One coverage summary in every report (terminal, JSON, SARIF, HTML, Markdown, prompt, JUnit, compliance, studio and MCP):
+  percent of source files analyzed, unsupported file types, parser failures, time limits, unreadable files, routes whose
+  handler was not found, and generated, vendored or excluded files. In JSON it is `coverage.summary`, also in the shipped
+  schema. An incomplete scan never prints the same headline, "No findings" line or green badge as a complete one.
+- `handler_resolved` on every route in JSON: false when the handler's code was not found.
+- A source file with a NUL byte, a `package.json` or `pyproject.toml` that does not parse and a folder that cannot be
+  listed are unknown surface now; they were skipped without a word. A failed external scanner makes the coverage partial.
+
+### Changed
+- `vibeaudit watch`, the language server and studio read the settings again when the config file changes. `watch` also
+  re-scans after `git add` and `git rm --cached`, and when an ignored `.env` or an excluded lockfile it looked at changes.
+- Outside a git repository, `.env` files in excluded, dependency and build folders are no longer reported (as in one).
+- File paths in SARIF are percent-encoded, as the format requires (`app/%5Bid%5D/page.tsx`).
+
+### Fixed
+- The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
+  from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
+  resolves to, refreshed package or model lists.
+- A folder replaced by a link out of the project, before or during the scan, was read through the link.
+- Workers that read different versions of a file edited during a parallel scan mixed them in one report; the files are
+  scanned again in one process.
+- Monorepo mode reported the coverage of its first package only, so `--fail-on-partial` missed gaps in the others.
+- A plugin returning a malformed finding, or calling `sys.exit()`, ended the whole scan. The finding is dropped and
+  reported as an internal error.
+- File names and code with escape sequences or line breaks could recolor, clear or forge lines of the terminal, text,
+  Word, PDF and prompt reports, and break Markdown. In a git repository, files whose names are not UTF-8 were not scanned.
+- Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
+
 ## [0.32.0] - 2026-12-15
 
 ### Added

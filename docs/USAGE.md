@@ -258,6 +258,23 @@ Each such finding also carries `trace` in JSON: the whole flow as `{"kind": "sou
 `vibeaudit explain` show it as one `source -> sink` line, and attack paths use a traced flow from model output
 to a sink in preference to pairing two unrelated findings.
 
+### Complete and incomplete scans
+
+Every report starts with the same coverage line, and an incomplete scan never reads like a clean one:
+
+```
+INCOMPLETE SCAN: 214 of 220 source files analyzed (97.2%); 4 in languages with no analyzer (.c 4); 1 could not be parsed; 1 could not be read or are too large
+  Incomplete because: 1 files skipped (size > 1000000 bytes)
+  Left out on purpose: 3 generated or minified files (checked for secrets only); 2 folders of dependencies, vendored code, build output or another repository (node_modules, vendor)
+```
+
+The numbers are in `coverage.summary` of the JSON report and in the run's `properties` in SARIF: the percentage of
+source files analyzed (rounded down), languages with no analyzer, files that could not be parsed or read, time limits,
+routes whose handler was not found, and what was left out on purpose. `coverage.unknown_surface` lists the files. What
+was left out on purpose does not make a scan incomplete. `--fail-on-partial` looks at `coverage.overall_status`, which
+is stricter about the scan (skipped files, stopped or failed analyzers) and silent about languages with no analyzer and
+files that do not parse; check `coverage.summary.complete` to fail on those too.
+
 ### Watch mode
 
 ```bash

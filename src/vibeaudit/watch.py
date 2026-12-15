@@ -4,6 +4,7 @@ The Project is kept between scans. `Project.refresh()` keeps every unchanged fil
 cached for it (text, parse trees, lexer views, exported names), and a StepMemo replays the findings of
 per-file steps whose inputs did not change (guard.REPLAYABLE). Steps that build project-wide state (routes,
 call graphs) run on every scan, so the result is always the same as a fresh `vibeaudit scan`.
+The settings are read again on every poll: when they change, the project starts over with the new ones.
 
 Known limits: polling with os.stat every --interval seconds (no inotify/FSEvents dependency); the JS and Python
 check steps re-run on every change, which bounds the speed-up (about 35% on a 300-file repo). Making them
