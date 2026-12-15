@@ -53,28 +53,33 @@ Contents: [Quickstart](#quickstart) - [Example output](#example-output) - [What 
 
 ## Quickstart
 
+Python 3.11 or newer:
+
 ```bash
 pip install vibeaudit
+cd path/to/your/project
+vibeaudit scan .
 ```
 
-No Python setup? `uvx vibeaudit scan .` runs it without installing anything permanent, and the
-[`npm/`](npm/) wrapper (`npx @ashin06/vibeaudit`) does the same from Node.
+If pip answers `externally-managed-environment` (Debian, Ubuntu, Homebrew), use `pipx install vibeaudit`. To try it
+without installing, run `uvx vibeaudit scan .` (with [uv](https://docs.astral.sh/uv/)) or, with Node.js,
+`npx @ashin06/vibeaudit scan .`; put the same words before any other command below.
+
+The scan reads the files and changes nothing. It lists every finding, and ends with what matters most, what was not
+covered and one command to run next. The exit code is 1 when there is a finding at `high` or above, so the same command
+works as a CI gate; `--fail-on none` always exits 0.
+
+Then, as you need them:
 
 ```bash
-vibeaudit scan path/to/your/project      # or a single file: vibeaudit scan app.py
-vibeaudit init --mcp --agent-hooks       # starter config, CI workflow, MCP & Claude Code hook
-vibeaudit probe --mcp-cmd "python s.py"  # inspect a live MCP server for tool poisoning / rug-pulls
-vibeaudit verify --target http://127.0.0.1:5000  # confirm or refute findings on your own running app
+vibeaudit explain app.py:50:BE002   # one finding: the evidence, the fix and how to check it
+vibeaudit scan . --report html      # everything in vibeaudit-report.html, to open in a browser
+vibeaudit fix .                     # a diff for findings with one obvious repair (--apply writes it)
+vibeaudit init                      # a config file, a pre-commit hook and a CI workflow
 ```
 
-```bash
-vibeaudit scan path/to/your/project --report html
-```
-
-The first command installs it, the second prints findings in the terminal, the third also writes
-`vibeaudit-report.html`, a self-contained page you can open in a browser. Use `--report md`, `txt`, `docx`
-(Word) or `pdf` for the same report in other formats; `--report` can be repeated. The exit code is 1 when there is
-a finding at `high` or above, so the same command works as a CI gate.
+`--report` can be repeated and also writes `md`, `txt`, `docx` (Word), `pdf`, `json`, `sarif` and more. To test a running
+app or MCP server you own, see `vibeaudit verify` and `vibeaudit probe` in the [usage guide](docs/USAGE.md#commands).
 
 ## Example output
 
@@ -82,21 +87,32 @@ a finding at `high` or above, so the same command works as a CI gate.
 $ vibeaudit scan tests/fixtures/vuln_flask_llm
 Stack: Flask, OpenAI SDK
 
-[CRITICAL] AUTH008 Auth check stub always succeeds
-  app.py:24  `verify_token()` always returns True.
-    > def verify_token(token):
-  Why: A function that is supposed to verify a token, password or permission just returns true...
-  Fix: Implement the real check (verify signature, expiry, user and role) or use a maintained auth library.
-
-[CRITICAL] BE002 Command injection
+[CRITICAL] BE002 Command injection (preview)
   app.py:50  Request data flows into a shell command.
     > os.system("echo " + request.args.get("name", ""))
+  Why: User-controlled data reaches a shell command, giving the attacker remote code execution on the server.
+  Fix: Avoid the shell: pass an argument list (`subprocess.run(["tool", arg])`, `execFile`) and validate...
 ...
+[LOW] CFG001 Container runs as root
+  Dockerfile:1  The final image never switches to a non-root USER.
+
 Summary
-  critical: 3  high: 20  medium: 15  low: 7   total: 45
+  critical: 3  high: 19  medium: 15  low: 6   total: 43
   ...
-  Score: 0/100  Grade: F
-  Domains: Security 0  AI 42  Quality 93  Data 96  Reliability 99  UI 100
+
+What matters most
+  [CRITICAL] BE002 app.py:50 - Command injection
+  [CRITICAL] AUTH008 app.py:24 - Auth check stub always succeeds
+  [CRITICAL] LLM002 app.py:49 - LLM output used in a dangerous operation
+  [HIGH] AUTH001 app.py:30 - State-changing endpoint without authentication (+2 more)
+  [HIGH] AUTH002 app.py:63 - Admin endpoint without a role check
+
+Not covered
+  Never covered: the running app, deployed settings and business rules. A pass is not a certification:
+    https://github.com/Ashin-06/vibeaudit/blob/main/docs/LIMITATIONS.md
+
+Next (the evidence behind the first finding and how to fix it)
+  vibeaudit explain app.py:50:BE002 --path tests/fixtures/vuln_flask_llm
 ```
 
 That project is one of the deliberately vulnerable sample apps in `tests/fixtures/`.
@@ -214,6 +230,8 @@ The documentation is also published as a site: **https://ashin-06.github.io/vibe
   understands are listed in every report as unknown surface
 - **[What vibeaudit does not check](docs/LIMITATIONS.md)** and the [threat model for scanning untrusted repositories](docs/THREAT_MODEL.md)
 - **[Benchmark results](benchmark/RESULTS.md)** and [how the corpus is labelled](docs/LABELLING.md)
+- **[Compatibility](docs/COMPATIBILITY.md)**: what stays stable, and supported Python and OS versions;
+  [requirements](docs/SRS.md) with the test behind each one; [release readiness](docs/READINESS.md), open items included
 - [Stability policy](STABILITY.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [privacy](PRIVACY.md),
   [support](SUPPORT.md), [governance](GOVERNANCE.md), [how to cite](CITATION.cff)
 

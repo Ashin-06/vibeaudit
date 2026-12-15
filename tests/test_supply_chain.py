@@ -42,11 +42,51 @@ def test_inline_install_scripts(tmp_path, cmd):
     assert (("package.json", 1, "DEP014") in found(tmp_path)), cmd
 
 
-@pytest.mark.parametrize("cmd", ["husky install", "node scripts/build.js", "patch-package", "tsc -p .", "node ../../outside.js", "prisma generate && node dist/seed.js"])
+@pytest.mark.parametrize("cmd", ["husky install", "node scripts/build.js", "patch-package", "tsc -p .", "node ../../outside.js", "prisma generate && node dist/seed.js",
+                                 "node -e \"if(process.env.CI!=='1'){require('child_process').execSync('husky',{stdio:'inherit'})}\""])
 def test_ordinary_install_scripts(tmp_path, cmd):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "build.js").write_text("require('child_process').execSync('tsc')\n")
     (tmp_path / "package.json").write_text(json.dumps({"scripts": {"postinstall": cmd}}))
+    assert found(tmp_path) == set()
+
+
+GIT_RAILS = """GIT
+  remote: https://github.com/rails/rails.git
+  revision: {0}
+  specs:
+    actionpack (8.0.0)
+    rails (8.0.0)
+      actionpack (= 8.0.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+
+DEPENDENCIES
+  rails!
+""".format("a" * 40)
+CARGO_GIT = '[[package]]\nname = "hyper"\nversion = "1.0.0"\nsource = "git+https://git.example/hyper.git#{0}"\n'.format("a" * 40)
+
+
+@pytest.mark.parametrize("files", [
+    {"Gemfile": 'gem "rails", github: "rails/rails"\ngem "tzinfo-data", platforms: %i[windows jruby]\n', "Gemfile.lock": GIT_RAILS},
+    {"Cargo.toml": '[package]\nname = "app"\n[dependencies]\nhyper = "=1.0.0"\n[patch.crates-io]\nhyper = { git = "https://git.example/hyper.git" }\n'
+                   '[workspace.dependencies]\nunused = "1"\n', "Cargo.lock": CARGO_GIT},
+    {"package.json": {"dependencies": {"react-dom": "npm:@hot/react-dom"}}, "yarn.lock": '# yarn lockfile v1\n\n"react-dom@npm:@hot/react-dom":\n  version "1.0.0"\n'
+     '  resolved "https://registry.yarnpkg.com/@hot/react-dom/-/react-dom-1.0.0.tgz"\n  integrity sha1-WDsap3WWHUsROsF9nFC6753Xa9E=\n'},
+    {"package.json": {"dependencies": {"ng-12": "npm:ng@12.0.0"}}, "package-lock.json": {"lockfileVersion": 1, "dependencies": {"ng-12": {
+        "version": "npm:ng@12.0.0", "resolved": "https://registry.npmjs.org/ng/-/ng-12.0.0.tgz", "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E="}}}},
+    {"package.json": {"dependencies": {"a": "^1.0.0"}}, "pnpm-workspace.yaml": 'overrides:\n  a: "https://cdn.example/a-1.1.0.tgz"\n', "pnpm-lock.yaml":
+        "lockfileVersion: '9.0'\noverrides:\n  a: https://cdn.example/a-1.1.0.tgz\nimporters:\n  .:\n    dependencies:\n      a:\n"
+        "        specifier: https://cdn.example/a-1.1.0.tgz\n        version: https://cdn.example/a-1.1.0.tgz\npackages:\n"
+        "  a@https://cdn.example/a-1.1.0.tgz:\n    resolution: {integrity: sha1-WDsap3WWHUsROsF9nFC6753Xa9E=, tarball: https://cdn.example/a-1.1.0.tgz}\n    version: 1.1.0\n"},
+    {"composer.json": {"require": {"old/proxy": "^2.1"}}, "composer.lock": {"packages": [{"name": "new/proxy", "version": "1.0.0", "replace": {"old/proxy": "^2.1"}}]}},
+])
+def test_lockfiles_that_only_look_wrong(tmp_path, files):
+    """Each was a false positive on a public repository."""
+    for name, body in files.items():
+        (tmp_path / name).write_text(body if isinstance(body, str) else json.dumps(body, indent=2))
     assert found(tmp_path) == set()
 
 

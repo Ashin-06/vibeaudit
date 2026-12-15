@@ -19,6 +19,9 @@ nav:
   - Limitations: LIMITATIONS.md
   - Threat model: THREAT_MODEL.md
   - Privacy: PRIVACY.md
+  - Compatibility: COMPATIBILITY.md
+  - Requirements: SRS.md
+  - Release readiness: READINESS.md
   - Accuracy:
       - Benchmark: BENCHMARK.md
       - Leaderboard: LEADERBOARD.md

@@ -32,6 +32,7 @@ HOSTS = {"npm": {"registry.npmjs.org", "registry.yarnpkg.com"}, "PyPI": {"pypi.o
          "crates.io": {"github.com", "index.crates.io"}, "Pub": {"pub.dev", "pub.dartlang.org"}, "RubyGems": {"rubygems.org"}}
 CONFIGS = re.compile(r"(?:^|/)(?:\.npmrc|\.yarnrc(?:\.yml)?|bunfig\.toml|pnpm-workspace\.yaml|pyproject\.toml|uv\.toml|pip\.(?:conf|ini)|Pipfile"
                      r"|requirements[\w.-]*\.(?:txt|in)|\.cargo/config(?:\.toml)?|Gemfile|nuget\.config|pubspec\.yaml)$", re.I)
+FORCED = re.compile(r"""(?m)["']?(@?[\w./-]{1,200})["']?[ \t]*:[ \t]*["']?(?:github:|git[+@:]|https?://)""")
 PRIVATE_LOOKING = re.compile(r"(?i)(?:^|[-_.])(?:internal|private|intranet|inhouse|corp)(?:$|[-_.])")
 
 
@@ -75,7 +76,7 @@ class SupplyChain:
         if not lk.has_hashes:
             return
         pkgs = [p for p in lk.pkgs.values() if not p.local and p.source == "registry" and p.version]
-        bare = [p for p in pkgs if not p.hashes and not p.note]
+        bare = [p for p in pkgs if not p.hashes and not p.note and not p.resolved.startswith("runtime:")]  # pnpm's Node.js: a hash per platform
         if bare:
             self.add(lk.rel, min(p.line for p in bare), "DEP010",
                      f"{len(bare)} of {len(pkgs)} locked packages have no integrity hash: {_some(sorted({p.name for p in bare}))}.")
@@ -85,14 +86,15 @@ class SupplyChain:
         if not expected:
             return  # composer, NuGet and Gradle lockfiles do not name a registry that could be checked
         expected = expected | self.configured()
-        asked = {L.norm(d.name, lk.ecosystem) for d in self.decls if d.ecosystem == lk.ecosystem and d.source in ("git", "url")}
+        asked = {L.norm(d.name, lk.ecosystem) for d in self.decls if d.ecosystem == lk.ecosystem and d.source in ("git", "url")} | self.forced(lk.ecosystem)
+        repos = {p.resolved for p in lk.pkgs.values() if p.source == "git" and L.norm(p.name, lk.ecosystem) in asked}  # one repository, many packages
         odd: Dict[str, List[L.Pkg]] = {}
         for p in lk.pkgs.values():
             if p.local or not p.resolved or p.source == "path":
                 continue
             parts = urllib.parse.urlsplit(L.clean_url(p.resolved))
             if p.source == "git":
-                if L.norm(p.name, lk.ecosystem) not in asked:
+                if L.norm(p.name, lk.ecosystem) not in asked and p.resolved not in repos:
                     odd.setdefault("a git repository no manifest asks for", []).append(p)
             elif parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1"):
                 odd.setdefault(f"plain HTTP (http://{parts.hostname})", []).append(p)
@@ -117,6 +119,17 @@ class SupplyChain:
                         self._hosts.add(m.group(1).lower())
         return self._hosts
 
+    def forced(self, ecosystem: str) -> Set[str]:
+        """Packages the repository itself sends to a git repository or URL: npm overrides and resolutions, Cargo [patch]."""
+        out: Set[str] = set()
+        for f in self.p.files:
+            name = f.rel.rsplit("/", 1)[-1]
+            if ecosystem == "npm" and name in ("package.json", "pnpm-workspace.yaml") and f.text:
+                out |= {m.group(1) for m in FORCED.finditer(f.text)}
+            elif ecosystem == "crates.io" and name == "Cargo.toml" and "[patch" in (f.text or ""):
+                out |= {L.norm(n, ecosystem) for t in L._d(L._d(D._parsed_toml(f.text or "")).get("patch")).values() for n in L._d(t)}
+        return out
+
     def in_step(self) -> None:
         """Dependencies the manifest declares that the lockfile beside it does not hold, or holds for another range."""
         by_file: Dict[str, List[L.Decl]] = {}
@@ -131,7 +144,10 @@ class SupplyChain:
                 continue
             problems: List[Tuple[int, str]] = []
             text = self._text(rel)
-            rewritten = bool(re.search(r'"(?:overrides|resolutions)"\s*:', text))  # these change the recorded ranges
+            # overrides change the recorded ranges; pnpm copies the workspace's own to the top of the lockfile
+            rewritten = bool(re.search(r'"(?:overrides|resolutions)"\s*:', text)) or (
+                lk.rel.endswith("pnpm-lock.yaml") and bool(re.search(r"(?m)^overrides:", self._text(lk.rel))))
+            elsewhere = self.not_locked(lk, text)
             poetry = lk.rel.endswith("poetry.lock")
             for d in decls:
                 if d.source == "path" or poetry and d.dev or d.spec.startswith(("workspace:", "catalog:", "patch:", "portal:")):
@@ -144,7 +160,8 @@ class SupplyChain:
                 keys = lk.find(d, "")
                 versions = {lk.pkgs[k].version for k in keys}
                 if not keys:
-                    problems.append((d.line, f"`{d.alias}` is not in the lockfile"))
+                    if not (d.optional and d.ecosystem == "RubyGems" or d.name.lower() in elsewhere):
+                        problems.append((d.line, f"`{d.alias}` is not in the lockfile"))
                 elif d.version and "" not in versions and _plain(d.version) not in set(map(_plain, versions)):
                     problems.append((d.line, f"`{d.alias}` is pinned to {d.version}, the lockfile has {', '.join(sorted(versions))}"))
             if lk.rel.endswith(("package-lock.json", "npm-shrinkwrap.json")):
@@ -152,6 +169,7 @@ class SupplyChain:
                 gone = sorted(k[1:] for k in lk.specs if k.startswith("|") and k[1:] not in names)
                 if gone:
                     problems.append((1, f"{_some(gone)} {'is' if len(gone) == 1 else 'are'} still locked but no longer declared"))
+            problems = list({t: (line, t) for line, t in reversed(problems)}.values())[::-1]
             if problems:
                 more = f" and {len(problems) - 3} more" if len(problems) > 3 else ""
                 self.add(rel, problems[0][0], "DEP011",
@@ -163,6 +181,14 @@ class SupplyChain:
                 missing = [p for p in lk.pkgs.values() if text and (p.name, p.version) not in sums and p.name not in replaced]
                 if missing:
                     self.add(rel, missing[0].line, "DEP011", f"go.sum has no entry for {_some([f'{p.name} {p.version}' for p in missing], 3)}, which go.mod requires.")
+
+    @staticmethod
+    def not_locked(lk: L.Lock, manifest: str) -> Set[str]:
+        """Declared names a correct lockfile leaves out: what another Composer package replaces, and workspace
+        dependencies no Cargo member uses."""
+        if lk.ecosystem == "crates.io":
+            return {str(n).lower() for n in L._d(L._d(L._d(D._parsed_toml(manifest)).get("workspace")).get("dependencies"))}
+        return {r for p in lk.pkgs.values() for r in p.replaces}
 
     # ------------------------------------------------- dependency confusion
     def confusion(self) -> None:
@@ -220,7 +246,7 @@ class SupplyChain:
                 if not isinstance(cmd, str) or downloads_and_runs(cmd):
                     continue  # DEP006
                 line = next((i for i, ln in enumerate(f.lines, 1) if f'"{key}"' in ln), 1)
-                m = INLINE.search(cmd)
+                m = INLINE.search(HUSKY.sub("", cmd))
                 if m:
                     self.add(f, line, "DEP014", f"`{key}` {INLINE_WHY[str(m.lastgroup)]}.")
                     continue
@@ -259,7 +285,7 @@ def action_uses(project: Project) -> Iterator[Tuple[SourceFile, int, str, str, s
     """(file, line, action or docker:// image, ref, the exact version its comment names) of every `uses:`."""
     for f in project.files:
         name = f.rel.rsplit("/", 1)[-1]
-        if f.is_test or not f.text or f.kind != "workflow" and name not in ("action.yml", "action.yaml"):
+        if f.is_test or f.kind != "workflow" and name not in ("action.yml", "action.yaml") or not f.text:
             continue
         for m in re.finditer(r"(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*['\"]?([^\s'\"#]{3,300})['\"]?[ \t]*(?:#[^\n]*?\bv?(\d+\.\d+\.\d+)\b(?![-.\w]))?", f.text):
             target = m.group(1)
@@ -284,6 +310,7 @@ INLINE = re.compile(
     r"(?i)(?P<encoded>\bpowershell\b[^\n]{0,200}?\s-e(?:nc|ncodedcommand)?\s|\bbase64\s+(?:-d|--decode|-D)\b|\bBuffer\.from\([^\n)]{1,400}base64|\batob\()"
     r"|(?P<fetch>\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n]{1,400}?(?:&&|;|\$\(|<\()\s{0,5}[^\n]{0,200}?\b(?:chmod|sh|bash|node|python3?)\b|\b(?:ba|z)?sh\s+(?:-c\s+[\"']?\$\(|<\()\s{0,5}(?:curl|wget)\b)"
     r"|(?P<code>\b(?:node|bun)\s+(?:-e|--eval)\s[^\n]{0,400}?(?:https?|child_process|fetch\()|\bpython3?\s+-c\s[^\n]{0,400}?(?:urllib|requests|subprocess|os\.system))")
+HUSKY = re.compile(r"require\(['\"]child_process['\"]\)\.exec(?:Sync)?\(\s*['\"]husky(?: install)?['\"]")  # sets up git hooks, nothing else
 INLINE_WHY = {"encoded": "decodes and runs a hidden command at install time", "fetch": "downloads a file and runs it at install time",
               "code": "runs inline code that reaches the network or starts processes at install time"}
 FETCH = re.compile(r"\bhttps?\.(?:get|request)\(|\bfetch\(|\baxios\b|\bgot\(|\burlopen\(|\burlretrieve\(|\brequests\.(?:get|post)\(|\b(?:curl|wget)\s+-?|\bnet\.connect\(|\bInvoke-WebRequest\b")

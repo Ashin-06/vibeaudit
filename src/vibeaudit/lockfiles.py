@@ -40,6 +40,7 @@ class Pkg:
     local: bool = False  # a package of this repository (workspace member, path dependency)
     deps: Optional[List[str]] = None  # keys of its dependencies; None when the format does not record them
     note: str = ""  # a checksum the format defines itself (go.sum h1:, yarn berry), which is not a file hash
+    replaces: List[str] = field(default_factory=list)  # Composer: names this package stands in for
 
 
 @dataclass
@@ -251,9 +252,12 @@ def _npm(lock: Lock, text: str) -> None:
                  **(_d(e.get("devDependencies")) if local else {})}
         keys = [r for r in (resolve(path, str(n)) for n in names) if r is not None]
         resolved, version, lic = _s(e.get("resolved")), _s(e.get("version")), e.get("license")
+        name = _s(e.get("name")) or path.rsplit("node_modules/", 1)[-1]
+        if version.startswith("npm:"):  # version 1 writes an alias as npm:real@1.2.3
+            name, _, version = version[4:].rpartition("@")
         if not EXACT.fullmatch(version):  # lockfile version 1 writes a git or tarball source here
             resolved, version = resolved or version, ""
-        lock.add(Pkg(path, _s(e.get("name")) or path.rsplit("node_modules/", 1)[-1], version, line(where.get(path, 0)),
+        lock.add(Pkg(path, name, version, line(where.get(path, 0)),
                      bool(e.get("dev")), bool(e.get("optional") or e.get("devOptional")), sri(e.get("integrity")),
                      _s(lic) or _s(_d(lic).get("type")), resolved, source_kind(resolved), local, keys,
                      "bundled" if e.get("inBundle") or e.get("bundled") else ""))
@@ -355,7 +359,8 @@ def _yarn(lock: Lock, text: str) -> None:
         name, version, url, hashes = m.group(1), _s(e.get("version")), _s(e.get("resolved")), sri(e.get("integrity"))
         resolution = _s(e.get("resolution"))
         local = "@workspace:" in resolution
-        real = YARN_HEAD.match(resolution or (specs[0].split("@npm:", 1)[1] if "@npm:" in specs[0] else ""))
+        alias = next((s.split("@npm:", 1)[1] + "@" for s in specs if re.search(r"@npm:[@A-Za-z]", s)), "")  # version 1: "a@npm:real@^1"
+        real = YARN_HEAD.match(resolution or alias)
         name = real.group(1) if real else name
         if resolution and not local and "@npm:" not in resolution:
             url = resolution[len(name) + 1:]
@@ -506,7 +511,8 @@ def _composer(lock: Lock, text: str) -> None:
         lock.add(Pkg(p["name"].lower(), p["name"], re.sub(r"^v(?=\d)", "", _s(p.get("version"))), line(where.get(p["name"], 0)), dev,
                      hashes=sri("sha1:" + _s(dist.get("shasum"))), license=" OR ".join(lics),
                      resolved=_s(dist.get("url")) or _s(src.get("url")), source="path" if path else "registry", local=path,
-                     deps=[r.lower() for r in _d(p.get("require")) if r.lower() in keys]))
+                     deps=[r.lower() for r in _d(p.get("require")) if r.lower() in keys],
+                     replaces=[r.lower() for r in (*_d(p.get("replace")), *_d(p.get("provide")))]))
 
 
 def _pubspec(lock: Lock, text: str) -> None:
@@ -764,7 +770,8 @@ def _gems(f: SourceFile, text: str) -> Iterator[Decl]:
                 "git" if re.search(r"\b(?:git|github|gist|bitbucket)\s*(?::|=>)", rest) else "registry")
         spec = ", ".join(re.findall(r"""(?:^|,)\s*['"]([^'"]{1,60})['"]""", rest))
         exact = re.fullmatch(r"=?\s*(\d+(?:\.\w+)+)", spec)
-        yield Decl(m.group(1), "RubyGems", f.rel, n, spec, exact.group(1) if exact else "", kind == "registry" and n not in runtime, "", kind)
+        yield Decl(m.group(1), "RubyGems", f.rel, n, spec, exact.group(1) if exact else "", kind == "registry" and n not in runtime, "", kind,
+                   optional=bool(re.search(r"\bplatforms?\s*(?::|=>)", rest)))  # Bundler locks it only for those platforms
 
 
 def _py_decl(f: SourceFile, name: str, spec: str, dev: bool = False, source: str = "registry", line: int = 0) -> Decl:
