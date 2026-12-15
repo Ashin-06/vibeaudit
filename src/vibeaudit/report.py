@@ -580,7 +580,7 @@ def render_markdown(res: Result) -> str:
         if len(grp) == 1 and f.llm_verdict:
             out.append(f"- **LLM triage:** {f.llm_verdict} - {_md(f.llm_reason or '')}")
         out.append("")
-    return "\n".join(out) + "\n"
+    return _utf8("\n".join(out) + "\n")
 
 
 # ------------------------------------------------------------------- html
@@ -834,7 +834,7 @@ def render_junit(res: Result) -> str:
 def render_aibom(res: Result) -> str:
     from . import aibom
 
-    return aibom.render(res)
+    return json.dumps(_utf8(json.loads(aibom.render(res))), indent=2) + "\n"
 
 
 def render_txt(res: Result) -> str:
