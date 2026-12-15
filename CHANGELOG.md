@@ -29,6 +29,15 @@ All notable changes to this project are documented here. The format follows
 - `vibeaudit validate`: checks the configuration, policy file, plugins and rule metadata without scanning.
 - `vibeaudit policy check`: checks a project or a report against `.vibeaudit-policy.toml` (allowed severities, required rules, minimum coverage) and exits 1 when it is broken.
 - A behaviour test for every fixer: a small app runs before and after its fix and must do the same thing.
+- `vibeaudit mcp-test`: starts your own stdio MCP server in a temporary folder with a minimal environment, calls its
+  read-only tools (others only with `--tool` and, if they could write, `--allow-writes`) and reports schema
+  violations, path and resource boundary escapes, planted fake secrets in output, instructions aimed at the model,
+  unexpected TCP connections, crashes, hangs and leftover processes. Each result is `dynamically-confirmed`,
+  `not-reproduced`, `not-tested` or `static-suspicion`. It is a test harness, not a sandbox.
+- `vibeaudit agents --security`: one report on permissions, tool execution, prompt injection, memory and retrieval
+  poisoning, cross-agent trust and exfiltration paths, as text, JSON or HTML. `vibeaudit agents --simulate TOOL` lists
+  what an agent holding that tool could read, change or send.
+- The tools of `vibeaudit mcp` carry `readOnlyHint: true`.
 
 ### Changed
 - A scan in the terminal ends with what matters most, what was not covered and one command to run next. It prints the
@@ -45,6 +54,8 @@ All notable changes to this project are documented here. The format follows
 - `vibeaudit fix --apply` checks what it wrote and rolls back on failure without `--verify`, so it can now exit 1. `--no-verify` gives the old behaviour.
 - `vibeaudit fix --apply` asks before writing a high-impact fix (AUTH011, BE016, BE012, BE013, DATA004) and leaves it out where there is no terminal. Scripts that relied on these being written need `--approve RULE` or `--approve all`.
 - The type check after a fix runs the project's own `tsc` from `node_modules` only with `--allow-exec`.
+- The MCP probe, `mcp-pin` and `mcp-diff` give a server half a second to exit after its input closes before ending it.
+  On Windows a server named without a path or extension, such as `npx`, is now found.
 
 ### Fixed
 - Findings pointed at `vibeaudit exploit`, a command that does not exist; it is `vibeaudit test-exploit`.
@@ -66,6 +77,16 @@ All notable changes to this project are documented here. The format follows
 - Findings that share rule, file and line have a fixed order; Ctrl+C during the first scan of `vibeaudit watch` ends quietly.
 - The REL001 fix broke `requests.get(u).json()` by adding `timeout=10` to `.json()` as well, and REL001 reported `.get()` on the decoded response as a request without a timeout.
 - `vibeaudit fix --verify` rolled a good fix back when another finding sat on the line it rewrote.
+- `vibeaudit mcp` ended when a client sent a malformed root (`file://[x`, `~nosuchuser`, an overlong path) or, on
+  Linux and macOS, a byte that is not UTF-8. On Windows, paths with non-ASCII characters sent as UTF-8 were misread.
+  Overlong paths and unsaved content with lone surrogates returned an internal error.
+- The MCP probe, `mcp-pin` and `mcp-diff` read only the first page of `tools/list`, so a server could hide tools on the
+  next one. A server with more than one page needs to be pinned again.
+- The MCP probe missed instructions in a tool's title, annotations or output schema, in the server's `instructions`,
+  and after the first 100 schema properties.
+- A child process that outlived its MCP server kept the probe waiting until it ended; on Windows it was never stopped,
+  nor was a child in its own session on Linux.
+- Escape sequences and line breaks in an MCP server's tool names, descriptions and errors are no longer printed raw.
 
 ## [0.32.0] - 2026-12-15
 

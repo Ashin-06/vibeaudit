@@ -41,7 +41,8 @@ requests to an app you started, `regress` writes tests you run yourself, and `mc
 servers. For those, a command that comes from a file in the repository (`mcp-pin --config`, `mcp-diff`,
 `mcp-pin --check`) is printed first and started only with `--allow-exec` or a `y` typed at a terminal; without
 a terminal (CI, a pipe) vibeaudit refuses and exits 2. Use `--container` to start a server you have not read in
-a container without network access.
+a container without network access. `mcp-test` goes further and calls the server's tools, so it always asks or needs
+`--allow-exec`, and it is not a sandbox: the server runs as you, in a temporary folder with fake secrets.
 
 **2. Hiding findings through configuration.** The repository's settings can exclude files, disable rules,
 declare auth helpers and sanitizers, mark paths public, raise `fail_on` and record false-positive verdicts.
@@ -81,7 +82,12 @@ server, the language server or `watch`. `--privacy-report` shows exactly what wo
 
 **8. Poisoned MCP servers.** `mcp-pin` records a hash of every tool definition and the server's provenance;
 `mcp-diff` fails on any change. A pin proves only that nothing changed since you pinned it, not that the
-server is benign.
+server is benign. The probe treats the server as hostile: output is bounded in size and time, every page of the tool
+list and every field of a tool is searched, escape sequences are never printed raw, and the whole process tree is
+ended afterwards, as far as the platform shows it (see the limits of `mcp-test` in USAGE.md).
+
+**9. A hostile client of `vibeaudit mcp`.** Malformed JSON, invalid UTF-8, oversized messages and impossible paths or
+roots get an error reply and do not end the server; paths stay inside the configured roots.
 
 ## What is left to you
 

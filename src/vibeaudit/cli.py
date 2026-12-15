@@ -126,7 +126,13 @@ def build_parser() -> argparse.ArgumentParser:
     ag = sub.add_parser("agents", help="list the project's agent tools, what each can do and what it trusts, and the "
                                        "untrusted-content-to-action chains (LLM029, LLM030)")
     ag.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
-    ag.add_argument("--format", choices=["text", "json"], default="text")
+    ag.add_argument("--format", choices=["text", "json", "html"], default="text", help="html needs --security or --simulate")
+    ag.add_argument("-o", "--output", default="-", metavar="FILE")
+    ag.add_argument("--security", action="store_true",
+                    help="one security report: permissions, tool execution, prompt injection, memory and retrieval "
+                         "poisoning, cross-agent trust and data exfiltration paths, from a scan and the attack graph")
+    ag.add_argument("--simulate", metavar="TOOL", help="list what an agent holding TOOL (a name or id) could read, change or "
+                                                       "send, alone and with its other tools; nothing is run")
     ag.add_argument("--tree", action="store_true", help="text view of the agent graph: supervisor -> agents -> tools, "
                     "each agent's credentials and sensitive resources, then the risks")
 
@@ -232,6 +238,26 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--allow-exec", action="store_true",
                             help="start the server commands read from --config or the lockfile without asking (they are "
                                  "printed first); without it vibeaudit asks at a terminal and refuses elsewhere, e.g. in CI")
+    mt = sub.add_parser("mcp-test", help="call the tools of your own stdio MCP server in a temporary folder and report "
+                                         "what was observed: boundary escapes, leaked secrets, instructions in output")
+    mt.add_argument("target", nargs="*", help="the server command (quoted, or after --; {workspace} becomes the temporary "
+                                              "folder), or with --config one server name")
+    mt.add_argument("--config", metavar="FILE", help="an MCP client config (.mcp.json, claude_desktop_config.json, ...)")
+    mt.add_argument("--allow-exec", action="store_true",
+                    help="start the server without asking; without it vibeaudit asks at a terminal and refuses elsewhere")
+    mt.add_argument("--tool", action="append", default=[], metavar="NAME",
+                    help="test this tool (repeatable; default: the tools annotated read-only)")
+    mt.add_argument("--allow-writes", action="store_true",
+                    help="also test tools that could change something (write, send, run, pay)")
+    mt.add_argument("--args", action="append", default=[], metavar="TOOL=JSON",
+                    help="arguments of a valid call, where an example made from the schema is not enough (repeatable)")
+    mt.add_argument("--expect-host", action="append", default=[], metavar="HOST",
+                    help="a host the server is meant to connect to (repeatable)")
+    mt.add_argument("--env", action="append", default=[], metavar="NAME",
+                    help="pass this environment variable to the server (repeatable); its value is never printed")
+    mt.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for each answer (default: 10)")
+    mt.add_argument("--format", choices=["text", "json"], default="text")
+    mt.add_argument("-o", "--output", default="-", metavar="FILE")
     sub.add_parser("lsp", help="run a Language Server Protocol server on stdio (diagnostics and fix code actions for editors)")
 
     st = sub.add_parser("studio", help="open a local web UI: routes, data flows and the score of one project",
@@ -838,6 +864,51 @@ def _probe_supabase(a: argparse.Namespace) -> int:
     else:
         report.write_report(out, a.format, a.output)
     return 1 if any(f.severity in ("critical", "high") for f in found) else 0
+
+
+def cmd_agents(a: argparse.Namespace) -> int:
+    from typing import Any
+
+    from . import agentmap, agentreport, attackgraph
+    from .config import project_options
+    from .files import Project
+    from .scanner import scan
+
+    if not os.path.isdir(a.path):
+        print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
+        return 2
+    if a.format == "html" and not (a.security or a.simulate):
+        print("vibeaudit: agents --format html needs --security or --simulate TOOL", file=sys.stderr)
+        return 2
+    inv = agentmap.inventory(Project(Path(a.path)))
+    data: Any = inv
+    bad = bool(inv["chains"])
+    if a.simulate:
+        data, bad = agentreport.simulate(inv, a.simulate), False
+        if not data:
+            names = sorted({t["name"] for t in inv["tools"]})  # type: ignore[attr-defined]
+            print(f"vibeaudit: no agent tool named {a.simulate!r}; found: {', '.join(names) or 'none'}", file=sys.stderr)
+            return 2
+        text = agentreport.render_simulation(data, a.format)
+    elif a.security:
+        try:
+            opts = project_options(a.path, offline=True, external="none", min_severity="info", include_preview=True)
+        except ConfigError as e:
+            print(f"vibeaudit: {e}", file=sys.stderr)
+            return 2
+        res = scan(a.path, opts)
+        data = agentreport.build(res.root, inv, res.findings, attackgraph.build(res.findings, res.routes))
+        bad = any(f["severity"] in ("critical", "high") for s in data["sections"] for f in s["findings"])
+        text = agentreport.render(data, a.format)
+    else:
+        text = agentmap.render_tree(inv) if a.tree else agentmap.render(inv)
+    if a.format == "json":
+        text = json.dumps(data, indent=2) + "\n"
+    if a.output == "-":
+        sys.stdout.write(text)
+    else:
+        Path(a.output).write_text(text, encoding="utf-8", newline="\n")
+    return 1 if bad else 0
 
 
 def cmd_probe(a: argparse.Namespace) -> int:
@@ -1680,16 +1751,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.command == "routes":
         return cmd_routes(a)
     if a.command == "agents":
-        from . import agentmap
-        from .files import Project
-
-        if not os.path.isdir(a.path):
-            print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
-            return 2
-        inv = agentmap.inventory(Project(Path(a.path)))
-        sys.stdout.write(json.dumps(inv, indent=2) + "\n" if a.format == "json"
-                         else agentmap.render_tree(inv) if a.tree else agentmap.render(inv))
-        return 1 if inv["chains"] else 0
+        return cmd_agents(a)
     if a.command == "mcp-pin":
         from . import mcppin
 
@@ -1700,6 +1762,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         from . import mcppin
 
         return mcppin.cli_diff(a.lockfile, a.format, a.timeout, a.allow_exec)
+    if a.command == "mcp-test":
+        from . import mcptest
+
+        return mcptest.cli(a)
     if a.command == "lsp":
         from .lsp import main as lsp_main
 

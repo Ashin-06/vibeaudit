@@ -7,6 +7,7 @@ a file, and audit_current_file scans unsaved content in memory.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -195,6 +196,8 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
+for _tool in TOOLS:  # a tool that writes must not be added to this list without changing this
+    _tool["annotations"] = {"readOnlyHint": True}
 
 
 class ToolError(Exception):
@@ -241,6 +244,15 @@ def _remote(text: str) -> bool:
 
 
 def _uri_to_path(raw: Any) -> Optional[Path]:
+    """The folder a client's root names, or None. The text is the client's: a malformed URI, an unknown `~user` or an
+    impossible path is no root, never an exception that ends the server."""
+    try:
+        return _parse_root(raw)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _parse_root(raw: Any) -> Optional[Path]:
     if not isinstance(raw, str) or not raw.strip():
         return None
     text = raw.strip()
@@ -254,11 +266,8 @@ def _uri_to_path(raw: Any) -> Optional[Path]:
         candidate = Path(text)
     if _remote(str(candidate)):
         return None
-    try:
-        resolved = candidate.expanduser().resolve()
-        return resolved if resolved.is_dir() else None
-    except OSError:
-        return None
+    resolved = candidate.expanduser().resolve()
+    return resolved if resolved.is_dir() else None
 
 
 def _extract_init_roots(params: Dict[str, Any]) -> List[Path]:
@@ -323,7 +332,7 @@ def _check_allowed(target: Path, *, must_exist: bool = False) -> Path:
         resolved = target.expanduser().resolve(strict=must_exist)
     except FileNotFoundError:
         raise ToolError(f"path not found: {target}") from None
-    except (OSError, RuntimeError) as e:
+    except (OSError, RuntimeError, ValueError) as e:  # ValueError: too long for the system, or not encodable
         raise ToolError(f"invalid path: {e}") from None
     roots = _allowed_roots()
     if not any(resolved.is_relative_to(r) for r in roots):
@@ -555,7 +564,7 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
     from .feedback import relative_path
 
     rel = relative_path(Path(root), file)
-    if Path(rel).is_absolute() or ".." in Path(rel).parts or not (Path(root) / rel).resolve().is_relative_to(Path(root).resolve()):
+    if Path(rel).is_absolute() or ".." in Path(rel).parts or not _check_allowed(Path(root) / rel).is_relative_to(Path(root).resolve()):
         raise ToolError("file must be inside the project")
     res = scan(root, _options(root, offline=True, external="none", feedback=False))
     in_file = [f for f in res.findings if f.file == rel]
@@ -676,7 +685,7 @@ def tool_audit_current_file(args: Dict[str, Any]) -> Dict[str, Any]:
     _WATCHERS[str(root)] = w  # most recently used last
     while len(_WATCHERS) > MAX_WATCHERS:
         _WATCHERS.pop(next(iter(_WATCHERS)))
-    w.project.overlays = {rel: content.encode("utf-8")} if content is not None else {}
+    w.project.overlays = {rel: content.encode("utf-8", "replace")} if content is not None else {}
     w.changed()
     if w.project.get(rel) is None:
         raise ToolError("the file is excluded from the scan (configuration, .vibeauditignore or a skipped folder)")
@@ -891,7 +900,7 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
 
 def _dispatch_line(line: str, stdout: IO[str]) -> Optional[str]:
     """Process one JSON-RPC line and return client notification method name if it was a notification."""
-    if len(line.encode("utf-8")) > MAX_LINE_BYTES:
+    if len(line.encode("utf-8", "replace")) > MAX_LINE_BYTES:
         response: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request too large"}}
         stdout.write(json.dumps(response) + "\n")
         stdout.flush()
@@ -1009,4 +1018,7 @@ def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None
 def main(roots: Optional[List[str]] = None) -> int:
     os.environ.setdefault("NO_COLOR", "1")
     explicit = [Path(r) for r in roots] if roots else None
+    for stream in (sys.stdin, sys.stdout):  # MCP is UTF-8 whatever the locale says, and one bad byte is not the end
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     return serve(sys.stdin, sys.stdout, roots=explicit)
