@@ -210,6 +210,15 @@ def test_a_rewrite_that_keeps_size_and_time_is_seen_when_the_file_is_replaced(tm
     run_steps(root, [("replaced", change, True)], parallel=False)
 
 
+def test_a_named_import_between_javascript_modules(tmp_path, cache):
+    """The names a module exports are a fact about a listed file: not for the cache, which once could not write them."""
+    root = tmp_path / "p"
+    write(root, "a.ts", "export function a() { return 1 }\n")
+    write(root, "b.ts", "import { a } from './a';\na();\n")
+    write(root, "package.json", '{"name": "x"}')
+    run_steps(root, [("the export is renamed", lambda r: write(r, "a.ts", "export function z() { return 1 }\n"), True)], parallel=False)
+
+
 def test_the_cache_keeps_every_field():
     """A field added to Finding or Route must be cached, or a cached scan silently reports less."""
     set_after_the_cache = {"priority", "memory", "confirmed", "inconclusive", "context", "secret_validity", "gates", "verification",
