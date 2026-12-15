@@ -482,7 +482,7 @@ def command(app: App, root: Path) -> list:
         subprocess.run([exe, "-d", str(root.parent / "out"), app.main], cwd=root, check=True, capture_output=True, timeout=300)
         return [str(Path(exe).resolve().with_name("java" + Path(exe).suffix.lower())), "-cp", str(root.parent / "out"), "Main"]
     if ext == "rs":
-        out = str(root.parent / ("app.exe" if os.name == "nt" else "app"))
+        out = str(root.parent / ("app-bin.exe" if os.name == "nt" else "app-bin"))
         subprocess.run([exe, "-o", out, app.main], cwd=root, check=True, capture_output=True, timeout=300)
         return [out]
     if ext == "cs":
