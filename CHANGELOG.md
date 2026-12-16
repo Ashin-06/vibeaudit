@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - `vibeaudit sbom`: a software bill of materials from manifests and lockfiles (npm, pnpm, Yarn, Bun, PyPI, Go, Cargo,
-  Composer, RubyGems, Pub, NuGet, Gradle, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
+  Composer, RubyGems, Pub, NuGet, Gradle including `*.versions.toml` version catalogs, Maven) as CycloneDX 1.6 or SPDX 2.3 JSON, with purls, hashes, licences and the
   dependency graph where the lockfile has them. Offline and reproducible; unresolved versions are marked, not guessed.
   `--osv` adds known vulnerabilities.
 - `vibeaudit sbom diff OLD NEW`: added, removed and changed components, licence changes and new vulnerabilities, with
@@ -49,6 +49,9 @@ All notable changes to this project are documented here. The format follows
 - `vibeaudit agents --security`: one report on permissions, tool execution, prompt injection, memory and retrieval
   poisoning, cross-agent trust and exfiltration paths, as text, JSON or HTML. `vibeaudit agents --simulate TOOL` lists
   what an agent holding that tool could read, change or send.
+- Post-release verification jobs automatically pull and smoke-test every published release artifact from its live
+  registry: PyPI (`publish.yml#verify-pypi`, including `--help` and `sbom`), GHCR (`release.yml#verify-docker` under
+  `--read-only --cap-drop ALL`), and npm (`release.yml#verify-npm` via `npx`).
 - The tools of `vibeaudit mcp` carry `readOnlyHint: true`.
 
 ### Changed
@@ -89,6 +92,10 @@ All notable changes to this project are documented here. The format follows
 - Workers that read different versions of a file edited during a parallel scan mixed them in one report; the files are
   scanned again in one process.
 - Monorepo mode reported the coverage of its first package only, so `--fail-on-partial` missed gaps in the others.
+- Monorepo mode reported `attack_paths`, `attack_graph`, `ai_risk_profile`, `languages`, `suppressions` and
+  `verification` counts from its first package only, silently dropping attack paths and metadata from all other
+  packages. Findings' evidence paths are now prefixed per package, attack paths and the attack graph are computed
+  across every package with matching merged fingerprints and package tags, and cross-package false pairing is avoided.
 - A plugin returning a malformed finding, or calling `sys.exit()`, ended the whole scan. The finding is dropped and
   reported as an internal error.
 - File names and code with escape sequences or line breaks could recolor, clear or forge lines of the terminal, text,

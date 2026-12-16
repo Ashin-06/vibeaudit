@@ -375,6 +375,8 @@ HOSTILE = [
     {"yarn.lock": 'a@^1:\n  version\n    x y\n  dependencies:\n"unclosed@1\n', "composer.lock": {"packages": [1, {"name": "a"}, {"name": "x/y", "license": 3, "require": []}]}},
     {"Gemfile.lock": "GEM\n  specs:\n      orphan\n    a\nCHECKSUMS\n  zz (1) sha256=" + SHA256 + "\n", "packages.lock.json": {"dependencies": {"x": {"a": 1}}}},
     {"Pipfile.lock": {"default": {"a": 1, "b": {"hashes": [1], "version": 2}}, "_meta": {"sources": [1]}}, "go.mod": "require (\n", "bun.lock": '{"packages": {"a": [], "b": ["x"], "c": ["@@@"]}}'},
+    {"gradle/libs.versions.toml": 'versions = 3\n[libraries]\na = 1\nb = "bad"\nc = {module = 2, version = {ref = 9}}\nd = {group = "g", name = ""}\n[plugins]\np = 4\nq = {id = ""}\n'},
+    {"gradle/libs.versions.toml": "[libraries\nnot valid toml ===\n"},
 ]
 
 
@@ -516,3 +518,125 @@ def test_aibom_is_valid_and_repeatable(tmp_path):
 def test_every_parser_has_a_case():
     covered = {rel for files, _w, _e in CASES.values() for rel in files}
     assert set(lockfiles.PARSERS) - covered == {"npm-shrinkwrap.json"}  # the same format as package-lock.json
+
+
+GRADLE_CATALOG = """[versions]
+spring = "6.1.0"
+guava = { strictly = "33.0.0-jre" }
+junit = { require = "5.10.2" }
+slf4j = { prefer = "2.0.12" }
+rangeVer = { strictly = "[1.0, 2.0[" }
+springBoot = "3.2.1"
+
+[libraries]
+guava-short = "com.google.guava:guava:33.0.0-jre"
+bom-managed = "org.slf4j:slf4j-ext"
+spring-web = { module = "org.springframework:spring-web", version.ref = "spring" }
+commons = { module = "org.apache.commons:commons-lang3", version = "3.14.0" }
+log4j = { module = "org.apache.logging.log4j:log4j-core", version = { strictly = "2.23.1" } }
+junit = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit" }
+slf4j = { group = "org.slf4j", name = "slf4j-api", version.ref = "slf4j" }
+ranged = { group = "com.example", name = "ranged", version.ref = "rangeVer" }
+missing-ref = { module = "com.example:broken", version.ref = "doesNotExist" }
+
+[libraries.netty]
+module = "io.netty:netty-all"
+version = { require = "4.1.108.Final" }
+
+[plugins]
+kotlin = "org.jetbrains.kotlin.jvm:1.9.22"
+spring-boot = { id = "org.springframework.boot", version.ref = "springBoot" }
+shadow = { id = "com.github.johnrengelman.shadow", version = "8.1.1" }
+unpinned-plugin = { id = "com.example.plugin", version.ref = "missingPluginVer" }
+"""
+
+
+def test_gradle_version_catalog_sbom_and_deps(tmp_path):
+    inv = build(tmp_path, {
+        "gradle/libs.versions.toml": GRADLE_CATALOG,
+        "gradle/extra.versions.toml": '[libraries]\nokhttp = "com.squareup.okhttp3:okhttp:4.12.0"\n',
+    })
+    cdx, spdx = check(inv)
+    by_purl = {c["purl"]: c for c in cdx["components"]}
+
+    expected_resolved = {
+        "pkg:maven/com.google.guava/guava@33.0.0-jre": ("com.google.guava", "guava", "33.0.0-jre"),
+        "pkg:maven/org.springframework/spring-web@6.1.0": ("org.springframework", "spring-web", "6.1.0"),
+        "pkg:maven/org.apache.commons/commons-lang3@3.14.0": ("org.apache.commons", "commons-lang3", "3.14.0"),
+        "pkg:maven/org.apache.logging.log4j/log4j-core@2.23.1": ("org.apache.logging.log4j", "log4j-core", "2.23.1"),
+        "pkg:maven/org.junit.jupiter/junit-jupiter@5.10.2": ("org.junit.jupiter", "junit-jupiter", "5.10.2"),
+        "pkg:maven/org.slf4j/slf4j-api@2.0.12": ("org.slf4j", "slf4j-api", "2.0.12"),
+        "pkg:maven/io.netty/netty-all@4.1.108.Final": ("io.netty", "netty-all", "4.1.108.Final"),
+        "pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@1.9.22": (
+            "org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.jvm.gradle.plugin", "1.9.22"),
+        "pkg:maven/org.springframework.boot/org.springframework.boot.gradle.plugin@3.2.1": (
+            "org.springframework.boot", "org.springframework.boot.gradle.plugin", "3.2.1"),
+        "pkg:maven/com.github.johnrengelman.shadow/com.github.johnrengelman.shadow.gradle.plugin@8.1.1": (
+            "com.github.johnrengelman.shadow", "com.github.johnrengelman.shadow.gradle.plugin", "8.1.1"),
+        "pkg:maven/com.squareup.okhttp3/okhttp@4.12.0": ("com.squareup.okhttp3", "okhttp", "4.12.0"),
+    }
+    for pid, (grp, nm, ver) in expected_resolved.items():
+        c = by_purl[pid]
+        assert (c["group"], c["name"], c["version"]) == (grp, nm, ver)
+        assert {"name": "vibeaudit:unresolved", "value": "true"} not in c["properties"]
+
+    # Unresolved entries: no version guessed, marked unresolved with requested constraint where present
+    for pid, want_req in (
+        ("pkg:maven/org.slf4j/slf4j-ext", []),
+        ("pkg:maven/com.example/ranged", ["[1.0, 2.0["]),
+        ("pkg:maven/com.example/broken", ["version.ref=doesNotExist"]),
+        ("pkg:maven/com.example.plugin/com.example.plugin.gradle.plugin", ["version.ref=missingPluginVer"]),
+    ):
+        c = by_purl[pid]
+        assert "version" not in c
+        assert {"name": "vibeaudit:unresolved", "value": "true"} in c["properties"]
+        reqs = [p["value"] for p in c["properties"] if p["name"] == "vibeaudit:requested"]
+        assert reqs == want_req
+
+    # Exact line numbers: aliases shared with [versions] (junit, slf4j) point to [libraries], not [versions]
+    junit_occ = by_purl["pkg:maven/org.junit.jupiter/junit-jupiter@5.10.2"]["evidence"]["occurrences"]
+    assert junit_occ == [{"location": "gradle/libs.versions.toml", "line": 15}]
+    slf4j_occ = by_purl["pkg:maven/org.slf4j/slf4j-api@2.0.12"]["evidence"]["occurrences"]
+    assert slf4j_occ == [{"location": "gradle/libs.versions.toml", "line": 16}]
+    netty_occ = by_purl["pkg:maven/io.netty/netty-all@4.1.108.Final"]["evidence"]["occurrences"]
+    assert netty_occ == [{"location": "gradle/libs.versions.toml", "line": 20}]
+    kotlin_occ = by_purl["pkg:maven/org.jetbrains.kotlin.jvm/org.jetbrains.kotlin.jvm.gradle.plugin@1.9.22"]["evidence"]["occurrences"]
+    assert kotlin_occ == [{"location": "gradle/libs.versions.toml", "line": 25}]
+
+    # SPDX 2.3 contains both resolved and unresolved packages with purls and sourceInfo
+    spdx_by_name = {p["name"]: p for p in spdx["packages"]}
+    assert spdx_by_name["org.springframework:spring-web"]["versionInfo"] == "6.1.0"
+    assert "gradle/libs.versions.toml:12" in spdx_by_name["org.springframework:spring-web"]["sourceInfo"]
+    assert "versionInfo" not in spdx_by_name["com.example:broken"]
+    assert "version.ref=doesNotExist" in spdx_by_name["com.example:broken"]["comment"]
+
+    # deps.collect picks up Maven deps with exact versions for OSV vulnerability checks (and None for unresolved)
+    collected = {d.name: (d.ecosystem, d.version, d.file, d.line) for d in deps.collect(Project(tmp_path))}
+    assert collected["org.springframework:spring-web"] == ("Maven", "6.1.0", "gradle/libs.versions.toml", 12)
+    assert collected["com.example:broken"] == ("Maven", None, "gradle/libs.versions.toml", 18)
+    assert collected["com.squareup.okhttp3:okhttp"] == ("Maven", "4.12.0", "gradle/extra.versions.toml", 2)
+
+
+def test_gradle_version_catalog_resolves_against_root_lockfile_and_diffs(tmp_path, capsys):
+    # A BOM-managed / dynamic catalog entry resolves against root gradle.lockfile
+    inv = build(tmp_path / "locked", {
+        "gradle/libs.versions.toml": '[libraries]\nguava = "com.google.guava:guava:33.+"\n',
+        "gradle.lockfile": "com.google.guava:guava:33.1.0-jre=runtimeClasspath\n",
+    })
+    assert "pkg:maven/com.google.guava/guava@33.1.0-jre" in inv.components
+    assert inv.components["pkg:maven/com.google.guava/guava@33.1.0-jre"].direct is True
+
+    # sbom diff detects version changes, additions and removals across Gradle version catalogs
+    for name, body in (
+        ("old", '[versions]\nspring = "6.1.0"\n[libraries]\nspring = { module = "org.springframework:spring-web", version.ref = "spring" }\nold-lib = "g:gone:1.0.0"\n'),
+        ("new", '[versions]\nspring = "6.1.5"\n[libraries]\nspring = { module = "org.springframework:spring-web", version.ref = "spring" }\nnew-lib = "g:added:2.0.0"\n'),
+    ):
+        build(tmp_path / name, {"gradle/libs.versions.toml": body})
+        assert cli.main(["sbom", str(tmp_path / name), "-o", str(tmp_path / f"{name}.cdx.json")]) == 0
+    capsys.readouterr()
+    code, out = run(capsys, "sbom", "diff", tmp_path / "old.cdx.json", tmp_path / "new.cdx.json", "--format", "json")
+    assert code == 1
+    d = json.loads(out.out)
+    assert d["added"] == [{"package": "pkg:maven/g/added", "versions": ["2.0.0"]}]
+    assert d["removed"] == [{"package": "pkg:maven/g/gone", "versions": ["1.0.0"]}]
+    assert d["changed"] == [{"package": "pkg:maven/org.springframework/spring-web", "old": ["6.1.0"], "new": ["6.1.5"]}]

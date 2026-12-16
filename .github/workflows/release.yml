@@ -170,6 +170,45 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+  verify-docker:
+    # Pulls the published image from GHCR on a fresh runner (no local build cache) and runs a read-only smoke test.
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Pull published image from GHCR and run read-only smoke test
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          pulled=0
+          for attempt in $(seq 1 12); do
+            if docker pull "$image:$version"; then
+              pulled=1
+              break
+            fi
+            sleep 5
+          done
+          test "$pulled" -eq 1 || { echo "Failed to pull $image:$version from GHCR"; exit 1; }
+          docker run --rm --read-only --cap-drop ALL "$image:$version" --version | grep -q "vibeaudit ${version}"
+          docker run --rm --read-only --cap-drop ALL "$image:$version" doctor --format json \
+            | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'ok', d"
+          mkdir -p /tmp/docker-smoke
+          printf "from flask import Flask, request\napp = Flask(__name__)\n@app.get('/r')\ndef f():\n    return str(eval(request.args['x']))\n" > /tmp/docker-smoke/app.py
+          set +e
+          docker run --rm --read-only --cap-drop ALL -v /tmp/docker-smoke:/workspace:ro "$image:$version" \
+            scan /workspace --offline --external none --fail-on high -r json:- -q > /tmp/docker-report.json
+          RC=$?
+          set -e
+          test "$RC" -eq 1
+          python3 -c "import json; d = json.load(open('/tmp/docker-report.json')); assert any(f['rule_id'] == 'BE003' for f in d['findings']), d"
+
   vscode-extension:
     # Publishes editors/vscode to the VS Code Marketplace and to Open VSX (used by Cursor and VSCodium).
     # Off until the repository variable VSCODE_PUBLISH is "true"; each store also needs its token as a secret
@@ -237,3 +276,78 @@ jobs:
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then echo "::notice::NPM_TOKEN not set; skipped"; exit 0; fi
           npm publish --provenance --access public
+
+  verify-npm:
+    # Waits for @ashin06/vibeaudit on npm (and vibeaudit on PyPI when enabled), then runs an npx smoke test.
+    needs: npm
+    if: github.event_name == 'push' && vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Wait for npm and PyPI packages to be live
+        env:
+          TAG: ${{ github.ref_name }}
+          PYPI_PUBLISH: ${{ vars.PYPI_PUBLISH }}
+        run: |
+          VER="${TAG#v}"
+          VER="$VER" PYPI_PUBLISH="$PYPI_PUBLISH" python - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.request
+          ver = os.environ["VER"]
+          check_pypi = os.environ.get("PYPI_PUBLISH") == "true"
+
+          npm_url = f"https://registry.npmjs.org/@ashin06/vibeaudit/{ver}"
+          npm_ok = False
+          for _ in range(30):
+              try:
+                  with urllib.request.urlopen(npm_url, timeout=15) as r:
+                      data = json.load(r)
+                  if data.get("version") == ver:
+                      print(f"Verified @ashin06/vibeaudit@{ver} is live on npm")
+                      npm_ok = True
+                      break
+              except (urllib.error.URLError, ValueError, KeyError):
+                  pass
+              time.sleep(10)
+          if not npm_ok:
+              print(f"Timed out waiting for @ashin06/vibeaudit@{ver} on npm", file=sys.stderr)
+              sys.exit(1)
+
+          if check_pypi:
+              pypi_url = f"https://pypi.org/pypi/vibeaudit/{ver}/json"
+              pypi_ok = False
+              for _ in range(30):
+                  try:
+                      with urllib.request.urlopen(pypi_url, timeout=15) as r:
+                          data = json.load(r)
+                      if any(u.get("packagetype") == "bdist_wheel" for u in data.get("urls", [])):
+                          print(f"Verified vibeaudit=={ver} is live on PyPI")
+                          pypi_ok = True
+                          break
+                  except (urllib.error.URLError, ValueError, KeyError):
+                      pass
+                  time.sleep(10)
+              if not pypi_ok:
+                  print(f"Timed out waiting for vibeaudit=={ver} on PyPI", file=sys.stderr)
+                  sys.exit(1)
+          PY
+      - name: Run npx smoke test on published package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          npx --yes "@ashin06/vibeaudit@${VER}" --version | grep -q "vibeaudit ${VER}"
+          mkdir -p /tmp/npm-smoke
+          printf "from flask import Flask, request\napp = Flask(__name__)\n@app.get('/r')\ndef f():\n    return str(eval(request.args['x']))\n" > /tmp/npm-smoke/app.py
+          set +e
+          npx --yes "@ashin06/vibeaudit@${VER}" scan /tmp/npm-smoke --offline --external none --fail-on high -r json:/tmp/npm-report.json -q
+          RC=$?
+          set -e
+          test "$RC" -eq 1
+          python -c "import json; d = json.load(open('/tmp/npm-report.json')); assert any(f['rule_id'] == 'BE003' for f in d['findings']), d"

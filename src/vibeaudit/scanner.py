@@ -111,7 +111,7 @@ def _stack(project: Project) -> List[str]:
                              ("github.com/go-chi/chi", "Chi"), ("gorm.io/gorm", "GORM")):
                 if mod in f.text and lbl not in found:
                     found.append(lbl)
-        elif f.rel.rsplit("/", 1)[-1] in ("pom.xml", "build.gradle", "build.gradle.kts") and f.text:
+        elif (f.rel.rsplit("/", 1)[-1] in ("pom.xml", "build.gradle", "build.gradle.kts") or f.rel.endswith(".versions.toml")) and f.text:
             for mod, lbl in (("spring-boot", "Spring Boot"), ("quarkus", "Quarkus")):
                 if mod in f.text and lbl not in found:
                     found.append(lbl)

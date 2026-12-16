@@ -27,8 +27,11 @@ public; a test fails until it is done) and go through the [release checklist](RE
 
 Push a version tag. When the release workflow has attached the signed files, it starts the publish workflow, which
 downloads the release's wheel and sdist, checks their build provenance with `gh attestation verify`, waits for
-approval in the `pypi` environment if a reviewer is set, and uploads. To publish an existing release, run the publish
-workflow by hand with its tag.
+approval in the `pypi` environment if a reviewer is set, and uploads. After publication, automated post-release
+jobs verify each published artifact from its live registry: `publish.yml#verify-pypi` (SHA-256 check against the
+attested GitHub Release wheel plus clean-room install and smoke tests), `release.yml#verify-docker` (pulls the
+published GHCR image on a clean runner and runs a read-only scan), and `release.yml#verify-npm` (polls npm and
+runs an `npx` smoke test). To publish an existing release, run the publish workflow by hand with its tag.
 
 Keep the trusted publisher's workflow name as `publish.yml`. The release workflow starts it with a
 `workflow_dispatch` rather than calling it as a reusable workflow, because PyPI checks the top-level workflow that

@@ -31,6 +31,10 @@ def _evidence_steps(f: Finding) -> List[str]:
     return steps + [_loc(f) + f" ({f.rule_id})"]
 
 
+def _fps(*fs: Finding) -> List[str]:
+    return list(dict.fromkeys(f.fingerprint for f in fs if f.fingerprint))
+
+
 def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
     """Correlate individual findings into high-impact multi-step attack paths without altering raw findings."""
     paths: List[dict] = []
@@ -51,6 +55,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
                 "steps": [_loc(entries[0]) + f" ({entries[0].rule_id})", _loc(sinks[0]) + f" ({sinks[0].rule_id})"],
                 "files": [rel],
                 "rules": sorted({entries[0].rule_id, sinks[0].rule_id}),
+                "fingerprints": _fps(entries[0], sinks[0]),
             })
 
     prompt_entries = [f for f in findings if f.rule_id in PROMPT_ENTRY_RULES]
@@ -66,6 +71,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
             "steps": _evidence_steps(f),
             "files": sorted({f.file, str((f.evidence or {}).get("source", {}).get("file") or f.file)}),
             "rules": [f.rule_id],
+            "fingerprints": _fps(f),
             "evidence": True,
         })
     elif prompt_entries and agent_actions:
@@ -77,6 +83,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
                       _loc(agent_actions[0]) + f" ({agent_actions[0].rule_id})"],
             "files": sorted({prompt_entries[0].file, agent_actions[0].file}),
             "rules": sorted({prompt_entries[0].rule_id, agent_actions[0].rule_id}),
+            "fingerprints": _fps(prompt_entries[0], agent_actions[0]),
         })
 
     client_leaks = [f for f in findings if f.rule_id in CLIENT_SECRET_RULES]
@@ -90,6 +97,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
                       _loc(access_gaps[0]) + f" ({access_gaps[0].rule_id})"],
             "files": sorted({client_leaks[0].file, access_gaps[0].file}),
             "rules": sorted({client_leaks[0].rule_id, access_gaps[0].rule_id}),
+            "fingerprints": _fps(client_leaks[0], access_gaps[0]),
         })
 
     agent_tools = [f for f in findings if f.rule_id in {"LLM005", "LLM006", "LLM013", "LLM028"}]
@@ -103,6 +111,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
                       _loc(agent_limits[0]) + f" ({agent_limits[0].rule_id})"],
             "files": sorted({agent_tools[0].file, agent_limits[0].file}),
             "rules": sorted({agent_tools[0].rule_id, agent_limits[0].rule_id}),
+            "fingerprints": _fps(agent_tools[0], agent_limits[0]),
         })
 
     for rel in sorted(by_file):
@@ -117,6 +126,7 @@ def attack_paths(findings: List[Finding], routes: List[Route]) -> List[dict]:
                 "steps": [_loc(price[0]) + f" ({price[0].rule_id})", _loc(guards[0]) + f" ({guards[0].rule_id})"],
                 "files": [rel],
                 "rules": sorted({price[0].rule_id, guards[0].rule_id}),
+                "fingerprints": _fps(price[0], guards[0]),
             })
 
     return paths

@@ -227,6 +227,10 @@ def _collect(project: Project) -> List[Dep]:
         if name in ("pom.xml", "build.gradle", "build.gradle.kts") and f.text is not None and not f.is_test:
             deps.extend(Dep(mod, "Maven", f.rel, line, version) for mod, version, line in maven_dependencies(name, f.text))
             continue
+        if is_gradle_catalog(name) and f.text is not None and not f.is_test:
+            deps.extend(Dep(mod, "Maven", f.rel, line, exact or None)
+                        for mod, _spec, exact, line in gradle_catalog_declared(f.text))
+            continue
         if (name.endswith(".csproj") or name == "Directory.Packages.props") and f.text is not None and not f.is_test:
             deps.extend(Dep(pkg, "NuGet", f.rel, line, version) for pkg, version, line in nuget_dependencies(f.text))
             continue
@@ -1154,6 +1158,143 @@ def maven_dependencies(name: str, text: str) -> List[Tuple[str, str, int]]:
     Versions from ${properties} are resolved; managed versions (from a BOM or a parent) are left out."""
     return [(mod, version, line) for mod, version, line, dev in maven_declared(name, text)
             if not dev and re.match(r"\d", version) and "${" not in version]
+
+
+MAVEN_EXACT_VERSION = re.compile(r"\d[\w.-]*")
+
+
+def is_gradle_catalog(name: str) -> bool:
+    """True for Gradle Version Catalog files (`libs.versions.toml`, `*.versions.toml`)."""
+    return len(name) > len(".versions.toml") and name.endswith(".versions.toml")
+
+
+def _strip_toml_quotes(s: str) -> str:
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        return s[1:-1]
+    return s
+
+
+def _toml_catalog_lines(text: str) -> Dict[Tuple[str, str], int]:
+    """(section, alias) -> 1-based line number for `[libraries]` and `[plugins]` entries in a Gradle version catalog."""
+    out: Dict[Tuple[str, str], int] = {}
+    section = ""
+    for n, raw in enumerate(text.splitlines(), 1):
+        body = raw.strip()
+        if not body or body.startswith("#"):
+            continue
+        if body.startswith("[") and not body.startswith("[["):
+            close = body.find("]")
+            if close <= 1:
+                continue
+            header = body[1:close].strip()
+            section = header
+            head, dot, rest = header.partition(".")
+            head_clean = _strip_toml_quotes(head)
+            if dot and head_clean in ("libraries", "plugins"):
+                alias = _strip_toml_quotes(rest.partition(".")[0])
+                if alias:
+                    out.setdefault((head_clean, alias), n)
+            continue
+        if section in ("libraries", "plugins") and "=" in body:
+            lhs = body.partition("=")[0].strip()
+            if not lhs:
+                continue
+            if lhs[0] in ("'", '"'):
+                end = lhs.find(lhs[0], 1)
+                alias = lhs[1:end] if end > 0 else lhs[1:]
+            else:
+                alias = lhs.partition(".")[0].strip()
+            if alias:
+                out.setdefault((section, alias), n)
+    return out
+
+
+def _gradle_version_spec(raw: object) -> Tuple[str, str]:
+    """(spec as written, exact version or "") from a Gradle catalog version string or rich version table."""
+    if isinstance(raw, str):
+        s = raw.strip()
+        return s, (s if MAVEN_EXACT_VERSION.fullmatch(s) else "")
+    if isinstance(raw, dict):
+        for key in ("strictly", "require", "prefer"):
+            val = raw.get(key)
+            if isinstance(val, str) and val.strip():
+                s = val.strip()
+                return s, (s if MAVEN_EXACT_VERSION.fullmatch(s) else "")
+    return "", ""
+
+
+def _resolve_gradle_version(raw: object, versions: Dict[str, Tuple[str, str]]) -> Tuple[str, str]:
+    if isinstance(raw, dict) and "ref" in raw:
+        ref = raw.get("ref")
+        if isinstance(ref, str) and ref.strip():
+            ref = ref.strip()
+            if ref in versions:
+                return versions[ref]
+            return f"version.ref={ref}", ""
+        return "", ""
+    return _gradle_version_spec(raw)
+
+
+def gradle_catalog_declared(text: str) -> List[Tuple[str, str, str, int]]:
+    """(group:artifact, spec, exact_version, line) of every library and plugin in a Gradle Version Catalog TOML.
+    Missing, dynamic, range or unresolvable version references keep exact_version empty (never guessed)."""
+    data = _dict(_parsed_toml(text))
+    if not data:
+        return []
+    lines = _toml_catalog_lines(text)
+    versions: Dict[str, Tuple[str, str]] = {}
+    for alias, raw_ver in _dict(data.get("versions")).items():
+        if isinstance(alias, str) and alias:
+            versions[alias] = _gradle_version_spec(raw_ver)
+
+    out: List[Tuple[str, str, str, int]] = []
+    for alias, entry in _dict(data.get("libraries")).items():
+        if not isinstance(alias, str) or not alias:
+            continue
+        line = lines.get(("libraries", alias), 1)
+        if isinstance(entry, str):
+            parts = [p.strip() for p in entry.strip().split(":")]
+            if len(parts) == 3 and parts[0] and parts[1]:
+                spec, exact = _gradle_version_spec(parts[2])
+                out.append((f"{parts[0]}:{parts[1]}", spec, exact, line))
+            elif len(parts) == 2 and parts[0] and parts[1]:
+                out.append((f"{parts[0]}:{parts[1]}", "", "", line))
+        elif isinstance(entry, dict):
+            coord = ""
+            mod = entry.get("module")
+            grp, nm = entry.get("group"), entry.get("name")
+            if isinstance(mod, str) and mod.count(":") == 1:
+                g, a = (p.strip() for p in mod.split(":", 1))
+                if g and a:
+                    coord = f"{g}:{a}"
+            elif isinstance(grp, str) and isinstance(nm, str) and grp.strip() and nm.strip():
+                coord = f"{grp.strip()}:{nm.strip()}"
+            if coord:
+                spec, exact = _resolve_gradle_version(entry.get("version"), versions)
+                out.append((coord, spec, exact, line))
+
+    for alias, entry in _dict(data.get("plugins")).items():
+        if not isinstance(alias, str) or not alias:
+            continue
+        line = lines.get(("plugins", alias), 1)
+        if isinstance(entry, str):
+            parts = [p.strip() for p in entry.strip().split(":")]
+            if len(parts) == 2 and parts[0]:
+                pid = parts[0]
+                spec, exact = _gradle_version_spec(parts[1])
+                out.append((f"{pid}:{pid}.gradle.plugin", spec, exact, line))
+            elif len(parts) == 1 and parts[0]:
+                pid = parts[0]
+                out.append((f"{pid}:{pid}.gradle.plugin", "", "", line))
+        elif isinstance(entry, dict):
+            pid_raw = entry.get("id")
+            if isinstance(pid_raw, str) and pid_raw.strip():
+                pid = pid_raw.strip()
+                spec, exact = _resolve_gradle_version(entry.get("version"), versions)
+                out.append((f"{pid}:{pid}.gradle.plugin", spec, exact, line))
+
+    return out
 
 
 # ------------------------------------------------------------------ NuGet (C#)

@@ -1029,7 +1029,8 @@ The inventory comes from the project's manifests and lockfiles, offline: no pack
 runs. Read are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock` (v1 and Berry),
 `bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `go.mod` with `go.sum`, `Cargo.lock`,
 `composer.lock`, `Gemfile.lock`, `pubspec.lock`, NuGet `packages.lock.json` and `gradle.lockfile`, plus the
-manifests that go with them (and `requirements*.txt`, `pom.xml`, Gradle build files and `.csproj`). Each component has
+manifests that go with them (and `requirements*.txt`, `pom.xml`, Gradle build files, Gradle version catalogs
+`*.versions.toml`, and `.csproj`). Each component has
 its purl, its version, whether it is direct, transitive or development-only, the files that name it, and the hash,
 licence and source where the lockfile records them. The dependency graph is included where the lockfile has one.
 
@@ -1043,7 +1044,7 @@ and the exit code is 2.
 The same files give the same bytes. The serial number is derived from the content, and the timestamp is
 `SOURCE_DATE_EPOCH` or the date of the last commit.
 
-Not read: Gradle version catalogs, dependencies computed in `setup.py`, code copied into the repository, and packages
+Not read: dependencies computed in `setup.py`, code copied into the repository, and packages
 installed in a container image. Lockfiles in test and fixture folders are left out.
 
 ### Comparing two SBOMs (`vibeaudit sbom diff`)
