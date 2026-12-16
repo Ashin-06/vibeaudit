@@ -884,6 +884,17 @@ def _map(args: Dict[str, Any], *names: str) -> Dict[str, Any]:
     if not names:
         return {"status": "found", "map": view.overview(budget)}
     words = [str(w) for w in wanted]
+    if names and names[0] == "file":
+        raw_file = words[0]
+        if _remote(raw_file) or "\x00" in raw_file:
+            raise ToolError("network, device and NUL paths are not allowed")
+        root_p = Path(root).resolve()
+        cand = Path(raw_file) if Path(raw_file).is_absolute() else root_p / raw_file
+        resolved_file = _check_allowed(cand)
+        if not resolved_file.is_relative_to(root_p):
+            raise ToolError("file must stay inside path")
+        if Path(raw_file).is_absolute():
+            words[0] = resolved_file.relative_to(root_p).as_posix()
     found = view.symbol(words[0]) if names[0] == "symbol" else view.file(words[0]) if names[0] == "file" else view.path(*words)
     return {"status": found["status"], "map": view.render(found, budget)}
 

@@ -84,8 +84,18 @@ def _body_brace(bare: str, open_paren: int) -> int:
         return -1
     nl = bare.find("\n", close)
     seg_end = nl if nl >= 0 else len(bare)
-    j = bare.rfind("{", close, seg_end)
-    return j if j >= 0 and bare[j + 1:seg_end].strip() == "" else -1
+    pos = close + 1
+    while pos < seg_end:
+        j = bare.find("{", pos, seg_end)
+        if j < 0:
+            return -1
+        if bare[j + 1:seg_end].strip() == "":
+            return j
+        end = match_close(bare, j)
+        if end > j and end < seg_end and bare[end + 1:seg_end].strip() == "":
+            return j
+        pos = end + 1 if end > j else j + 1
+    return -1
 
 
 def _enclosing_func(spans: Dict[str, List[Tuple[int, int]]], off: int) -> Tuple[int, int]:
