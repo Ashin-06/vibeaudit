@@ -190,7 +190,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: Ashin-06/vibeaudit@v0.32.0
+      - uses: Ashin-06/vibeaudit@v0.33.0
         with:
           fail-on: high
           comment: "true"
@@ -205,7 +205,7 @@ jobs:
 ```yaml
 repos:
   - repo: https://github.com/Ashin-06/vibeaudit
-    rev: v0.32.0
+    rev: v0.33.0
     hooks:
       - id: vibeaudit
 ```

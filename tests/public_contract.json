@@ -1,5 +1,5 @@
 {
- "version": "0.32.0",
+ "version": "0.33.0",
  "flags": {
   "vibeaudit": [
    "--help",
@@ -9,8 +9,12 @@
   "vibeaudit agents": [
    "--format",
    "--help",
+   "--output",
+   "--security",
+   "--simulate",
    "--tree",
-   "-h"
+   "-h",
+   "-o"
   ],
   "vibeaudit attest": [
    "--help",
@@ -54,6 +58,11 @@
    "--help",
    "-h"
   ],
+  "vibeaudit compare": [
+   "--format",
+   "--help",
+   "-h"
+  ],
   "vibeaudit doctor": [
    "--format",
    "--help",
@@ -79,6 +88,7 @@
   "vibeaudit fix": [
    "--allow-exec",
    "--apply",
+   "--approve",
    "--config",
    "--exclude",
    "--help",
@@ -86,9 +96,11 @@
    "--llm-max-requests",
    "--llm-model",
    "--max-tokens",
+   "--no-verify",
    "--patch",
    "--prove",
    "--quiet",
+   "--report",
    "--rule",
    "--test",
    "--verify",
@@ -119,6 +131,18 @@
    "--help",
    "-h"
   ],
+  "vibeaudit map": [
+   "--budget",
+   "--exclude",
+   "--file",
+   "--format",
+   "--help",
+   "--output",
+   "--path",
+   "--symbol",
+   "-h",
+   "-o"
+  ],
   "vibeaudit mcp": [
    "--help",
    "--root",
@@ -143,6 +167,34 @@
    "--timeout",
    "-h",
    "-o"
+  ],
+  "vibeaudit mcp-test": [
+   "--allow-exec",
+   "--allow-writes",
+   "--args",
+   "--config",
+   "--env",
+   "--expect-host",
+   "--format",
+   "--help",
+   "--output",
+   "--timeout",
+   "--tool",
+   "-h",
+   "-o"
+  ],
+  "vibeaudit policy": [
+   "--help",
+   "-h"
+  ],
+  "vibeaudit policy check": [
+   "--config",
+   "--format",
+   "--help",
+   "--offline",
+   "--plugin",
+   "--policy",
+   "-h"
   ],
   "vibeaudit probe": [
    "--anon-key",
@@ -289,6 +341,13 @@
    "--url",
    "-h"
   ],
+  "vibeaudit test-rule": [
+   "--expect-silent",
+   "--format",
+   "--help",
+   "--plugin",
+   "-h"
+  ],
   "vibeaudit update": [
    "--channel",
    "--export",
@@ -299,6 +358,14 @@
    "--rollback",
    "--self",
    "--unfreeze",
+   "-h"
+  ],
+  "vibeaudit validate": [
+   "--config",
+   "--format",
+   "--help",
+   "--plugin",
+   "--policy",
    "-h"
   ],
   "vibeaudit verify": [
@@ -639,7 +706,25 @@
   "coverage.external",
   "coverage.files_analyzed",
   "coverage.files_discovered",
+  "coverage.incomplete_reasons",
   "coverage.overall_status",
+  "coverage.summary",
+  "coverage.summary.complete",
+  "coverage.summary.excluded_files",
+  "coverage.summary.excluded_folders",
+  "coverage.summary.generated_files",
+  "coverage.summary.headline",
+  "coverage.summary.links_out_of_project",
+  "coverage.summary.parser_failures",
+  "coverage.summary.percent_analyzed",
+  "coverage.summary.routes_found",
+  "coverage.summary.routes_not_analyzed",
+  "coverage.summary.source_files",
+  "coverage.summary.source_files_analyzed",
+  "coverage.summary.timeouts",
+  "coverage.summary.unreadable_files",
+  "coverage.summary.unsupported_files",
+  "coverage.summary.unsupported_types",
   "coverage.unknown_surface",
   "coverage.unknown_surface.count",
   "coverage.unknown_surface.files",
@@ -650,6 +735,7 @@
   "findings[].category",
   "findings[].checklist",
   "findings[].confidence",
+  "findings[].confidences",
   "findings[].context",
   "findings[].cwe",
   "findings[].dependency_reachability",
@@ -657,6 +743,8 @@
   "findings[].file",
   "findings[].fingerprint",
   "findings[].fix",
+  "findings[].fix_validation",
+  "findings[].fix_validation.status",
   "findings[].gates",
   "findings[].gates_in_preview",
   "findings[].line",
@@ -718,6 +806,7 @@
   "routes[].calls_llm",
   "routes[].file",
   "routes[].framework",
+  "routes[].handler_resolved",
   "routes[].line",
   "routes[].methods",
   "routes[].path",
