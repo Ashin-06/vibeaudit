@@ -888,6 +888,8 @@ def _map(args: Dict[str, Any], *names: str) -> Dict[str, Any]:
         raw_file = words[0]
         if _remote(raw_file) or "\x00" in raw_file:
             raise ToolError("network, device and NUL paths are not allowed")
+        if len(raw_file) >= 2 and raw_file[1] == ":" and raw_file[0].isalpha() and not Path(raw_file).is_absolute():
+            raise ToolError("file must stay inside path")
         root_p = Path(root).resolve()
         cand = Path(raw_file) if Path(raw_file).is_absolute() else root_p / raw_file
         resolved_file = _check_allowed(cand)
