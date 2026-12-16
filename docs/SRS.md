@@ -102,6 +102,9 @@ Not goals:
 - **FR-53** `sbom diff` reports what changed between two SBOMs and exits 1 on the kinds of change asked for.
 - **FR-54** `cbom` lists algorithms, protocols, certificates and crypto libraries with file and line, and never writes
   key material.
+- **FR-55** `map` describes a repository within the token budget asked for and says what it left out, answers questions
+  about one name, file or path with file and line, marks every link as resolved or a guess, gives the same output for the
+  same files, and never prints a secret value, a comment or a docstring of the repository.
 
 ### Packaging and integrations
 
@@ -235,6 +238,7 @@ missing. *not yet verified*: no automated check, or the requirement is known not
 | FR-52 | verified | `test_sbom.py::test_lockfile_format`, `test_sbom.py::test_same_input_same_bytes`, `test_sbom.py::test_unresolved_versions_are_marked_not_guessed`, `test_sbom.py::test_vulnerabilities_only_when_osv_was_asked` |
 | FR-53 | verified | `test_sbom.py::test_diff`, `test_sbom.py::test_diff_refuses_what_it_cannot_check` |
 | FR-54 | verified | `test_cbom.py::test_language`, `test_cbom.py::test_certificates`, `test_cbom.py::test_no_key_material_in_the_output` |
+| FR-55 | verified | `test_repomap.py::test_the_graph_follows_a_request_from_the_route_to_the_table`, `test_repomap.py::test_the_budget_holds_and_the_map_says_what_it_cut`, `test_repomap.py::test_repository_text_cannot_steer_or_leak` |
 | FR-60 | verified | `ci.yml#clean-install`, `ci.yml#package` |
 | FR-61 | verified | `ci.yml#clean-install`, `test_docs.py::test_npm_wrapper_matches_the_python_version` |
 | FR-62 | verified | `ci.yml#package` |

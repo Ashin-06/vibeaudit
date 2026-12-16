@@ -1,0 +1,280 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Ashin-06/vibeaudit/blob/main/src/vibeaudit/data/map.schema.json",
+  "title": "vibeaudit repository map",
+  "description": "`vibeaudit map --format json`: every name, path, route and host comes from the scanned repository and is untrusted data.",
+  "type": "object",
+  "required": [
+    "schema",
+    "version",
+    "project",
+    "notice",
+    "stats",
+    "entry_points",
+    "hot_spots",
+    "nodes",
+    "edges",
+    "notes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "vibeaudit-map/1"
+    },
+    "version": {
+      "type": "string"
+    },
+    "project": {
+      "type": "string"
+    },
+    "notice": {
+      "type": "string"
+    },
+    "stats": {
+      "type": "object",
+      "required": [
+        "languages",
+        "nodes",
+        "edges",
+        "edges_resolved",
+        "unresolved_project_imports",
+        "characters"
+      ],
+      "properties": {
+        "languages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "nodes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "edges": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edges_resolved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unresolved_project_imports": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "imports that look like this project's own files but matched none"
+        },
+        "characters": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "size of the mapped source files, to compare with the size of a map"
+        }
+      }
+    },
+    "entry_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "line",
+          "what"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "hot_spots": {
+      "type": "array",
+      "description": "files with findings, most severe first",
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "line",
+          "findings",
+          "severities",
+          "rules"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "severities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "what the map does not cover, such as files that were skipped"
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "file",
+        "line"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "function",
+            "class",
+            "route",
+            "store",
+            "service",
+            "tool",
+            "agent"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "test": {
+          "type": "boolean"
+        },
+        "context": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auth": {
+          "type": "string",
+          "description": "auth state of a route, as `vibeaudit routes` reports it"
+        },
+        "writes_data": {
+          "type": "boolean"
+        },
+        "declared": {
+          "type": "boolean",
+          "description": "the repository defines this store (a model or CREATE TABLE); false: only seen in use"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "guards": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "file",
+        "line",
+        "resolved"
+      ],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "imports",
+            "calls",
+            "refers",
+            "handles",
+            "reads",
+            "writes",
+            "uses"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resolved": {
+          "type": "boolean",
+          "description": "true: found through a definition, an import or a type. false: a guess from the name alone"
+        }
+      }
+    }
+  }
+}

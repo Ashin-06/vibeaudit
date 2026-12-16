@@ -71,6 +71,10 @@ def test_mcp_roots_allowlist_restricts_paths(tmp_path, monkeypatch):
         ("scan_file", {"file": str(outside / "app.py"), "project": str(outside)}),
         ("audit_current_file", {"file": str(outside / "app.py"), "project": str(outside)}),
         ("simulate_migration", {"path": str(outside / "mig.sql")}),
+        ("repo_map", {"path": str(outside)}),
+        ("map_symbol", {"path": str(outside), "symbol": "x"}),
+        ("map_file", {"path": str(outside), "file": "secret.py"}),
+        ("map_path", {"path": str(outside), "source": "a", "target": "b"}),
         ("scan_project", {"path": str(tmp_path / "does_not_exist")}),
     ):
         err = mcp_server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}})

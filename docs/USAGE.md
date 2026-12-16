@@ -97,6 +97,7 @@ your `PATH`, their findings are merged into the report and de-duplicated.
 | `vibeaudit agents [PATH]` | List the project's agent tools (LangChain, OpenAI Agents SDK, PydanticAI, CrewAI, FastMCP, Vercel AI SDK, MCP TypeScript servers, LangChain.js): what each can do (shell, code, file write, database, message, payment), whether the model chooses its arguments, what untrusted content or private data it reads, and its guards (approval, allowlist, path check, sandbox); the agents, their tools and their edges by kind: `can_invoke` (an agent used as a tool) and `delegates_to` (OpenAI Agents SDK handoffs, LangGraph supervisors, CrewAI delegation) give an agent another agent's tools; `returns_context_to` (agent-as-tool results, delegated results, CrewAI task context and sequential task order) and `shares_memory_with` (CrewAI `memory=True`, one store or checkpointer) only carry context. Tools have qualified ids (module, scope, name, line) and tool-list names resolve through the file's definitions and imports; names that cannot be traced are listed as `unresolved`, not guessed. Per agent: the credentials (environment keys) its tools read, its privileges, and privilege escalations where a lower-privilege agent's input reaches a higher-privilege agent. Then the chains: untrusted content to an unguarded dangerous tool (`LLM029`) and untrusted input plus private data plus egress (`LLM030`, a capability warning), each with its steps, `evidence.tier` (`capability_combination`, `plausible_path`, `data_flow_evidence`) and `evidence.discovery: heuristic` (agents are found by matching constructor calls). JavaScript/TypeScript: every tool is inventoried, and Vercel AI SDK `generateText`/`streamText`/`generateObject`/`streamObject`, `new ...Agent({ tools })` (`ToolLoopAgent`) and LangChain.js `createReactAgent` link tools to an agent (objects, arrays, variables, imported collections), but no handoff or delegation edges are built, so JS/TS inventory is broader than JS/TS relationship analysis. `--tree` prints supervisor -> agents -> tools with sensitive resources and risks. Exits 1 when a chain is found (`--format text\|json`). |
 | `vibeaudit impact [PATH] --base REV` | PR security impact (preview): scans the base revision (through `git archive`, the work tree is not touched) and the current tree, and reports security controls removed from a function (authentication, authorization, owner or tenant filters, rate limits, approval, signature and CSRF checks) with the function and the base line, routes that lost their authentication, new unauthenticated routes that write data or call a model, new external capabilities in changed functions (network, shell, file write, dynamic code, email), new agent or MCP tools and new actions on existing tools, dependency changes, and new and resolved findings. `--format md` (default, for a PR comment) or `json`, `-o FILE`, `--fail-on-weakened` exits 1 when a control or a route's authentication was removed. Matching is lexical: a check moved into a helper with an unfamiliar name reads as removed, while a check that only moved between changed functions is not reported. |
 | `vibeaudit routes [PATH]` | The route authorization matrix: every HTTP entry point (FastAPI, Flask, Django, Express, Next.js and the other route scanners) with method, path, location, and four controls: auth guard, rate limit, input validation and owner check. Each control is `present`, `missing`, `unknown` (no recognised guard, but a custom helper whose name looks like one, such as `@team_guard`: the matrix does not claim the check is missing) or `conflicting` (an auth guard next to an opt-out such as `AllowAny`, a schema check next to raw body reads, an owner comparison that stops nothing), or `n/a` (a public login, health or webhook path; no body; no id). Guards are found on the route (decorators, `Depends`, Express middleware, the handler), on routers and apps (nested routers, mounted middleware, FastAPI router dependencies, Flask `before_request`), in a Next.js middleware whose `matcher` covers the path, and in project functions the route uses whose body shows the check (imported guards). JSON rows carry `controls`, each with `state`, `via` and `evidence`; an owner check's evidence names the expression, the identity source, the resource identifier, the ownership field and whether it restricts the query. `public_paths` match on whole path segments, so `/public` covers `/public/x` but not `/public-admin`. Each row also says whether it writes data or calls a paid AI API, and its anomalies: no auth on a route that writes data or calls an AI API, and a guard most routes of the same file have that this one lacks. Anomalous rows are marked `!`. `--format text\|json\|md\|sarif` (SARIF: one result per anomaly, the whole matrix in the run's properties); `--fail-on-anomaly` exits 1 when any route has one. It reports what the code shows; findings still come from the rules. |
+| `vibeaudit map [PATH]` | A compact map of the repository for AI assistants and people (preview): entry points, main modules, routes with their auth state, the most connected code and findings by file within a token budget, and questions about one function, file or path (see [Repository map](#repository-map-vibeaudit-map)). |
 | `vibeaudit sbom [PATH]` | Software bill of materials from manifests and lockfiles as CycloneDX or SPDX JSON; `vibeaudit sbom diff OLD NEW` compares two (see [SBOM](#software-bill-of-materials-vibeaudit-sbom)). |
 | `vibeaudit cbom [PATH]` | Cryptography bill of materials: algorithms, key sizes, protocols, certificates and crypto libraries with file and line (see [CBOM](#cryptography-bill-of-materials-vibeaudit-cbom)). |
 | `vibeaudit rules` | List every rule (`--format text\|json\|md`, or `--json`; JSON includes the why and fix text). |
@@ -728,6 +729,10 @@ read-only:
 | `scan_file` | Audit one file in the context of its project. |
 | `audit_current_file` | Audit the file being edited, also from unsaved or not yet written `content`; repeated calls reuse unchanged files. |
 | `list_routes` | The routes inventory. |
+| `repo_map` | The repository map: a short overview to read before any file (see [Repository map](#repository-map-vibeaudit-map)). |
+| `map_symbol` | Where a function, class, route, data store or tool is defined, what uses it and what it uses. |
+| `map_file` | What a file defines, what it uses and what uses it. |
+| `map_path` | How `source` reaches `target`, with the line of every call. |
 | `check_package` | Before adding a dependency: does it exist, is it brand new, is it a typosquat, known vulnerabilities. |
 | `verify_package` | `check_package` plus a verdict (ok, caution, block) with reasons, the real package for a Python import name (`cv2` is `opencv-python`) and whether the `project` already declares it. |
 | `simulate_migration` | Dry-run a PostgreSQL migration (`path` to a .sql file, or `sql`): per statement the lock, what it blocks, table rewrites, data loss and a safer alternative. |
@@ -820,6 +825,75 @@ exits 1 when a section has a critical or high finding.
 `vibeaudit agents --simulate TOOL` lists what an agent holding that tool could read, change or send, on its own and
 together with the agent's other tools, including those of agents it can hand work to. Nothing is run. It assumes the
 worst case, that whoever steers the model chooses every argument.
+
+## Repository map (`vibeaudit map`)
+
+`vibeaudit map` (preview) builds a graph of a repository from the indexes a scan already makes, so that an AI assistant,
+or a person new to the code, can find the right lines without reading whole files. It works offline and writes nothing to
+the project.
+
+```bash
+vibeaudit map                                  # overview, at most 2000 tokens
+vibeaudit map --budget 6000                    # a longer one
+vibeaudit map --symbol list_orders             # where it is defined, what calls it, what it calls
+vibeaudit map --file src/orders.py             # what it defines, what it uses, what uses it
+vibeaudit map --path "POST /orders" save_order # how one reaches the other, call by call
+vibeaudit map --format json -o map.json        # the whole graph
+```
+
+The overview lists entry points, main modules, routes with their auth state (those without a guard first), the most
+connected code, findings by file, agents and tools, data stores, external services and folders. `--budget` caps it, and
+the last lines say how many rows of each section were left out. Tokens are estimated as characters / 3; with OpenAI's
+`o200k_base` tokenizer the maps measured below came out 1 to 21% under that estimate. Other models count differently.
+
+A name can be a function, class, `Class.method`, route, path, table, service or tool; `FILE:NAME` and `FILE:LINE` pick one
+of several. A name that fits more than one definition lists the candidates. Exit codes: 0 answered (also "no path"),
+1 the name is unknown or ambiguous, 2 a wrong argument or setting.
+
+The JSON graph follows `src/vibeaudit/data/map.schema.json`. Nodes are files, functions, classes, routes, data stores,
+external services, agents and agent tools; links are imports, calls, references, route handlers, reads, writes and tool
+use. Each has a file and a line. Each link says whether it is `resolved` (found through a definition, an import or a
+type) or a guess (only one definition in the project has that name). A name that several definitions share gives no link.
+
+Everything in a map comes from the repository, so it is data and not instructions, and the map says so. Comments, docstrings
+and string values are left out, except routes, hosts and table names; secrets are redacted, and control characters and
+backticks are removed from names. A file name can still hold misleading words.
+
+**Measured** on nine repositories (one machine, Windows, Python 3.12; tokens counted with `o200k_base`):
+
+| Repository | Files | Source tokens | Overview tokens | First map | From the cache |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| vibeaudit (Python) | 342 | 1,181,000 | 1,942 | 31.8 s | 1.5 s |
+| koel (PHP, Vue, TypeScript) | 2,798 | 1,407,000 | 1,680 | 20.2 s | 2.6 s |
+| kellnr (Rust, Vue) | 426 | 680,000 | 1,708 | 8.5 s | 1.3 s |
+| lobsters (Ruby) | 516 | 255,000 | 1,661 | 3.5 s | 1.3 s |
+| full-stack-fastapi-template (Python, TypeScript) | 160 | 97,000 | 1,606 | 3.8 s | 1.1 s |
+| go-clean-template (Go) | 133 | 90,000 | 1,678 | 2.1 s | 1.0 s |
+| eShopOnWeb (C#) | 256 | 73,000 | 1,581 | 2.3 s | 1.1 s |
+| spring-petclinic (Java) | 57 | 33,000 | 1,614 | 1.6 s | 1.1 s |
+| saas-starter (TypeScript) | 43 | 27,000 | 1,776 | 2.6 s | 1.0 s |
+
+Asking for the most used function of each took 193 to 1,994 tokens, and for its file 135 to 1,448. These numbers compare
+the size of a map with the size of all source files. They do not say how many tokens an assistant saves on a task: it
+rarely reads every file, and that was not measured.
+
+**Correctness.** 272 links, drawn at random from eight of these repositories, were checked one by one against the source lines: 189 of 192 resolved
+links and 68 of 80 guesses were right. Most of the mistakes found were then fixed, and the fixed version was not sampled
+again. For calls to functions whose name is defined once in a project, the map has no link in 1 to 8% of the files that
+call them, depending on the repository; part of those are calls to a library function of the same name.
+
+What it misses:
+
+- calls through reflection, a dependency injection container, a string or a table of functions, and calls of a name that
+  several definitions share when the type is not visible in the file;
+- where the type of a variable is not visible in the file, its methods are guessed: 30% of the links in the Java project
+  above and 27% in the C# one, under 3% in the Python and Go ones. C# methods without an access modifier and Rust functions with parentheses inside a parameter type are not listed;
+- one table under two names (a Drizzle `teamMembers` and the SQL `team_members`) is two data stores, and a table name built
+  at run time is none;
+- Go imports name a package, so every file of it counts as used;
+- pages of file-based frameworks (Next.js, Nuxt) are not listed as entry points;
+- shell, Swift, Dart, Scala and other languages vibeaudit does not read for calls are listed as files only, and files over the size
+  limit are named but not read.
 
 ## Custom rules and the Python API
 

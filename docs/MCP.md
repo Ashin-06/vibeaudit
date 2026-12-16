@@ -90,7 +90,8 @@ checks its own changes automatically before finishing:
 ## Confining workspace access and auditing tool calls
 
 `vibeaudit mcp` **fails closed** by default: filesystem-reading tools (`scan_project`, `scan_file`,
-`audit_current_file`, `list_routes`, `auto_repair`, `verify_package` with `project`, and
+`audit_current_file`, `list_routes`, `auto_repair`, `repo_map`, `map_symbol`, `map_file`,
+`map_path`, `verify_package` with `project`, and
 `simulate_migration` with `path`) resolve symlinks canonically and restrict access to established
 workspace roots (never unrestricted filesystem access):
 
@@ -142,6 +143,10 @@ vibeaudit mcp-test --allow-exec -- python server.py
 | `scan_file` | Audit one file in the context of its project. |
 | `audit_current_file` | Audit unsaved or newly edited file content; reuses unchanged files across calls. |
 | `list_routes` | Inventory HTTP/RPC routes with auth, data-write, and AI-call status. |
+| `repo_map` | A short map of the repository to read before any file: entry points, modules, routes, hot spots. |
+| `map_symbol` | Where a name is defined, what uses it and what it uses, with file and line. |
+| `map_file` | What a file defines, what it uses and what uses it. |
+| `map_path` | How one function, route or file reaches another. |
 | `check_package` | Check whether a package exists, its release age, typosquat matches, and OSV advisories. |
 | `verify_package` | `check_package` plus allow/caution/block verdict and import-to-package mapping (`cv2` -> `opencv-python`). |
 | `simulate_migration` | Dry-run PostgreSQL DDL locks, table rewrites, and data-loss risks. |
