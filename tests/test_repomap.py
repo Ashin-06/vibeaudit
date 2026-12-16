@@ -227,7 +227,7 @@ def test_the_mcp_tools_answer_and_check_their_arguments(tmp_path, monkeypatch):
     assert "orders_page" in call("map_symbol", symbol="list_orders")["structuredContent"]["map"]
     assert "pkg/db.py" in call("map_file", file="pkg/service.py")["structuredContent"]["map"]
     assert call("map_path", source="orders_page", target="Store.orders")["structuredContent"]["status"] == "found"
-    # a path outside the project is only a name that is not in the map: nothing is opened
-    assert call("map_file", file="../../secret.txt")["structuredContent"]["status"] == "not_found"
+    # a path outside the project is refused rather than queried
+    assert call("map_file", file="../../secret.txt").get("isError") is True
     for bad in ({"symbol": ""}, {"symbol": 3}, {"symbol": "x", "budget": 5}, {"symbol": "x", "budget": True}):
         assert call("map_symbol", **bad)["isError"] is True
