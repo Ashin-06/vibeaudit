@@ -52,21 +52,42 @@ NEXT_BY_PATH = re.compile(r"\bpathname\b|\bcreateRouteMatcher\b|\.\s*url\s*\.\s*
 # `objects.get(pk=pk)`. Group 1 is the model, group 2 the id expression.
 _ID_EXPR = r"([\w$.\[\]'\"]{1,80})"
 OBJECT_BY_ID = [
-    re.compile(r"\b(?:prisma|db)\s*\.\s*(\w+)\s*\.\s*(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|update|delete)"
+    re.compile(r"\b(?:prisma|db|tx)\s*\.\s*(\w+)\s*\.\s*(?:findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow"
+               r"|update|updateMany|delete|deleteMany|upsert)"
                r"\s*\(\s*\{\s*where\s*:\s*\{\s*id\s*(?::\s*" + _ID_EXPR + r")?\s*,?\s*\}"),
-    re.compile(r"\b([A-Z]\w*)\s*\.\s*(?:findById|findByIdAndUpdate|findByIdAndDelete|findByIdAndRemove)\s*\(\s*" + _ID_EXPR),
+    # Drizzle ORM: db.select().from(tbl).where(eq(tbl.id, id)), db.update(tbl).set(...).where(eq(tbl.id, id)),
+    # db.delete(tbl).where(eq(tbl.id, id)), db.query.tbl.findFirst({ where: eq(tbl.id, id) })
+    re.compile(r"\b(?:db|tx)\s*\.\s*(?:select\s*\([^()]{0,200}\)\s*\.\s*from|update|delete)\s*\(\s*(\w+)\s*\)"
+               r"(?:\s*\.\s*set\s*\([^{()]{0,200}(?:\{[^{}]{0,400}\})?\s*\))?\s*\.\s*where\s*\(\s*eq\s*\(\s*\w+\.id\s*,\s*"
+               + _ID_EXPR + r"\s*\)\s*\)"),
+    re.compile(r"\b(?:db|tx)\s*\.\s*query\s*\.\s*(\w+)\s*\.\s*findFirst\s*\(\s*\{\s*where\s*:\s*eq\s*\(\s*\w+\.id\s*,\s*"
+               + _ID_EXPR + r"\s*\)"),
+    # TypeORM repositories: documentRepo.findOneBy({ id }), documentRepository.findOne({ where: { id } })
+    re.compile(r"\b(\w{2,30}?)(?:Repo|Repository)\s*\.\s*(?:findOneBy|findOneByOrFail|delete|softDelete)\s*\(\s*"
+               r"(?:\{\s*id\s*(?::\s*" + _ID_EXPR + r")?\s*,?\s*\}|" + _ID_EXPR + r"\s*\))"),
+    re.compile(r"\b(\w{2,30}?)(?:Repo|Repository)\s*\.\s*(?:findOne|findOneOrFail)\s*\(\s*\{\s*where\s*:\s*\{\s*id\s*(?::\s*"
+               + _ID_EXPR + r")?\s*,?\s*\}"),
+    # Mongoose & Sequelize
+    re.compile(r"\b([A-Z]\w*)\s*\.\s*(?:findById|findByIdAndUpdate|findByIdAndDelete|findByIdAndRemove|findByPk)\s*\(\s*" + _ID_EXPR),
+    re.compile(r"\b([A-Z]\w*)\s*\.\s*destroy\s*\(\s*\{\s*where\s*:\s*\{\s*id\s*(?::\s*" + _ID_EXPR + r")?\s*,?\s*\}"),
+    # Supabase (service role only)
     re.compile(r"\.from\s*\(\s*['\"](\w+)['\"]\s*\)\s*\.\s*(?:select|update|delete)\s*\([^()]{0,300}\)\s*\.\s*eq\s*\("
                r"\s*['\"]id['\"]\s*,\s*" + _ID_EXPR + r"\s*\)(?!\s*\.\s*eq\s*\()"),
+    # SQLAlchemy & Django ORM
     re.compile(r"\.\s*get\s*\(\s*([A-Z]\w*)\s*,\s*" + _ID_EXPR + r"\s*\)"),
     re.compile(r"\.\s*query\s*\(\s*([A-Z]\w*)\s*\)\s*\.\s*(?:get\s*\(|filter_by\s*\(\s*id\s*=|filter\s*\(\s*\w+\.id\s*==)"
                r"\s*" + _ID_EXPR + r"\s*\)"),
     re.compile(r"\b([A-Z]\w*)\s*\.\s*query\s*\.\s*(?:get(?:_or_404)?\s*\(|filter_by\s*\(\s*id\s*=)\s*" + _ID_EXPR + r"\s*\)"),
-    re.compile(r"\bselect\s*\(\s*([A-Z]\w*)\s*\)\s*\.\s*where\s*\(\s*\w+\.id\s*==\s*" + _ID_EXPR + r"\s*\)"),
+    re.compile(r"\b(?:select|update|delete)\s*\(\s*([A-Z]\w*)\s*\)(?:\s*\.\s*values\s*\([^()]{0,300}\))?"
+               r"\s*\.\s*where\s*\(\s*\w+\.id\s*==\s*" + _ID_EXPR + r"\s*\)"),
     re.compile(r"\b([A-Z]\w*)\s*\.\s*objects\s*\.\s*(?:get|filter)\s*\(\s*(?:pk|id)\s*=\s*" + _ID_EXPR + r"\s*\)"),
     re.compile(r"\bget_object_or_404\s*\(\s*([A-Z]\w*)\s*,\s*(?:pk|id)\s*=\s*" + _ID_EXPR + r"\s*\)"),
 ]
 REQUEST_FIELD = re.compile(r"(?:req|request)\s*\.\s*(?:params|query|body|args|form|json|values|GET|POST|data)\b|params\b|searchParams\b")
 PRIVATE_MODEL_NAME = re.compile(r"(?i)" + _PRIVATE_MODEL + r"\Z")
+HAS_UPLOAD = re.compile(r"\brequest\s*\.\s*FILES\b")
+FILE_WRITE = re.compile(r"\bopen\s*\([^()\n]{1,200},\s*['\"][wax+]|\.\s*(?:write_bytes|write_text)\s*\(")
+LOGOUT_CONTROLLER = re.compile(r"(?i)\bLogout\w*Controller\b")
 
 
 def strip_params(r: Route) -> str:
@@ -80,14 +101,16 @@ def unscoped_object(r: Route) -> Optional[str]:
     """The private model a route loads by an id the caller chose (a request field or a path parameter)."""
     for rx in OBJECT_BY_ID:
         for m in finditer(rx, r.body):
-            model, expr = m.group(1), m.group(2) or "id"
+            model = m.group(1)
+            expr = next((g for g in m.groups()[1:] if g), "id")
             # a user's profile is public in most apps (flasky's /users/<id>); the session is the server's, not the caller's
             if not PRIVATE_MODEL_NAME.match(model) or re.match(r"(?i)(?:user|profile|account)s?\Z", model) \
-                    or (".from" in m.group(0) and not SERVICE_ROLE.search(r.body)):
+                    or (re.search(r"\.from\s*\(\s*['\"]", m.group(0)) and not SERVICE_ROLE.search(r.body)):
                 continue
             root = re.split(r"[.\[]", expr, maxsplit=1)[0]
-            if REQUEST_FIELD.match(expr) or root in ("params", "searchParams") or root in r.params or re.search(
-                    r"\b%s\b\s*\}?\s*=\s*(?:await\s+)?(?:%s)" % (re.escape(root), REQUEST_FIELD.pattern), r.body):
+            if REQUEST_FIELD.match(expr) or root in ("params", "searchParams") or (r.framework == "trpc" and root == "input") \
+                    or root in r.params or re.search(
+                    r"\b%s\b(?:\s*,\s*[\w$]+){0,6}\s*\}?\s*=\s*(?:await\s+)?(?:%s)" % (re.escape(root), REQUEST_FIELD.pattern), r.body):
                 return model
     return None
 
@@ -685,7 +708,10 @@ class ProjectScanner:
         for r in self.routes:
             path = r.path
             idor = False
-            public =bool(H.PUBLIC_PATH.search(path)) or H.CUSTOM.is_public(path)
+            public = bool(H.PUBLIC_PATH.search(path) or (
+                r.framework in ("trpc", "graphql", "grpc")
+                and H.PUBLIC_PATH.search(re.sub(r"([a-z])([A-Z])", r"\1-\2", path))
+            ) or LOGOUT_CONTROLLER.search(r.body)) or H.CUSTOM.is_public(path)
             # PUT/PATCH/DELETE change state by definition; POST and catch-all handlers are often reads, so they
             # need evidence of a write (or a paid model call) before we call them state-changing.
             semantic = any(m in ("PUT", "PATCH", "DELETE") for m in r.methods) and r.framework not in ("next-server-action",)
@@ -696,7 +722,8 @@ class ProjectScanner:
                 r.body)) or (r.lang == "ruby" and bool(re.search(  # ActiveRecord calls without parentheses: `@post.save`
                     r"\.\s*(?:save|destroy|delete|update|create|update_columns?|update_all|delete_all|destroy_all|"
                     r"insert_all|upsert_all|increment|decrement|toggle|touch)!?(?![\w?=])", r.body)))
-            writes = semantic or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes
+            writes = semantic or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes \
+                or (bool(HAS_UPLOAD.search(r.body)) and bool(FILE_WRITE.search(r.body)))
             mutating = r.mutating and (writes or r.calls_llm)
             is_admin = bool(re.search(r"(?i)(?:^|/)admin(?:/|$|[-_])", path) or re.search(r"(?i)(?:^|/)admin(?:/|\.|$)", r.file))
             # a provider's event handled by type (`event.type === "checkout.session.completed"`) is a webhook

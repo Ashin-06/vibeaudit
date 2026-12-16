@@ -59,6 +59,11 @@ USER_ATTRS = {
 }
 # Django class-based views and DRF views: `self.kwargs` holds the URL captures, `self.request` the request
 DJANGO_VIEW_BASE = re.compile(r"(?:^|\.)\w*(?:View|ViewSet|APIView|Mixin)$")
+PLAIN_DJANGO_CBV = {"View", "TemplateView", "FormView", "CreateView", "UpdateView", "DeleteView", "DetailView", "ListView"}
+PLAIN_DJANGO_MIXINS = {"CsrfExemptMixin", "JSONResponseMixin", "ContextMixin", "FormMixin", "TemplateResponseMixin", "object"}
+DJANGO_URL_AUTH = re.compile(
+    r"(login_required|staff_member_required|permission_required|user_passes_test|superuser_required|admin_view)"
+    r"\s*\(\s*([A-Z]\w*)\s*\.\s*as_view\s*\(")
 UNIVERSAL_SANITIZERS = {
     "int", "float", "bool", "len", "abs", "round", "UUID", "uuid4",
     "hexdigest", "isdigit", "isalnum", "count",
@@ -725,11 +730,14 @@ class PyScanner:
         self.global_roles = False  # that global auth hook also enforces roles
         self.file_auth: Set[str] = set()
         self.drf_default_auth = False
+        self.url_authed_views: Set[str] = set()
+        self.url_admin_views: Set[str] = set()
         self.sf: SourceFile = None  # type: ignore[assignment]
         self.reported: Set[tuple] = set()
         self.tool_methods: Set[int] = set()
         self.http_methods: Set[int] = set()  # do_GET / do_POST of http.server request handlers
         self.view_methods: Set[int] = set()  # methods of Django class-based views (get, post, dispatch, ...)
+        self.cbv_routes: Dict[int, Tuple[str, List[str], str, str]] = {}  # id(method) -> (path, methods, fw, cls_ctx)
         self._idents: Dict[str, Tuple[Set[str], List[Tuple[int, int, str]]]] = {}
         self.auth_aliases: Set[str] = set()
         self.tool_lambda_nodes: Set[int] = set()
@@ -770,7 +778,7 @@ class PyScanner:
             GUARD.sink("py calls", self.calls)
             GUARD.memo.context["Python checks"] = (
                 frozenset(self.llm_funcs), self.global_auth, self.global_roles, frozenset(self.file_auth), self.drf_default_auth,
-                frozenset(self.auth_aliases), H.CUSTOM.signature())
+                frozenset(self.url_authed_views), frozenset(self.url_admin_views), frozenset(self.auth_aliases), H.CUSTOM.signature())
         for sf, tree in self.trees:
             self.sf = sf
             GUARD.run(sf.rel, "Python checks", self._check_file, sf, tree)
@@ -819,6 +827,11 @@ class PyScanner:
                         self.auth_aliases.add(node.targets[0].id)
             if re.search(r"DEFAULT_PERMISSION_CLASSES[\s\S]{0,200}IsAuthenticated", sf.text or ""):
                 self.drf_default_auth = True
+            if "as_view" in (sf.text or ""):
+                for m_u in DJANGO_URL_AUTH.finditer(sf.text or ""):
+                    self.url_authed_views.add(m_u.group(2))
+                    if m_u.group(1) in ("staff_member_required", "superuser_required", "admin_view"):
+                        self.url_admin_views.add(m_u.group(2))
         calls = {id(fn): [n for n in walk_shallow(fn) if isinstance(n, ast.Call)]  # each body walked once
                  for nodes in bodies.values() for fn in nodes}
         direct = set()
@@ -1200,9 +1213,32 @@ class PyScanner:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("do_"):
                         self.http_methods.add(id(item))
             if isinstance(node, ast.ClassDef) and any(DJANGO_VIEW_BASE.search(dotted(b)) for b in node.bases):
+                base_names = [dotted(b).split(".")[-1] for b in node.bases]
+                plain_cbv = ("django" in (self.sf.text or "")) and bool(base_names) \
+                    and any(bn in PLAIN_DJANGO_CBV for bn in base_names) \
+                    and all(bn in PLAIN_DJANGO_CBV or bn in PLAIN_DJANGO_MIXINS for bn in base_names)
+                cls_ctx = ""
+                if plain_cbv:
+                    cls_lines = (self.sf.text or "").split("\n")
+                    cls_top = min([d.lineno for d in node.decorator_list] + [node.lineno])
+                    extra_parts = ["\n".join(cls_lines[cls_top - 1:node.lineno])]
+                    for item in node.body:
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == "dispatch":
+                            d_top = min([d.lineno for d in item.decorator_list] + [item.lineno])
+                            extra_parts.append("\n".join(cls_lines[d_top - 1:item.end_lineno]))
+                        elif isinstance(item, ast.Assign):
+                            extra_parts.append(ast.unparse(item))
+                    if node.name in self.url_admin_views:
+                        extra_parts.append("@staff_member_required")
+                    elif node.name in self.url_authed_views:
+                        extra_parts.append("@login_required")
+                    cls_ctx = "\n".join(extra_parts)
+                kebab = "/" + re.sub(r"(?<!^)(?=[A-Z])", "-", node.name).lower()
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
                         self.view_methods.add(id(item))
+                        if plain_cbv and item.name in ("post", "put", "patch", "delete"):
+                            self.cbv_routes[id(item)] = (kebab, [item.name.upper()], "django-cbv", cls_ctx)
         self.walk_block(tree.body, ctx)
         for node in walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1271,6 +1307,9 @@ class PyScanner:
         self.walk_block(fn.body, ctx)
         if route:
             self.add_route(fn, route)
+        elif id(fn) in self.cbv_routes:
+            cbv = self.cbv_routes[id(fn)]
+            self.add_route(fn, cbv[:3], extra_body=cbv[3])
 
     # ------------------------------------------------------------- routes
     def route_info(self, fn: ast.AST) -> Optional[Tuple[str, List[str], str]]:
@@ -1296,11 +1335,11 @@ class PyScanner:
             return (path, methods or ["GET"], "python")
         return None
 
-    def add_route(self, fn: ast.AST, info: Tuple[str, List[str], str]) -> None:
+    def add_route(self, fn: ast.AST, info: Tuple[str, List[str], str], extra_body: str = "") -> None:
         path, methods, framework = info
         first = min([d.lineno for d in fn.decorator_list] + [fn.lineno])  # type: ignore[attr-defined]
         lines = (self.sf.text or "").split("\n")[first - 1: fn.end_lineno]  # type: ignore[attr-defined]
-        body = "\n".join(lines)
+        body = (extra_body + "\n" if extra_body else "") + "\n".join(lines)
         if self.global_roles:
             body += "\n# role checked by the global auth middleware"  # the route body carries its middleware's checks
         calls_llm = any(isinstance(n, ast.Call) and is_llm_call(n, self.llm_funcs) for n in walk_shallow(fn))
@@ -1312,12 +1351,28 @@ class PyScanner:
                 auth = True
         if framework == "drf" and self.drf_default_auth and "AllowAny" not in body:
             auth = True
-        params = re.findall(r"<(?:\w+:)?(\w+)>|\{(\w+)\}", path)
+        params = [a or b for a, b in re.findall(r"<(?:\w+:)?(\w+)>|\{(\w+)\}", path)]
+        if framework == "django-cbv" and not params:
+            fn_params = [a.arg for a in fn.args.args]  # type: ignore[attr-defined]
+            if len(fn_params) > 2:
+                params = fn_params[2:]
+        elif framework == "python":
+            fn_args = fn.args.args + fn.args.kwonlyargs  # type: ignore[attr-defined]
+            defaults = dict(zip([a.arg for a in fn.args.args][::-1], fn.args.defaults[::-1], strict=False))  # type: ignore[attr-defined]
+            defaults.update({a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True) if d is not None})  # type: ignore[attr-defined]
+            for a in fn_args:
+                if a.arg in params or a.arg in ("self", "cls", "request", "req", "response", "db", "session", "user", "current_user"):
+                    continue
+                dflt = defaults.get(a.arg)
+                if dflt is not None and isinstance(dflt, ast.Call) and last_name(dflt.func) in ("Depends", "Security"):
+                    continue
+                if re.search(r"(?i)(?:^|_)id$|^pk$", a.arg):
+                    params.append(a.arg)
         GUARD.publish("py routes", self.routes, Route(
             file=self.sf.rel, line=fn.lineno, path=path, methods=methods, body=body,  # type: ignore[attr-defined]
             framework=framework, lang="py", has_auth=auth, calls_llm=calls_llm,
             reads_body=bool(re.search(r"\brequest\s*\.\s*(?:json|get_json|form|data|values|POST|body)\b", body)),
-            params=[a or b for a, b in params],
+            params=params,
         ))
 
     def is_tool(self, fn: ast.AST) -> bool:
@@ -1414,6 +1469,10 @@ class PyScanner:
         if isinstance(node, ast.FormattedValue):
             return self.taint(node.value, ctx, sink=sink)
         if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Div) and sink == "path_rw" and (
+                    const_str(node.right) is not None or self._literal_loop_name(node.right, node)):
+                # `run_dir / "metrics.json"`: server-chosen constant filename under a joined directory
+                return {k: v for k, v in self.taint(node.left, ctx, sink=sink).items() if k == "tool"}
             return merge(self.taint(node.left, ctx, sink=sink), self.taint(node.right, ctx, sink=sink))
         if isinstance(node, ast.BoolOp):
             return merge(*[self.taint(v, ctx, sink=sink) for v in node.values])
@@ -1534,7 +1593,8 @@ class PyScanner:
                         else:
                             ctx.sanitized.pop(base, None)
             elif isinstance(st, (ast.For, ast.AsyncFor)):
-                self.assign(st.target, self.taint(st.iter, ctx), ctx)
+                it_t = self.taint(st.iter, ctx)
+                self.assign(st.target, it_t, ctx, safe_ctxs=self._safe_contexts(st.iter, it_t, ctx))
                 if isinstance(st.target, ast.Name) and root_name(st.iter) in ctx.origin:
                     ctx.origin[st.target.id] = ctx.origin[root_name(st.iter)]
                     ctx.steps[st.target.id] = _join_steps(self._steps_of(st.iter, ctx),
@@ -1669,6 +1729,24 @@ class PyScanner:
         else:
             return False
         return True
+
+    @staticmethod
+    def _is_path_expr(recv: ast.AST, resolved: ast.AST) -> bool:
+        """True when `recv` / `resolved` is a pathlib.Path construction, Path / join, or path-named variable."""
+        if isinstance(resolved, ast.Call) and last_name(resolved.func) in (
+                "Path", "PurePath", "PurePosixPath", "PureWindowsPath", "joinpath", "resolve", "absolute", "expanduser"):
+            return True
+        if isinstance(resolved, ast.BinOp) and isinstance(resolved.op, ast.Div):
+            left = resolved.left
+            while isinstance(left, ast.BinOp) and isinstance(left.op, ast.Div):
+                left = left.left
+            if isinstance(left, ast.Call) and last_name(left.func) in ("Path", "PurePath", "PurePosixPath", "PureWindowsPath"):
+                return True
+            if isinstance(left, ast.Attribute) and re.search(r"(?i)(?:root|dir|path|folder|base)$", left.attr):
+                return True
+            if isinstance(left, ast.Name) and (bool(PATH_VAR_NAME.match(left.id)) or re.search(r"(?i)(?:root|dir|path|folder|base)$", left.id)):
+                return True
+        return isinstance(recv, ast.Name) and bool(PATH_VAR_NAME.match(recv.id))
 
     def _unconfined_root(self, call: ast.Call, roots: List[ast.expr], t: Taint, ctx: Ctx) -> None:
         """safe_path(p, root) with a model-chosen root: reported where that root comes in, which is what to fix."""
@@ -1962,19 +2040,27 @@ class PyScanner:
             if t_code:
                 self.sink(call, t_code, "BE003", f"{name}() (it evaluates the string)", "critical", True)
         # files
-        elif (isinstance(call.func, ast.Name) and name == "open") or d in ("os.remove", "os.unlink", "shutil.rmtree", "os.rmdir") or name in ("send_file", "FileResponse"):
+        elif (isinstance(call.func, ast.Name) and name == "open") or d in (
+                "os.remove", "os.unlink", "shutil.rmtree", "os.rmdir", "os.makedirs", "os.mkdir",
+                "io.open", "codecs.open", "aiofiles.open") or name in ("send_file", "FileResponse", "send_from_directory"):
             if arg0 is not None:
                 self.sink(call, self.taint(arg0, ctx, sink="path"), "BE006", "a file system path", "high", False)
-        elif is_attr and isinstance(call.func, ast.Attribute) and name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "open"):
+        elif d in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace"):
+            for pa in call.args[:2]:
+                if self.sink(call, self.taint(pa, ctx, sink="path"), "BE006", "a file system path", "high", False):
+                    break
+        elif is_attr and isinstance(call.func, ast.Attribute) and name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "open", "rename"):
             recv = call.func.value
-            path_sink = "path_rw" if name in ("read_text", "read_bytes", "write_text", "write_bytes") else "path"
+            path_sink = "path_rw" if name in ("read_text", "read_bytes", "write_text", "write_bytes", "open") else "path"
             t_recv = self.taint(recv, ctx, sink=path_sink)
-            if t_recv and "tool" in t_recv:
-                resolved_recv = self.resolve(recv, ctx)
-                is_path_obj = (isinstance(resolved_recv, ast.Call) and last_name(resolved_recv.func) in ("Path", "PurePath", "PurePosixPath", "PureWindowsPath")) \
-                    or (isinstance(recv, ast.Name) and bool(PATH_VAR_NAME.match(recv.id)))
-                if is_path_obj or name != "open":
+            resolved_recv = self.resolve(recv, ctx)
+            is_path_obj = self._is_path_expr(recv, resolved_recv)
+            if t_recv and any(k in t_recv for k in ("tool", "user", "llm")):
+                if is_path_obj or name in ("read_text", "read_bytes", "write_text", "write_bytes") \
+                        or ("tool" in t_recv and name != "open"):
                     self.sink(call, t_recv, "BE006", "a file system path", "high", False)
+            elif name == "rename" and is_path_obj and len(call.args) == 1:
+                self.sink(call, self.taint(call.args[0], ctx, sink="path"), "BE006", "a file system path", "high", False)
         # archive extraction: tar members named `../x` or absolute paths land outside the target directory
         elif (is_attr and name == "extractall" and "filter" not in kws) or cd == "shutil.unpack_archive":
             src_node = arg0 if cd == "shutil.unpack_archive" else call.func.value  # type: ignore[attr-defined]

@@ -297,6 +297,8 @@ JS_QUERY = re.compile(r"(?:\bprisma|\btx|\bdb|\bthis\.prisma|\bctx\.prisma)\s*\.
                       r"|\b([A-Z]\w*)\s*\.\s*(get|findOne|findById|findByPk|findOneAndUpdate|findOneAndDelete|findByIdAndUpdate"
                       r"|findByIdAndDelete|findByIdAndRemove|updateOne|deleteOne|update|delete|destroy|findFirst|findUnique)\s*\("
                       r"|\badapter\s*\.\s*(findOne|findMany|update|delete|deleteMany|updateMany)\s*(?:<[\w\[\]]{1,40}>)?\s*\(")
+# model/repository self-calls (`this.get({ id })`) inside a file that already performs ORM/DB queries
+JS_THIS_QUERY = re.compile(r"\bthis\s*\.\s*(get|findOne|findById|findByPk|findFirst|findUnique|updateOne|deleteOne|delete)\s*\(")
 JS_SOURCE = re.compile(r"\b(?:req|request|ctx|c\.req|event|context)\s*\.\s*(?:params|body|query)\b|\bc\.req\.param\s*\("
                        r"|\bc\.req\.query\s*\(|\breqBody\s*\(\s*\w+\s*\)|\bctx\.body\b|\bsearchParams\.get\s*\(")
 JS_SOURCE_KEY = re.compile(r"\b(?:params|body|query)\s*\.\s*(\w+)")
@@ -348,7 +350,9 @@ def _js_tainted(window: str) -> Set[str]:
     return {t for t in tainted if t and re.fullmatch(r"\w+", t)}
 
 
-def _js_model(m: re.Match) -> str:
+def _js_model(m: re.Match, f: Optional[SourceFile] = None) -> str:
+    if m.re is JS_THIS_QUERY:
+        return PurePosixPath(f.rel).stem if f is not None else "model"
     return m.group(1) or m.group(3) or "adapter"
 
 
@@ -364,7 +368,10 @@ def _js_scan(project: Project, add: Add) -> None:
             arg = _balanced(f.text or "", m.end())
             calls.append((f, m, arg))
             if USER_KEY.search(arg) and IDENTITY.search(arg + " " + (f.text or "")[max(0, m.start() - 400):m.start()]):
-                scoped.add(_js_model(m))
+                scoped.add(_js_model(m, f))
+        for m in JS_THIS_QUERY.finditer(f.text or ""):
+            arg = _balanced(f.text or "", m.end())
+            calls.append((f, m, arg))
     seen: Set[Tuple[str, int]] = set()
     for f, m, arg in calls:
         line = f.line_at(m.start())
@@ -378,7 +385,7 @@ def _js_scan(project: Project, add: Add) -> None:
         after = "\n".join(tail)
         tainted = _js_tainted(window)
         arg_names = set(re.findall(r"\w+", arg))
-        model = _js_model(m)
+        model = _js_model(m, f)
         params = re.findall(r"\w+", header.split("(", 1)[1]) if "(" in header else []
         if not (JS_SOURCE.search(arg) or arg_names & tainted):
             # a helper inside a model or service: an id parameter, and a scope parameter the query ignores
@@ -391,6 +398,8 @@ def _js_scan(project: Project, add: Add) -> None:
                 add(f.rel, line, "AUTH028",
                     f"{model} is loaded by `{ids[0]}` without the `{scope[0]}` this function receives, so a record of "
                     "another workspace or tenant is reachable by its id.")
+            continue
+        if m.re is JS_THIS_QUERY:
             continue
         if USER_KEY.search(arg) or JS_CALLER_ARG.search(arg):
             continue
@@ -556,11 +565,24 @@ def _unauthenticated_mounts(project: Project, add: Add) -> None:
 # =================================================================================================== MCP007
 MCP_SERVER = re.compile(r"\bFastMCP\s*\(\s*[^)\n]{0,200}\bauth\s*=\s*(\w+)")
 ALL_INTERFACES = "0.0.0.0"  # noqa: S104 - the value looked for, not a bind
+JS_MCP_HTTP = re.compile(r"\b(?:StreamableHTTPServerTransport|SSEServerTransport)\b")
+JS_LISTEN_ALL = re.compile(r"\.\s*listen\s*\([^()\n]{0,120}['\"]0\.0\.0\.0['\"]")
+JS_MCP_AUTH = re.compile(
+    r"(?i)\bheaders\s*(?:\.\s*authorization|\[\s*['\"]authorization['\"]\s*\]|\.\s*get\s*\(\s*['\"]authorization['\"]\s*\))"
+    r"|\bx-api-key\b|\bapi_?key\b|\brequireAuth\b|\bauthenticate\b|\bverifyToken\b|\bbasicAuth\b|\boauth\b")
 
 
 def _mcp_auth_optional(project: Project, add: Add) -> None:
     for f in project.files:
-        if f.kind != "py" or f.is_test or f.is_example or not f.text:
+        if f.is_test or f.is_example or not f.text:
+            continue
+        if f.kind == "js" and f.context == "production" and JS_MCP_HTTP.search(f.text):
+            lm = JS_LISTEN_ALL.search(f.text)
+            if lm and not H.AUTH_EVIDENCE.search(f.text) and not JS_MCP_AUTH.search(f.text):
+                add(f, f.line_at(lm.start()), "MCP007",
+                    "This HTTP MCP server binds to 0.0.0.0 with no authentication check: any host on the network can call its tools.")
+            continue
+        if f.kind != "py":
             continue
         m = MCP_SERVER.search(f.text)
         if not m or m.group(1) == "None":

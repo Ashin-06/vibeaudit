@@ -33,13 +33,14 @@ RESOLVER = {
 }
 _ARG = r"([^,()]*(?:\([^()]*\)[^,()]*)*)"
 PREFIX = {
-    "py": re.compile(r"(?<![\w.])((?:str\s*\(\s*)?[A-Za-z_][\w.]{0,80}(?:\s*\))?)\s*\.startswith\s*\(" + _ARG + r"\)"),
+    "py": re.compile(r"(?<![\w.])((?:(?:str|os\.fspath)\s*\(\s*)?[A-Za-z_][\w.]{0,80}(?:\s*\))?)\s*\.startswith\s*\(" + _ARG + r"\)"),
     "js": re.compile(r"(?<![\w.])([A-Za-z_$][\w.$]{0,80})\s*\.startsWith\s*\(" + _ARG + r"\)"),
     "php": re.compile(r"\bstr_starts_with\s*\(\s*" + _ARG + r",\s*" + _ARG + r"\)"
                       r"|\bstrpos\s*\(\s*" + _ARG + r",\s*" + _ARG + r"\)\s*[!=]==?\s*0\b"
                       r"|\bsubstr\s*\(\s*" + _ARG + r",\s*0\s*,\s*(?:strlen|mb_strlen)\s*\(\s*" + _ARG + r"\)\s*\)"),
     "go": re.compile(r"\bstrings\.HasPrefix\s*\(\s*" + _ARG + r",\s*" + _ARG + r"\)"),
 }
+JS_BARE_TMPL = re.compile(r"^\s*`\$\{\s*([A-Za-z_$][\w$.]{0,80})\s*\}`\s*$")
 # the base already ends in a separator, or the check is not about a base directory at all
 SEPARATOR = re.compile(r"""os\.sep|os\.path\.sep|path\.sep|DIRECTORY_SEPARATOR|PathSeparator|['"`][\\/]+['"`]|\+|\.\s*['"]/""")
 LITERAL = re.compile(r"""^\s*(?:[rbuf]?['"`]|\(|\[)""")
@@ -92,6 +93,10 @@ class GuardScanner:
         for m in finditer(PREFIX[lang], code):
             args = [g for g in m.groups() if g is not None]
             subject, base = args[0], args[1]
+            if lang == "js":
+                tm = JS_BARE_TMPL.match(base)
+                if tm:
+                    base = tm.group(1)
             if LITERAL.match(base) or SEPARATOR.search(base) or not _name(base) or not _name(subject):
                 continue
             window = code[max(0, m.start() - 1500):m.start()]

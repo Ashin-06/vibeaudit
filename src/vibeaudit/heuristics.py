@@ -30,6 +30,8 @@ AUTH_EVIDENCE = re.compile(
     | @\s*(?:\w+\s*\.\s*)?(?:login_required|jwt_required|auth_required|token_required|requires_auth|admin_required
         |roles_required|roles_accepted|permission_required|fresh_jwt_required|user_required|staff_member_required
         |permission_classes|authentication_classes|permission\s*\()
+    | @\s*method_decorator\s*\(\s*(?:\w+\s*\.\s*)?(?:login_required|permission_required|staff_member_required
+        |user_passes_test|superuser_required|auth_required)
     | Depends\s*\(\s*[\w.]*(?:user|auth|token|verify|current|admin|security|session|api_key|apikey|scheme|perm|role|guard|principal)
     # an RBAC dependency factory: `Depends(ops.require("score"))`, `Depends(requires("admin"))`
     | Depends\s*\(\s*(?:\w+\s*\.\s*)?requires?\s*\(\s*['"]
@@ -79,7 +81,7 @@ OWNERSHIP_EVIDENCE = re.compile(
     r"|\b(?:user|principal|currentUser|authentication)\s*\.\s*get(?:Id|Name|Username)\s*\(|\.\s*(?:getUserId|currentUser)\s*\(|\bcan(?:Write|Edit|Delete|Modify|Update|Access)\w{0,30}\s*\("
     r"|\bis_?owner\w{0,20}\s*\("
     # PHP: BookStack's findVisibleByIdOrFail() / deleteForCurrentUser() scope the record to what the caller may see
-    r"|\bfind_?visible\w*\s*\(|for_?current_?user\w*\s*\("
+    r"|\bfind_?visible\w*\s*\(|for_?current_?user\w*\s*\(|for_?user\s*\(\s*(?:\$?(?:current_?)?user\b|auth\s*\()"
     # a dependency that checks the caller may change this record: `Depends(check_article_modification_permissions)`
     r"|\bcheck_\w{0,60}?(?:permissions?|owner(?:ship)?)\b"
     # Rails: a record found through the caller's association, a Pundit `authorize @post`, CanCan's resource loading

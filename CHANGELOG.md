@@ -118,6 +118,8 @@ All notable changes to this project are documented here. The format follows
 - A child process that outlived its MCP server kept the probe waiting until it ended; on Windows it was never stopped,
   nor was a child in its own session on Linux.
 - Escape sequences and line breaks in an MCP server's tool names, descriptions and errors are no longer printed raw.
+- Supply-chain and PHP false positives: multi-line YAML flow mappings in Prettier-formatted `pnpm-lock.yaml` preserve integrity hashes (DEP010), unresolved npm Arborist workspace/optional entries without a `resolved` URL no longer trigger DEP010, legacy official-registry `http://` entries with integrity hashes no longer trigger DEP012, PHP dev-server static pass-through routers (`server.php`) no longer trigger BE006, and `forUser($user)` helpers are recognized as ownership scoping.
+- Improved missing-auth, ownership, and file-path traversal coverage: Django plain class-based view mutations (respecting `@method_decorator` and URL-wrapped auth), Express chained `router.route(...).all(...).delete(...)` handlers, tRPC `publicProcedure` mutations and `input.*` IDORs, JS/TS HTTP MCP servers bound to `0.0.0.0` without auth (MCP007), Drizzle/TypeORM/Sequelize/SQLAlchemy/Prisma IDOR queries and JS `this.get(...)` workspace-scope checks (AUTH003/AUTH028), plus `pathlib.Path`, `shutil`, `io.open`/`codecs.open`/`aiofiles.open`, `send_from_directory`, `fs/promises` alias imports, `path.relative` guards, Go `os.Rename`, and `os.fspath`/template-literal prefix checks (BE006).
 
 ## [0.32.0] - 2026-12-15
 
