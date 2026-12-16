@@ -161,6 +161,8 @@ def _disk_to_cache(project: Project) -> Optional[List[List[Any]]]:
     out: List[List[Any]] = []
     for key, value in project.disk.items():
         kind, path, *rest = key
+        if kind == "js exports":
+            continue  # about a listed file, whose text is in the fingerprint
         try:
             rel = Path(os.path.relpath(path, project.root)).as_posix()
         except ValueError:  # on another drive
