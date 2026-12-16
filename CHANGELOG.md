@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-16
+
 ### Added
 - `vibeaudit map` (preview): a compact map of a repository for AI assistants and people. A Markdown overview within
   `--budget` tokens, `--symbol`, `--file` and `--path A B` for one question, and the whole graph as JSON with a schema.
