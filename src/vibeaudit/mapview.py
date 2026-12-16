@@ -210,7 +210,7 @@ class View:
         return None, {"status": "not_found", "name": clean(name), "candidates": [self.brief(known[c]) for c in close]}
 
     def brief(self, n: Dict[str, Any], e: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        out = {k: n[k] for k in ("id", "kind", "name", "file", "line", "end_line", "auth", "test") if k in n}
+        out: Dict[str, Any] = {k: n[k] for k in ("id", "kind", "name", "file", "line", "end_line", "auth", "test") if k in n}
         if e is not None:
             out["via"] = {k: e[k] for k in ("kind", "file", "line", "resolved")}
         return out
