@@ -1,11 +1,11 @@
 {
  "canary": {
-  "commit": "2eb2164f18074adabc53d6acae9fbccfc047d7c0",
-  "created": "2026-12-15T04:30:31+00:00",
+  "commit": "471ecf420bdc7623aac2f2fb0f49f9ae31962b70",
+  "created": "2026-12-16T04:23:59+00:00",
   "data_sha256": "0a8f95cab360f79c3aa07ffc053d639ade7e58a61c26e3df1293df3f6574daea",
-  "sha256": "6911026086b394e185dffbb9d80752ea30797fed15b4c5d81cde4ec0ba09ad67",
+  "sha256": "cfa70e854a934db65cf378da8775e5fa1671d7915f93f3bed9ebb50ab7ac9334",
   "since": "2026-12-14T04:32:48+00:00",
-  "version": 1797309031
+  "version": 1797395039
  },
  "history": [],
  "hold": null,
