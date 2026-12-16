@@ -109,3 +109,95 @@ def test_repository_rules_use_the_root(tmp_path):
     mono = monorepo.scan(str(tmp_path), opts(include_preview=True))
     assert rules(mono, "QA002") == []
     assert rules(mono, "DATA007") == rules(scan(str(tmp_path), opts(include_preview=True)), "DATA007") == ["apps/chat/settings.py"]
+
+
+CLEAN_PKG = "def add(a: int, b: int) -> int:\n    return a + b\n"
+API_A = (
+    "from flask import Flask, request\n"
+    "import sqlite3\n"
+    "app = Flask(__name__)\n\n"
+    "@app.post('/users/delete')\n"
+    "def delete_user():\n"
+    "    q = request.args['q']\n"
+    "    conn = sqlite3.connect('app.db')\n"
+    "    conn.execute(f'DELETE FROM users WHERE name = {q}')\n"
+    "    conn.commit()\n"
+    "    return 'ok'\n"
+)
+API_B = (
+    "from flask import Flask, request\n"
+    "import subprocess\n"
+    "app = Flask(__name__)\n\n"
+    "@app.post('/admin/run')\n"
+    "def run_cmd():\n"
+    "    cmd = request.args['cmd']\n"
+    "    return subprocess.check_output(cmd, shell=True).decode()\n"
+)
+
+
+def test_attack_paths_and_graph_cover_every_package(tmp_path):
+    """Even when the first package is clean, attack paths and attack graph paths from all other packages appear
+    with repository-relative paths, package tags and fingerprints matching the merged findings."""
+    from vibeaudit.report import render_html, render_text
+
+    write(tmp_path, {
+        "packages/aa-clean/requirements.txt": "pytest\n",
+        "packages/aa-clean/calc.py": CLEAN_PKG,
+        "packages/api-a/requirements.txt": "flask\n",
+        "packages/api-a/app.py": API_A,
+        "packages/api-b/requirements.txt": "flask\n",
+        "packages/api-b/server.py": API_B,
+        "packages/api-b/suppressed.py": "import os\nos.system(input())  # vibeaudit: ignore[BE002] -- test fixture\n",
+    })
+    mono = monorepo.scan(str(tmp_path), opts())
+    finding_fps = {f.fingerprint for f in mono.findings}
+    assert finding_fps and all(finding_fps)
+
+    # correlate.attack_paths: both api-a and api-b appear, with prefixed files, steps, package tags and matching fingerprints
+    ap_by_pkg = {p["package"]: p for p in mono.meta["attack_paths"]}
+    assert {"packages/api-a", "packages/api-b"} <= set(ap_by_pkg)
+    assert "packages/aa-clean" not in ap_by_pkg
+    for pkg, rel in (("packages/api-a", "packages/api-a/app.py"), ("packages/api-b", "packages/api-b/server.py")):
+        p = ap_by_pkg[pkg]
+        assert p["files"] == [rel]
+        assert all(step.startswith(rel + ":") for step in p["steps"])
+        assert p["fingerprints"] and set(p["fingerprints"]) <= finding_fps
+
+    # attack_graph: both packages' data-flow paths appear with prefixed files and merged fingerprints
+    graph_paths = mono.meta["attack_graph"]["paths"]
+    gp_pkgs = {p.get("package") for p in graph_paths}
+    assert {"packages/api-a", "packages/api-b"} <= gp_pkgs
+    for p in graph_paths:
+        pkg = p["package"]
+        step_fps = [s["fingerprint"] for s in p["steps"] if s.get("fingerprint")]
+        assert step_fps and set(step_fps) <= finding_fps
+        assert all(s["file"].startswith(pkg + "/") for s in p["steps"])
+
+    # merged metadata is no longer clobbered by the first package
+    assert "Python" in mono.meta["languages"]
+    assert mono.meta["verification"]["gating_findings"] == len(mono.gating)
+    assert mono.meta["verification"]["non_gating_findings"] == len(mono.findings) - len(mono.gating)
+    assert mono.meta["verification"]["suppressed_findings"] >= 1
+    assert any(s["file"] == "packages/api-b/suppressed.py" for s in mono.meta.get("suppressions", []))
+
+    # reports surface attack paths from both packages
+    txt = render_text(mono, color=False)
+    html_out = render_html(mono)
+    assert "packages/api-a" in txt and "packages/api-b" in txt
+    assert "packages/api-a" in html_out and "packages/api-b" in html_out
+
+
+def test_attack_paths_do_not_correlate_across_unrelated_packages(tmp_path):
+    """A client secret in one package and an open route in another package are not merged into one attack path."""
+    write(tmp_path, {
+        "packages/web/package.json": '{"dependencies": {"next": "14.0.0"}}',
+        "packages/web/config.js": "export const k = process.env.NEXT_PUBLIC_STRIPE_SECRET_KEY;\n",
+        "packages/svc/requirements.txt": "flask\n",
+        "packages/svc/app.py": (
+            "from flask import Flask\napp = Flask(__name__)\n\n"
+            "@app.post('/items')\ndef create_item():\n    return 'ok'\n"
+        ),
+    })
+    mono = monorepo.scan(str(tmp_path), opts())
+    assert not [p for p in mono.meta["attack_paths"] if p["id"] == "client-to-backend-privilege"]
+    assert {"Python", "JavaScript/TypeScript"} <= set(mono.meta["languages"])

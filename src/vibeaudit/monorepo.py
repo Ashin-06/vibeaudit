@@ -19,8 +19,9 @@ import dataclasses
 import hashlib
 import time
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List, Optional
 
+from . import attackgraph, correlate
 from .coverage import headline
 from .files import EXAMPLE_PATH_RE, TEST_PATH_RE, Project, read_ignore_file
 from .model import SEVERITY_RANK, Finding
@@ -88,6 +89,8 @@ def scan(root: str, opts) -> Result:
         prefix = unit + "/" if unit else ""
         for f in res.findings:
             f.file = prefix + f.file
+            if f.evidence is not None:
+                f.evidence = _prefix_evidence(f.evidence, prefix)
         for r in res.routes:
             r.file = prefix + r.file
         findings += [f for f in res.findings if f.rule_id not in REPOSITORY_RULES]
@@ -96,12 +99,14 @@ def scan(root: str, opts) -> Result:
     _fingerprint(findings)
     notes: List[str] = []
     hidden = 0
+    baseline_score: Optional[int] = None
     if opts.baseline:
         got = scanner.read_baseline(opts.baseline)
         if got is None:
             opts.log(f"could not read baseline {opts.baseline}")
         else:
             findings = [f for f in findings if f.fingerprint not in got[0]]
+            baseline_score = got[1]
     if opts.changes is not None:
         from .gitdiff import keep
 
@@ -118,33 +123,112 @@ def scan(root: str, opts) -> Result:
     if opts.llm:
         notes.append("LLM triage and review are not run in monorepo mode.")
     findings.sort(key=lambda f: (SEVERITY_RANK[f.severity], f.category, f.file, f.line, f.rule_id))
+    units = list(metas)
     packages = []
+    attack_paths: List[dict] = []
+    suppressions: List[dict] = []
+    expired_suppressions: List[dict] = []
+    ext_configs: Dict[str, List[str]] = {}
+    languages: Dict[str, str] = {}
     for unit, m in metas.items():
-        mine = [f for f in findings if unit_of(f.file, list(metas)) == unit]
+        prefix = unit + "/" if unit else ""
+        pkg_label = unit or "."
+        mine = [f for f in findings if unit_of(f.file, units) == unit]
+        my_routes = [r for r in routes if unit_of(r.file, units) == unit]
         part = Result(str(base / unit), mine, {"files_scanned": m.get("files_scanned", 0),
                                                "score_model": opts.score_model,
                                                "include_preview": opts.include_preview,
                                                "gate_severe_preview": opts.gate_severe_preview})
-        packages.append({"path": unit or ".", "files_scanned": m.get("files_scanned", 0), "findings": len(mine),
+        packages.append({"path": pkg_label, "files_scanned": m.get("files_scanned", 0), "findings": len(mine),
                          "score": part.score, "grade": part.grade, "stack": m.get("stack", [])})
-        notes += [f"{unit or '.'}: {n}" for n in m.get("notes", [])]
+        notes += [f"{pkg_label}: {n}" for n in m.get("notes", [])]
+        for path in correlate.attack_paths(mine, my_routes):
+            attack_paths.append({**path, "package": pkg_label})
+        suppressions += _prefix_records(m.get("suppressions") or [], prefix)
+        expired_suppressions += _prefix_records(m.get("expired_suppressions") or [], prefix)
+        for lang, status in (m.get("languages") or {}).items():
+            languages.setdefault(lang, status)
+        for tool, paths in (m.get("external_configs_detected") or {}).items():
+            ext_configs.setdefault(tool, []).extend(prefix + p for p in paths)
+    attack_graph = attackgraph.build(findings, routes)
+    for p in attack_graph.get("paths") or []:
+        steps = p.get("steps") or []
+        if steps and steps[0].get("file"):
+            p["package"] = unit_of(steps[0]["file"], units) or "."
+    for a in attack_graph.get("associations") or []:
+        if a.get("file"):
+            a["package"] = unit_of(a["file"], units) or "."
     first = next(iter(metas.values()))
     meta = dict(first)
+    for drop in ("single_file", "suppressions", "expired_suppressions", "external_configs_detected"):
+        meta.pop(drop, None)
     meta.update({
         "files_scanned": sum(m.get("files_scanned", 0) for m in metas.values()),
         "score_model": opts.score_model,
         "duration_seconds": round(time.time() - start, 2),
         "stack": sorted({s for m in metas.values() for s in m.get("stack", [])}),
+        "languages": languages,
         "routes_found": len(routes), "git": top.is_git, "notes": notes, "feedback_hidden": hidden,
         "skipped": [s for m in metas.values() for s in m.get("skipped", [])],
         "internal_errors": [s for m in metas.values() for s in m.get("internal_errors", [])],
         "external_tools": sorted({t for m in metas.values() for t in m.get("external_tools", [])}),
+        "attack_paths": attack_paths,
+        "attack_graph": attack_graph,
+        "ai_risk_profile": correlate.ai_risk_profile(findings),
         "monorepo": True, "packages": packages, "coverage": _coverage(whole.meta["coverage"], metas),
     })
-    meta["verification"] = dict(first["verification"], coverage_status=meta["coverage"]["overall_status"])
+    if suppressions:
+        meta["suppressions"] = suppressions
+    if expired_suppressions:
+        meta["expired_suppressions"] = expired_suppressions
+    if ext_configs:
+        meta["external_configs_detected"] = {t: sorted(set(ps)) for t, ps in sorted(ext_configs.items())}
     if opts.changes is not None:
         meta["changed_files"] = len(opts.changes)
-    return Result(str(base), findings, meta, routes)
+    res = Result(str(base), findings, meta, routes)
+    meta["verification"] = {
+        "coverage_status": meta["coverage"]["overall_status"],
+        "gating_findings": len(res.gating),
+        "non_gating_findings": len(res.findings) - len(res.gating),
+        "suppressed_findings": len(suppressions),
+        "expired_suppressions": len(expired_suppressions),
+        "analyzers_active": sorted({a for m in metas.values()
+                                    for a in (m.get("verification") or {}).get("analyzers_active", [])}),
+    }
+    if baseline_score is not None:
+        meta["baseline_score"] = baseline_score
+        if res.score is not None:
+            meta["score_delta"] = res.score - baseline_score
+    return res
+
+
+def _prefix_evidence(ev: Any, prefix: str) -> Any:
+    """Return a copy of `ev` with every relative `file` field prefixed by `prefix`."""
+    if not prefix or ev is None:
+        return ev
+    if isinstance(ev, list):
+        return [_prefix_evidence(item, prefix) for item in ev]
+    if isinstance(ev, dict):
+        out: Dict[str, Any] = {}
+        for k, v in ev.items():
+            if k == "file" and isinstance(v, str) and v and not v.startswith((prefix, "/", "<")):
+                out[k] = prefix + v
+            else:
+                out[k] = _prefix_evidence(v, prefix)
+        return out
+    return ev
+
+
+def _prefix_records(records: List[dict], prefix: str) -> List[dict]:
+    out: List[dict] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        item = dict(rec)
+        if prefix and isinstance(item.get("file"), str) and item["file"] and not item["file"].startswith(prefix):
+            item["file"] = prefix + item["file"]
+        out.append(item)
+    return out
 
 
 def _coverage(whole: dict, metas: Dict[str, dict]) -> dict:

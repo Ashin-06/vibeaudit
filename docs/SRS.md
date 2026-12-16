@@ -241,7 +241,7 @@ missing. *not yet verified*: no automated check, or the requirement is known not
 | FR-63 | verified | `ci.yml#action-and-hook`, `test_hook.py::test_staged_secret_blocks_the_commit` |
 | FR-64 | partly | `test_ci_templates.py::test_templates_run`, `test_ci_templates.py::test_templates_pin_this_version_and_use_real_flags_and_formats`; not run on GitLab or CircleCI |
 | FR-65 | partly | `ci.yml#vscode-extension`, `test_lsp.py::test_vscode_extension_is_safe_and_versioned`; never started in a real editor by a test |
-| FR-66 | not yet verified | CI tests the files it builds; nothing installs the published ones afterwards |
+| FR-66 | verified | `publish.yml#verify-pypi`, `release.yml#verify-docker`, `release.yml#verify-npm` |
 | NFR-01 | verified | `security/test_adversarial_security.py::test_threat_7_malicious_filenames_escaped_and_never_executed`, `security/test_adversarial_security.py::test_threat_1_malicious_symlinks_blocked` |
 | NFR-02 | verified | `adversarial/test_adv_noconfig.py::test_no_config_ignores_every_repository_setting`, `test_parallel_cache_ext.py::test_semgrep_no_config_isolation_and_partial_fallback` |
 | NFR-03 | verified | `adversarial/test_adv_inputs.py::test_deep_nesting`, `test_redos.py::test_pattern_is_linear_on_hostile_input`, `ci.yml#stress`, `nightly.yml#slow-and-fuzz` |

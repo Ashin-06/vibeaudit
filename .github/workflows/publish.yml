@@ -95,10 +95,13 @@ jobs:
           python -m venv /tmp/pypi-smoke
           /tmp/pypi-smoke/bin/pip install --no-cache-dir "vibeaudit==${VER}"
           /tmp/pypi-smoke/bin/vibeaudit --version | grep -q "vibeaudit ${VER}"
+          /tmp/pypi-smoke/bin/vibeaudit --help | grep -qi "scan"
           /tmp/pypi-smoke/bin/vibeaudit doctor --format json | python -c "import json, sys; d = json.load(sys.stdin); assert d['status'] == 'ok', d"
           /tmp/pypi-smoke/bin/vibeaudit rules --json | python -c "import json, sys; r = json.load(sys.stdin); assert len(r) >= 179"
           mkdir -p /tmp/smoke-app
+          printf "flask==3.0.0\n" > /tmp/smoke-app/requirements.txt
           printf "from flask import Flask, request\napp = Flask(__name__)\n@app.get('/r')\ndef f():\n    return str(eval(request.args['x']))\n" > /tmp/smoke-app/app.py
+          /tmp/pypi-smoke/bin/vibeaudit sbom /tmp/smoke-app | python -c "import json, sys; d = json.load(sys.stdin); assert d['bomFormat'] == 'CycloneDX' and any(c['name'] == 'flask' and c['version'] == '3.0.0' for c in d['components']), d"
           set +e
           /tmp/pypi-smoke/bin/vibeaudit scan /tmp/smoke-app --offline --external none --fail-on high -r sarif:/tmp/smoke.sarif -q
           RC=$?

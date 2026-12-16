@@ -26,7 +26,7 @@ outside users have reported how it works for them, and it misses most real vulne
 | Wheel and sdist install into an empty environment on Windows, macOS and Linux | done | `ci.yml#clean-install` |
 | npm wrapper, with uvx or pipx and without | done | `ci.yml#clean-install` |
 | Container image, non-root and read-only | done | `ci.yml#package` |
-| Published packages are installed and tried after a release | **open** | CI tests the files it builds, not what PyPI, npm and the registry serve |
+| Published packages are installed and tried after a release | done | `publish.yml#verify-pypi`, `release.yml#verify-docker`, `release.yml#verify-npm` |
 | The current version is published | **open** | 0.32.0 is merged but has no tag. The newest release is [0.31.0](https://github.com/Ashin-06/vibeaudit/releases/tag/v0.31.0), so the `v0.32.0` pins in the README (GitHub Action, pre-commit) and in the GitLab and CircleCI templates work only once 0.32.0 is tagged |
 
 ## Security and privacy
@@ -68,4 +68,4 @@ outside users have reported how it works for them, and it misses most real vulne
 3. The CHANGELOG lists removals and behaviour changes first.
 4. This page and the gaps in [SRS.md](SRS.md#traceability) are current.
 5. Tag the version. `release.yml#go-no-go` runs the full suite and the accuracy gate before anything is built.
-6. After publishing, install from PyPI and npm in an empty environment and scan a project (manual until it is automated).
+6. After publishing, `publish.yml#verify-pypi`, `release.yml#verify-docker` and `release.yml#verify-npm` automatically pull and smoke-test the published PyPI, GHCR and npm releases.

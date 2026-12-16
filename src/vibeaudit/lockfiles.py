@@ -699,7 +699,7 @@ REQUIREMENTS = re.compile(r"(?:^|/)(?:requirements[\w.-]*|requirements/[^/]+)\.(
 
 
 def _is_manifest(rel: str, name: str) -> bool:
-    return name in MANIFESTS or name.endswith((".csproj", ".fsproj", ".vbproj")) or bool(REQUIREMENTS.search(rel))
+    return name in MANIFESTS or D.is_gradle_catalog(name) or name.endswith((".csproj", ".fsproj", ".vbproj")) or bool(REQUIREMENTS.search(rel))
 
 
 def _declared(f: SourceFile, name: str) -> Iterator[Decl]:
@@ -752,6 +752,9 @@ def _declared(f: SourceFile, name: str) -> Iterator[Decl]:
     elif name in ("pom.xml", "build.gradle", "build.gradle.kts"):
         for mod, version, line, dev in D.maven_declared(name, text):
             yield Decl(mod, "Maven", f.rel, line, version, version if re.fullmatch(r"\d[\w.-]*", version) else "", dev)
+    elif D.is_gradle_catalog(name):
+        for mod, spec, exact, line in D.gradle_catalog_declared(text):
+            yield Decl(mod, "Maven", f.rel, line, spec, exact)
     elif name == "pubspec.yaml":
         data = mini_yaml(text)
         for section in ("dependencies", "dev_dependencies"):

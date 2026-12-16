@@ -450,7 +450,8 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
     if paths:
         out.append(f"  Attack paths ({len(paths)}, linked by data-flow evidence; candidates unless verified):")
         for ap in paths[:5]:
-            out.append(f"    - [{ap['severity'].upper()}] {ap['title']}")
+            pkg = f" [{ap['package']}]" if ap.get("package") else ""
+            out.append(f"    - [{ap['severity'].upper()}]{pkg} {ap['title']}")
     if terminal and cli_path is not None:
         out += _closing(res, cli_path, paint)
     text = "\n".join(map(printable, out)) + "\n"
@@ -718,8 +719,9 @@ def render_html(res: Result) -> str:
         parts.append(f"<h2>Attack paths ({len(paths)}, ranked)</h2><p class=\"muted\">Each step is linked to the next by "
                      "data-flow evidence. A path is a candidate until vibeaudit verify confirms every finding step.</p>")
         for p in paths[:20]:
+            pkg = f" <span class=\"muted\">[{e(p['package'])}]</span>" if p.get("package") else ""
             parts.append(f"<section class=\"f {e(p['severity'])}\"><div><b>{p['rank']}.</b> <span class=\"sev\">{e(p['severity'])}</span> "
-                         f"<span class=\"badge\">{e(p.get('label', 'candidate attack path'))}</span> "
+                         f"<span class=\"badge\">{e(p.get('label', 'candidate attack path'))}</span>{pkg} "
                          f"{e(p['title'])} <span class=\"muted\">(score {p['score']}, {p['confirmed']} confirmed, "
                          f"{p['refuted']} refuted)</span></div><ol>")
             for st in p["steps"]:
