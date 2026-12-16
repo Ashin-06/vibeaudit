@@ -772,7 +772,7 @@ SINKS = [
     (re.compile(r"\bexec\s*\.\s*Command(?:Context)?\s*\("), "BE002", "a command", "critical"),
     (re.compile(r"\bhttp\s*\.\s*(?:Get|Post|Head|PostForm)\s*\(|\bhttp\s*\.\s*NewRequest(?:WithContext)?\s*\(|\b\w*[cC]lient\s*\.\s*(?:Get|Post|Head)\s*\("),
      "BE005", "an outbound HTTP request URL", "high"),
-    (re.compile(r"\bos\s*\.\s*(?:Open|OpenFile|ReadFile|WriteFile|Create|Remove|RemoveAll)\s*\(|\bioutil\s*\.\s*(?:ReadFile|WriteFile)\s*\("
+    (re.compile(r"\bos\s*\.\s*(?:Open|OpenFile|ReadFile|WriteFile|Create|Remove|RemoveAll|Rename)\s*\(|\bioutil\s*\.\s*(?:ReadFile|WriteFile)\s*\("
                 r"|\bhttp\s*\.\s*ServeFile\s*\(|\b(?:c|ctx)\s*\.\s*(?:File|FileAttachment|SendFile|Attachment)\s*\("),
      "BE006", "a file system path", "high"),
     (re.compile(r"\bhttp\s*\.\s*Redirect\s*\(|\b(?:c|ctx)\s*\.\s*Redirect\s*\("), "BE008", "a redirect target", "medium"),
@@ -801,6 +801,8 @@ def _sink_args(rule: str, call: str, argv: List[str]) -> List[str]:
     if rule == "BE006":
         if "ServeFile" in call:
             return argv[2:3]
+        if "Rename" in call:
+            return argv[:2]
         if re.search(r"(?:File|FileAttachment|SendFile|Attachment)\s*\($", call) and "os" not in call:
             return argv[:1]
         return argv[:1]

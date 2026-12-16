@@ -1033,6 +1033,10 @@ class PhpScanner:
                     hit = False
                 if rule == "BE006" and hit and re.search(r"\bbasename\s*\(", arg):
                     hit = False
+                if rule == "BE006" and hit and re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]) \
+                        and re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
+                        and re.match(r"\s*\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 80]):
+                    hit = False  # PHP built-in dev-server router (`server.php`) static-file pass-through
                 if rule == "BE006" and hit and _mentions(arg, live) and not self.src.search(arg) \
                         and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
                     hit = False  # `$p = realpath(...)` then `strpos($p, $base . DIRECTORY_SEPARATOR) !== 0` exits

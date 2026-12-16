@@ -180,9 +180,16 @@ def mini_yaml(text: str) -> Map:
     scalars are skipped. An indent stack instead of recursion, so hostile nesting only costs memory."""
     root = Map()
     stack: List[Tuple[int, Map]] = [(-1, root)]
+    flow = 0
     for n, raw in enumerate(text.splitlines(), 1):
         body = raw.strip()
         if not body or body[0] in "#-%" or raw[0] == "\t":
+            continue
+        if body == "{":
+            flow += 1
+            continue
+        if body in ("}", "},"):
+            flow = max(0, flow - 1)
             continue
         indent = len(raw) - len(raw.lstrip(" "))
         if body[0] in "'\"":
@@ -200,6 +207,19 @@ def mini_yaml(text: str) -> Map:
         while stack[-1][0] >= indent:
             stack.pop()
         rest = rest.strip()
+        if rest == "{":
+            child = Map()
+            child.line = n
+            stack[-1][1][key] = child
+            stack.append((indent, child))
+            flow += 1
+            continue
+        if flow:
+            if rest.endswith("}"):
+                rest = rest[:-1].rstrip()
+                flow = max(0, flow - 1)
+            if rest.endswith(","):
+                rest = rest[:-1].rstrip()
         if rest and not rest.startswith("#"):
             stack[-1][1][key] = _scalar(rest)
         else:

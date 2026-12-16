@@ -43,6 +43,8 @@ NEST_PIPE = re.compile(r"\bParse(?:Int|Float|Bool|UUID|Enum|Date)Pipe\b")
 PATH_PREFIX_GUARD = re.compile(
     r"\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)\s*\.\s*startsWith\s*\(\s*[A-Za-z_$][\w$.]*\s*\+\s*(?:path\s*\.\s*sep|['\"]/['\"])\s*\)"
     r"\s*\)\s*\{?\s*(?:return|throw)\b")
+PATH_RELATIVE_DEF = re.compile(
+    r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*path\s*\.\s*relative\s*\([^,\n]{1,120},\s*([A-Za-z_$][\w$]*)\s*\)")
 TEMPLATE_COMPILE = re.compile(
     r"\b(?:ejs|nunjucks|pug|jade|Handlebars|handlebars|hbs|Mustache|mustache|doT|dot|eta|Eta|Sqrl|_|lodash)\s*\.\s*"
     r"(?:render|renderString|compile|template)\s*\(")
@@ -181,6 +183,7 @@ FRAMEWORK_FILE = re.compile(
     r"|\bexpress\s*\.\s*Router\s*\(|\bRouter\s*\(\s*\)"
 )
 ROUTE_CALL = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(\s*(['\"`])([^'\"`\n]*)\3")
+ROUTE_CHAIN = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\.\s*route\s*\(\s*(['\"`])([^'\"`\n]*)\2\s*\)")
 ROUTER_NAME = re.compile(r"^(?:app|router|server|api|fastify|route|routes|hono|r|\w*Router|\w*router|\w*App|\w*Routes|\w*routes|\w*Api|\w*api)$")
 # a function that takes the app or a router and registers routes on it (NodeGoat's `index.js`, Fastify plugins)
 ROUTER_PARAM = re.compile(r"(?:\bfunction\b[\w$\s]{0,60}|\basync\s{1,5}|[=:,(]\s{0,5})\(\s{0,5}(app|router|server|fastify|instance)\s{0,5}[,)]"
@@ -786,6 +789,17 @@ class JsScanner:
             rhs = fs.decl_rhs.get(m.group(1), "")
             if re.search(r"\b(?:path\s*\.\s*resolve|realpath(?:Sync)?)\s*\(", rhs):
                 fs.sanitized.setdefault(m.group(1), {}).setdefault(fs.scope_of(m.start()), set()).add("path")
+        # `const rel = path.relative(base, p); if (rel.startsWith('..') || path.isAbsolute(rel)) return/throw`
+        for m in finditer(PATH_RELATIVE_DEF, code):
+            rel_var, target_var = m.group(1), m.group(2)
+            tail = code[m.end():m.end() + 300]
+            im = re.search(r"\bif\s*\(", tail)
+            if im:
+                open_p = m.end() + im.end() - 1
+                close_p = match_close(bare, open_p)
+                if close_p > open_p and re.search(r"\b%s\s*\.\s*startsWith\s*\(\s*['\"]\.\.['\"]\s*\)" % re.escape(rel_var), code[open_p:close_p]) \
+                        and re.match(r"\s*\{?\s*(?:return|throw)\b", code[close_p + 1:close_p + 60]):
+                    fs.sanitized.setdefault(target_var, {}).setdefault(fs.scope_of(m.start()), set()).add("path")
 
     # ------------------------------------------------- cross-function taint
     def follow_calls(self) -> None:
@@ -1310,14 +1324,37 @@ class JsScanner:
                 report("BE005", m.start(), k, "an outbound HTTP request URL", "high")
         # path traversal
         fs_import = re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", code)
-        fs_names = "|".join(["readFile", "writeFile", "unlink", "rm", "appendFile"] + [re.escape(a) for a in _renamed(
-            code, "fs(?:/promises)?", "(?:read|write|append)File(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|create(?:Read|Write)Stream")])
-        for m in finditer(r"\b(?:res|reply|response)\s*\.\s*(?:sendFile|download)\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync)\s*\(" + (rf"|(?<![\w$.])(?:{fs_names})\s*\(" if fs_import else ""), bare):
-            arg = first_arg(bare, m.end() - 1)
-            if arg and re.search(r"(?:sendFile|download)\s*\($", bare[m.start():m.end()]):
+        fs_ops = ("readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|"
+                  "unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync|copyFile|copyFileSync|rename|renameSync")
+        fs_names = "|".join([
+            "readFile", "readFileSync", "writeFile", "writeFileSync", "createReadStream", "createWriteStream",
+            "unlink", "unlinkSync", "rm", "rmSync", "appendFile", "appendFileSync",
+            "copyFile", "copyFileSync", "rename", "renameSync",
+        ] + [re.escape(a) for a in _renamed(code, "fs(?:/promises)?", fs_ops)])
+        fs_mods = ["fs(?:\\s*\\.\\s*promises)?", "fsPromises"]
+        for fm in re.finditer(r"""(?:import\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\()\s*['"](?:node:)?fs/promises['"]""", code):
+            alias = fm.group(1) or fm.group(2)
+            if alias and alias not in ("fs", "fsPromises"):
+                fs_mods.append(re.escape(alias))
+        fs_ns = "|".join(fs_mods)
+        path_rx = (rf"\b(?:res|reply|response)\s*\.\s*(?:sendFile|download)\s*\("
+                   rf"|\b(?:{fs_ns})\s*\.\s*(?:{fs_ops}|open)\s*\("
+                   + (rf"|(?<![\w$.])(?:{fs_names})\s*\(" if fs_import else ""))
+        for m in finditer(path_rx, bare):
+            call_head = bare[m.start():m.end()]
+            if re.search(r"(?:sendFile|download)\s*\($", call_head):
                 p_args = self.call_args(fs, m.end() - 1) or []
                 if any(re.search(r"(?:^|[{,])\s*root\s*[:,}]", a[1]) for a in p_args[1:]):
                     continue  # Express `send` with a root rejects `..` segments and absolute paths
+            if re.search(r"(?:copyFile|copyFileSync|rename|renameSync)\s*\($", call_head):
+                p_args = self.call_args(fs, m.end() - 1) or []
+                for pa_c, pa_b, _ in p_args[:2]:
+                    k = fs.kinds(pa_c, pa_b, m.start(), sink="path")
+                    if k & {"user", "llm"}:
+                        report("BE006", m.start(), k, "a file system path", "high")
+                        break
+                continue
+            arg = first_arg(bare, m.end() - 1)
             if arg:
                 k = fs.kinds(code[arg[0]:arg[1]], bare[arg[0]:arg[1]], m.start(), sink="path")
                 if k & {"user", "llm"}:
@@ -1783,6 +1820,37 @@ class JsScanner:
                 else:
                     body, known = handler, True
                 self._route(fs, m.start(), m.group(4), [m.group(2).upper()], body, "express", middleware, known)
+            for m in finditer(ROUTE_CHAIN, code):
+                if not ROUTER_NAME.match(m.group(1)):
+                    continue
+                path = m.group(3)
+                pos = m.end()
+                chain_mw = ""
+                for _ in range(10):
+                    cm = re.match(r"\s*\.\s*(get|post|put|patch|delete|all)\s*\(", bare[pos:pos + 60])
+                    if not cm:
+                        break
+                    open_paren = pos + cm.end() - 1
+                    close = match_close(bare, open_paren)
+                    if close < 0:
+                        break
+                    args = self.call_args(fs, open_paren)
+                    method = cm.group(1).upper()
+                    if args:
+                        handler = args[-1][0].strip()
+                        mw = (chain_mw + " " + " ".join(a[0] for a in args[:-1])).strip()
+                        if method == "ALL":
+                            chain_mw = (chain_mw + " " + " ".join(a[0] for a in args)).strip()
+                        else:
+                            if "=>" in handler or handler.startswith(("function", "async")):
+                                body, known = handler, True
+                            elif re.fullmatch(r"[A-Za-z_$][\w$.]*", handler):
+                                found = self.body_of(handler, fs)
+                                body, known = (found or ""), found is not None
+                            else:
+                                body, known = handler, True
+                            self._route(fs, pos + cm.start(), path, [method], body, "express", mw, known)
+                    pos = close + 1
         app_route = re.search(r"(?:^|/)app/(.*?)/?route\.[cm]?[jt]s$", rel)
         kit_route = re.search(r"(?:^|/)src/routes/(.*?)/?\+server\.[jt]s$", rel)
         route_m = app_route or kit_route

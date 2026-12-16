@@ -75,7 +75,9 @@ class SupplyChain:
             return
         if not lk.has_hashes:
             return
-        pkgs = [p for p in lk.pkgs.values() if not p.local and p.source == "registry" and p.version]
+        npm_lock = lk.rel.endswith(("package-lock.json", "npm-shrinkwrap.json"))
+        pkgs = [p for p in lk.pkgs.values() if not p.local and p.source == "registry" and p.version
+                and (not npm_lock or p.resolved)]
         bare = [p for p in pkgs if not p.hashes and not p.note and not p.resolved.startswith("runtime:")]  # pnpm's Node.js: a hash per platform
         if bare:
             self.add(lk.rel, min(p.line for p in bare), "DEP010",
@@ -96,7 +98,8 @@ class SupplyChain:
             if p.source == "git":
                 if L.norm(p.name, lk.ecosystem) not in asked and p.resolved not in repos:
                     odd.setdefault("a git repository no manifest asks for", []).append(p)
-            elif parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1"):
+            elif parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1") \
+                    and not (parts.hostname in HOSTS.get(lk.ecosystem, set()) and p.hashes):
                 odd.setdefault(f"plain HTTP (http://{parts.hostname})", []).append(p)
             elif parts.hostname and parts.hostname not in expected and L.norm(p.name, lk.ecosystem) not in asked:
                 odd.setdefault(f"{parts.hostname}, which no package manager setting in the repository names", []).append(p)

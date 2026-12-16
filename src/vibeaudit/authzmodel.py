@@ -45,10 +45,13 @@ ACCESS = [re.compile(p) for p in (
     r"\.\s*query\s*\(\s*(?P<model>[A-Z]\w*)\s*\)",
     r"\.\s*(?P<op>get|get_one)\s*\(\s*(?P<model>[A-Z]\w*)\s*,",
     r"(?<![.\w])(?P<op>select|update|delete)\s*\(\s*(?P<model>[A-Z]\w*)\s*\)",
-    # Prisma, Drizzle
+    # Prisma, Drizzle, TypeORM
     r"\b(?:prisma|db|tx|client)\s*\.\s*(?P<model>[a-z]\w*)\s*\.\s*(?P<op>findUnique\w*|findFirst\w*|update\w*|delete\w*"
     r"|upsert)\s*\(",
     r"\b(?:db|tx)\s*\.\s*(?P<op>update|delete)\s*\(\s*(?P<model>[a-z]\w*)\s*\)",
+    r"\b(?:db|tx)\s*\.\s*(?P<op>select)\s*\([^()]{0,120}\)\s*\.\s*from\s*\(\s*(?P<model>[a-z]\w*)\s*\)",
+    r"\b(?:db|tx)\s*\.\s*query\s*\.\s*(?P<model>[a-z]\w*)\s*\.\s*(?P<op>findFirst|findMany)\s*\(",
+    r"\b(?P<model>[a-z]\w{1,25}?)(?:Repo|Repository)\s*\.\s*(?P<op>findOne\w*|update|delete|softDelete|remove)\s*\(",
     # Mongoose, Sequelize, model helpers
     r"\b(?P<model>[A-Z]\w*)\s*\.\s*(?P<op>findById\w*|findByPk|findOne\w*|deleteOne|updateOne|destroy|update"
     r"|replaceOne)\s*\(",
