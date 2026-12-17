@@ -298,13 +298,15 @@ class SecretScanner:
                     continue  # a local helper script with a development default
                 if once(m.start()):
                     self.add(sf, "SEC004", m.start(), "Signing secret falls back to a hard-coded default when the env var is missing.", "", "medium")
-        if sf.kind == "env":
+        if sf.kind == "env" and not re.search(r"\.erb$|\.demo$", sf.rel, re.I):
             for m in finditer(ENV_LINE, text):
                 if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|_PK\b|MEASUREMENT", m.group(1)) \
                         or re.match(r"(?:[a-z]+_)?pub_|pk_(?:live|test)_", m.group(2)):
                     continue  # keys that are designed to be public (ck_pub_..., pk_live_...)
                 jwt = JWT.match(m.group(2))
                 if jwt and _jwt_role(jwt.group(1)) in ("anon", None):
+                    continue
+                if H.PLACEHOLDER.search(m.group(2)):
                     continue
                 if H.looks_random(m.group(2)) and once(m.start()):
                     self.add(sf, "SEC003", m.start(), f"{m.group(1)} has a real-looking value.", m.group(2))
@@ -327,7 +329,7 @@ class SecretScanner:
             # translation files hold UI strings, in any script (Laravel resources/lang/ja/..., Symfony translations/)
             translations = bool(re.search(r"(?:^|/)(?:lang|locales?|translations|i18n)/", sf.rel))
             php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
-            assigns = [] if translations else list(finditer(GENERIC_ASSIGN, code if sf.kind in ("py", "js") or php or sf.rel.endswith(".rb") else text))
+            assigns = [] if translations else list(finditer(GENERIC_ASSIGN, code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text))
             # in a JSON file, a key with a random-looking value five or more times is a list of records (recorded API
             # responses, an OpenAPI example repeated per schema), not a credential
             counts: Dict[str, int] = {}
@@ -338,7 +340,9 @@ class SecretScanner:
                 name, val = m.group(1), m.group(2)
                 if counts.get(name, 0) >= 5:
                     continue
-                if re.search(r"(?i)tokens?_?(?:count|limit|url|endpoint|type|name|usage)|max_?tokens?|tokenizer|csrf|_url$|_path$|_file$|_id$|_ids$|placeholder|label|hint", name):
+                if re.search(r"(?i)tokens?_?(?:count|limit|url|endpoint|type|name|usage)|max_?tokens?|tokenizer|csrf|_url$|_path$|_file$|_id$|_ids$|placeholder|label|hint|password_?hash|passwd_?hash|pwd_?hash|security_?stamp|concurrency_?stamp", name):
+                    continue
+                if val.startswith(("$2a$", "$2b$", "$2y$", "$argon2", "$scrypt$", "pbkdf2_sha256$", "AQAAAA")):
                     continue
                 if val.startswith("AIza") and FIREBASE_CONTEXT.search(text[max(0, m.start() - 600): m.end() + 600]):
                     continue
@@ -376,6 +380,12 @@ class SecretScanner:
                 from .rubyscan import ruby_code  # Ruby: `# config.secret_key = '...'` in a generated initializer
 
                 return cast(str, sf.cache.get("ruby_code") or ruby_code(text))
+            elif sf.rel.endswith(".rs"):
+                from .rustscan import rust_views, without_test_modules
+
+                rv = sf.cache.get("rust_views") or rust_views(text)
+                sf.cache["rust_views"] = rv
+                return without_test_modules(rv.code, rv.bare)
             else:
                 return text
             sf.cache["views"] = v

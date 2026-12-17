@@ -1,0 +1,329 @@
+{
+  "schema_version": 2,
+  "package_version": "0.32.0",
+  "corpus_repos": 142,
+  "heldout_repos": 46,
+  "datasets": {
+    "conventional": {
+      "label": "Conventional applications",
+      "corpus_kinds": [
+        "known-vulnerable",
+        "pre-fix",
+        "small-app",
+        "training",
+        "well-maintained"
+      ],
+      "all": {
+        "repos": 103,
+        "tp": 2320,
+        "fp": 738,
+        "total": 3058,
+        "precision_pct": 75.87,
+        "fp_rate_pct": 24.13,
+        "wilson_low_pct": 74.32,
+        "wilson_high_pct": 77.35
+      },
+      "tuned": {
+        "repos": 66,
+        "tp": 1791,
+        "fp": 513,
+        "total": 2304,
+        "precision_pct": 77.73,
+        "fp_rate_pct": 22.27,
+        "wilson_low_pct": 75.99,
+        "wilson_high_pct": 79.39
+      },
+      "heldout": {
+        "repos": 37,
+        "tp": 529,
+        "fp": 225,
+        "total": 754,
+        "precision_pct": 70.16,
+        "fp_rate_pct": 29.84,
+        "wilson_low_pct": 66.8,
+        "wilson_high_pct": 73.32
+      }
+    },
+    "ai_generated": {
+      "label": "AI-generated applications",
+      "corpus_kinds": [
+        "ai-built"
+      ],
+      "all": {
+        "repos": 22,
+        "tp": 631,
+        "fp": 174,
+        "total": 805,
+        "precision_pct": 78.39,
+        "fp_rate_pct": 21.61,
+        "wilson_low_pct": 75.41,
+        "wilson_high_pct": 81.09
+      },
+      "tuned": {
+        "repos": 16,
+        "tp": 484,
+        "fp": 118,
+        "total": 602,
+        "precision_pct": 80.4,
+        "fp_rate_pct": 19.6,
+        "wilson_low_pct": 77.04,
+        "wilson_high_pct": 83.37
+      },
+      "heldout": {
+        "repos": 6,
+        "tp": 147,
+        "fp": 56,
+        "total": 203,
+        "precision_pct": 72.41,
+        "fp_rate_pct": 27.59,
+        "wilson_low_pct": 65.89,
+        "wilson_high_pct": 78.1
+      }
+    },
+    "agentic_llm": {
+      "label": "Agentic & LLM applications",
+      "corpus_kinds": [
+        "llm-app"
+      ],
+      "all": {
+        "repos": 17,
+        "tp": 354,
+        "fp": 48,
+        "total": 402,
+        "precision_pct": 88.06,
+        "fp_rate_pct": 11.94,
+        "wilson_low_pct": 84.52,
+        "wilson_high_pct": 90.87
+      },
+      "tuned": {
+        "repos": 14,
+        "tp": 301,
+        "fp": 16,
+        "total": 317,
+        "precision_pct": 94.95,
+        "fp_rate_pct": 5.05,
+        "wilson_low_pct": 91.96,
+        "wilson_high_pct": 96.87
+      },
+      "heldout": {
+        "repos": 3,
+        "tp": 53,
+        "fp": 32,
+        "total": 85,
+        "precision_pct": 62.35,
+        "fp_rate_pct": 37.65,
+        "wilson_low_pct": 51.73,
+        "wilson_high_pct": 71.91
+      },
+      "agent_benchmark_cases": {
+        "total": 55,
+        "by_split": {
+          "heldout": 12,
+          "heldout2": 13,
+          "heldout3": 12,
+          "tuned": 18
+        },
+        "by_lang": {
+          "js": 16,
+          "py": 39
+        }
+      }
+    }
+  },
+  "overall": {
+    "all": {
+      "repos": 142,
+      "tp": 3305,
+      "fp": 960,
+      "total": 4265,
+      "precision_pct": 77.49,
+      "fp_rate_pct": 22.51,
+      "wilson_low_pct": 76.21,
+      "wilson_high_pct": 78.72
+    },
+    "tuned": {
+      "repos": 96,
+      "tp": 2576,
+      "fp": 647,
+      "total": 3223,
+      "precision_pct": 79.93,
+      "fp_rate_pct": 20.07,
+      "wilson_low_pct": 78.51,
+      "wilson_high_pct": 81.27
+    },
+    "heldout": {
+      "repos": 46,
+      "tp": 729,
+      "fp": 313,
+      "total": 1042,
+      "precision_pct": 69.96,
+      "fp_rate_pct": 30.04,
+      "wilson_low_pct": 67.11,
+      "wilson_high_pct": 72.67
+    }
+  },
+  "recall_firstrun": {
+    "tuned2": {
+      "locations": 47,
+      "repositories": 46,
+      "matching_rule": 3,
+      "any_finding": 3,
+      "measured": "2026-12-02"
+    },
+    "heldout2": {
+      "locations": 42,
+      "repositories": 41,
+      "matching_rule": 1,
+      "any_finding": 1,
+      "measured": "2026-12-02"
+    },
+    "heldout3": {
+      "locations": 23,
+      "repositories": 23,
+      "matching_rule": 1,
+      "any_finding": 1,
+      "measured": "2026-12-08"
+    }
+  },
+  "release_gate": {
+    "total": 12,
+    "implemented": 9,
+    "blocked_external": 3,
+    "items": [
+      {
+        "id": "G01",
+        "item": "All legacy stable rules revalidated or demoted",
+        "status": "blocked_external",
+        "detail": "77/95 stable rules carry legacy evidence; queued in benchmark/validation_queue.json"
+      },
+      {
+        "id": "G02",
+        "item": "Independent blind benchmark labelling completed",
+        "status": "blocked_external",
+        "detail": "External annotator blinding kit ready (tools/labelling_kit.py, docs/LABELLING.md); Issue #50 open"
+      },
+      {
+        "id": "G03",
+        "item": "Filesystem TOCTOU protections implemented and tested",
+        "status": "implemented",
+        "detail": "Dir-FD / parent-pinned read & atomic replace (store.py, mcp_server.py, fix.py) + tests/test_fs_toctou.py"
+      },
+      {
+        "id": "G04",
+        "item": "Parser-mode consistency verified",
+        "status": "implemented",
+        "detail": "tests/test_parser_parity.py + parser_modes/parser_warnings in all reports"
+      },
+      {
+        "id": "G05",
+        "item": "Agent attack paths distinguish capability from evidence",
+        "status": "implemented",
+        "detail": "Strict data_flow_evidence / plausible_path / capability_combination separation + tests/test_agent_evidence_tiers.py"
+      },
+      {
+        "id": "G06",
+        "item": "All critical scanners have regression and negative tests",
+        "status": "implemented",
+        "detail": "test_phase1_precision, test_precision_max, test_ts_semantic_gaps, test_rule_mutations"
+      },
+      {
+        "id": "G07",
+        "item": "Automatic fixes pass regression tests and safe rollback",
+        "status": "implemented",
+        "detail": "Worktree isolation, pinned rollback_detailed(), test_phase4_fix_validation.py, test_fs_toctou.py"
+      },
+      {
+        "id": "G08",
+        "item": "All documentation and rule counts generated from source",
+        "status": "implemented",
+        "detail": "6 doc/manifest generators enforced via --check and tests/test_docs.py"
+      },
+      {
+        "id": "G09",
+        "item": "Linux, Windows and macOS security tests pass",
+        "status": "implemented",
+        "detail": "CI matrix covers ubuntu-latest, windows-latest, macos-latest with TOCTOU & MCP confinement tests"
+      },
+      {
+        "id": "G10",
+        "item": "Clean installation and package smoke tests pass",
+        "status": "implemented",
+        "detail": ".github/workflows/release.yml + publish.yml post-release smoke verification"
+      },
+      {
+        "id": "G11",
+        "item": "Published benchmark includes precision, recall and confidence intervals",
+        "status": "implemented",
+        "detail": "95% Wilson CIs + held-out/tuned precision + first-run recall in release_artifacts.json"
+      },
+      {
+        "id": "G12",
+        "item": "External security review completed",
+        "status": "blocked_external",
+        "detail": "Requires independent third-party security review before unconditional 1.0 release"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "benchmark/corpus.json",
+      "sha256": "ecb414e32a78494f3d22357c75b4b6f008461b6a38d454d6af5ca1cf60834eed",
+      "bytes": 78386
+    },
+    {
+      "path": "benchmark/results.json",
+      "sha256": "bcf8d8e00d25c315753a8549c38564299b9dce22a6ce4abe1cdb8f7b3cf3819a",
+      "bytes": 187687
+    },
+    {
+      "path": "benchmark/recall.json",
+      "sha256": "61a96a11d8bdd02bcdc94dd396e9eb3092a20a42e57cb9f17d681bc521b14adf",
+      "bytes": 86865
+    },
+    {
+      "path": "benchmark/recall_firstrun.json",
+      "sha256": "d11c4f7a2388dbc1adc0d7e44a6c0be207892ebe6d5766862d17f8af0e3152d6",
+      "bytes": 2473
+    },
+    {
+      "path": "benchmark/validation_queue.json",
+      "sha256": "948b90c4d08d3a61b3a5946e8f52581c465610ca6518c9c81809ec131ce6f58f",
+      "bytes": 23041
+    },
+    {
+      "path": "benchmark/precision_by_language.json",
+      "sha256": "833a074d55c9c7561b75213a5d9ff73b7bbe5e0d8d7f1f747ce96c8ee7463646",
+      "bytes": 53544
+    },
+    {
+      "path": "benchmark/agents/cases.json",
+      "sha256": "7b3359a812221e44148a713e593d7482e5826fdae6b72ad74bf377acfad87249",
+      "bytes": 10393
+    },
+    {
+      "path": "STABILITY.md",
+      "sha256": "09fd4b6404fd236ba8cd29eadcfed0864f6bb3842b41b5be6c9f1265fd8c8846",
+      "bytes": 16157
+    },
+    {
+      "path": "docs/RULES.md",
+      "sha256": "a3de59f53c1b8bb5fdb303741494a2d67b1721d1ce1f95226fa0e74e1baf7b94",
+      "bytes": 203915
+    },
+    {
+      "path": "docs/PRECISION_DASHBOARD.md",
+      "sha256": "4c2997ac4265ad0888b4c34abb32eaa65ca57cee0993dd4553d5f199e8cf7dc0",
+      "bytes": 6182
+    },
+    {
+      "path": "docs/VERIFY_COVERAGE.md",
+      "sha256": "462203f28cb015bb3073e6c6aa4e7d6335d6b99c4d0615f2d5741abddd3f8a85",
+      "bytes": 5025
+    },
+    {
+      "path": "docs/PROJECT_OVERVIEW.md",
+      "sha256": "5dc63d3484bb33b515d132628876949a9e92370e32b0ec6a30f1769b0aa315e6",
+      "bytes": 21654
+    }
+  ]
+}

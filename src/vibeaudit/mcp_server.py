@@ -11,17 +11,17 @@ import io
 import json
 import os
 import re
-import stat
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Optional
+from typing import IO, Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .store import loads_json
+from .store import loads_json, read_confined_bytes
 
 ECOSYSTEMS = ("PyPI", "npm", "Pub", "RubyGems", "Go", "Maven", "crates.io", "NuGet", "Packagist")
 
@@ -46,6 +46,7 @@ TOOLS = [
                 "path": {"type": "string", "description": "Project directory (absolute, or relative to the server's working directory)."},
                 "min_severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"], "default": "low"},
                 "offline": {"type": "boolean", "default": True, "description": "Skip package registry and vulnerability lookups."},
+                "no_config": {"type": "boolean", "default": False, "description": "Ignore repository config and feedback files (fail-closed for untrusted code)."},
                 "changes": {"type": "string", "description": "Only report changed lines: 'staged', or a git revision such as 'origin/main'."},
             },
             "required": ["path"],
@@ -379,54 +380,114 @@ def _allowed_roots() -> List[Path]:
     raise ToolError("no safe workspace root established; pass --root or set VIBEAUDIT_MCP_ROOTS")
 
 
+_AUDIT_LOCK = threading.Lock()
+_AUDIT_EVENTS: List[Dict[str, Any]] = []
+_MAX_AUDIT_EVENTS = 500
+
+
+def record_audit_event(event: str, target: str, reason: str) -> None:
+    """Thread-safe ring buffer recording denied workspace access and execution budget events."""
+    entry: Dict[str, Any] = {
+        "timestamp": round(time.time(), 3),
+        "event": str(event),
+        "target": str(target)[:300],
+        "reason": str(reason)[:300],
+    }
+    with _AUDIT_LOCK:
+        _AUDIT_EVENTS.append(entry)
+        if len(_AUDIT_EVENTS) > _MAX_AUDIT_EVENTS:
+            del _AUDIT_EVENTS[:-_MAX_AUDIT_EVENTS]
+    if os.environ.get("VIBEAUDIT_MCP_AUDIT", "") in ("1", "true", "yes"):
+        try:
+            sys.stderr.write(json.dumps(entry) + "\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+
+
+def denied_audit_events() -> List[Dict[str, Any]]:
+    with _AUDIT_LOCK:
+        return [dict(e) for e in _AUDIT_EVENTS]
+
+
+def clear_audit_events() -> None:
+    with _AUDIT_LOCK:
+        _AUDIT_EVENTS.clear()
+
+
 def _check_allowed(target: Path, *, must_exist: bool = False) -> Path:
     """Resolve `target` (following symlinks) and verify it sits inside an allowed workspace root."""
     if _remote(str(target)):
+        record_audit_event("denied_workspace_access", str(target), "remote_or_nul_path")
         raise ToolError("network, device and NUL paths are not allowed")
     try:
         resolved = target.expanduser().resolve(strict=must_exist)
     except FileNotFoundError:
+        record_audit_event("denied_workspace_access", str(target), "path_not_found")
         raise ToolError(f"path not found: {target}") from None
     except (OSError, RuntimeError, ValueError) as e:  # ValueError: too long for the system, or not encodable
+        record_audit_event("denied_workspace_access", str(target), f"invalid_path:{type(e).__name__}")
         raise ToolError(f"invalid path: {e}") from None
     roots = _allowed_roots()
     if not any(resolved.is_relative_to(r) for r in roots):
+        record_audit_event("denied_workspace_access", str(target), "outside_allowed_roots")
         raise ToolError("path is outside allowed roots (set VIBEAUDIT_MCP_ROOTS or pass --root)")
     return resolved
 
 
+def _resolve_root_and_rel(path: Path) -> Tuple[Path, Path]:
+    """Match `path` lexically to an allowed workspace root without resolving symlinks beneath that root."""
+    if _remote(str(path)):
+        record_audit_event("denied_workspace_access", str(path), "remote_or_nul_path")
+        raise ToolError("network, device and NUL paths are not allowed")
+    try:
+        p_abs = Path(os.path.abspath(os.path.expanduser(str(path))))
+    except (OSError, RuntimeError, ValueError) as e:
+        record_audit_event("denied_workspace_access", str(path), f"invalid_path:{type(e).__name__}")
+        raise ToolError(f"invalid path: {e}") from None
+    roots = _allowed_roots()
+    root_map = {r: r for r in roots}
+    try:
+        if p_abs.resolve(strict=False) in root_map:
+            record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+            raise ToolError("path must be an existing .sql file")
+    except (OSError, RuntimeError, ValueError):
+        pass
+    for anc in (p_abs.parent, *p_abs.parent.parents):
+        try:
+            anc_res = anc.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if anc_res in root_map:
+            rel = p_abs.relative_to(anc)
+            if not rel.parts:
+                record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+                raise ToolError("path must be an existing .sql file")
+            return root_map[anc_res], rel
+    record_audit_event("denied_workspace_access", str(path), "outside_allowed_roots")
+    raise ToolError("path is outside allowed roots (set VIBEAUDIT_MCP_ROOTS or pass --root)")
+
+
 def _read_confined_text(path: Path, max_bytes: int) -> str:
-    """Safely open and read a regular confined file without following last-minute symlink swaps."""
-    resolved = _check_allowed(path)
-    if not resolved.is_file():
-        raise ToolError("path must be an existing .sql file")
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    """Safely open and read a regular confined file using directory-pinned traversal."""
+    root, rel = _resolve_root_and_rel(path)
     try:
-        lst = os.lstat(resolved)
-        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
-            raise ToolError("path is outside allowed roots or is a symlink")
-        fd = os.open(resolved, os.O_RDONLY | nofollow)
-    except OSError as e:
+        raw = read_confined_bytes(root, rel, max_bytes)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+        raise ToolError("path must be an existing .sql file") from None
+    except PermissionError as e:
+        reason = str(e) or "symlink_or_parent_race_rejected"
+        record_audit_event("denied_workspace_access", str(path), reason)
+        raise ToolError("path is outside allowed roots or is a symlink") from None
+    except ValueError as e:
+        if str(e) == "file_too_large":
+            raise ToolError(f"the migration is larger than {max_bytes} bytes") from None
         raise ToolError(f"cannot read file safely: {e}") from None
-    try:
-        fst = os.fstat(fd)
-        if (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino) or not stat.S_ISREG(fst.st_mode):
-            raise ToolError("file changed during open")
-        if fst.st_size > max_bytes:
-            raise ToolError(f"the migration is larger than {max_bytes} bytes")
-        chunks: List[bytes] = []
-        total = 0
-        while total <= max_bytes:
-            chunk = os.read(fd, min(65536, max_bytes - total + 1))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-        if total > max_bytes:
-            raise ToolError(f"the migration is larger than {max_bytes} bytes")
-        return b"".join(chunks).decode("utf-8", errors="replace")
-    finally:
-        os.close(fd)
+    except OSError as e:
+        record_audit_event("denied_workspace_access", str(path), f"io_error:{type(e).__name__}")
+        raise ToolError(f"cannot read file safely: {e}") from None
+    return raw.decode("utf-8", errors="replace")
 
 
 def _dir(path: Any) -> str:
@@ -443,6 +504,13 @@ def _summary(res, findings) -> Dict[str, Any]:
         "root": res.root, "files_scanned": res.meta.get("files_scanned"), "score": res.score, "grade": res.grade,
         "scan_coverage": ((res.meta.get("coverage") or {}).get("summary") or {}).get("headline"),
         "counts": res.counts, "notes": res.meta.get("notes", []), "coverage": res.meta.get("coverage"),
+        "policy": {
+            "config_disabled": list(res.meta.get("config_disabled") or []),
+            "disabled": list(res.meta.get("disabled") or []),
+            "excluded_files": int(res.meta.get("excluded_count") or 0),
+            "feedback_hidden": int(res.meta.get("feedback_hidden") or 0),
+            "feedback_demoted": dict(res.meta.get("feedback_demoted") or {}),
+        },
         "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix", "fingerprint")}
                      for f in findings[:MAX_FINDINGS]],
         "truncated": len(findings) > MAX_FINDINGS,
@@ -476,6 +544,9 @@ def tool_scan_project(args: Dict[str, Any]) -> Dict[str, Any]:
     offline = args.get("offline", True)
     if not isinstance(offline, bool):
         raise ToolError("offline must be true or false")
+    no_config = args.get("no_config", False)
+    if not isinstance(no_config, bool):
+        raise ToolError("no_config must be true or false")
     changes_arg = args.get("changes")
     if changes_arg is not None and (not isinstance(changes_arg, str) or not changes_arg.strip()):
         raise ToolError("changes must be 'staged' or a git revision such as 'origin/main'")
@@ -485,7 +556,13 @@ def tool_scan_project(args: Dict[str, Any]) -> Dict[str, Any]:
             changes = changed(Path(root), staged=changes_arg == "staged", base=None if changes_arg == "staged" else changes_arg)
         except DiffError as e:
             raise ToolError(f"cannot compute changes: {e}") from None
-    res = scan(root, _options(root, offline=offline, external="none", min_severity=severity, changes=changes))
+    if no_config:
+        from .scanner import Options
+
+        opts = Options(offline=offline, external="none", min_severity=severity, changes=changes, feedback=False, no_config=True)
+    else:
+        opts = _options(root, offline=offline, external="none", min_severity=severity, changes=changes)
+    res = scan(root, opts)
     return _summary(res, res.findings)
 
 
@@ -960,11 +1037,18 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
         t0 = time.perf_counter()
         audit_enabled = os.environ.get("VIBEAUDIT_MCP_AUDIT", "") in ("1", "true", "yes")
         try:
+            budget_s = float(os.environ.get("VIBEAUDIT_MCP_TOOL_TIMEOUT", "0") or 0)
+        except ValueError:
+            budget_s = 0.0
+        try:
             data = handler(args)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            if budget_s > 0 and elapsed_ms > budget_s * 1000.0:
+                record_audit_event("tool_budget_exceeded", str(name), f"{elapsed_ms}ms > {budget_s * 1000.0}ms")
             if audit_enabled:
                 sys.stderr.write(json.dumps({
                     "event": "mcp_tool_call", "tool": name, "status": "ok",
-                    "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    "duration_ms": elapsed_ms,
                 }) + "\n")
                 sys.stderr.flush()
             return ok({"content": [{"type": "text", "text": json.dumps(data, indent=2)}], "structuredContent": data, "isError": False})

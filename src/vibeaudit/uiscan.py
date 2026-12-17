@@ -202,19 +202,26 @@ class UiScanner:
                     or (tags and tags[-1].lower() in ("input", "textarea")) \
                     or re.search(r"\beditorProps\b|\bcontentEditable\b", code[max(lo, start - 300):start]):
                 continue  # replaced, styled by its selected/open state, or a text field whose caret shows the focus
-            if tags and re.search(r"(?:Content|List)$", tags[-1]) and "Tabs" not in tags[-1]:
-                continue  # a dialog, popover or list container: focus moves to the controls inside it
+            if tags and re.search(r"(?:Content|List|Popup|Positioner|Panel|Drawer|Dialog|Modal|Overlay|Portal|Viewport)$", tags[-1]) and "Tabs" not in tags[-1]:
+                continue  # a dialog, popover, drawer, or list container: focus moves to the controls inside it
             seen.add(line)
             self.add(sf, "UI016", line, "The focus outline is removed and no other focus style replaces it.")
 
     def _css(self, sf: SourceFile) -> None:
+        if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
+            return  # vendored stylesheet library
         text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sf.text or "")
         for m in finditer(CSS_BLOCK, text):
             # the selector is what stands between the previous block or declaration and this brace
             head = text[max(0, m.start() - 500):m.start()]
             selector = head[max(head.rfind("}"), head.rfind("{"), head.rfind(";")) + 1:]
-            if ":focus" not in selector or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
-                continue  # not a focus rule, or a text field whose caret shows the focus
+            if ":focus" not in selector or ":focus:not(:focus-visible)" in selector \
+                    or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
+                continue  # not a focus rule, preserves keyboard focus-visible, or text field with caret
+            if re.search(r"(?i)(?:^|[\s,>+~])(?:h[1-6]|dialog|main|section|article|body)\s*:focus"
+                         r"|\b(?:modal|drawer|dialog|popup|overlay|panel)\b[^,{]{0,60}:focus"
+                         r"|\[(?:role=['\"]?dialog|tabindex=['\"]?-1)", selector):
+                continue  # container or heading focused programmatically, not a tab stop
             body = m.group(1)
             if re.search(r"\boutline\s*:\s*(?:none|0)\b", body) and "@apply" not in body and not re.search(
                     r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color)\s*:", body):

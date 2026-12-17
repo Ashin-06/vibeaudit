@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+import stat
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 ENABLED = os.environ.get("VIBEAUDIT_NO_CACHE", "") not in ("1", "true", "yes")
 
@@ -111,19 +113,25 @@ def validate_http_url(url: str, *, allow_local_http: bool = False) -> str:
 
 
 def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any:
-    try:
-        with open(path, "rb") as fh:
-            if max_bytes is not None:
-                if os.fstat(fh.fileno()).st_size > max_bytes:
-                    return None
-                raw = fh.read(max_bytes + 1)
-                if len(raw) > max_bytes:
-                    return None
-            else:
-                raw = fh.read()
-        return loads_json(raw.decode("utf-8"))
-    except (OSError, ValueError):
-        return None
+    for attempt in range(3):
+        try:
+            with open(path, "rb") as fh:
+                if max_bytes is not None:
+                    if os.fstat(fh.fileno()).st_size > max_bytes:
+                        return None
+                    raw = fh.read(max_bytes + 1)
+                    if len(raw) > max_bytes:
+                        return None
+                else:
+                    raw = fh.read()
+            return loads_json(raw.decode("utf-8"))
+        except PermissionError:
+            if attempt == 2:
+                return None
+            time.sleep(0.01 * (attempt + 1))
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def write_atomic(path: Path, data: bytes) -> bool:
@@ -156,6 +164,375 @@ def write_atomic(path: Path, data: bytes) -> bool:
 
 def write_json(path: Path, obj: Any) -> bool:
     return write_atomic(path, json.dumps(obj, indent=1, sort_keys=True).encode("utf-8"))
+
+
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_CONFINED_PRE_IO_HOOK: Optional[Callable[[str, Path], None]] = None
+
+
+def _is_reparse_or_symlink(st: os.stat_result) -> bool:
+    """True when `lstat` shows a POSIX symlink or Windows reparse point (symlink/junction)."""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _supports_dir_fd_confinement() -> bool:
+    """True on POSIX platforms where O_DIRECTORY, O_NOFOLLOW, openat, replace, and unlink support dir_fd."""
+    sfd: Any = getattr(os, "supports_dir_fd", set())
+    return bool(getattr(os, "O_DIRECTORY", 0) and getattr(os, "O_NOFOLLOW", 0) and {os.open, os.replace, os.unlink} <= sfd)
+
+
+def _validate_rel_parts(rel: Path) -> Tuple[str, ...]:
+    """Validate that `rel` is a clean relative path without traversal, drive letters, or NUL bytes."""
+    raw = str(rel)
+    if not raw or "\x00" in raw or rel.is_absolute() or (os.name == "nt" and ":" in raw):
+        raise PermissionError("outside_root")
+    parts = rel.parts
+    if not parts or any(p in ("", ".", "..") or ":" in p for p in parts):
+        raise PermissionError("outside_root")
+    return parts
+
+
+def open_confined_dir(root: Path, dir_parts: Sequence[str]) -> int:
+    """Open `root / dir_parts` component by component using O_DIRECTORY|O_NOFOLLOW dir descriptors (POSIX)."""
+    import errno
+
+    root_res = root.resolve(strict=True)
+    o_dir = getattr(os, "O_DIRECTORY", 0)
+    o_nofol = getattr(os, "O_NOFOLLOW", 0)
+    o_cloexec = getattr(os, "O_CLOEXEC", 0)
+    cur_fd = os.open(root_res, os.O_RDONLY | o_dir | o_cloexec)
+    try:
+        for part in dir_parts:
+            try:
+                nxt_fd = os.open(part, os.O_RDONLY | o_dir | o_nofol | o_cloexec, dir_fd=cur_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)):
+                    raise PermissionError("symlink") from None
+                raise
+            os.close(cur_fd)
+            cur_fd = nxt_fd
+        return cur_fd
+    except BaseException:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _pin_parent_chain_win(root_res: Path, dir_parts: Sequence[str]) -> List[Tuple[Path, int, int]]:
+    """Validate and record `(path, st_dev, st_ino)` for `root_res` and every parent component without following links."""
+    pinned: List[Tuple[Path, int, int]] = []
+    cur = root_res
+    rst = os.lstat(cur)
+    if _is_reparse_or_symlink(rst) or not stat.S_ISDIR(rst.st_mode):
+        raise PermissionError("symlink")
+    pinned.append((cur, rst.st_dev, rst.st_ino))
+    for part in dir_parts:
+        cur = cur / part
+        lst = os.lstat(cur)
+        if _is_reparse_or_symlink(lst):
+            raise PermissionError("symlink")
+        if not stat.S_ISDIR(lst.st_mode):
+            raise NotADirectoryError(str(cur))
+        try:
+            if not cur.resolve(strict=True).is_relative_to(root_res):
+                raise PermissionError("outside_root")
+        except (OSError, RuntimeError, ValueError):
+            raise PermissionError("outside_root") from None
+        pinned.append((cur, lst.st_dev, lst.st_ino))
+    return pinned
+
+
+def _verify_parent_chain_win(root_res: Path, pinned: Sequence[Tuple[Path, int, int]]) -> None:
+    """Re-verify every pinned parent component kept its inode, is still a real directory, and stayed inside `root_res`."""
+    for dpath, exp_dev, exp_ino in pinned:
+        try:
+            lst = os.lstat(dpath)
+        except OSError:
+            raise PermissionError("parent_swapped") from None
+        if _is_reparse_or_symlink(lst) or not stat.S_ISDIR(lst.st_mode):
+            raise PermissionError("parent_swapped")
+        if exp_ino and (lst.st_dev, lst.st_ino) != (exp_dev, exp_ino):
+            raise PermissionError("parent_swapped")
+        try:
+            if not dpath.resolve(strict=True).is_relative_to(root_res):
+                raise PermissionError("outside_root")
+        except (OSError, RuntimeError, ValueError):
+            raise PermissionError("outside_root") from None
+
+
+def _read_bounded_fd(fd: int, max_bytes: int) -> bytes:
+    fst = os.fstat(fd)
+    if not stat.S_ISREG(fst.st_mode):
+        raise PermissionError("symlink")
+    if fst.st_size > max_bytes:
+        raise ValueError("file_too_large")
+    chunks: List[bytes] = []
+    total = 0
+    while total <= max_bytes:
+        chunk = os.read(fd, min(65536, max_bytes - total + 1))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    if total > max_bytes:
+        raise ValueError("file_too_large")
+    return b"".join(chunks)
+
+
+def read_confined_bytes(root: Path, rel: Path, max_bytes: int) -> bytes:
+    """Read `root / rel` safely without following symlinks/reparse points in any path component or parent swap races."""
+    parts = _validate_rel_parts(rel)
+    root_res = root.resolve(strict=True)
+    parent_parts, leaf = parts[:-1], parts[-1]
+    o_bin = getattr(os, "O_BINARY", 0)
+    o_nofol = getattr(os, "O_NOFOLLOW", 0)
+    o_clo = getattr(os, "O_CLOEXEC", 0)
+
+    if _supports_dir_fd_confinement():
+        import errno
+
+        dir_fd = open_confined_dir(root_res, parent_parts)
+        try:
+            if _CONFINED_PRE_IO_HOOK is not None:
+                _CONFINED_PRE_IO_HOOK("read", root_res / rel)
+            try:
+                fd = os.open(leaf, os.O_RDONLY | o_nofol | o_clo, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)):
+                    raise PermissionError("symlink") from None
+                raise
+            try:
+                return _read_bounded_fd(fd, max_bytes)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dir_fd)
+
+    pinned = _pin_parent_chain_win(root_res, parent_parts)
+    if _CONFINED_PRE_IO_HOOK is not None:
+        _CONFINED_PRE_IO_HOOK("read", root_res / rel)
+    _verify_parent_chain_win(root_res, pinned)
+    parent_dir = pinned[-1][0]
+    target = parent_dir / leaf
+    lst = os.lstat(target)
+    if _is_reparse_or_symlink(lst) or not stat.S_ISREG(lst.st_mode):
+        raise PermissionError("symlink")
+    try:
+        if not target.resolve(strict=True).is_relative_to(root_res):
+            raise PermissionError("outside_root")
+    except (OSError, RuntimeError, ValueError):
+        raise PermissionError("outside_root") from None
+    fd = os.open(target, os.O_RDONLY | o_nofol | o_bin | o_clo)
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise PermissionError("symlink")
+        if lst.st_ino and (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino):
+            raise PermissionError("parent_swapped")
+        _verify_parent_chain_win(root_res, pinned)
+        return _read_bounded_fd(fd, max_bytes)
+    finally:
+        os.close(fd)
+
+
+def write_atomic_confined(
+    root: Path,
+    rel: Path,
+    data: bytes,
+    expected_before: Optional[bytes] = None,
+) -> Tuple[bool, str]:
+    """Atomically overwrite `root / rel` using parent-pinned descriptors/verification to block TOCTOU swaps.
+
+    Returns `(True, "ok")` or `(False, reason)` where `reason` is one of
+    `outside_root`, `symlink`, `parent_swapped`, `modified_concurrently`, `io_error`.
+    """
+    try:
+        parts = _validate_rel_parts(rel)
+        root_res = root.resolve(strict=True)
+    except PermissionError as exc:
+        return False, str(exc) or "outside_root"
+    except OSError:
+        return False, "io_error"
+
+    parent_parts, leaf = parts[:-1], parts[-1]
+    o_bin = getattr(os, "O_BINARY", 0)
+    o_nofol = getattr(os, "O_NOFOLLOW", 0)
+    o_clo = getattr(os, "O_CLOEXEC", 0)
+
+    if _supports_dir_fd_confinement():
+        import errno
+
+        try:
+            dir_fd = open_confined_dir(root_res, parent_parts)
+        except PermissionError as exc:
+            return False, str(exc) or "symlink"
+        except OSError:
+            return False, "io_error"
+
+        tmp_name = f".{leaf}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+        tmp_created = False
+        try:
+            try:
+                cur_fd = os.open(leaf, os.O_RDONLY | o_nofol | o_clo, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)):
+                    return False, "symlink"
+                return False, "io_error"
+            try:
+                fst = os.fstat(cur_fd)
+                if not stat.S_ISREG(fst.st_mode):
+                    return False, "symlink"
+                orig_mode = stat.S_IMODE(fst.st_mode)
+                if expected_before is not None:
+                    cur_bytes = _read_bounded_fd(cur_fd, max(len(expected_before) + 1024, 20 * 1024 * 1024))
+                    if cur_bytes != expected_before:
+                        return False, "modified_concurrently"
+            except (OSError, ValueError):
+                return False, "io_error"
+            finally:
+                os.close(cur_fd)
+
+            try:
+                tmp_fd = os.open(
+                    tmp_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | o_nofol | o_clo,
+                    0o600,
+                    dir_fd=dir_fd,
+                )
+                tmp_created = True
+            except OSError:
+                return False, "io_error"
+
+            try:
+                view = memoryview(data)
+                written = 0
+                while written < len(view):
+                    written += os.write(tmp_fd, view[written:])
+                try:
+                    os.fsync(tmp_fd)
+                except OSError:
+                    pass
+                fchmod = getattr(os, "fchmod", None)
+                if callable(fchmod):
+                    try:
+                        fchmod(tmp_fd, orig_mode)
+                    except OSError:
+                        pass
+            finally:
+                os.close(tmp_fd)
+
+            if _CONFINED_PRE_IO_HOOK is not None:
+                _CONFINED_PRE_IO_HOOK("write", root_res / rel)
+
+            os.replace(tmp_name, leaf, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            tmp_created = False
+            return True, "ok"
+        except PermissionError as exc:
+            return False, str(exc) or "parent_swapped"
+        except OSError:
+            return False, "io_error"
+        finally:
+            if tmp_created:
+                try:
+                    os.unlink(tmp_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+            os.close(dir_fd)
+
+    # Windows / non-dir_fd fallback: component pinning + post-write pre-replace invariant checks.
+    try:
+        pinned = _pin_parent_chain_win(root_res, parent_parts)
+    except PermissionError as exc:
+        return False, str(exc) or "symlink"
+    except OSError:
+        return False, "io_error"
+
+    parent_dir = pinned[-1][0]
+    target = parent_dir / leaf
+    try:
+        lst = os.lstat(target)
+    except OSError:
+        return False, "io_error"
+    if _is_reparse_or_symlink(lst) or not stat.S_ISREG(lst.st_mode):
+        return False, "symlink"
+    try:
+        if not target.resolve(strict=True).is_relative_to(root_res):
+            return False, "outside_root"
+    except (OSError, RuntimeError, ValueError):
+        return False, "outside_root"
+
+    orig_mode = stat.S_IMODE(lst.st_mode)
+    try:
+        cur_fd = os.open(target, os.O_RDONLY | o_nofol | o_bin | o_clo)
+    except OSError:
+        return False, "io_error"
+    try:
+        fst = os.fstat(cur_fd)
+        if not stat.S_ISREG(fst.st_mode) or (lst.st_ino and (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino)):
+            return False, "parent_swapped"
+        if expected_before is not None:
+            cur_bytes = _read_bounded_fd(cur_fd, max(len(expected_before) + 1024, 20 * 1024 * 1024))
+            if cur_bytes != expected_before:
+                return False, "modified_concurrently"
+    except (OSError, ValueError):
+        return False, "io_error"
+    finally:
+        os.close(cur_fd)
+
+    tmp_path = parent_dir / f".{leaf}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    tmp_created = False
+    try:
+        tmp_fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | o_nofol | o_bin | o_clo, 0o600)
+        tmp_created = True
+        try:
+            view = memoryview(data)
+            written = 0
+            while written < len(view):
+                written += os.write(tmp_fd, view[written:])
+        finally:
+            os.close(tmp_fd)
+        try:
+            os.chmod(tmp_path, orig_mode)
+        except OSError:
+            pass
+
+        if _CONFINED_PRE_IO_HOOK is not None:
+            _CONFINED_PRE_IO_HOOK("write", root_res / rel)
+
+        _verify_parent_chain_win(root_res, pinned)
+        lst2 = os.lstat(target)
+        if _is_reparse_or_symlink(lst2) or not stat.S_ISREG(lst2.st_mode):
+            return False, "symlink"
+        if lst.st_ino and (lst2.st_dev, lst2.st_ino) != (lst.st_dev, lst.st_ino):
+            return False, "parent_swapped"
+        if not target.resolve(strict=True).is_relative_to(root_res):
+            return False, "outside_root"
+
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, target)
+                tmp_created = False
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+        return True, "ok"
+    except PermissionError as exc:
+        reason = str(exc) or "parent_swapped"
+        return False, reason if reason in ("symlink", "parent_swapped", "outside_root") else "io_error"
+    except OSError:
+        return False, "io_error"
+    finally:
+        if tmp_created:
+            try:
+                _verify_parent_chain_win(root_res, pinned)
+                if tmp_path.exists() and not _is_reparse_or_symlink(os.lstat(tmp_path)):
+                    os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 class TimedCache:

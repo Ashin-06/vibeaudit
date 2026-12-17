@@ -557,14 +557,17 @@ class GoScanner:
                     hit = next((x for x in pick if _is_tainted(x, tainted)), None)
                 if hit is not None and rule == "BE008" and _api_result(hit, code, bare, m.start(), tainted):
                     continue
+                if hit is not None and rule == "BE005" and _go_fixed_host(hit, code, m.start()):
+                    continue
                 if hit is not None:
                     self.add(sf, a + m.start(), rule, f"Request data flows into {what}.", sev)
                 elif rule == "BE002" and len(pick) == 1 and SHELL_C.match(args) and not _constant(pick[0]):
                     # sh -c with a variable command: no request data traced, but one away from command injection
                     self.add(sf, a + m.start(), "BE002", "A shell runs a command built from a variable; if any part comes "
                                                          "from users or a model this is command injection.", "medium")
-                elif rule == "BE001" and pick and ((SQL_BUILT.search(_unquoted(pick[0])) and not _constant(pick[0]))
-                                                   or built_at(pick[0].strip(), m.start())):
+                elif rule == "BE001" and pick and not sf.is_test and not re.search(r"(?i)(?:^|/)dbtest/", sf.rel) and (
+                        (SQL_BUILT.search(_unquoted(pick[0])) and not _constant(pick[0]))
+                        or built_at(pick[0].strip(), m.start())) and not _orm_scope_or_placeholders(pick[0], code, m.start()):
                     self.add(sf, a + m.start(), "GO004", "SQL is built with string formatting; pass values as query parameters.")
         self._response_bodies(sf, v, a, b)
         open_paren = bare.find("(", bare.find(")") + 1 if bare.startswith("func (") or bare.startswith("func(") else 0)
@@ -753,6 +756,36 @@ def _api_result(arg: str, code: str, bare: str, at: int, tainted: Set[str]) -> b
 
 def _constant(arg: str) -> bool:
     return bool(re.fullmatch(r"\s*(?:\"[^\"\n]*\"|`[^`]*`)(?:\s*\+\s*(?:\"[^\"\n]*\"|`[^`]*`))*\s*", arg))
+
+
+_GO_FIXED_HOST_RE = re.compile(r'^\s*(?:fmt\s*\.\s*Sprintf\s*\(\s*)?["`](https?://[A-Za-z0-9.-]+(?::\d+)?/[^%"`@\s]*)')
+
+
+def _go_fixed_host(expr: str, code: str, at: int) -> bool:
+    """True when URL is assembled under a fixed scheme+host literal (e.g. `fmt.Sprintf("https://registry.npmjs.org/%s", pkg)`)."""
+    cand = expr.strip()
+    if _GO_FIXED_HOST_RE.match(cand) and not re.match(r'^["`]https?://[^/]*[@%]', cand):
+        return True
+    if re.fullmatch(r"[A-Za-z_]\w*", cand):
+        assigns = list(re.finditer(r"\b" + re.escape(cand) + r"\s*:?=\s*([^\n;]+)", code[:at]))
+        if assigns:
+            rhs = assigns[-1].group(1).strip()
+            if _GO_FIXED_HOST_RE.match(rhs) and not re.match(r'^["`]https?://[^/]*[@%]', rhs):
+                return True
+    return False
+
+
+def _orm_scope_or_placeholders(expr: str, code: str, at: int) -> bool:
+    """True when formatted SQL text injects only ORM table/column names or placeholder tokens (not string-quoted values)."""
+    text = expr.strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", text):
+        assigns = list(re.finditer(r"\b" + re.escape(text) + r"\s*:?=\s*([^\n]+)", code[:at]))
+        if assigns:
+            text = assigns[-1].group(1).strip()
+    if re.search(r"'%\s*[sv]|'%d", text):
+        return False
+    return bool(re.search(r"\b(?:QuotedTableName|TableName|Statement\.Table|Quote)\s*\("
+                          r"|\bplaceholders\b|\bstrings\s*\.\s*Repeat\s*\(\s*\"[?, ]+\"", text, re.I))
 
 
 GO_PATH_SANITIZER = re.compile(r"\b(?:filepath|path)\s*\.\s*Base\s*\(\s*[\w.]*(?:\([^()\n]{0,80}\))?\s*\)")

@@ -469,18 +469,21 @@ def _display(path: Path, root: Path) -> str:
 class Project:
     def __init__(self, root: Path, excludes: Iterable[str] = (), max_bytes: int = DEFAULT_MAX_BYTES,
                  outer: Optional[Tuple[str, List[str]]] = None, single_file: Optional[Path] = None,
-                 prediscovered: Optional[Dict[str, Any]] = None, ignore_file: bool = True):
+                 prediscovered: Optional[Dict[str, Any]] = None, ignore_file: bool = True,
+                 ignore_lines: Optional[List[str]] = None):
         """`outer`: (this folder's path in an enclosing repository + "/", that repository's exclude patterns),
         for one package of a monorepo scanned on its own (see monorepo.py).
         `single_file`: when set, discover only that regular file inside `root`.
         `prediscovered`: pre-computed discovery snapshot reused by parallel worker processes.
-        `ignore_file`: read the repository's .vibeauditignore (False under --no-config)."""
+        `ignore_file`: read the repository's .vibeauditignore (False under --no-config).
+        `ignore_lines`: explicit ignore lines (for example from a base git revision), overriding disk .vibeauditignore."""
         self.root = root.resolve()
         self._base_excludes = list(excludes)
         self._outer = outer
         self.single_file: Optional[str] = single_file.name if single_file is not None else None
         self._prediscovered = prediscovered
         self.ignore_file = ignore_file
+        self.ignore_lines = list(ignore_lines) if ignore_lines is not None else None
         self.max_bytes = max_bytes
         self.is_git = False
         self.tracked: Set[str] = set()
@@ -530,7 +533,11 @@ class Project:
         return changed
 
     def _discover(self, previous: Optional[Dict[str, "SourceFile"]] = None) -> None:
-        self.excludes = self._base_excludes + (read_ignore_file(self.root / ".vibeauditignore") if self.ignore_file else []) + ["vibeaudit-report*"]
+        disk_ignore = (
+            self.ignore_lines if self.ignore_lines is not None
+            else (read_ignore_file(self.root / ".vibeauditignore") if self.ignore_file else [])
+        )
+        self.excludes = self._base_excludes + disk_ignore + ["vibeaudit-report*"]
         self.tracked, self.untracked, self.binary = set(), set(), set()
         self.files, self._by_rel = [], {}
         self.skipped_files = []

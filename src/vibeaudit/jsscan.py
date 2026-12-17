@@ -13,7 +13,7 @@ import os
 import posixpath
 import re
 from functools import lru_cache
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import AbstractSet, Callable, Dict, List, Optional, Set, Tuple
 
 from . import heuristics as H, parse
 from .guard import GUARD, finditer
@@ -67,7 +67,8 @@ _ZOD_REFINE = (
 )
 UNIVERSAL_SANITIZER = re.compile(
     r"\b(?:(?:parseInt|parseFloat|Number|Boolean"
-    r"|validator\s*\.\s*(?:isInt|isFloat|isNumeric|isBoolean|isUUID|isAlphanumeric|isDecimal|isHexadecimal|toInt|toFloat|toBoolean))\s*\("
+    r"|validator\s*\.\s*(?:isInt|isFloat|isNumeric|isBoolean|isUUID|isIP|isAlphanumeric|isDecimal|isHexadecimal|toInt|toFloat|toBoolean)"
+    r"|net\s*\.\s*isIP(?:v[46])?)\s*\("
     r"|z(?:\s*\.\s*coerce)?\s*\.\s*(?:number|boolean|bigint|uuid|enum|nativeEnum|literal)\s*\([^()\n]{0,60}\)"
     + _ZOD_REFINE + r"\s*\.\s*(?:safe)?[pP]arse\s*\("
     r"|z\s*\.\s*string\s*\([^()\n]{0,60}\)" + _ZOD_REFINE + r"\s*\.\s*uuid\s*\([^()\n]{0,60}\)"
@@ -81,7 +82,9 @@ NOSQL_SANITIZER = re.compile(
 )
 SINK_SANITIZERS: Dict[str, re.Pattern] = {
     "html": re.compile(
-        r"\b(?:DOMPurify(?:\s*\.\s*sanitize)?|purify|sanitize\w*|xss|escapeHtml|escHtml|htmlEsc\w*|escape\w*|esc|he\s*\.\s*encode|insane)\s*\(",
+        r"\b(?:DOMPurify(?:\s*\.\s*sanitize)?|purify|sanitize(?!Sql|Shell|Cmd|Path|File|Url|Cypher|Query)\w*"
+        r"|xss|escapeHtml|escHtml|htmlEsc\w*|escape(?!Sql|Literal|Identifier|Id|Shell|Cmd|Path|Url|Cypher|Query|Regex|RegExp)\w*"
+        r"|esc|he\s*\.\s*encode|insane)\s*\(",
         re.I,
     ),
     "url": re.compile(r"\b(?:encodeURIComponent|encodeURI)\s*\(", re.I),
@@ -112,13 +115,18 @@ CYPHER_KW = re.compile(r"(?i)\b(?:OPTIONAL\s+)?MATCH\s*\([^)\n]{0,120}\)|\bDETAC
 KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join|order\s+by|sort\s+by|count)\b")
 
 
-def _blank_calls(code: str, bare: str, rx: Optional[re.Pattern]) -> Tuple[str, str]:
+def _blank_calls(code: str, bare: str, rx: Optional[re.Pattern],
+                 ignore: AbstractSet[str] = frozenset()) -> Tuple[str, str]:
     if rx is None or not code:
         return code, bare
     spans: List[Tuple[int, int]] = []
     use_bare = len(bare) == len(code)
     scan_src = bare if use_bare else code
     for m in finditer(rx, code):
+        if ignore:
+            nm = re.search(r"([A-Za-z_$][\w$]*)\s*\($", m.group(0))
+            if nm and nm.group(1) in ignore:
+                continue
         open_p = m.end() - 1
         close = match_close(scan_src, open_p)
         if close > open_p:
@@ -146,19 +154,33 @@ def _renamed(code: str, module: str, names: str) -> List[str]:
     return [m for b in blocks for m in re.findall(r"\b(?:" + names + r")\s*(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)", b)]
 
 
-def _strip_sanitizer_calls(code: str, bare: str, sink: str) -> Tuple[str, str]:
-    c, b = _blank_calls(code, bare, UNIVERSAL_SANITIZER)
+def _strip_sanitizer_calls(code: str, bare: str, sink: str,
+                           ignore: AbstractSet[str] = frozenset()) -> Tuple[str, str]:
+    c, b = _blank_calls(code, bare, UNIVERSAL_SANITIZER, ignore)
     if H.CUSTOM.sanitizer_rx:
-        c, b = _blank_calls(c, b, H.CUSTOM.sanitizer_rx)
+        c, b = _blank_calls(c, b, H.CUSTOM.sanitizer_rx, ignore)
     if sink and sink in SINK_SANITIZERS:
-        c, b = _blank_calls(c, b, SINK_SANITIZERS[sink])
+        c, b = _blank_calls(c, b, SINK_SANITIZERS[sink], ignore)
     if sink == "path" and "replace" in c:
         for m in list(finditer(PATH_REPLACE, c)):
             c, b = (t[:m.start()] + " " * (m.end() - m.start()) + t[m.end():] for t in (c, b))
     if sink == "nosql":
-        c, b = _blank_calls(c, b, NOSQL_SANITIZER)
+        c, b = _blank_calls(c, b, NOSQL_SANITIZER, ignore)
         c, b = _blank_eq(c), _blank_eq(b)
     return c, b
+
+
+def _has_real_sanitizer(code: str, bare: str, sink: str, ignore: AbstractSet[str]) -> bool:
+    for rx in (UNIVERSAL_SANITIZER, SINK_SANITIZERS.get(sink), H.CUSTOM.sanitizer_rx):
+        if rx is None:
+            continue
+        for m in finditer(rx, code):
+            if ignore:
+                nm = re.search(r"([A-Za-z_$][\w$]*)\s*\($", m.group(0))
+                if nm and nm.group(1) in ignore:
+                    continue
+            return True
+    return False
 WHOLE_BODY = re.compile(
     r"^\s*(?:await\s+)?(?:(?:req|request|c\s*\.\s*req|ctx\s*\.\s*request)\s*\.\s*(?:body|json\s*\(\s*\))"
     r"|JSON\s*\.\s*parse\s*\(\s*(?:event|req)\s*\.\s*body\s*\))\s*(?:as\s+[\w<>\[\]]+)?\s*$"
@@ -191,14 +213,28 @@ ROUTER_PARAM = re.compile(r"(?:\bfunction\b[\w$\s]{0,60}|\basync\s{1,5}|[=:,(]\s
 ROUTER_DEF = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:new\s+)?(?:express\s*\.\s*)?Router\s*\(")
 USE_CALL = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\.\s*use\s*\(")
 IMPORT_DEFAULT = re.compile(r"""\bimport\s+([A-Za-z_$][\w$]*)(?:\s*,\s*\{[^}]*\})?\s+from\s+['"]([^'"]+)['"]""")
+IMPORT_NS = re.compile(r"""\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+)['"]""")
 CALL_SITE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(")  # a plain call `name(` (not `obj.name(`)
 IMPORT_NAMED = re.compile(r"""\bimport\s+\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]""")
+EXPORT_FROM_NAMED = re.compile(r"""\bexport\s+\{([^}]{1,400})\}\s+from\s+['"]([^'"]{1,200})['"]""")
+EXPORT_STAR = re.compile(r"""\bexport\s+\*\s+from\s+['"]([^'"]{1,200})['"]""")
+EXPORT_DEFAULT_FN = re.compile(r"\bexport\s+default\s+(?:async\s+)?function\*?\s*([A-Za-z_$][\w$]*)?\s*\(")
+EXPORT_DEFAULT_IDENT = re.compile(r"\bexport\s+default\s+([A-Za-z_$][\w$]*)\s*;")
+CJS_EXPORTS_OBJ = re.compile(r"\bmodule\s*\.\s*exports\s*=\s*\{")
+CJS_EXPORTS_PROP = re.compile(r"\b(?:module\s*\.\s*)?exports\s*\.\s*([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)")
 REQUIRE = re.compile(r"""\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)""")
+CLASS_DEF = re.compile(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$]*))?(?:\s+implements\s+[^{]{0,200})?\s*\{")
+NEW_ASSIGN = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=;\n]{1,100})?\s*=\s*new\s+([A-Za-z_$][\w$]*)\s*\(")
+ARRAY_CB_CALL = re.compile(r"\.\s*(?:map|forEach|flatMap|filter|some|every|find)\s*\(")
+PROMISE_THEN = re.compile(r"\.\s*then\s*\(")
+NEST_CTRL_DECORATOR = re.compile(r"@Controller\s*\(\s*(['\"`][^'\"`\n]*['\"`])?\s*\)")
+NEST_ROUTE_DECORATOR = re.compile(r"@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:(['\"`])([^'\"`\n]*)\2)?\s*\)")
+NEST_GLOBAL_GUARD = re.compile(r"\.\s*useGlobalGuards\s*\(|\bprovide\s*:\s*APP_GUARD\b")
 FUNC_DEFS = [
     re.compile(r"\b(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\("),
     re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]+?)?=>"),
     re.compile(r"\bexports\s*\.\s*([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b[^{]*|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"),
-    re.compile(r"(?:^|[,{])[ \t]*(?:async[ \t]+)?([A-Za-z_$][\w$]*)[ \t]*(?::[ \t]*(?:async[ \t]+)?(?:function\b[ \t]*\w*[ \t]*)?)?\([^()]*\)[ \t]*(?::[ \t]*[\w<>\[\]|, ]+)?[ \t]*(?:=>[ \t]*)?\{", re.M),
+    re.compile(r"(?:^|[,{])[ \t]*(?:(?:public|private|protected|readonly|static|override)[ \t]+)*(?:async[ \t]+)?([A-Za-z_$][\w$]*)[ \t]*(?::[ \t]*(?:async[ \t]+)?(?:function\b[ \t]*\w*[ \t]*)?)?\([^()]*\)[ \t]*(?::[ \t]*[\w<>\[\]|, ]+)?[ \t]*(?:=>[ \t]*)?\{", re.M),
 ]
 NOT_FUNC = {"if", "for", "while", "switch", "catch", "function", "return", "with", "else", "do", "try", "constructor"}
 MAXTOK = re.compile(r"max_tokens|max_completion_tokens|max_output_tokens|maxTokens|maxOutputTokens|maxCompletionTokens|max_new_tokens")
@@ -300,8 +336,25 @@ def ident_re(name: str) -> "re.Pattern[str]":
     return re.compile(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])")
 
 
-# build tool configs and task runners run the developer's own commands
+# build tool configs, task runners and CLI entrypoints run the developer's own commands
 BUILD_SCRIPT = re.compile(r"(?:^|/)(?:[Gg]runtfile|[Gg]ulpfile|[Jj]akefile|webpack\.config|rollup\.config|vite\.config)\.[cm]?[jt]s$")
+CLI_ENTRYPOINT = re.compile(r"(?:from\s+|require\s*\(\s*)['\"](?:commander|yargs|meow|cac)['\"]|\bprocess\.argv\b")
+SAFE_SHELL_REGEX = re.compile(
+    r"\bif\s*\(\s*!\s*/(\^(?:[^/\n]+)\$)/[a-z]*\s*\.\s*test\s*\(\s*([A-Za-z_$][\w$]*)\s*\)"
+    r"|\bif\s*\(\s*!\s*(?:net\s*\.\s*isIP(?:v[46])?|validator\s*\.\s*is(?:IP|UUID|Int|Numeric|Alphanumeric))\s*\(\s*([A-Za-z_$][\w$]*)"
+)
+
+
+def _safe_js_shell_pattern(pattern: str) -> bool:
+    """True when an anchored JS regex pattern only permits safe non-metacharacter inputs."""
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return False
+    if not any(rx.fullmatch(s) for s in ("127.0.0.1", "abc-123", "v1_2")):
+        return False
+    bad = ("a;b", "a&b", "a|b", "a`b", "a$b", "a$(b)", "a b", "a\nb", "a>b", "a<b", "a'b", 'a"b', "a\\b")
+    return not any(rx.fullmatch(b) for b in bad)
 
 class FileState:
     def __init__(self, sf: SourceFile, views: Views):
@@ -327,6 +380,13 @@ class FileState:
         self.facts: Dict[Tuple[int, int], Tuple[bool, frozenset]] = {}  # see JsScanner.compute_llm_funcs
         # (parameter, function span) -> the sinks every caller that passes tainted data sanitized it for
         self.param_safe: Dict[Tuple[str, Tuple[int, int]], Set[str]] = {}
+        self.noop_calls: Set[str] = set()
+        self.func_sanitizers: Dict[str, Set[str]] = {}
+        self.source_funcs: Dict[str, Set[str]] = {}
+        self.pass_through_funcs: Dict[str, Set[int]] = {}
+        self.callback_funcs: Dict[str, List[Tuple[int, int]]] = {}
+        self.tool_wrappers: Dict[str, int] = {}
+        self.cb_sanitized: Dict[Tuple[str, Tuple[int, int]], Set[str]] = {}
 
     def scope_of(self, at: int) -> Tuple[int, int]:
         best = (0, 10 ** 12)
@@ -361,13 +421,27 @@ class FileState:
                 out |= ctxs
         return out
 
+    def _strip_callee_sanitizers(self, code: str, bare: str, sink: str) -> Tuple[str, str]:
+        if not sink or not self.func_sanitizers:
+            return code, bare
+        names = [n for n, sinks in self.func_sanitizers.items() if sink in sinks]
+        if not names:
+            return code, bare
+        return _blank_calls(code, bare, _llm_call_re(frozenset(names)))
+
     def kinds(self, code: str, bare: str, at: Optional[int] = None, sink: str = "") -> Set[str]:
-        c_clean, b_clean = _strip_sanitizer_calls(code, bare, sink)
+        c_clean, b_clean = self._strip_callee_sanitizers(code, bare, sink)
+        c_clean, b_clean = _strip_sanitizer_calls(c_clean, b_clean, sink, self.noop_calls)
         k: Set[str] = set()
         if USER_SRC.search(c_clean):
             k.add("user")
         if LLM_SRC.search(c_clean):
             k.add("llm")
+        if self.source_funcs:
+            for m in finditer(CALL_SITE, b_clean):
+                fname = m.group(1)
+                if fname in self.source_funcs and (not sink or sink not in self.source_funcs[fname]):
+                    k.add("user")
         for name, kinds in self.taint_at(at).items():
             if sink and sink in self.sanitized_at(name, at):
                 continue
@@ -410,6 +484,147 @@ class JsScanner:
         self.mongo = bool(deps & {"mongoose", "mongodb"})
         self.server_framework = bool(deps & {"express", "fastify", "koa", "@koa/router", "koa-router", "restify", "polka"})
         self.mongo_sanitized = bool(deps & {"express-mongo-sanitize", "mongo-sanitize"})
+        self.workspace_pkgs: Dict[str, Tuple[str, List[str], Dict[str, str]]] = {}
+        self.ts_paths: List[Tuple[str, List[str]]] = []
+        self.ts_base_urls: List[str] = []
+        self.noop_defs: Set[Tuple[str, str]] = set()
+        self.classes: Dict[Tuple[str, str], dict] = {}
+        self.var_classes: Dict[Tuple[str, str], Tuple[str, str]] = {}
+        self.factory_classes: Dict[Tuple[str, str], Tuple[str, str]] = {}
+        self.func_summaries: Dict[Tuple[str, int, int], dict] = {}
+        self.nest_global_guards = False
+        self._init_module_resolution()
+
+    @staticmethod
+    def _strip_jsonc(text: str) -> str:
+        # Remove // and /* */ comments outside JSON strings (good enough for tsconfig.json)
+        out: List[str] = []
+        i, n, in_str, esc = 0, len(text), False, False
+        while i < n:
+            ch = text[i]
+            if in_str:
+                out.append(ch)
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+            elif text.startswith("//", i):
+                nl = text.find("\n", i)
+                i = n if nl < 0 else nl
+            elif text.startswith("/*", i):
+                end = text.find("*/", i + 2)
+                i = n if end < 0 else end + 2
+            else:
+                out.append(ch)
+                i += 1
+        return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+    def _init_module_resolution(self) -> None:
+        from .files import _read
+        from .store import loads_json
+
+        tsconfig_by_rel: Dict[str, SourceFile] = {}
+        for sf in self.p.files:
+            base_name = sf.rel.rsplit("/", 1)[-1]
+            if base_name == "package.json":
+                pkg_dir = posixpath.dirname(sf.rel)
+                _read(sf)
+                if not sf.text:
+                    continue
+                try:
+                    data = loads_json(sf.text)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+                    continue
+                entries: List[str] = []
+                subpaths: Dict[str, str] = {}
+                for field in ("source", "module", "main"):
+                    val = data.get(field)
+                    if isinstance(val, str) and val.strip():
+                        entries.append(posixpath.normpath(posixpath.join(pkg_dir, val.strip())) if pkg_dir else posixpath.normpath(val.strip()))
+                ex = data.get("exports")
+                if isinstance(ex, str):
+                    entries.insert(0, posixpath.normpath(posixpath.join(pkg_dir, ex)) if pkg_dir else posixpath.normpath(ex))
+                elif isinstance(ex, dict):
+                    for k, v in ex.items():
+                        target_str = None
+                        if isinstance(v, str):
+                            target_str = v
+                        elif isinstance(v, dict):
+                            for cond in ("source", "import", "default", "require", "types"):
+                                if isinstance(v.get(cond), str):
+                                    target_str = v[cond]
+                                    break
+                        if isinstance(target_str, str) and target_str.strip():
+                            norm_t = posixpath.normpath(posixpath.join(pkg_dir, target_str.strip())) if pkg_dir else posixpath.normpath(target_str.strip())
+                            if k == ".":
+                                entries.insert(0, norm_t)
+                            elif k.startswith("./"):
+                                subpaths[k[2:]] = norm_t
+                self.workspace_pkgs[data["name"]] = (pkg_dir, entries, subpaths)
+            elif base_name.endswith(".json") and (base_name.startswith("tsconfig") or base_name.startswith("jsconfig")):
+                tsconfig_by_rel[sf.rel] = sf
+
+        parsed_cfg: Dict[str, dict] = {}
+        for rel, sf in tsconfig_by_rel.items():
+            _read(sf)
+            if not sf.text:
+                continue
+            try:
+                cfg = loads_json(self._strip_jsonc(sf.text))
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(cfg, dict):
+                parsed_cfg[rel] = cfg
+
+        def _collect_ts_options(rel: str, seen: Set[str]) -> None:
+            if len(seen) >= 4 or rel in seen:
+                return
+            cfg = parsed_cfg.get(rel)
+            if cfg is None:
+                return
+            next_seen = seen | {rel}
+            pkg_dir = posixpath.dirname(rel)
+            ext = cfg.get("extends")
+            if isinstance(ext, str) and ext.strip():
+                raw_ext = ext.strip()
+                base_cand = posixpath.normpath(posixpath.join(pkg_dir, raw_ext)) if pkg_dir else posixpath.normpath(raw_ext)
+                for cand in (base_cand, f"{base_cand}.json"):
+                    if cand in parsed_cfg:
+                        _collect_ts_options(cand, next_seen)
+                        break
+            co = cfg.get("compilerOptions")
+            if not isinstance(co, dict):
+                return
+            raw_base = co.get("baseUrl")
+            base_dir = pkg_dir
+            if isinstance(raw_base, str) and raw_base.strip():
+                joined = posixpath.normpath(posixpath.join(pkg_dir, raw_base.strip())) if pkg_dir else posixpath.normpath(raw_base.strip())
+                base_dir = "" if joined == "." else joined
+                if base_dir and base_dir not in self.ts_base_urls:
+                    self.ts_base_urls.append(base_dir)
+            paths = co.get("paths")
+            if isinstance(paths, dict):
+                for pat, targets in paths.items():
+                    if isinstance(pat, str) and isinstance(targets, list):
+                        norm_targets = [
+                            posixpath.normpath(posixpath.join(base_dir, t.strip())) if base_dir else posixpath.normpath(t.strip())
+                            for t in targets if isinstance(t, str) and t.strip()
+                        ]
+                        if norm_targets and (pat, norm_targets) not in self.ts_paths:
+                            self.ts_paths.append((pat, norm_targets))
+
+        for rel in sorted(parsed_cfg):
+            _collect_ts_options(rel, set())
 
     # ------------------------------------------------------------------ helpers
     def add(self, fs: FileState, rule: str, offset: int, msg: str, sev: str = "", taint: str = "", sink: str = "") -> None:
@@ -449,16 +664,52 @@ class JsScanner:
         return False
 
     def resolve_import(self, fs: FileState, spec: str) -> Optional[str]:
+        bases: List[str] = []
+        for pat, targets in self.ts_paths:
+            if pat.endswith("*"):
+                prefix = pat[:-1]
+                if spec.startswith(prefix):
+                    rest = spec[len(prefix):]
+                    bases.extend(t.replace("*", rest, 1) for t in targets)
+            elif spec == pat:
+                bases.extend(targets)
         if spec.startswith("@/") or spec.startswith("~/"):
-            bases = ["src/" + spec[2:], spec[2:]]
+            sub = spec[2:]
+            bases.extend(["src/" + sub, sub])
+            bases.extend((b + "/" + sub if b else sub) for b in self.ts_base_urls)
         elif spec.startswith("."):
-            bases = [posixpath.normpath(posixpath.join(posixpath.dirname(fs.sf.rel), spec))]
+            bases.append(posixpath.normpath(posixpath.join(posixpath.dirname(fs.sf.rel), spec)))
         else:
+            if spec in self.workspace_pkgs:
+                pkg_dir, entries, _ = self.workspace_pkgs[spec]
+                bases.extend(entries)
+                for suffix in ("src/index", "index"):
+                    bases.append(f"{pkg_dir}/{suffix}" if pkg_dir else suffix)
+            else:
+                for pkg_name, (pkg_dir, _entries, subpaths) in self.workspace_pkgs.items():
+                    if spec.startswith(pkg_name + "/"):
+                        rest = spec[len(pkg_name) + 1:]
+                        if rest in subpaths:
+                            bases.append(subpaths[rest])
+                        for pat_k, pat_v in subpaths.items():
+                            if pat_k.endswith("/*") and rest.startswith(pat_k[:-1]):
+                                bases.append(pat_v.replace("*", rest[len(pat_k) - 1:], 1))
+                        bases.append(f"{pkg_dir}/src/{rest}" if pkg_dir else f"src/{rest}")
+                        bases.append(f"{pkg_dir}/{rest}" if pkg_dir else rest)
+                for b in self.ts_base_urls:
+                    bases.append(f"{b}/{spec}" if b else spec)
+        if not bases:
             return None
+        exts = ("", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", "/index.js", "/index.ts", "/index.tsx", "/index.jsx")
         for base in bases:
-            for ext in ("", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", "/index.js", "/index.ts"):
+            for ext in exts:
                 if self.p.get(base + ext):
                     return base + ext
+            if base.endswith(".js"):
+                for ts_ext in (".ts", ".tsx"):
+                    cand = base[:-3] + ts_ext
+                    if self.p.get(cand):
+                        return cand
         return None
 
     def imports(self, fs: FileState) -> Dict[str, str]:
@@ -487,6 +738,9 @@ class JsScanner:
                 GUARD.run(sf.rel, "JavaScript lexing", self._load, sf)
         for fs in self.files:
             GUARD.run(fs.sf.rel, "function index", self.index_functions, fs)
+        GUARD.run("<project>", "JavaScript classes", self.compute_classes)
+        GUARD.run("<project>", "JavaScript noop sanitizers", self.compute_noop_sanitizers)
+        GUARD.run("<project>", "JavaScript function summaries", self.compute_func_summaries)
         GUARD.run("<project>", "JavaScript call graph", self.compute_llm_funcs)
         for fs in self.files:
             GUARD.run(fs.sf.rel, "data flow", self.compute_taint, fs)
@@ -497,7 +751,10 @@ class JsScanner:
             GUARD.sink("js routes", self.routes)
             GUARD.memo.context["JavaScript checks"] = (
                 frozenset(self.llm_funcs), frozenset(self.authed_files), self.mongo, self.mongo_sanitized,
-                H.CUSTOM.signature(), frozenset(self.injected))
+                H.CUSTOM.signature(), frozenset(self.injected), self.nest_global_guards,
+                frozenset((k, frozenset(v["returns_safe_for"])) for k, v in self.func_summaries.items()),
+                frozenset((k, frozenset(v["returns_source"])) for k, v in self.func_summaries.items()),
+            )
         for fs in self.files:
             if not fs.sf.is_test:
                 GUARD.run(fs.sf.rel, "JavaScript checks", self._check_file, fs)
@@ -532,7 +789,7 @@ class JsScanner:
                     child = (fs.sf.rel, child_name)
                 else:
                     imports = imports if imports is not None else self.imports(fs)
-                    target = self.resolve_import(fs, imports[child_name]) if child_name in imports else None
+                    target = self._resolve_imported_module(fs, child_name, imports, by_rel)
                     if target in routers and len(routers[target]) == 1:
                         child = (target, next(iter(routers[target])))
                 if child is None:
@@ -682,6 +939,565 @@ class JsScanner:
                     return fs.v.code[a:b]
         return None
 
+    _NOOP_REJECT = re.compile(
+        r"\b(?:if|else|switch|try|catch|throw|for|while|replace|replaceAll|test|match|exec"
+        r"|parseInt|parseFloat|Number|Boolean|sanitize|escape|encode|decode|DOMPurify|validator|parse|safeParse|isNaN)\b"
+    )
+
+    def _is_noop_def(self, fs: FileState, a: int, b: int) -> bool:
+        params = self._params(fs, a, b)
+        pnames = {p for grp in params for p in grp}
+        if not pnames:
+            return False
+        raw, bare = fs.v.code, fs.v.bare
+        span = fs.param_spans.get((a, b))
+        start_rel = (span[1] - a + 1) if span and span[1] >= a else 0
+        sub_b = bare[a:b]
+        brace_rel = sub_b.find("{", start_rel)
+        arrow_rel = sub_b.find("=>", start_rel)
+
+        def _is_cosmetic_expr(expr: str, known: Set[str]) -> bool:
+            cur = expr.strip()
+            for _ in range(8):
+                if cur.startswith("(") and cur.endswith(")"):
+                    cur = cur[1:-1].strip()
+                    continue
+                if cur.startswith("`${") and cur.endswith("}`"):
+                    cur = cur[3:-2].strip()
+                    continue
+                if cur.startswith("String(") and cur.endswith(")"):
+                    cur = cur[7:-1].strip()
+                    continue
+                m = re.match(r"^(.*)\.(?:trim|trimStart|trimEnd|toLowerCase|toUpperCase)\s*\(\s*\)$", cur, re.S)
+                if m:
+                    cur = m.group(1).strip()
+                    continue
+                break
+            return cur in known
+
+        if arrow_rel != -1 and (brace_rel == -1 or arrow_rel < brace_rel):
+            expr = raw[a + arrow_rel + 2:b].strip().rstrip(";").strip()
+            if not expr or self._NOOP_REJECT.search(expr):
+                return False
+            return _is_cosmetic_expr(expr, pnames)
+        if brace_rel == -1:
+            return False
+        close = match_close(bare, a + brace_rel)
+        if close <= a + brace_rel:
+            return False
+        body = raw[a + brace_rel + 1:close].strip()
+        if not body or self._NOOP_REJECT.search(body):
+            return False
+        stmts = [s.strip() for s in re.split(r"[;\n]+", body) if s.strip()]
+        if not stmts:
+            return False
+        known = set(pnames)
+        for idx, stmt in enumerate(stmts):
+            if stmt.startswith("return "):
+                return idx == len(stmts) - 1 and _is_cosmetic_expr(stmt[7:], known)
+            if idx == len(stmts) - 1:
+                return False
+            m_as = re.match(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(.+)$", stmt)
+            if m_as and _is_cosmetic_expr(m_as.group(2), known):
+                known.add(m_as.group(1))
+            else:
+                return False
+        return False
+
+    def compute_noop_sanitizers(self) -> None:
+        self.noop_defs.clear()
+        by_rel = {fs.sf.rel: fs for fs in self.files}
+        for fs in self.files:
+            for name, a, b in fs.defs or ():
+                if self._is_noop_def(fs, a, b):
+                    self.noop_defs.add((fs.sf.rel, name))
+        noop_by_file: Dict[str, Set[str]] = {}
+        for rel, name in self.noop_defs:
+            noop_by_file.setdefault(rel, set()).add(name)
+        for fs in self.files:
+            local_noops = set(noop_by_file.get(fs.sf.rel, ()))
+            for m in finditer(IMPORT_NAMED, fs.v.code):
+                target = self.resolve_import(fs, m.group(2))
+                if target in by_rel:
+                    for part in m.group(1).split(","):
+                        bits = [x.strip() for x in part.split(" as ")]
+                        orig = bits[0].replace("type ", "").strip()
+                        alias = bits[-1]
+                        resolved = self._resolve_export(by_rel[target], orig, by_rel)
+                        if resolved is not None and (resolved[0].sf.rel, resolved[3]) in self.noop_defs:
+                            local_noops.add(alias)
+            for _imp_name, spec in self.imports(fs).items():
+                target = self.resolve_import(fs, spec)
+                if target and target in noop_by_file:
+                    local_noops |= noop_by_file[target]
+            fs.noop_calls = local_noops
+
+    def _file_import_bindings(
+        self, fs: FileState, by_rel: Dict[str, "FileState"]
+    ) -> Tuple[Dict[str, Tuple[str, str]], Dict[str, str], Dict[str, str]]:
+        """Return (named_map, default_map, ns_map) for `fs`."""
+        code = fs.v.code
+        named: Dict[str, Tuple[str, str]] = {}
+        defaults: Dict[str, str] = {}
+        namespaces: Dict[str, str] = {}
+        for m in finditer(IMPORT_DEFAULT, code):
+            target = self.resolve_import(fs, m.group(2))
+            if target in by_rel:
+                defaults[m.group(1)] = target
+        for m in finditer(IMPORT_NS, code):
+            target = self.resolve_import(fs, m.group(2))
+            if target in by_rel:
+                namespaces[m.group(1)] = target
+        for m in finditer(REQUIRE, code):
+            target = self.resolve_import(fs, m.group(2))
+            if target in by_rel:
+                namespaces[m.group(1)] = target
+                defaults.setdefault(m.group(1), target)
+        for m in finditer(IMPORT_NAMED, code):
+            target = self.resolve_import(fs, m.group(2))
+            if target in by_rel:
+                for part in m.group(1).split(","):
+                    bits = [x.strip() for x in part.split(" as ")]
+                    orig = bits[0].replace("type ", "").strip()
+                    alias = bits[-1]
+                    if orig and alias:
+                        named[alias] = (target, orig)
+        return named, defaults, namespaces
+
+    def _resolve_imported_module(
+        self, fs: FileState, local_name: str, imports: Dict[str, str], by_rel: Dict[str, "FileState"]
+    ) -> Optional[str]:
+        spec = imports.get(local_name)
+        if not spec:
+            return None
+        target = self.resolve_import(fs, spec)
+        if target not in by_rel:
+            return None
+        named, defaults, _ = self._file_import_bindings(fs, by_rel)
+        if local_name in named:
+            return self._resolve_module_file(by_rel[named[local_name][0]], named[local_name][1], by_rel)
+        if local_name in defaults:
+            return self._resolve_module_file(by_rel[defaults[local_name]], "default", by_rel)
+        return target
+
+    def _resolve_module_file(
+        self, fs: FileState, name: str, by_rel: Dict[str, "FileState"],
+        seen: Optional[Set[Tuple[str, str]]] = None, depth: int = 0
+    ) -> Optional[str]:
+        """Follow barrel re-exports to the file defining/exporting `name` (even non-function values)."""
+        seen = seen if seen is not None else set()
+        if depth > 4 or (fs.sf.rel, name) in seen:
+            return fs.sf.rel
+        seen.add((fs.sf.rel, name))
+        for m in finditer(EXPORT_FROM_NAMED, fs.v.code):
+            target = self.resolve_import(fs, m.group(2))
+            if target not in by_rel:
+                continue
+            for part in m.group(1).split(","):
+                bits = [x.strip() for x in part.split(" as ")]
+                orig = bits[0].replace("type ", "").strip()
+                exported = bits[-1]
+                if exported == name and orig:
+                    return self._resolve_module_file(by_rel[target], orig, by_rel, seen, depth + 1)
+        return fs.sf.rel
+
+    def _resolve_default_export(
+        self, fs: FileState, by_rel: Dict[str, "FileState"],
+        seen: Optional[Set[Tuple[str, str]]] = None, depth: int = 0
+    ) -> Optional[Tuple["FileState", int, int, str]]:
+        seen = seen if seen is not None else set()
+        if depth > 3 or (fs.sf.rel, "default") in seen:
+            return None
+        seen.add((fs.sf.rel, "default"))
+        code, bare = fs.v.code, fs.v.bare
+        m_fn = EXPORT_DEFAULT_FN.search(code)
+        if m_fn:
+            fn_name = m_fn.group(1) or "default"
+            if m_fn.group(1):
+                span = next(((a, b) for n, a, b in fs.defs or [] if n == fn_name and a >= m_fn.start()), None)
+                if span is not None:
+                    return fs, span[0], span[1], fn_name
+            brace = bare.find("{", m_fn.end() - 1)
+            end = match_close(bare, brace) if brace >= 0 else -1
+            if end > m_fn.start():
+                return fs, m_fn.start(), end + 1, fn_name
+        m_id = EXPORT_DEFAULT_IDENT.search(code)
+        if m_id:
+            ident = m_id.group(1)
+            span = next(((a, b) for n, a, b in fs.defs or [] if n == ident), None)
+            if span is not None:
+                return fs, span[0], span[1], ident
+            named, defaults, _ = self._file_import_bindings(fs, by_rel)
+            if ident in named:
+                return self._resolve_export(by_rel[named[ident][0]], named[ident][1], by_rel, seen, depth + 1)
+            if ident in defaults:
+                return self._resolve_default_export(by_rel[defaults[ident]], by_rel, seen, depth + 1)
+        for m in finditer(EXPORT_FROM_NAMED, code):
+            target = self.resolve_import(fs, m.group(2))
+            if target not in by_rel:
+                continue
+            for part in m.group(1).split(","):
+                bits = [x.strip() for x in part.split(" as ")]
+                orig = bits[0].replace("type ", "").strip()
+                if bits[-1] == "default" and orig:
+                    got = self._resolve_export(by_rel[target], orig, by_rel, seen, depth + 1)
+                    if got is not None:
+                        return got
+        return None
+
+    def _resolve_export(self, fs: FileState, name: str, by_rel: Dict[str, "FileState"],
+                        seen: Optional[Set[Tuple[str, str]]] = None, depth: int = 0) -> Optional[Tuple["FileState", int, int, str]]:
+        seen = seen if seen is not None else set()
+        if name == "default":
+            return self._resolve_default_export(fs, by_rel, seen, depth)
+        if depth > 3 or (fs.sf.rel, name) in seen:
+            return None
+        seen.add((fs.sf.rel, name))
+        span = next(((a, b) for n, a, b in fs.defs or [] if n == name), None)
+        if span is not None:
+            return fs, span[0], span[1], name
+        for m in finditer(CJS_EXPORTS_PROP, fs.v.code):
+            if m.group(1) == name:
+                local_span = next(((a, b) for n, a, b in fs.defs or [] if n == m.group(2)), None)
+                if local_span is not None:
+                    return fs, local_span[0], local_span[1], m.group(2)
+        for m in finditer(CJS_EXPORTS_OBJ, fs.v.code):
+            close = match_close(fs.v.bare, m.end() - 1)
+            if close > m.end() - 1:
+                for item in fs.v.code[m.end():close].split(","):
+                    kv = [p.strip() for p in item.split(":", 1)]
+                    key = kv[0]
+                    val = kv[1] if len(kv) == 2 else key
+                    if key == name and re.fullmatch(r"[A-Za-z_$][\w$]*", val):
+                        local_span = next(((a, b) for n, a, b in fs.defs or [] if n == val), None)
+                        if local_span is not None:
+                            return fs, local_span[0], local_span[1], val
+        for m in finditer(EXPORT_FROM_NAMED, fs.v.code):
+            target = self.resolve_import(fs, m.group(2))
+            if target not in by_rel:
+                continue
+            for part in m.group(1).split(","):
+                bits = [x.strip() for x in part.split(" as ")]
+                orig = bits[0].replace("type ", "").strip()
+                exported = bits[-1]
+                if exported == name and orig:
+                    got = self._resolve_export(by_rel[target], orig, by_rel, seen, depth + 1)
+                    if got is not None:
+                        return got
+        for m in finditer(EXPORT_STAR, fs.v.code):
+            target = self.resolve_import(fs, m.group(1))
+            if target in by_rel:
+                got = self._resolve_export(by_rel[target], name, by_rel, seen, depth + 1)
+                if got is not None:
+                    return got
+        return None
+
+    def compute_classes(self) -> None:
+        """Index ES/TS classes, inheritance, constructor DI fields, `new Class()` vars, singletons, and factories."""
+        self.classes.clear()
+        self.var_classes.clear()
+        self.factory_classes.clear()
+        by_rel = {fs.sf.rel: fs for fs in self.files}
+        for fs in self.files:
+            code, bare = fs.v.code, fs.v.bare
+            for m in finditer(CLASS_DEF, bare):
+                cls_name = m.group(1)
+                base_name = m.group(2)
+                brace = m.end() - 1
+                end = match_close(bare, brace)
+                if end <= brace:
+                    continue
+                methods: Dict[str, Tuple[FileState, int, int]] = {}
+                for dname, da, db in fs.defs or ():
+                    if brace <= da < db <= end + 1 and dname != cls_name:
+                        methods.setdefault(dname, (fs, da, db))
+                ctor_fields: Dict[str, str] = {}
+                cm = re.search(r"\bconstructor\s*\(", bare[brace:end])
+                if cm:
+                    po = brace + cm.end() - 1
+                    pc = match_close(bare, po)
+                    ctor_sig = code[po + 1:pc] if pc > po else ""
+                    param_types: Dict[str, str] = {}
+                    for part in ctor_sig.split(","):
+                        pm = re.search(
+                            r"(?:\b(?:private|protected|public|readonly)\b\s+)*([A-Za-z_$][\w$]*)\s*(?:\?\s*)?:\s*([A-Za-z_$][\w$]*)",
+                            part,
+                        )
+                        if pm:
+                            param_types[pm.group(1)] = pm.group(2)
+                            if re.search(r"\b(?:private|protected|public|readonly)\b", part):
+                                ctor_fields[pm.group(1)] = pm.group(2)
+                    c_brace = bare.find("{", pc, end) if pc > po else -1
+                    cb_end = match_close(bare, c_brace) if c_brace >= 0 else -1
+                    cbody = code[c_brace + 1:cb_end] if cb_end > c_brace else ""
+                    for fm in re.finditer(r"\bthis\.([A-Za-z_$][\w$]*)\s*=\s*(?:new\s+([A-Za-z_$][\w$]*)\s*\(|([A-Za-z_$][\w$]*)\s*;)", cbody):
+                        if fm.group(2):
+                            ctor_fields[fm.group(1)] = fm.group(2)
+                        elif fm.group(3) and fm.group(3) in param_types:
+                            ctor_fields[fm.group(1)] = param_types[fm.group(3)]
+                self.classes[(fs.sf.rel, cls_name)] = {
+                    "fs": fs, "start": m.start(), "end": end + 1, "base_name": base_name,
+                    "base_key": None, "methods": methods, "ctor_fields": ctor_fields,
+                }
+
+        def _find_class(fs: FileState, cname: str) -> Optional[Tuple[str, str]]:
+            if (fs.sf.rel, cname) in self.classes:
+                return fs.sf.rel, cname
+            named, defaults, _ = self._file_import_bindings(fs, by_rel)
+            if cname in named:
+                rel, orig = named[cname]
+                rel = self._resolve_module_file(by_rel[rel], orig, by_rel) or rel
+                if (rel, orig) in self.classes:
+                    return rel, orig
+            if cname in defaults:
+                rel = self._resolve_module_file(by_rel[defaults[cname]], "default", by_rel) or defaults[cname]
+                for (r, cn) in self.classes:
+                    if r == rel:
+                        return r, cn
+            return None
+
+        for (_rel, _cname), info in self.classes.items():
+            if info["base_name"]:
+                info["base_key"] = _find_class(info["fs"], info["base_name"])
+
+        for fs in self.files:
+            for m in finditer(NEW_ASSIGN, fs.v.code):
+                cls_key = _find_class(fs, m.group(2))
+                if cls_key is not None:
+                    self.var_classes[(fs.sf.rel, m.group(1))] = cls_key
+            for fname, a, b in fs.defs or ():
+                rm = re.search(r"\breturn\s+new\s+([A-Za-z_$][\w$]*)\s*\(", fs.v.code[a:b])
+                if rm:
+                    cls_key = _find_class(fs, rm.group(1))
+                    if cls_key is not None:
+                        self.factory_classes[(fs.sf.rel, fname)] = cls_key
+
+        for _ in range(3):
+            for fs in self.files:
+                named, _, _ = self._file_import_bindings(fs, by_rel)
+                for alias, (target, orig) in named.items():
+                    resolved_rel = self._resolve_module_file(by_rel[target], orig, by_rel) or target
+                    if (resolved_rel, orig) in self.var_classes:
+                        self.var_classes[(fs.sf.rel, alias)] = self.var_classes[(resolved_rel, orig)]
+                    if (resolved_rel, orig) in self.factory_classes:
+                        self.factory_classes[(fs.sf.rel, alias)] = self.factory_classes[(resolved_rel, orig)]
+
+    def _resolve_class_method(self, cls_key: Tuple[str, str], method: str, depth: int = 0) -> Optional[Tuple[FileState, int, int]]:
+        if depth > 4:
+            return None
+        info = self.classes.get(cls_key)
+        if info is None:
+            return None
+        hit = info["methods"].get(method)
+        if hit is not None:
+            return hit
+        if info["base_key"]:
+            return self._resolve_class_method(info["base_key"], method, depth + 1)
+        return None
+
+    def compute_func_summaries(self) -> None:
+        """Compute lightweight per-function return-sanitizer, request-source, callback, and tool-wrapper summaries."""
+        self.func_summaries.clear()
+        by_rel = {fs.sf.rel: fs for fs in self.files}
+        all_sinks = {"nosql", *SINK_SANITIZERS}
+        coerced_rx = re.compile(
+            r"^\s*(?:Number|parseInt|parseFloat|BigInt|Boolean|Math\.\w+)\s*\([^;\n]+\)\s*$"
+            r"|^\s*\+\s*[A-Za-z_$][\w$.]*(?:\s*\(\s*[^;\n]+\s*\))?\s*$"
+        )
+
+        def _return_exprs(fs: FileState, a: int, b: int) -> List[Tuple[str, str]]:
+            raw, bare = fs.v.code, fs.v.bare
+            span = fs.param_spans.get((a, b))
+            start_rel = (span[1] - a + 1) if span and span[1] >= a else 0
+            sub_b = bare[a:b]
+            brace_rel = sub_b.find("{", start_rel)
+            arrow_rel = sub_b.find("=>", start_rel)
+            if arrow_rel != -1 and (brace_rel == -1 or arrow_rel < brace_rel):
+                expr_c = raw[a + arrow_rel + 2:b].strip().rstrip(";").strip()
+                expr_b = bare[a + arrow_rel + 2:b].strip().rstrip(";").strip()
+                return [(expr_c, expr_b)] if expr_c else []
+            if brace_rel == -1:
+                return []
+            close = match_close(bare, a + brace_rel)
+            if close <= a + brace_rel:
+                return []
+            body_c = raw[a + brace_rel + 1:close]
+            body_b = bare[a + brace_rel + 1:close]
+            exprs: List[Tuple[str, str]] = []
+            for rm in re.finditer(r"\breturn\s+", body_b):
+                end = stmt_end(body_b, rm.end())
+                ec = body_c[rm.end():end].strip().rstrip(";").strip()
+                eb = body_b[rm.end():end].strip().rstrip(";").strip()
+                if ec:
+                    exprs.append((ec, eb))
+            return exprs
+
+        for fs in self.files:
+            for _fname, a, b in fs.defs or ():
+                params = self._params(fs, a, b)
+                pnames = [p for grp in params for p in grp]
+                exprs = _return_exprs(fs, a, b)
+                ret_safe: Set[str] = set()
+                if exprs:
+                    safe_sets: List[Set[str]] = []
+                    for ec, eb in exprs:
+                        cur_safe: Set[str] = set()
+                        if coerced_rx.match(eb) or (
+                            re.search(UNIVERSAL_SANITIZER, ec) and not _has_real_sanitizer(ec, eb, "", fs.noop_calls) ^ _has_real_sanitizer(ec, eb, "", fs.noop_calls)
+                        ):
+                            if _has_real_sanitizer(ec, eb, "", fs.noop_calls) or coerced_rx.match(eb):
+                                cur_safe = set(all_sinks)
+                        if cur_safe != all_sinks:
+                            for s in all_sinks:
+                                if _has_real_sanitizer(ec, eb, s, fs.noop_calls):
+                                    cur_safe.add(s)
+                        safe_sets.append(cur_safe)
+                    ret_safe = set.intersection(*safe_sets) if safe_sets else set()
+
+                ret_src: Set[str] = set()
+                ret_src_safe: Set[str] = set()
+                src_rx_extra = None
+                if pnames:
+                    joined = "|".join(re.escape(p) for p in pnames)
+                    src_rx_extra = re.compile(rf"\b(?:{joined})\s*\.\s*(?:body|query|params|headers|cookies|files?|nextUrl)\b")
+                for ec, eb in exprs:
+                    if USER_SRC.search(ec) or (src_rx_extra is not None and src_rx_extra.search(ec)):
+                        ret_src.add("user")
+                        ret_src_safe = {s for s in all_sinks if _has_real_sanitizer(ec, eb, s, fs.noop_calls)}
+                if ret_src:
+                    ret_safe = set()
+
+                ret_param_idxs: Set[int] = set()
+                if ret_safe != all_sinks:
+                    for i, grp in enumerate(params):
+                        for p in grp:
+                            rxp = ident_re(p)
+                            if any(rxp.search(eb) for _ec, eb in exprs):
+                                ret_param_idxs.add(i)
+
+                cb_flows: List[Tuple[int, int]] = []
+                body_b = fs.v.bare[a:b]
+                for j, grp in enumerate(params):
+                    for cb_name in grp:
+                        for cm in finditer(rf"(?<![\w$.]){re.escape(cb_name)}\s*\(", body_b):
+                            c_args = split_args(body_b, cm.end(), max(cm.end(), match_close(body_b, cm.end() - 1)))
+                            for ax, ay in c_args:
+                                arg_b = body_b[ax:ay]
+                                for i, sgrp in enumerate(params):
+                                    if i != j and any(ident_re(sp).search(arg_b) for sp in sgrp):
+                                        cb_flows.append((i, j))
+
+                tool_idx: Optional[int] = None
+                for tm in finditer(TOOL_REGISTRATION, body_b):
+                    t_open = body_b.find("(", tm.start(), tm.end() + 1)
+                    t_close = match_close(body_b, t_open) if t_open >= 0 else -1
+                    if t_close > t_open:
+                        for ax, ay in split_args(body_b, t_open + 1, t_close):
+                            t_arg = body_b[ax:ay].strip()
+                            for j, grp in enumerate(params):
+                                if t_arg in grp:
+                                    tool_idx = j
+                                    break
+                        if tool_idx is not None:
+                            break
+
+                self.func_summaries[(fs.sf.rel, a, b)] = {
+                    "returns_safe_for": ret_safe,
+                    "returns_source": ret_src,
+                    "return_source_safe": ret_src_safe,
+                    "returns_param": ret_param_idxs,
+                    "callback_flows": cb_flows,
+                    "tool_wrapper_param": tool_idx,
+                }
+
+        def _bind_summary(dst_fs: FileState, local_name: str, target_fs: FileState, sa: int, sb: int) -> None:
+            summ = self.func_summaries.get((target_fs.sf.rel, sa, sb))
+            if not summ:
+                return
+            if summ["returns_safe_for"]:
+                dst_fs.func_sanitizers[local_name] = set(summ["returns_safe_for"])
+            if summ["returns_source"]:
+                dst_fs.source_funcs[local_name] = set(summ["return_source_safe"])
+            if summ["returns_param"]:
+                dst_fs.pass_through_funcs[local_name] = set(summ["returns_param"])
+            if summ["callback_flows"]:
+                dst_fs.callback_funcs[local_name] = list(summ["callback_flows"])
+            if summ["tool_wrapper_param"] is not None:
+                dst_fs.tool_wrappers[local_name] = summ["tool_wrapper_param"]
+
+        for fs in self.files:
+            fs.func_sanitizers = {}
+            fs.source_funcs = {}
+            fs.pass_through_funcs = {}
+            fs.callback_funcs = {}
+            fs.tool_wrappers = {}
+
+            for name, a, b in fs.defs or ():
+                _bind_summary(fs, name, fs, a, b)
+            named, defaults, _ = self._file_import_bindings(fs, by_rel)
+            for alias, (target, orig) in named.items():
+                resolved = self._resolve_export(by_rel[target], orig, by_rel)
+                if resolved is not None:
+                    _bind_summary(fs, alias, resolved[0], resolved[1], resolved[2])
+            for alias, target in defaults.items():
+                resolved = self._resolve_default_export(by_rel[target], by_rel)
+                if resolved is not None:
+                    _bind_summary(fs, alias, resolved[0], resolved[1], resolved[2])
+
+    @staticmethod
+    def _is_auth_guard_body(body: str) -> bool:
+        if H.AUTH_EVIDENCE.search(body) or H.ADMIN_ROLE_EVIDENCE.search(body):
+            return True
+        if re.search(r"\b40[13]\b|\bUnauthorized\w*|\bForbidden\w*", body) and re.search(
+                r"\b(?:req|request|context|ctx|headers|authorization|cookie|session|token|user|auth)\b", body, re.I):
+            return True
+        return False
+
+    def _middleware_auth_status(self, fs: FileState, expr: str, by_rel: Dict[str, "FileState"]) -> bool:
+        """Determine whether middleware/guard expression `expr` enforces authentication."""
+        not_auth = re.compile(r"(?:session|cookieSession|expressSession|passport\s*\.\s*(?:initialize|session))\s*\(")
+        if not expr.strip():
+            return False
+        if H.CUSTOM.is_auth(expr):
+            return True
+        named, defaults, _ = self._file_import_bindings(fs, by_rel)
+        local_defs = {n: (a, b) for n, a, b in fs.defs or ()}
+        tokens = re.findall(r"\b([A-Za-z_$][\w$]*)\b", expr)
+        for tok in tokens:
+            if tok in ("new", "async", "function", "return", "true", "false", "null", "undefined",
+                       "req", "res", "next", "useGlobalGuards", "UseGuards", "APP_GUARD", "provide"):
+                continue
+            body: Optional[str] = None
+            if tok in local_defs:
+                a, b = local_defs[tok]
+                body = fs.v.code[a:b]
+            elif tok in named:
+                target, orig = named[tok]
+                resolved = self._resolve_export(by_rel[target], orig, by_rel)
+                if resolved is not None:
+                    body = resolved[0].v.code[resolved[1]:resolved[2]]
+                else:
+                    rel = self._resolve_module_file(by_rel[target], orig, by_rel) or target
+                    cls_info = self.classes.get((rel, orig))
+                    if cls_info is not None:
+                        body = cls_info["fs"].v.code[cls_info["start"]:cls_info["end"]]
+            elif tok in defaults:
+                target = defaults[tok]
+                resolved = self._resolve_default_export(by_rel[target], by_rel)
+                if resolved is not None:
+                    body = resolved[0].v.code[resolved[1]:resolved[2]]
+            else:
+                cls_info = self.classes.get((fs.sf.rel, tok))
+                if cls_info is not None:
+                    body = cls_info["fs"].v.code[cls_info["start"]:cls_info["end"]]
+            if body is not None:
+                if self._is_auth_guard_body(body):
+                    return True
+                continue  # defined in project, body has no auth enforcement: do not trust the name
+            if (H.AUTH_MIDDLEWARE.search(tok) or H.NAMED_GUARD_MW.search(tok)) and not not_auth.search(expr):
+                return True
+        return False
+
     def compute_llm_funcs(self) -> None:
         """Functions that call a model, directly or through up to three levels of other such functions.
         Each function's own facts (calls a model itself; which names it calls) are kept in its file's state,
@@ -746,10 +1562,122 @@ class JsScanner:
         fs.base_taint = {n: {sc: set(k) for sc, k in by.items()} for n, by in fs.taint.items()}
 
     @staticmethod
+    def _inline_cb_params(code: str, bare: str, arg_a: int, arg_b: int) -> Optional[Tuple[List[str], int, int]]:
+        seg_b = bare[arg_a:arg_b]
+        f = TOOL_HANDLER.search(seg_b)
+        if not f:
+            return None
+        grp = next(i for i in (1, 2, 3) if f.group(i))
+        at = arg_a + f.start(grp)
+        if grp == 3:
+            return [f.group(3)], arg_a, arg_b
+        p_close = match_close(bare, at)
+        if p_close < 0 or not re.match(r"\s*(?::[^=>{\n]{1,80})?(?:=>|\{)", bare[p_close + 1:p_close + 90]):
+            return None
+        names: List[str] = []
+        for x, y in split_args(bare, at + 1, p_close):
+            piece = code[x:y].strip()
+            if piece.startswith("{"):
+                end = match_close(bare[x:y].strip(), 0)
+                if end > 0:
+                    names.extend(_decl_names(piece[:end + 1]))
+            else:
+                n = re.match(r"(?:\.\.\.)?\s*([A-Za-z_$][\w$]*)", piece)
+                if n:
+                    names.append(n.group(1))
+        return (names, arg_a, arg_b) if names else None
+
+    @staticmethod
     def _fixpoint(fs: FileState) -> None:
         code, bare = fs.v.code, fs.v.bare
+
+        def _propagate_callbacks() -> bool:
+            added = False
+            # Array.map/forEach/filter/... with inline arrow/function callback
+            for m in finditer(ARRAY_CB_CALL, bare):
+                close_c = match_close(bare, m.end() - 1)
+                if close_c < 0:
+                    continue
+                args = split_args(bare, m.end(), close_c)
+                if not args:
+                    continue
+                cb_info = JsScanner._inline_cb_params(code, bare, args[0][0], args[0][1])
+                if cb_info is None:
+                    continue
+                recv_start = max(bare.rfind(";", 0, m.start()), bare.rfind("\n", 0, m.start()),
+                                 bare.rfind("=", 0, m.start()), bare.rfind("(", 0, m.start()),
+                                 bare.rfind("{", 0, m.start()), -1) + 1
+                kinds = fs.kinds(code[recv_start:m.start()], bare[recv_start:m.start()], m.start())
+                if kinds:
+                    pnames, cb_a, cb_b = cb_info
+                    if pnames:
+                        added |= fs.add_taint(pnames[0], (cb_a, cb_b), kinds)
+            # Promise .then(cb)
+            for m in finditer(PROMISE_THEN, bare):
+                close_c = match_close(bare, m.end() - 1)
+                if close_c < 0:
+                    continue
+                args = split_args(bare, m.end(), close_c)
+                if not args:
+                    continue
+                cb_info = JsScanner._inline_cb_params(code, bare, args[0][0], args[0][1])
+                if cb_info is None:
+                    continue
+                then_kinds: Set[str] = set()
+                pre_end = m.start()
+                while pre_end > 0 and bare[pre_end - 1] in " \t\n":
+                    pre_end -= 1
+                if pre_end > 0 and bare[pre_end - 1] == ")":
+                    # Find matching '(' of callee(...)
+                    par_depth = 1
+                    open_p = pre_end - 2
+                    while open_p >= 0 and par_depth > 0:
+                        if bare[open_p] == ")":
+                            par_depth += 1
+                        elif bare[open_p] == "(":
+                            par_depth -= 1
+                        open_p -= 1
+                    open_p += 1
+                    if par_depth == 0:
+                        nm = re.search(r"([A-Za-z_$][\w$]*)\s*$", bare[max(0, open_p - 60):open_p])
+                        if nm and nm.group(1) in fs.pass_through_funcs:
+                            c_args = split_args(bare, open_p + 1, pre_end - 1)
+                            for idx in fs.pass_through_funcs[nm.group(1)]:
+                                if idx < len(c_args):
+                                    then_kinds |= fs.kinds(code[c_args[idx][0]:c_args[idx][1]],
+                                                           bare[c_args[idx][0]:c_args[idx][1]], open_p)
+                if not then_kinds:
+                    recv_start = max(bare.rfind(";", 0, m.start()), bare.rfind("\n", 0, m.start()),
+                                     bare.rfind("=", 0, m.start()), -1) + 1
+                    then_kinds = fs.kinds(code[recv_start:m.start()], bare[recv_start:m.start()], m.start())
+                if then_kinds:
+                    pnames, cb_a, cb_b = cb_info
+                    if pnames:
+                        added |= fs.add_taint(pnames[0], (cb_a, cb_b), then_kinds)
+            # Local/imported higher-order callback helper calls: withName(src, (n) => ...)
+            if fs.callback_funcs:
+                for m in finditer(CALL_SITE, bare):
+                    flows = fs.callback_funcs.get(m.group(1))
+                    if not flows:
+                        continue
+                    close_c = match_close(bare, m.end() - 1)
+                    if close_c < 0:
+                        continue
+                    args = split_args(bare, m.end(), close_c)
+                    for src_idx, cb_idx in flows:
+                        if src_idx >= len(args) or cb_idx >= len(args):
+                            continue
+                        sa, sb = args[src_idx]
+                        kinds = fs.kinds(code[sa:sb], bare[sa:sb], m.start())
+                        if not kinds:
+                            continue
+                        cb_info = JsScanner._inline_cb_params(code, bare, args[cb_idx][0], args[cb_idx][1])
+                        if cb_info and cb_info[0]:
+                            added |= fs.add_taint(cb_info[0][0], (cb_info[1], cb_info[2]), kinds)
+            return added
+
         for _ in range(6):
-            changed = False
+            changed = _propagate_callbacks()
             for names, a, b, _plain, scope in fs.scoped:
                 GUARD.tick()
                 k = fs.kinds(code[a:b], bare[a:b], a)
@@ -783,6 +1711,14 @@ class JsScanner:
                 safe = ctxs - dirty.get((n, scope), set())
                 if safe:
                     fs.sanitized.setdefault(n, {})[scope] = safe
+        # Strict allowlist regex / IP / UUID validation guards before return/throw sanitize for shell
+        for m in finditer(SAFE_SHELL_REGEX, code):
+            pat, vname = m.group(1), m.group(2) or m.group(3)
+            if pat and not _safe_js_shell_pattern(pat):
+                continue
+            close_p = match_close(bare, code.find("(", m.start()))
+            if vname and close_p > 0 and re.match(r"\s*\{?\s*(?:return|throw)\b", code[close_p + 1:close_p + 80]):
+                fs.sanitized.setdefault(vname, {}).setdefault(fs.scope_of(m.start()), set()).add("shell")
         # `const p = path.resolve(base, name); if (!p.startsWith(base + path.sep)) return ...`: contained under base
         # the guard counts for the whole function, not only for uses after it (a known simplification)
         for m in finditer(PATH_PREFIX_GUARD, code):
@@ -838,40 +1774,164 @@ class JsScanner:
             return {s for s in ("nosql", *SINK_SANITIZERS) if not fs.kinds(code[x:y], bare[x:y], x, sink=s)}
 
         local = {name: (a, b) for name, a, b in fs.defs or []}
-        imported = {}
-        for m in finditer(IMPORT_NAMED, code):
-            target = self.resolve_import(fs, m.group(2))
-            if target in by_rel:
-                for part in m.group(1).split(","):
-                    bits = [x.strip() for x in part.split(" as ")]
-                    if bits[0]:
-                        imported[bits[-1]] = (target, bits[0].replace("type ", "").strip())
-        names = set(local) | set(imported)
-        if not names:
-            return
-        for m in finditer(CALL_SITE, bare):
-            name = m.group(1)
-            if name not in names:
-                continue
-            if name in local:
-                callee_fs, (a, b) = fs, local[name]
-                if a <= m.start() < b and code[a:m.start()].count("(") == 0:
-                    continue  # the definition itself
-            else:
-                rel, original = imported[name]
-                callee_fs = by_rel[rel]
-                span = next(((a, b) for n, a, b in callee_fs.defs or [] if n == original), None)
-                if span is None:
-                    continue
-                a, b = span
+        imported, defaults, namespaces = self._file_import_bindings(fs, by_rel)
+
+        def _resolve_fn(fn_name: str) -> Optional[Tuple[FileState, int, int]]:
+            if fn_name in local:
+                return fs, local[fn_name][0], local[fn_name][1]
+            if fn_name in imported:
+                rel, orig = imported[fn_name]
+                got = self._resolve_export(by_rel[rel], orig, by_rel)
+                if got is not None:
+                    return got[0], got[1], got[2]
+            if fn_name in defaults:
+                got = self._resolve_default_export(by_rel[defaults[fn_name]], by_rel)
+                if got is not None:
+                    return got[0], got[1], got[2]
+            return None
+
+        def _emit_args(callee_fs: FileState, a: int, b: int, open_paren: int, at: int):
             params = self._params(callee_fs, a, b)
-            for i, (x, y) in enumerate(split_args(bare, m.end(), max(m.end(), match_close(bare, m.end() - 1)))):
+            for i, (x, y) in enumerate(split_args(bare, open_paren + 1, max(open_paren + 1, match_close(bare, open_paren)))):
                 if i >= len(params) or not params[i]:
                     break
-                kinds = fs.kinds(code[x:y], bare[x:y], m.start())
+                kinds = fs.kinds(code[x:y], bare[x:y], at)
                 if kinds:
                     safe = safe_for(x, y)
                     for p in params[i]:
+                        yield callee_fs, a, b, p, kinds, safe
+
+        # Plain calls: foo(args) (local, named, or default import)
+        plain_names = set(local) | set(imported) | set(defaults)
+        if plain_names:
+            for m in finditer(CALL_SITE, bare):
+                name = m.group(1)
+                if name not in plain_names:
+                    continue
+                if name in local:
+                    callee_fs, (a, b) = fs, local[name]
+                    if a <= m.start() < b and code[a:m.start()].count("(") == 0:
+                        continue  # the definition itself
+                else:
+                    target = _resolve_fn(name)
+                    if target is None:
+                        continue
+                    callee_fs, a, b = target
+                yield from _emit_args(callee_fs, a, b, m.end() - 1, m.start())
+
+        # Namespace / CommonJS / singleton instance method calls: docs.read(args)
+        for m in finditer(r"(?<!\.)\b([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(", bare):
+            obj, method = m.group(1), m.group(2)
+            if obj == "this":
+                continue
+            target = None
+            cls_key = self.var_classes.get((fs.sf.rel, obj))
+            if cls_key is not None:
+                target = self._resolve_class_method(cls_key, method)
+            elif obj in namespaces:
+                got = self._resolve_export(by_rel[namespaces[obj]], method, by_rel)
+                if got is not None:
+                    target = (got[0], got[1], got[2])
+            if target is not None:
+                yield from _emit_args(target[0], target[1], target[2], m.end() - 1, m.start())
+
+        # Constructor-injected field method calls: this.docs.read(args)
+        for m in finditer(r"\bthis\s*\.\s*([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(", bare):
+            field, method = m.group(1), m.group(2)
+            encl = next(
+                (info for (r, _cn), info in self.classes.items() if r == fs.sf.rel and info["start"] <= m.start() < info["end"]),
+                None,
+            )
+            if encl is None or field not in encl["ctor_fields"]:
+                continue
+            type_name = encl["ctor_fields"][field]
+            cls_key = None
+            if (fs.sf.rel, type_name) in self.classes:
+                cls_key = (fs.sf.rel, type_name)
+            elif type_name in imported:
+                rel, orig = imported[type_name]
+                rel = self._resolve_module_file(by_rel[rel], orig, by_rel) or rel
+                if (rel, orig) in self.classes:
+                    cls_key = (rel, orig)
+            elif type_name in defaults:
+                rel = self._resolve_module_file(by_rel[defaults[type_name]], "default", by_rel) or defaults[type_name]
+                cls_key = next((k for k in self.classes if k[0] == rel), None)
+            if cls_key is not None:
+                target = self._resolve_class_method(cls_key, method)
+                if target is not None:
+                    yield from _emit_args(target[0], target[1], target[2], m.end() - 1, m.start())
+
+        # Factory function dispatch: store().read(args)
+        for m in finditer(r"\b([A-Za-z_$][\w$]*)\s*\(\s*([^()\n]{0,80})\s*\)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(", bare):
+            fname, method = m.group(1), m.group(3)
+            resolved_fn = _resolve_fn(fname)
+            f_cls = self.factory_classes.get((fs.sf.rel, fname))
+            if f_cls is None and resolved_fn is not None:
+                rfs, ra, _rb = resolved_fn
+                rname = next((n for n, a0, _b0 in rfs.defs or () if a0 == ra), None)
+                if rname:
+                    f_cls = self.factory_classes.get((rfs.sf.rel, rname))
+            if f_cls is not None:
+                target = self._resolve_class_method(f_cls, method)
+                if target is not None:
+                    yield from _emit_args(target[0], target[1], target[2], m.end() - 1, m.start())
+
+        # Handler tables: const actions = { read: readDoc, ... }; actions[op](arg)
+        tables: Dict[str, List[str]] = {}
+        for m in finditer(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]{1,80})?=\s*\{", bare):
+            close_b = match_close(bare, m.end() - 1)
+            if close_b <= m.end() - 1:
+                continue
+            entries: List[str] = []
+            for item in bare[m.end():close_b].split(","):
+                item = item.strip()
+                if not item or "=>" in item or "(" in item:
+                    continue
+                val = item.split(":", 1)[1].strip() if ":" in item else item
+                if re.fullmatch(r"[A-Za-z_$][\w$]*", val):
+                    entries.append(val)
+            if entries:
+                tables[m.group(1)] = entries
+        if tables:
+            for m in finditer(r"\b([A-Za-z_$][\w$]*)\s*\[", bare):
+                tname = m.group(1)
+                if tname not in tables:
+                    continue
+                b_close = match_close(bare, m.end() - 1)
+                if b_close < 0:
+                    continue
+                tail = bare[b_close + 1:]
+                cm = re.match(r"\s*\(", tail)
+                if cm:
+                    open_p = b_close + cm.end()
+                    for fn_ref in tables[tname]:
+                        target = _resolve_fn(fn_ref)
+                        if target is not None:
+                            yield from _emit_args(target[0], target[1], target[2], open_p, m.start())
+
+        # Array higher-order function reference: names.map(readDoc)
+        for m in finditer(ARRAY_CB_CALL, bare):
+            close_c = match_close(bare, m.end() - 1)
+            if close_c < 0:
+                continue
+            args = split_args(bare, m.end(), close_c)
+            if not args:
+                continue
+            cb_name = bare[args[0][0]:args[0][1]].strip()
+            if not re.fullmatch(r"[A-Za-z_$][\w$]*", cb_name):
+                continue
+            target = _resolve_fn(cb_name)
+            if target is None:
+                continue
+            recv_start = max(bare.rfind(";", 0, m.start()), bare.rfind("\n", 0, m.start()),
+                             bare.rfind("=", 0, m.start()), bare.rfind("(", 0, m.start()), -1) + 1
+            kinds = fs.kinds(code[recv_start:m.start()], bare[recv_start:m.start()], m.start())
+            if kinds:
+                callee_fs, a, b = target
+                params = self._params(callee_fs, a, b)
+                if params and params[0]:
+                    safe = safe_for(recv_start, m.start())
+                    for p in params[0]:
                         yield callee_fs, a, b, p, kinds, safe
 
     @staticmethod
@@ -1006,13 +2066,33 @@ class JsScanner:
                     if name not in ("extra", "context", "ctx", "signal", "options", "_extra", "runManager", "config"):
                         fs.add_taint(name, (at, close), {"tool"})
 
-    def compute_mount_auth(self) -> None:
-        """Express-style `app.use(requireAuth)` and `app.use('/x', requireAuth, router)` protection."""
-        not_auth = re.compile(r"(?:session|cookieSession|expressSession|passport\s*\.\s*(?:initialize|session))\s*\(")
+        if fs.tool_wrappers:
+            for m in finditer(CALL_SITE, bare):
+                cb_idx = fs.tool_wrappers.get(m.group(1))
+                if cb_idx is None:
+                    continue
+                close = match_close(bare, m.end() - 1)
+                if close < 0:
+                    continue
+                args = split_args(bare, m.end(), close)
+                if cb_idx >= len(args):
+                    continue
+                cb_info = self._inline_cb_params(code, bare, args[cb_idx][0], args[cb_idx][1])
+                if cb_info is None:
+                    continue
+                for name in cb_info[0]:
+                    if name not in ("extra", "context", "ctx", "signal", "options", "_extra", "runManager", "config"):
+                        fs.add_taint(name, (cb_info[1], cb_info[2]), {"tool"})
 
-        def is_auth(c: str) -> bool:
-            return (bool(H.AUTH_MIDDLEWARE.search(c) or H.NAMED_GUARD_MW.search(c)) and not not_auth.search(c)) \
-                or H.CUSTOM.is_auth(c)
+    def compute_mount_auth(self) -> None:
+        """Express-style `app.use(requireAuth)`, barrel mounts, and NestJS global guards."""
+        by_rel = {fs.sf.rel: fs for fs in self.files}
+        self.nest_global_guards = any(
+            NEST_GLOBAL_GUARD.search(fs.v.bare)
+            and self._middleware_auth_status(fs, m.group(0) + fs.v.code[m.end():m.end() + 120], by_rel)
+            for fs in self.files
+            for m in finditer(NEST_GLOBAL_GUARD, fs.v.bare)
+        )
 
         # to a fixed point: a router mounted behind auth passes it on to the routers it mounts (nested routers)
         for fs in [f for _ in range(4) for f in self.files]:
@@ -1028,11 +2108,11 @@ class JsScanner:
                 last = mw[-1]
                 target = None
                 if re.fullmatch(r"[A-Za-z_$][\w$]*", last) and last in imports:
-                    target = self.resolve_import(fs, imports[last])
+                    target = self._resolve_imported_module(fs, last, imports, by_rel)
                 if target:
-                    if global_auth or any(is_auth(c) for c in mw[:-1]):
+                    if global_auth or any(self._middleware_auth_status(fs, c, by_rel) for c in mw[:-1]):
                         self.authed_files.add(target)
-                elif any(is_auth(c) for c in mw):
+                elif any(self._middleware_auth_status(fs, c, by_rel) for c in mw):
                     global_auth = True  # protects routes and routers registered after this line
                     fs.sf.cache.setdefault("auth_from", m.start())
 
@@ -1084,8 +2164,13 @@ class JsScanner:
             elif "tool" in kinds:
                 self.add(fs, "LLM005", off, f"An agent tool passes a model-chosen argument to {what}.",
                          "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high", "tool", kind_rule)
-            elif plain_msg and not (kind_rule == "BE002" and (fs.sf.is_one_off or BUILD_SCRIPT.search(fs.sf.rel))):
-                self.add(fs, kind_rule, off, plain_msg, plain_sev)  # a build or bin script runs the developer's own commands
+            elif plain_msg and not (kind_rule == "BE002" and (fs.sf.is_one_off or BUILD_SCRIPT.search(fs.sf.rel) or CLI_ENTRYPOINT.search(code))):
+                self.add(fs, kind_rule, off, plain_msg, plain_sev)  # a build, bin or CLI script runs the developer's own commands
+
+        def _shell_sanitized(arg_c: str, arg_b: str, off: int) -> bool:
+            if fs.kinds(arg_c, arg_b, off, sink="") and not fs.kinds(arg_c, arg_b, off, sink="shell"):
+                return True
+            return _has_real_sanitizer(arg_c, arg_b, "shell", fs.noop_calls)
 
         # command execution
         if has_cp:
@@ -1095,18 +2180,21 @@ class JsScanner:
             for m in finditer(r"(?<![\w$.])(?:exec|execSync)\s*\(|\b(?:child_process|cp|childProcess)\s*\.\s*(?:exec|execSync)\s*\(" + alias_rx, bare):
                 args = self.call_args(fs, m.end() - 1)
                 if args and not is_static_string(args[0][0]):
-                    report("BE002", m.start(), fs.kinds(args[0][0], args[0][1], m.start(), sink="shell"), "a shell command", "critical",
-                           "Shell command built from a variable; if any part comes from users or a model this is command injection.",
-                           "medium")
+                    k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
+                    plain = "" if _shell_sanitized(args[0][0], args[0][1], m.start()) else (
+                        "Shell command built from a variable; if any part comes from users or a model this is command injection."
+                    )
+                    report("BE002", m.start(), k, "a shell command", "critical", plain, "medium")
             for m in finditer(r"(?<![\w$])(?:spawn|spawnSync|execFile|execFileSync)\s*\(", bare):
                 args = self.call_args(fs, m.end() - 1)
                 if not args:
                     continue
                 joined = " ".join(a[0] for a in args)
                 if re.search(r"\bshell\s*:\s*true", joined):
-                    k = fs.kinds(joined, " ".join(a[1] for a in args), m.start(), sink="shell")
-                    report("BE002", m.start(), k, "a spawned process", "high",
-                           "Process spawned with shell: true and a dynamic command.", "medium")
+                    joined_b = " ".join(a[1] for a in args)
+                    k = fs.kinds(joined, joined_b, m.start(), sink="shell")
+                    plain = "" if _shell_sanitized(joined, joined_b, m.start()) else "Process spawned with shell: true and a dynamic command."
+                    report("BE002", m.start(), k, "a spawned process", "high", plain, "medium")
                 else:
                     k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")  # without a shell only the program name is dangerous
                     if k & {"user", "llm"}:
@@ -1243,7 +2331,7 @@ class JsScanner:
                 if self.mongo_sanitized:
                     continue
                 # `{ email: { $eq: req.body.email } }` compares the value as a literal: the usual fix for operator injection
-                clean_code, clean_bare = _strip_sanitizer_calls(raw_code, raw_bare, "nosql")
+                clean_code, clean_bare = _strip_sanitizer_calls(raw_code, raw_bare, "nosql", fs.noop_calls)
                 direct = bool(re.fullmatch(r"\s*(?:req|request)\s*\.\s*(?:body|query)(?:\s*\.\s*[\w$]+)?\s*", clean_code) or re.search(
                     r":\s*(?:req|request)\s*\.\s*(?:body|query|params)\s*\.\s*[\w$]+\s*(?=[,}])", clean_code))
                 if not direct and clean_code.strip().startswith("{"):
@@ -1371,6 +2459,12 @@ class JsScanner:
                 continue
             if re.match(r"(?:[\w$.]+\s*\(\s*)?`\$\{\s*[\w$.]*\borigin\s*\}/", t_code):
                 continue  # `${url.origin}/signin`: the app's own origin and a fixed path
+            if re.match(r"(?:[\w$.]+\s*\(\s*)?(?:[\w$.]+\.)?(?:nextUrl\s*\.\s*origin|url\s*\.\s*origin|origin)\s*\+\s*['\"`]/(?!/|$)", t_code):
+                continue  # `req.nextUrl.origin + '/signin'`: same origin + fixed local path
+            if re.match(r"`\$\{\s*req\s*\.\s*protocol\s*\}:\/\/\$\{\s*req\s*\.\s*get\s*\(\s*['\"]host['\"]\s*\)\s*\}/[^$\n]*`", t_code):
+                continue  # `${req.protocol}://${req.get('host')}/fixed`
+            if re.match(r"(?:[\w$.]+\s*\.\s*)?(?:router\s*\.\s*path|urlFor|routeUrl)\s*\(", t_code):
+                continue
             if action_file and re.fullmatch(r"[A-Za-z_$][\w$]*", t_code) and self._from_param(fs, m.start(), t_code):
                 continue  # a server action's own argument: a script POSTs it, a link cannot make a victim send it
             k = fs.kinds(t_code, target[1], m.start(), sink="redirect")
@@ -1407,9 +2501,9 @@ class JsScanner:
             if ai_hooks and re.search(r"\b(?:message|msg|m)\s*\.\s*(?:content|text)\b|\bcompletion\b", expr_code):
                 k = set(k) | {"llm"}
             if not k:
-                if UNIVERSAL_SANITIZER.search(expr_code) or SINK_SANITIZERS["html"].search(expr_code) or H.CUSTOM.is_sanitizer(expr_code):
+                if _has_real_sanitizer(expr_code, expr_bare, "html", fs.noop_calls) or H.CUSTOM.is_sanitizer(expr_code):
                     return
-                _sc, stripped_b = _strip_sanitizer_calls(expr_code, expr_bare, "html")
+                _sc, stripped_b = _strip_sanitizer_calls(expr_code, expr_bare, "html", fs.noop_calls)
                 rem = stripped_b
                 for n, ctxs in fs.sanitized.items():
                     if fs.visible(ctxs, off) and "html" in fs.sanitized_at(n, off):
@@ -1780,9 +2874,12 @@ class JsScanner:
     def _route(self, fs: FileState, off: int, path: str, methods: List[str], body: str, framework: str,
                middleware: str = "", known: bool = True) -> None:
         sf = fs.sf
-        auth = bool(H.AUTH_EVIDENCE.search(body) or H.AUTH_MIDDLEWARE.search(middleware) or H.NAMED_GUARD_MW.search(middleware)
-                    or H.CUSTOM.is_auth(middleware + body))
+        by_rel = {f.sf.rel: f for f in self.files}
+        mw_auth = self._middleware_auth_status(fs, middleware, by_rel) if middleware else False
+        auth = bool(H.AUTH_EVIDENCE.search(body) or mw_auth or H.CUSTOM.is_auth(middleware + body))
         if sf.rel in self.authed_files or off > sf.cache.get("auth_from", 10 ** 12):
+            auth = True
+        if framework == "nestjs" and self.nest_global_guards:
             auth = True
         if DEV_ONLY.search(body):
             auth = True  # throws outside development: not reachable in production
@@ -1799,9 +2896,74 @@ class JsScanner:
             params=[next(x for x in p if x) for p in params], resolved=known,
         ))
 
+    def _nest_routes(self, fs: FileState) -> None:
+        code, bare = fs.v.code, fs.v.bare
+        if "@Controller" not in code:
+            return
+        by_rel = {f.sf.rel: f for f in self.files}
+        named, defaults, _ = self._file_import_bindings(fs, by_rel)
+        for m_ctrl in finditer(NEST_CTRL_DECORATOR, code):
+            raw_prefix = (m_ctrl.group(1) or "").strip("'\"`")
+            ctrl_prefix = "/" + raw_prefix.strip("/") if raw_prefix else "/"
+            m_cls = CLASS_DEF.search(bare, m_ctrl.end())
+            if not m_cls or m_cls.start() - m_ctrl.end() > 400:
+                continue
+            cls_name = m_cls.group(1)
+            cls_info = self.classes.get((fs.sf.rel, cls_name))
+            brace = m_cls.end() - 1
+            cls_end = match_close(bare, brace)
+            if cls_end <= brace:
+                continue
+            cls_header = code[m_ctrl.start():m_cls.start()]
+            cls_guards = " ".join(re.findall(r"@UseGuards\s*\(([^()\n]{0,200})\)", cls_header))
+            for m_rt in finditer(NEST_ROUTE_DECORATOR, code[brace:cls_end]):
+                dec_off = brace + m_rt.start()
+                verb = m_rt.group(1).upper()
+                sub = (m_rt.group(3) or "").strip("/")
+                path = join_path(ctrl_prefix, sub) if sub else ctrl_prefix
+                # Guards immediately before or after the route decorator on this method
+                prev_end = max(brace + 1, code.rfind("}", brace, dec_off), code.rfind(";", brace, dec_off))
+                ctx_before = code[max(prev_end, dec_off - 300):dec_off]
+                p_open = bare.find("(", brace + m_rt.end())
+                p_close = match_close(bare, p_open) if p_open >= 0 else -1
+                m_brace = bare.find("{", p_close) if p_close >= 0 else -1
+                m_end = match_close(bare, m_brace) if m_brace >= 0 else -1
+                if m_end <= m_brace:
+                    continue
+                ctx_between = code[brace + m_rt.end():p_open] if p_open > brace + m_rt.end() else ""
+                m_guards = " ".join(re.findall(r"@UseGuards\s*\(([^()\n]{0,200})\)", ctx_before + "\n" + ctx_between))
+                mw = (cls_guards + " " + m_guards).strip()
+                m_body = code[dec_off:m_end + 1]
+                # Follow `this.service.method(...)` into DI service bodies so writes & LLM calls are visible
+                if cls_info is not None:
+                    extra_bodies: List[str] = []
+                    for fm in re.finditer(r"\bthis\s*\.\s*([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*\(", m_body):
+                        type_name = cls_info["ctor_fields"].get(fm.group(1))
+                        if not type_name:
+                            continue
+                        cls_key: Optional[Tuple[str, str]] = None
+                        if (fs.sf.rel, type_name) in self.classes:
+                            cls_key = (fs.sf.rel, type_name)
+                        elif type_name in named:
+                            rel_t, orig = named[type_name]
+                            rel_t = self._resolve_module_file(by_rel[rel_t], orig, by_rel) or rel_t
+                            if (rel_t, orig) in self.classes:
+                                cls_key = (rel_t, orig)
+                        elif type_name in defaults:
+                            rel_t = self._resolve_module_file(by_rel[defaults[type_name]], "default", by_rel) or defaults[type_name]
+                            cls_key = next((k for k in self.classes if k[0] == rel_t), None)
+                        if cls_key is not None:
+                            s_target = self._resolve_class_method(cls_key, fm.group(2))
+                            if s_target is not None:
+                                extra_bodies.append(s_target[0].v.code[s_target[1]:s_target[2]])
+                    if extra_bodies:
+                        m_body += "\n" + "\n".join(extra_bodies)
+                self._route(fs, dec_off, path, [verb], m_body, "nestjs", mw, True)
+
     def extract_routes(self, fs: FileState) -> None:
         sf, code, bare = fs.sf, fs.v.code, fs.v.bare
         rel = sf.rel
+        self._nest_routes(fs)
         if fs.is_framework:
             for m in finditer(ROUTE_CALL, code):
                 if not ROUTER_NAME.match(m.group(1)) or bare[m.start():m.end()].count("(") != 1:
@@ -1851,7 +3013,7 @@ class JsScanner:
                                 body, known = handler, True
                             self._route(fs, pos + cm.start(), path, [method], body, "express", mw, known)
                     pos = close + 1
-        app_route = re.search(r"(?:^|/)app/(.*?)/?route\.[cm]?[jt]s$", rel)
+        app_route = re.search(r"(?:^|/)app/(.*?)/?route\.[cm]?[jt]sx?$", rel)
         kit_route = re.search(r"(?:^|/)src/routes/(.*?)/?\+server\.[jt]s$", rel)
         route_m = app_route or kit_route
         if route_m:

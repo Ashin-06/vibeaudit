@@ -70,6 +70,52 @@ def test_no_drift_passes_and_drift_fails(repo, capsys):
     assert any(f["file"] == "app.py" for f in report["findings"])
 
 
+def test_base_isolates_ignore_and_feedback_and_surfaces_in_reports(repo, capsys):
+    # PR tries to hide app.py via .vibeauditignore and suppress findings via .vibeaudit/feedback.json
+    (repo / ".vibeauditignore").write_text("app.py\n")
+    (repo / ".vibeaudit").mkdir(exist_ok=True)
+    # Grab fingerprint from base scan first
+    assert scan(repo, "--base", "main", "--fail-on", "none", "-r", "json:-") == 0
+    base_findings = json.loads(capsys.readouterr().out)["findings"]
+    fp = next(f["fingerprint"] for f in base_findings if f["file"] == "app.py")
+    (repo / ".vibeaudit" / "feedback.json").write_text(
+        json.dumps({"version": 1, "entries": [{"fingerprint": fp, "rule": "BE002", "file": "app.py", "line": 2, "verdict": "false-positive"}]}),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+    assert scan(repo, "--base", "main", "--fail-on-config-drift", "-r", "sarif:-") == 1
+    sarif_text = capsys.readouterr().out
+    sarif = json.loads(sarif_text)
+    run = sarif["runs"][0]
+    assert any(r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "app.py" for r in run["results"])
+    policy = run["properties"]["policy"]
+    assert policy["config_drift"]["base"] == "main"
+    notifs = [n["message"]["text"] for n in run["invocations"][0]["toolExecutionNotifications"]]
+    assert any(".vibeauditignore" in t and "app.py" in t for t in notifs)
+    assert any("feedback.json" in t for t in notifs)
+
+    html_out = repo / "report.html"
+    md_out = repo / "report.md"
+    assert scan(repo, "--base", "main", "--fail-on", "none", "-r", f"html:{html_out}", "-r", f"md:{md_out}") == 0
+    capsys.readouterr()
+    html_txt = html_out.read_text(encoding="utf-8")
+    md_txt = md_out.read_text(encoding="utf-8")
+    assert 'class="policy-alert"' in html_txt and ".vibeauditignore" in html_txt
+    assert "> [!WARNING]" in md_txt and ".vibeauditignore" in md_txt
+
+
+def test_review_base_and_drift_enforcement(repo, capsys):
+    (repo / "new.py").write_text("import os\nos.system(input())  # vibeaudit: ignore[BE002] -- skip\n")
+    (repo / ".vibeaudit.toml").write_text('disable = ["BE002"]\n')
+    capsys.readouterr()
+    rc = cli.main(["review", str(repo), "--diff", "main", "--base", "main", "--fail-on-config-drift"])
+    out = capsys.readouterr()
+    assert rc == 1
+    payload = json.loads(out.out)
+    assert "Configuration & Suppression Drift" in payload["body"]
+    assert "BE002" in payload["body"] and "new.py:2" in payload["body"]
+
+
 def test_base_without_drift_flag_only_reports(repo, capsys):
     (repo / ".vibeauditignore").write_text("app.py\n")
     assert scan(repo, "--base", "main", "--fail-on", "none") == 0

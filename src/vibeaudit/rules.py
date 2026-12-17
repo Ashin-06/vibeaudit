@@ -1231,6 +1231,11 @@ _R = [
          "to 0.0.0.0. In the default setup any host on the network can call its tools without credentials.",
          "Bind to 127.0.0.1 by default, or refuse to start over HTTP on a public interface without auth configured.",
          "CWE-306", "A01:2021", preview=True, preview_reason=NEW_LOGIC),
+    Rule("MCP008", "MCP lockfile trust drift or unpinned server configuration", "mcp", "high",
+         "An MCP client configuration adds an unpinned server outside mcp-manifest.lock.json, or a pinned server's "
+         "command, environment policy, entrypoint script, or package lockfile drifted from its recorded SHA-256.",
+         "Re-audit the MCP server manifest and update the lockfile with `vibeaudit mcp-pin` before running the server.",
+         "CWE-494", "LLM03:2025", preview=True, preview_reason=NEW_MCP),
     Rule("LLM033", "Vector search filter not bound to the signed-in user", "llm", "high",
          "A signed-in route filters its vector search, but not on the signed-in user: the owner or tenant id in the "
          "filter comes from the request, a project helper builds a filter that never uses the user, or documents are "
@@ -1261,6 +1266,20 @@ _R = [
          "Derive the memory namespace, user_id or session_id from the session or verified token inside the route "
          "(current_user.id, the auth dependency), never from the body, query or path.",
          "CWE-639", "LLM08:2025", preview=True, preview_reason=NEW_MEMORY),
+    Rule("LLM037", "Cross-agent privilege escalation without authorization boundary", "llm", "high",
+         "A lower-privilege agent can delegate to or invoke a higher-privilege agent (gaining capabilities such as "
+         "shell execution, payments, database writes, file writes, or credentials) with no permission check, "
+         "caller allowlist, or human-approval gate on the handoff.",
+         "Restrict cross-agent handoffs with an explicit authorization check, allowed-caller check, or human "
+         "approval requirement before invoking privileged downstream agents.",
+         "CWE-269", "LLM06:2025", preview=True, preview_reason=NEW_LOGIC),
+    Rule("LLM038", "Irreversible agent action without human approval or confirmation gate", "llm", "high",
+         "An agent tool can trigger an irreversible operation (payment/refund/transfer, recursive/account deletion, "
+         "DROP/TRUNCATE, or IAM/privilege grant) from model-controlled arguments without an approval flag, "
+         "human-in-the-loop confirmation, or dry-run guard.",
+         "Require an explicit human approval step (for example needs_approval=True or interrupt()/confirm()) or "
+         "verified confirmation gate before executing irreversible actions.",
+         "CWE-862", "LLM06:2025", preview=True, preview_reason=NEW_LOGIC),
     Rule("REL007", "Route without the rate limit its sibling routes have", "reliability", "medium",
          "The project rate-limits some model-calling, payment or create routes, so it knows they are costly or abusable, "
          "but a sibling route of the same kind was left out. That route is the one an attacker or a runaway client uses.",
@@ -1500,15 +1519,16 @@ SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "
 # ASI10 rogue agents.
 AGENTIC = {
     "LLM001": "ASI01", "LLM015": "ASI01", "LLM021": "ASI01", "LLM025": "ASI01", "LLM026": "ASI01", "LLM027": "ASI01",
-    "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02", "LLM029": "ASI01", "LLM030": "ASI01",
+    "LLM005": "ASI02", "LLM019": "ASI02", "LLM028": "ASI02", "LLM038": "ASI02", "LLM029": "ASI01", "LLM030": "ASI01",
     "LLM032": "ASI01",
+    "LLM037": "ASI07",
     "LLM006": "ASI03", "LLM013": "ASI03", "LLM014": "ASI03", "LLM016": "ASI03",
     "LLM008": "ASI04", "LLM012": "ASI04",
     "LLM002": "ASI05",
     "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06", "LLM033": "ASI06",
     "LLM034": "ASI06", "LLM035": "ASI06", "LLM036": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
-    "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03",
+    "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03", "MCP008": "ASI04",
 }
 for _rid, _asi in AGENTIC.items():
     if _rid in RULES:

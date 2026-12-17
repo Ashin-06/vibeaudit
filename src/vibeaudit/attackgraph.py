@@ -58,6 +58,11 @@ def stage(f: Finding) -> str:
     return "sink"
 
 
+def _is_capability_only(f: Finding) -> bool:
+    ev = f.evidence if isinstance(f.evidence, dict) else {}
+    return ev.get("tier") == "capability_combination" or ev.get("kind") == "capability combination"
+
+
 def _ev(f: Finding, key: str) -> dict:
     ev = f.evidence if isinstance(f.evidence, dict) else {}
     part = ev.get(key)
@@ -209,7 +214,8 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         starts = []
         for f in in_route:
             src = _source(f)
-            if f.rule_id in AUTH_RULES or src.get("kind") != "request" or not _in_route(r, src.get("file"), src.get("line")):
+            if (f.rule_id in AUTH_RULES or _is_capability_only(f) or src.get("kind") != "request"
+                    or not _in_route(r, src.get("file"), src.get("line"))):
                 continue
             e = _edge(entry, _loc(r.file, r.line), fnode(f), _loc(src.get("file"), src.get("line")), TAINT,
                       f"request data read at {src['file']}:{src['line']} reaches {f.rule_id}", [_verification(f)])
@@ -228,7 +234,7 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
 
     by_model: Dict[str, List[Finding]] = {}
     for f in fs:  # model output reaching a sink that no other finding feeds
-        if _source(f).get("kind") in MODEL_SOURCES and _fid(f) not in incoming:
+        if not _is_capability_only(f) and _source(f).get("kind") in MODEL_SOURCES and _fid(f) not in incoming:
             by_model.setdefault(str(_source(f).get("file") or f.file), []).append(f)
     for file, group in sorted(by_model.items()):
         entry = node(f"model:{file}", kind="llm_output", label=f"model output in {file}", file=file, line=0)
@@ -290,7 +296,7 @@ def _path(where: str, head: List[dict], chain: List[Tuple[Finding, dict]], anony
     sev = min((s["severity"] for s in steps), key=lambda s: SEVERITY_RANK.get(s, 9), default="info")
     word = "Verified" if verified else "Candidate"
     route_head = "anonymous " if external and anonymous else "signed-in " if external else ""
-    return {"tier": tier, "label": TIER_LABEL[tier],
+    return {"tier": tier, "label": TIER_LABEL[tier], "evidence_tier": "data_flow_evidence",
             "title": f"{word}: {route_head}{where} -> " + " -> ".join(f"{s['rule_id']} ({STAGE_LABEL[s['stage']]})"
                                                                      for s in steps),
             "severity": sev, "score": 0 if refuted else sum(factors.values()), "ranking": factors,

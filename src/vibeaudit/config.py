@@ -147,6 +147,16 @@ def load_at(root: Path, rev: str) -> Tuple[Dict[str, Any], Optional[str]]:
     return {}, None
 
 
+def load_ignore_at(root: Path, rev: str) -> List[str]:
+    """The `.vibeauditignore` patterns as they are in git revision `rev` (empty list if missing)."""
+    if not rev or rev.startswith("-"):
+        raise ConfigError(f"not a git revision: {rev!r}")
+    text = _show(root, rev, ".vibeauditignore")
+    if not text:
+        return []
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
 # settings that, when added to or changed, can hide findings
 WEAKENING_LISTS = ("exclude", "disable", "auth_helpers", "sanitizers", "public_paths")
 NOT_CODE = (".md", ".rst", ".txt", ".adoc")

@@ -122,6 +122,7 @@ class Access:
     ids: Set[str]  # request ids its condition uses
     scope: Optional[str]  # owner | tenant | None
     checked_line: int = 0  # a check after the load that compares the record with the caller
+    file: str = ""  # non-empty when the ORM access lives in a delegated service/repository helper
 
     def guarded(self) -> bool:
         return bool(self.scope or self.checked_line)
@@ -401,11 +402,118 @@ def _django_methods(name: str, body: str) -> List[str]:
     return ["POST"] if re.search(r"(?i)update|edit|create|move|rename|lock|archive|set|save", name) else ["GET"]
 
 
+_HELPER_DEF = re.compile(
+    r"^(?P<indent>[ \t]*)(?:export\s+)?(?:async\s+)?def\s+(?P<py_name>[A-Za-z_]\w*)\s*\((?P<py_params>[^)]*)\)|"
+    r"^(?P<jindent>[ \t]*)(?:export\s+)?(?:async\s+)?function\s+(?P<js_name>[A-Za-z_$][\w$]*)\s*\((?P<js_params>[^)]*)\)\s*(?::[^{=\n]{0,80})?\{|"
+    r"^[ \t]*(?:public\s+|private\s+|async\s+|static\s+)*(?P<m_name>[A-Za-z_$][\w$]*)\s*\((?P<m_params>[^)]*)\)\s*(?::[^{=\n]{0,80})?\{",
+    re.M,
+)
+
+
+def _lang_group(rel: str) -> str:
+    low = rel.lower()
+    if low.endswith(".py"):
+        return "py"
+    if low.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")):
+        return "js"
+    return ""
+
+
+def _helper_index(project: Project) -> Dict[Tuple[str, str], List[Tuple[str, List[str], List[Tuple[int, str]]]]]:
+    """Extract non-test Python/JS helper/service/repository functions -> (file, param_names, lines)."""
+    out: Dict[Tuple[str, str], List[Tuple[str, List[str], List[Tuple[int, str]]]]] = {}
+    skip = {"if", "for", "while", "switch", "catch", "constructor", "return", "get", "post", "put", "patch", "delete",
+            "save", "create", "update", "find", "list", "query", "where", "first", "one", "execute", "render", "json",
+            "send", "status", "abort", "raise"}
+    for sf in project.files:
+        lg = _lang_group(sf.rel)
+        if not lg or sf.is_test or sf.is_example or not sf.text or "migrations/" in sf.rel:
+            continue
+        lines = sf.text.split("\n")
+        for i, ln in enumerate(lines):
+            m = _HELPER_DEF.match(ln)
+            if not m:
+                continue
+            name = m.group("py_name") or m.group("js_name") or m.group("m_name")
+            raw_p = m.group("py_params") if m.group("py_name") else (
+                m.group("js_params") if m.group("js_name") else m.group("m_params"))
+            if not name or name in skip:
+                continue
+            params = [re.sub(r"^\.\.\.", "", p.split(":")[0].split("=")[0].strip()) for p in (raw_p or "").split(",")]
+            params = [p for p in params if p and p not in ("self", "cls")]
+            first = i + 1
+            body: List[Tuple[int, str]] = [(first, ln)]
+            if m.group("py_name"):
+                indent = len(m.group("indent") or "")
+                j = i + 1
+                while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent):
+                    body.append((j + 1, lines[j]))
+                    j += 1
+            else:
+                depth = ln.count("{") - ln.count("}")
+                j = i + 1
+                while j < len(lines) and depth > 0 and j - i < 120:
+                    body.append((j + 1, lines[j]))
+                    depth += lines[j].count("{") - lines[j].count("}")
+                    j += 1
+            if len(body) > 1:
+                out.setdefault((lg, name), []).append((sf.rel, params, body))
+    return out
+
+
+def _project_callees(h: Handler, helpers: Dict[Tuple[str, str], List[Tuple[str, List[str], List[Tuple[int, str]]]]],
+                     ids: List[str], depth: int = 0) -> None:
+    """Link controller -> service -> repo calls so ORM accesses in helpers land on `h`."""
+    lg = _lang_group(h.file)
+    if depth >= 2 or not lg:
+        return
+    req = _request_names(h, ids)
+    req |= {i for i in ids if i}
+    seen_calls: Set[Tuple[str, int]] = set()
+    call_rx = re.compile(r"(?:\b[A-Za-z_$][\w$]*\s*\.\s*)?\b([A-Za-z_$][\w$]{2,50})\s*\(([^()\n]{0,200})\)")
+    for _n, line_txt in list(h.lines):
+        for cm in call_rx.finditer(line_txt):
+            cname, arg_txt = cm.group(1), cm.group(2)
+            cands = helpers.get((lg, cname))
+            if not cands:
+                continue
+            args = [a.strip() for a in arg_txt.split(",") if a.strip()]
+            passed_tainted = [a for a in args if (_vars(a) & req) or REQUEST.search(a)]
+            if not passed_tainted:
+                continue
+            caller_has_identity = any(IDENTITY.search(a) or re.search(r"(?i)\b(?:user|owner|caller|tenant)(?:_?id)?\b", a) for a in args)
+            for cfile, cparams, clines in cands[:2]:
+                if (cfile, clines[0][0]) in seen_calls or (cfile == h.file and clines[0][0] == h.line):
+                    continue
+                seen_calls.add((cfile, clines[0][0]))
+                param_ids: List[str] = []
+                for idx_a, aval in enumerate(args):
+                    if idx_a < len(cparams) and ((_vars(aval) & req) or REQUEST.search(aval)):
+                        param_ids.append(cparams[idx_a])
+                if not param_ids:
+                    continue
+                sub_h = Handler(cfile, clines[0][0], cname, list(h.methods), h.path, h.framework, h.has_auth, list(clines), route=h.route)
+                _analyse(sub_h, param_ids)
+                if not sub_h.accesses and depth + 1 < 2:
+                    _project_callees(sub_h, helpers, param_ids, depth + 1)
+                for a in sub_h.accesses:
+                    a.file = a.file or cfile
+                    if caller_has_identity and any(re.search(r"(?i)\b(?:user|owner|caller|tenant)(?:_?id)?\b", p) for p in cparams):
+                        a.scope = a.scope or "owner"
+                    h.accesses.append(a)
+                h.checks.extend(sub_h.checks)
+                h.roles.extend(sub_h.roles)
+
+
 def handlers(project: Project, routes: Iterable[Route]) -> List[Handler]:
     index = _Index()
     routes = list(routes)
     out = _route_handlers(project, routes, index)
     out += _django_handlers(project, {(r.file, r.line) for r in routes})
+    helpers = _helper_index(project)
+    for h in out:
+        ids = [next(g for g in m.groups() if g) for m in PATH_PARAM.finditer(h.path)] + (list(h.route.params) if h.route else [])
+        _project_callees(h, helpers, ids)
     return out
 
 
@@ -460,21 +568,23 @@ def run(project: Project, routes: List[Route], add: Add, skip: Set[Tuple[str, in
             continue
         chk = next((a for a in h.accesses if a.guarded()), None)
         for a in h.accesses:
-            if a.op == "read" or a.guarded() or (h.file, a.line) in reported or (a.var and a.var in checked):
+            af = a.file or h.file
+            if a.op == "read" or a.guarded() or (af, a.line) in reported or (a.var and a.var in checked):
                 continue
             if chk is None or chk.model == a.model or a.ids & checked or _vars(_constraint(a.text)) & checked:
                 continue
             if any(chk.var and re.search(rf"\b{re.escape(chk.var)}\b", t) and a.var and re.search(rf"\b{re.escape(a.var)}\b", t)
                    and COMPARE.search(t) for n, t in h.lines if n > a.line):
                 continue  # `if card.board_id != board.id: abort(404)`: tied to the checked record afterwards
-            reported.add((h.file, a.line))
+            reported.add((af, a.line))
             line = chk.checked_line or chk.line
-            add(h.file, a.line, "AUTH031",
-                f"The handler checks that the caller may use {chk.name} (line {line}), then "
+            chk_file = chk.file or h.file
+            add(af, a.line, "AUTH031",
+                f"The handler checks that the caller may use {chk.name} ({chk_file}:{line}), then "
                 f"{'deletes' if a.op == 'delete' else 'changes'} {a.name} by the request id `{sorted(a.ids)[0]}` without "
                 f"tying it to that {chk.name}: a caller who owns any {chk.name} can change another user's {a.name}.",
-                evidence=_evidence("AUTH031", [(h.file, line, f"check on {chk.name}"),
-                                               (h.file, a.line, f"{a.op} {a.name} by {', '.join(sorted(a.ids))}")]))
+                evidence=_evidence("AUTH031", [(chk_file, line, f"check on {chk.name}"),
+                                               (af, a.line, f"{a.op} {a.name} by {', '.join(sorted(a.ids))}")]))
     # AUTH030: unscoped where siblings scope
     loose_by_model: Dict[str, List[Tuple[Handler, Access]]] = {}
     for h in hs:
@@ -487,7 +597,8 @@ def run(project: Project, routes: List[Route], add: Add, skip: Set[Tuple[str, in
         if h.roles or not (h.has_auth or any(IDENTITY.search(t) for _n, t in h.lines)):
             continue
         for a in h.accesses:
-            if a.guarded() or a.model in PEOPLE or (a.op == "read" and a.model in TENANTS) or (h.file, a.line) in reported \
+            af = a.file or h.file
+            if a.guarded() or a.model in PEOPLE or (a.op == "read" and a.model in TENANTS) or (af, a.line) in reported \
                     or (h.file, h.line) in flagged:
                 continue
             g = guarded.get(a.model, {})
@@ -497,15 +608,16 @@ def run(project: Project, routes: List[Route], add: Add, skip: Set[Tuple[str, in
             ops = ("read",) if a.op == "read" else ("write", "delete")
             same = sum(len(g.get(o, [])) for o in ops)
             loose = sum(1 for x, y in loose_by_model.get(a.model, []) if y.op in ops and y is not a
-                        and (x.file, y.line) not in reported)  # AUTH031 cases are reported already
+                        and ((y.file or x.file), y.line) not in reported)  # AUTH031 cases are reported already
             if not sib or (same and same < loose) or (not same and loose > 0):
                 continue
             sh, sa = sib[0]
-            reported.add((h.file, a.line))
-            add(h.file, a.line, "AUTH030",
+            sf_loc = sa.file or sh.file
+            reported.add((af, a.line))
+            add(af, a.line, "AUTH030",
                 f"{a.name} is {'read' if a.op == 'read' else 'changed' if a.op == 'write' else 'deleted'} by the request "
                 f"id `{sorted(a.ids)[0]}` with no owner or tenant condition and no check after it, while "
                 f"{len(sib)} sibling handler{'s' if len(sib) > 1 else ''} on {a.name} scope{'' if len(sib) > 1 else 's'} it "
-                f"({sh.file}:{sa.line}): a caller who knows an id reaches another user's record.",
-                evidence=_evidence("AUTH030", [(h.file, a.line, f"{a.op} {a.name} by {', '.join(sorted(a.ids))}"),
-                                               (sh.file, sa.line, f"sibling: {sa.scope or 'checked'} {sa.name}")]))
+                f"({sf_loc}:{sa.line}): a caller who knows an id reaches another user's record.",
+                evidence=_evidence("AUTH030", [(af, a.line, f"{a.op} {a.name} by {', '.join(sorted(a.ids))}"),
+                                               (sf_loc, sa.line, f"sibling: {sa.scope or 'checked'} {sa.name}")]))

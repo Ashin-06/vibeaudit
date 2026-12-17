@@ -94,6 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --base: exit with code 1 when there is any config drift (fail-closed CI)")
     s.add_argument("--no-config", action="store_true",
                    help="ignore configuration and feedback files in the scanned project")
+    s.add_argument("--no-feedback", action="store_true",
+                   help="ignore .vibeaudit/feedback.json verdicts and rule auto-demotion during this scan")
     s.add_argument("--no-cache", action="store_true", help="do not read or write cached registry, vulnerability and LLM answers")
     s.add_argument("--monorepo", action="store_true", default=None,
                    help="scan every package (a folder with its own package.json, pyproject.toml or requirements file) "
@@ -179,6 +181,10 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--max-comments", type=int, default=30, help="most severe findings to comment on (default: 30)")
     v.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
     v.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+    v.add_argument("--base", metavar="REV",
+                   help="read .vibeaudit.toml and .vibeauditignore from git revision REV and call out config drift in the review")
+    v.add_argument("--fail-on-config-drift", action="store_true",
+                   help="with --base: exit with code 1 when there is any config drift")
 
     im = sub.add_parser("impact", help="PR security impact: controls weakened, new agent tools and capabilities, "
                                        "dependency changes, new and resolved findings (preview)",
@@ -1543,11 +1549,12 @@ def cmd_scan(a: argparse.Namespace) -> int:
         return 2
     cfg_dir = target.resolve().parent if is_single_file else target
     drift = None
+    base_ignore: Optional[List[str]] = None
     try:
         cfg, cfg_path = ({}, None) if a.no_config else load_config(cfg_dir, a.config)
         if a.base:
             from .config import drift as config_drift
-            from .config import load_at
+            from .config import load_at, load_ignore_at
 
             if a.config:
                 raise ConfigError("use --config or --base, not both")
@@ -1556,6 +1563,7 @@ def cmd_scan(a: argparse.Namespace) -> int:
             drift = config_drift(cfg_dir, head_cfg, base_cfg, a.base)
             if not a.no_config:  # scan with the base branch's settings: a pull request cannot loosen its own scan
                 cfg, cfg_path = base_cfg, base_path
+                base_ignore = load_ignore_at(cfg_dir, a.base)
         elif a.fail_on_config_drift:
             raise ConfigError("--fail-on-config-drift needs --base REV")
     except ConfigError as e:
@@ -1660,13 +1668,14 @@ def cmd_scan(a: argparse.Namespace) -> int:
                    scan_timeout=scan_timeout,
                    auth_helpers=list(cfg.get("auth_helpers", [])), sanitizers=list(cfg.get("sanitizers", [])),
                    public_paths=list(cfg.get("public_paths", [])), changes=changes, log=log,
-                   feedback=not a.no_config,  # the feedback file lives in the repository, like the config
+                   feedback=not a.no_config and not a.no_feedback and not bool(a.base),  # PR working-tree feedback cannot override base policy
                    cache=not a.no_cache, include_preview=bool(pick_prof(a.include_preview, "include_preview", False)),
                    gate_severe_preview=False if a.no_gate_severe_preview else bool(cfg.get("gate_severe_preview", True)),
                    history=bool(a.history), history_commits=max(1, int(a.history_commits)),
                    verify_secrets=bool(a.verify_secrets),
                    risk_signals=bool(a.risk_signals),
                    no_config=bool(a.no_config),
+                   ignore_lines=base_ignore,
                    score_model=str(pick(a.score_model, "score_model", "diminishing-v2")),
                    jobs=jobs_raw,
                    profile=prof_name,
@@ -1882,19 +1891,53 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_policy(a)
     if a.command == "review":
         from . import review
-        from .config import project_options
+        from .config import drift as config_drift
+        from .config import load_at, load_ignore_at, project_options
 
         if not os.path.isdir(a.path):
             print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
             return 2
         try:
-            opts = project_options(a.path, a.config, offline=True, external="none")
+            root_p = Path(a.path)
+            drift_info = None
+            if a.base:
+                if a.config:
+                    raise ConfigError("use --config or --base, not both")
+                head_cfg = load_config(root_p)[0]
+                base_cfg, base_path = load_at(root_p, a.base)
+                drift_info = dict(config_drift(root_p, head_cfg, base_cfg, a.base), base=a.base)
+                opts = project_options(a.path, offline=True, external="none", feedback=False,
+                                       ignore_lines=load_ignore_at(root_p, a.base))
+                if base_path is None:
+                    opts.no_config = True
+                    opts.excludes = []
+                    opts.disabled = set()
+                    opts.auth_helpers = []
+                    opts.sanitizers = []
+                    opts.public_paths = []
+                else:
+                    opts.excludes = list(base_cfg.get("exclude", []))
+                    opts.disabled = {x.strip() for d in base_cfg.get("disable", []) for x in str(d).split(",") if x.strip()}
+                    opts.auth_helpers = list(base_cfg.get("auth_helpers", []))
+                    opts.sanitizers = list(base_cfg.get("sanitizers", []))
+                    opts.public_paths = list(base_cfg.get("public_paths", []))
+            else:
+                if a.fail_on_config_drift:
+                    raise ConfigError("--fail-on-config-drift needs --base REV")
+                opts = project_options(a.path, a.config, offline=True, external="none")
         except ConfigError as e:
             print(f"vibeaudit: {e}", file=sys.stderr)
             return 2
         opts.excludes += a.exclude
-        return review.run(a.path, a.diff, opts, a.post, max(0, a.max_comments), print,
-                          lambda m: print(f"vibeaudit: {m}", file=sys.stderr))
+        rc = review.run(a.path, a.diff, opts, a.post, max(0, a.max_comments), print,
+                        lambda m: print(f"vibeaudit: {m}", file=sys.stderr), drift=drift_info)
+        if rc != 0:
+            return rc
+        if a.fail_on_config_drift and drift_info and (drift_info.get("settings") or drift_info.get("suppressions")):
+            print(f"vibeaudit: failing because the config or inline suppressions changed since {a.base} "
+                  "(--fail-on-config-drift); a reviewer should approve each one", file=sys.stderr)
+            return 1
+        return 0
     if a.command == "watch":
         from . import watch
 

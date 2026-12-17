@@ -556,7 +556,8 @@ class ProjectScanner:
 
     # ---------------------------------------------------------- env files
     def env_files(self) -> None:
-        for rel in sorted(f.rel for f in self.p.files if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel)):
+        for rel in sorted(f.rel for f in self.p.files
+                          if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel) and not re.search(r"\.erb$|\.demo$", f.rel, re.I)):
             if self.p.is_git:
                 if rel in self.p.tracked and self._has_secret_value(rel):
                     self.add(rel, 0, "SEC006", f"{rel} is tracked by git and contains secret values.")

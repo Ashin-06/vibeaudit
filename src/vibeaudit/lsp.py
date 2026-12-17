@@ -147,17 +147,47 @@ class Server:
 
     def line_text(self, rel: str, n: int) -> str:
         sf = self.watcher.project.get(rel) if self.watcher else None
-        return sf.line(n) if sf is not None else ""
+        if sf is not None:
+            return sf.line(n)
+        doc = self.docs.get(rel)
+        if doc is not None and n >= 1:
+            lines = doc.split("\n")
+            if n <= len(lines):
+                return lines[n - 1]
+        return ""
 
     def diagnostic(self, rel: str, f) -> dict:
+        from .model import flow_trace
+
         line = max(f.line, 1) - 1
         text = self.line_text(rel, f.line) if f.line else ""
         start = len(text) - len(text.lstrip())
-        d = {"range": {"start": {"line": line, "character": utf16_col(text, start)},
-                       "end": {"line": line, "character": utf16_col(text, len(text))}},
-             "severity": SEVERITY.get(f.severity, 2), "code": f.rule_id, "source": "vibeaudit",
-             "message": f"{f.title}: {f.message}" + (" (preview)" if f.preview else "") + (f"\nFix: {f.fix}" if f.fix else ""),
-             "data": {"fingerprint": f.fingerprint}}
+        d: Dict[str, Any] = {
+            "range": {"start": {"line": line, "character": utf16_col(text, start)},
+                      "end": {"line": line, "character": utf16_col(text, len(text))}},
+            "severity": SEVERITY.get(f.severity, 2), "code": f.rule_id, "source": "vibeaudit",
+            "message": f"{f.title}: {f.message}" + (" (preview)" if f.preview else "") + (f"\nFix: {f.fix}" if f.fix else ""),
+            "data": {"fingerprint": f.fingerprint},
+        }
+        steps = [t for t in flow_trace(f.evidence) if t.get("file") and t.get("line")]
+        if len(steps) >= 2 and self.root is not None:
+            related: List[dict] = []
+            for t in steps:
+                sfile = str(t["file"])
+                sline = max(int(t["line"]), 1) - 1
+                stext = self.line_text(sfile, int(t["line"]))
+                sstart = len(stext) - len(stext.lstrip())
+                kind = str(t.get("kind") or "step")
+                note = str(t.get("note") or kind)
+                related.append({
+                    "location": {
+                        "uri": self.uri_of(sfile),
+                        "range": {"start": {"line": sline, "character": utf16_col(stext, sstart)},
+                                  "end": {"line": sline, "character": utf16_col(stext, len(stext))}},
+                    },
+                    "message": f"{kind}: {note}",
+                })
+            d["relatedInformation"] = related
         return d
 
     # ------------------------------------------------------------ code actions
@@ -240,15 +270,16 @@ class Server:
         return NotImplemented
 
     def hover(self, params: dict) -> Optional[dict]:
-        """Show discovered route metadata and auth_evidence on hover over a route line."""
+        """Show finding details/flow and discovered route metadata on hover."""
         rel = self.rel_of((params.get("textDocument") or {}).get("uri"))
-        if rel is None or self.watcher is None:
+        if rel is None:
             return None
         try:
             line = int((params.get("position") or {})["line"]) + 1
         except (KeyError, TypeError, ValueError):
             return None
-        routes = [r for r in getattr(self.watcher, "routes", []) if r.file == rel and r.line - 1 <= line <= r.line + 1]
+        all_routes = getattr(self.watcher, "routes", []) if self.watcher is not None else []
+        routes = [r for r in all_routes if r.file == rel and r.line - 1 <= line <= r.line + 1]
         parts = self._finding_hover(rel, line)
         if not routes and not parts:
             return None
@@ -264,18 +295,21 @@ class Server:
         return {"contents": {"kind": "markdown", "value": "\n\n".join(parts)}}
 
     def _finding_hover(self, rel: str, line: int) -> List[str]:
-        """Markdown for findings on this line: what, how to fix, and the data flow from source to sink."""
+        """Markdown for findings on this line: what, confidence/taxonomy, how to fix, and source-to-sink data flow."""
         from . import explain
 
         here = [f for f in self.findings.get(rel, []) if f.line == line]
-        if not here or self.watcher is None:
+        if not here:
             return []
-        sf = self.watcher.project._by_rel.get(rel)
-        text = sf.text if sf is not None and sf.text is not None else ""
+        sf = self.watcher.project._by_rel.get(rel) if self.watcher is not None else None
+        text = sf.text if sf is not None and sf.text is not None else self.docs.get(rel, "")
         out = []
         for f in here[:3]:
             e = explain.explain(f, text)
-            md = [f"**vibeaudit {f.rule_id}** ({f.severity}): {e.get('title', '')}", "", f.message, "", f"*Fix:* {e.get('fix', '')}"]
+            tags = [t for t in (getattr(f, "cwe", ""), getattr(f, "owasp", ""), getattr(f, "asi", "")) if t]
+            meta_bits = [f.severity, f"confidence: {getattr(f, 'confidence', 'high')}"] + tags
+            md = [f"**vibeaudit {f.rule_id}** ({', '.join(meta_bits)}): {e.get('title', '')}", "", f.message, "",
+                  f"*Fix:* {e.get('fix', '')}"]
             if e.get("flow"):
                 md += ["", "*Data flow:*"] + [f"{i}. line {s['line']}: `{s['code'].strip()[:80]}`" + (f" ({s['note']})" if s.get("note") else "")
                                               for i, s in enumerate(e["flow"], 1)]

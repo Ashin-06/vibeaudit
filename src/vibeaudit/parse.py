@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 GRAMMARS: Dict[str, Tuple[str, str]] = {
     "go": ("tree_sitter_go", "language"),
@@ -20,6 +20,26 @@ GRAMMARS: Dict[str, Tuple[str, str]] = {
     "js": ("tree_sitter_javascript", "language"),
     "ts": ("tree_sitter_typescript", "language_typescript"),
     "tsx": ("tree_sitter_typescript", "language_tsx"),
+}
+FALLBACK_IMPACT: Dict[str, str] = {
+    "go": "regex fallback may miss multi-line return signatures, complex parameter boundaries, and cross-function taint propagation in Go.",
+    "rust": "regex fallback may miss generic lifetimes/where bounds, parameter extraction, and cross-function taint propagation in Rust.",
+    "java": "regex fallback may miss multi-line annotations, generic signatures, and cross-method taint propagation in Java.",
+    "js": "regex fallback may miss destructured/arrow parameter boundaries and complex call-graph edges in JavaScript.",
+    "ts": "regex fallback may miss complex TypeScript type annotations, arrow parameters, and cross-function taint edges.",
+    "tsx": "regex fallback may miss complex TSX generics, JSX-interleaved callbacks, and arrow parameter boundaries.",
+}
+_LANG_GRAMMARS: Dict[str, Tuple[str, ...]] = {
+    "go": ("go",),
+    "rust": ("rust",),
+    "java": ("java",),
+    "java/kotlin": ("java",),
+    "js": ("js",),
+    "javascript": ("js",),
+    "ts": ("ts",),
+    "tsx": ("tsx",),
+    "typescript": ("ts", "tsx"),
+    "javascript/typescript": ("js", "ts", "tsx"),
 }
 _FUNCS = {"go": ("function_declaration", "method_declaration"), "rust": ("function_item",),
           "java": ("method_declaration", "constructor_declaration")}
@@ -71,6 +91,26 @@ def _char_mapper(text: str, data: bytes) -> Callable[[int], int]:
 def mode() -> Dict[str, str]:
     """Language -> "tree-sitter" or "regex", for `vibeaudit doctor`."""
     return {lang: "tree-sitter" if parser(lang) is not None else "regex" for lang in GRAMMARS}
+
+
+def fallback_warnings(modes: Dict[str, str], present_langs: Iterable[str]) -> List[Dict[str, str]]:
+    """Return degraded-precision warnings for languages active in the scanned project that use regex fallback."""
+    seen: set = set()
+    ordered: List[str] = []
+    for lang in present_langs:
+        for g in _LANG_GRAMMARS.get(str(lang).strip().lower(), ()):
+            if g not in seen:
+                seen.add(g)
+                ordered.append(g)
+    warnings: List[Dict[str, str]] = []
+    for g in ordered:
+        if modes.get(g) == "regex":
+            warnings.append({
+                "language": g,
+                "mode": "regex",
+                "impact": FALLBACK_IMPACT[g],
+            })
+    return warnings
 
 
 def functions(lang: str, text: str) -> Optional[List[Func]]:

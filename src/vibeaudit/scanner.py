@@ -89,6 +89,7 @@ class Options:
     verify_secrets: bool = False  # --verify-secrets only (never from a config file): live provider identity calls
     risk_signals: bool = False  # --risk-signals only: publisher, provenance and action-tag lookups (DEP015, DEP016)
     no_config: bool = False
+    ignore_lines: Optional[List[str]] = None
     score_model: str = "diminishing-v2"
     jobs: int = 1
     profile: Optional[str] = None
@@ -266,9 +267,10 @@ def _scan(root: str, opts: Options, project: Optional[Project] = None,
     if project is None:
         if single_target is not None:
             project = Project(single_target.parent, opts.excludes, opts.max_file_bytes, single_file=single_target,
-                              ignore_file=not opts.no_config)
+                              ignore_file=not opts.no_config, ignore_lines=opts.ignore_lines)
         else:
-            project = Project(Path(root), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
+            project = Project(Path(root), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config,
+                              ignore_lines=opts.ignore_lines)
     raw: List[Finding] = []
     memo = project.step_memo
     if memo is None:
@@ -594,10 +596,14 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         **({"profile": opts.profile} if opts.profile else {}),
         "score_model": opts.score_model,
         "scan_cache": scan_cache_meta,
-        "stack": stack, "languages": _languages(project), "external_tools": ran, "offline": opts.offline, "notes": notes,
+        "stack": stack, "languages": (langs := _languages(project)),
+        "parser_modes": parser_modes,
+        "parser_warnings": (parser_warnings := parse.fallback_warnings(parser_modes, langs.keys())),
+        "external_tools": ran, "offline": opts.offline, "notes": notes,
         "routes_found": len(all_routes), "git": project.is_git,
         "skipped": list(GUARD.skipped), "internal_errors": list(GUARD.internal_errors),
         "feedback_hidden": hidden, "feedback_demoted": demoted,
+        "excluded_count": getattr(project, "excluded_count", 0),
         **({"suppressions": suppression_log} if suppression_log else {}),
         **({"expired_suppressions": expired_log} if expired_log else {}),
         "include_preview": opts.include_preview,
@@ -610,6 +616,9 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         "coverage": cov,
         "threat_feed": {**feed.status(), "disabled_rules": sorted(feed.disabled_rules())},
     }
+    if parser_warnings:
+        fb_langs = ", ".join(w["language"] for w in parser_warnings)
+        notes.append(f"Regex parser fallback active for: {fb_langs}. Install tree-sitter grammars via `pip install \"vibeaudit[parse]\"` for full AST indexing precision.")
     if meta["threat_feed"]["disabled_rules"]:
         notes.append("The threat feed's kill switch turned off: " + ", ".join(meta["threat_feed"]["disabled_rules"]) + ".")
     if history_info is not None:

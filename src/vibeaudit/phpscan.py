@@ -148,7 +148,7 @@ SOURCE = re.compile(
 ASSIGN = re.compile(r"(\$\w+)\s*(?:\[[^\]\n]{0,80}\]\s*)?(?:\.=|=)(?![=>])")
 SANITIZERS = re.compile(
     r"""(?i)\b(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr|strip_tags|intval|floatval|abs|count|md5|sha1|hash"""
-    r"""|password_hash|basename|is_numeric|ctype_digit|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
+    r"""|password_hash|basename|is_numeric|ctype_digit|ctype_alnum|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
     r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean)\s*\(|\(\s*int\s*\)""")
 def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
     """`$p = realpath(...)` and, before the sink, a prefix check of `$p` against a base with the separator appended
@@ -219,7 +219,11 @@ LOCAL_TARGET = re.compile(r"""\A\s{0,40}(?:['"](?:/(?!/)|https?://[\w.-]+(?:[:/?
 
 
 # redirecting to the host the request itself came to (an http -> https upgrade) stays on this site
-SAME_HOST = re.compile(r"""\A\s*['"]https?://(?:['"]\s*\.\s*)?\{?\$_SERVER\s*\[\s*['"]?(?:HTTP_HOST|SERVER_NAME)\b""")
+SAME_HOST = re.compile(
+    r"""\A\s*(?:['"]https?://(?:['"]\s*\.\s*)?\{?\$_SERVER\s*\[\s*['"]?(?:HTTP_HOST|SERVER_NAME)\b"""
+    r"""|\$\w*request\w*\s*->\s*getSchemeAndHttpHost\s*\(\s*\)\s*(?:\.\s*['"]/(?!/)[^'"\n]*['"])?)""",
+    re.I,
+)
 
 
 def _local_value(expr: str, assigned: Dict[str, List[str]], live: Set[str], depth: int = 0) -> bool:
@@ -255,6 +259,53 @@ def _developer_command(sf: SourceFile) -> bool:
     return sf.is_one_off or bool(re.search(r"(?:^|/)Console/Commands/", sf.rel)) \
         or bool(re.search(r"\$argv\b|\bphp_sapi_name\s*\(|\bPHP_SAPI\b", sf.text or ""))
 SANITIZED = re.compile(r"\A\s{0,40}(?:" + SANITIZERS.pattern[4:] + ")", re.I)  # \A: only ever .match()ed  # a value that starts with a sanitizer
+
+
+def _safe_php_regex(raw_pat: str) -> bool:
+    """True when a PHP preg_match regex string literal only accepts safe non-metacharacter inputs."""
+    pat = raw_pat.strip()
+    if len(pat) < 4 or pat[0] not in ("'", '"') or pat[-1] != pat[0]:
+        return False
+    inner = pat[1:-1]
+    delim = inner[0]
+    end = inner.rfind(delim)
+    if end <= 1:
+        return False
+    body = inner[1:end]
+    if not (body.startswith("^") and body.endswith("$")):
+        return False
+    try:
+        rx = re.compile(body)
+    except re.error:
+        return False
+    if not any(rx.fullmatch(s) for s in ("127.0.0.1", "abc-123", "v1_2")):
+        return False
+    bad = ("a;b", "a&b", "a|b", "a`b", "a$b", "a$(b)", "a b", "a\nb", "a>b", "a<b", "a'b", 'a"b', "a\\b")
+    return not any(rx.fullmatch(b) for b in bad)
+
+
+def _php_shell_validated(body_c: str, arg: str) -> Set[str]:
+    """Variables validated via strict numeric/IP/alnum checks or safe anchored preg_match before shell sinks."""
+    validated: Set[str] = set()
+    # filter_var($x, FILTER_VALIDATE_IP/INT), ctype_alnum($x), ctype_digit($x), is_numeric($x)
+    for m in re.finditer(
+        r"\b(?:filter_var\s*\(\s*(\$\w+)\s*,\s*FILTER_VALIDATE_(?:IP|INT|BOOLEAN)\b"
+        r"|(?:ctype_alnum|ctype_digit|is_numeric)\s*\(\s*(\$\w+)\s*\))",
+        body_c,
+    ):
+        var = m.group(1) or m.group(2)
+        if var:
+            validated.add(var)
+    # Safe anchored preg_match('/^[0-9.]+$/', $x)
+    for m in re.finditer(r"\bpreg_match\s*\(\s*(['\"][^'\"]{2,200}['\"])\s*,\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c):
+        if _safe_php_regex(m.group(1)):
+            validated.add(m.group(2))
+    # DVWA-style octet validation: $substitutions = explode('.', $target); if (is_numeric($substitutions[0]) && ... )
+    for m in re.finditer(r"(\$\w+)\s*=\s*explode\s*\(\s*['\"]\.['\"]\s*,\s*(\$\w+)\s*\)", body_c):
+        arr_esc = re.escape(m.group(1))
+        if len(re.findall(r"\bis_numeric\s*\(\s*%s\s*\[" % arr_esc, body_c)) >= 4:
+            validated.add(m.group(2))
+    return validated
 
 
 def _strings(text: str) -> List[str]:
@@ -968,8 +1019,11 @@ class PhpScanner:
                 break
         # a name passed through a sanitizer in place (`$id = intval($id);`) is clean from then on
         cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
-        # a value tested against a pattern (`if (!preg_match('/^[a-z_]+$/', $col)) exit;`) is treated as validated
-        cleaned |= set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
+        # a value tested against a safe pattern (`if (!preg_match('/^[a-z_]+$/', $col)) exit;`) is validated for SQL/other checks;
+        # shell checks require strict safe patterns (`_safe_php_regex`) or numeric/IP validators
+        preg_cleaned = set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
+        shell_validated = _php_shell_validated(body_c, "")
+        cleaned |= preg_cleaned
         live_early = tainted - cleaned
         if self.via is None:
             for m in finditer(ASSIGN, body_b):
@@ -1020,6 +1074,10 @@ class PhpScanner:
                 if what == "a SQL clause" and not re.search(r"""['"][^'"\n]*[\s=<>(][^'"\n]*['"]""", arg):
                     continue  # `orderBy('assets.' . $sort)`: a column name the builder quotes, not SQL text
                 live = tainted - cleaned
+                if rule == "BE002":
+                    # Weak preg_match patterns (like allowing `;` or spaces) must NOT silence BE002; only strict shell validators do
+                    base_cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
+                    live = tainted - (base_cleaned | shell_validated)
                 if rule == "BE006" and include_only:
                     live = live | include_only
                 if rule == "BE008" and _local_redirect(arg, assigned, live):
@@ -1054,7 +1112,9 @@ class PhpScanner:
                     self.add(sf, pc + m.start(), "BE001", "SQL query built by interpolating or concatenating a variable; use "
                                                          "bound parameters.", "medium")
                 elif rule == "BE002" and re.search(r"\$\w", arg) and not re.search(r"escapeshellarg\s*\(", arg) \
-                        and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)) and not _developer_command(sf):
+                        and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)) and not _developer_command(sf) \
+                        and any(v not in (shell_validated | {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)})
+                                for v in re.findall(r"\$\w+", arg)):
                     self.add(sf, pc + m.start(), "BE002", "Shell command built from a variable; use escapeshellarg() or "
                                                          "avoid the shell.", "medium")
 

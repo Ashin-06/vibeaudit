@@ -411,7 +411,7 @@ def test_committed_virtualenv_is_skipped_in_git_mode(tmp_path):
 
 def test_multiline_innerhtml_template_is_judged_as_a_whole(tmp_path):
     (tmp_path / "a.js").write_text(
-        "const esc = (s) => String(s);\n"
+        "const esc = (s) => String(s).replace(/</g, '&lt;');\n"
         "el.innerHTML = `<div class=\"card\">\n  <b>${esc(v.name)}</b>\n</div>`;\n"
         "el.innerHTML = `<div class=\"card\">\n  <b>${v.name}</b>\n</div>`;\n")
     assert [ln for _, ln, _ in _rules(_scan(tmp_path), "FE001")] == [5]

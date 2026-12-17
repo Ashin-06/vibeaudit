@@ -96,6 +96,22 @@
           }
         },
         "notes": { "type": "array", "items": { "type": "string" } },
+        "parser_modes": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "enum": ["tree-sitter", "regex"] }
+        },
+        "parser_warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["language", "mode", "impact"],
+            "properties": {
+              "language": { "type": "string" },
+              "mode": { "type": "string" },
+              "impact": { "type": "string" }
+            }
+          }
+        },
         "verification": {
           "type": "object",
           "properties": {

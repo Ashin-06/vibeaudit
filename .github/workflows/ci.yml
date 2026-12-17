@@ -67,6 +67,14 @@ jobs:
         run: python -m pytest -q -m network
       - name: Plain ASCII check
         run: python tools/check_ascii.py
+      - name: Generated docs check
+        run: |
+          python tools/gen_rules_doc.py --check
+          python tools/gen_coverage.py --check
+          python tools/gen_verify_coverage.py --check
+          python tools/gen_project_overview.py --check
+          python tools/precision_dashboard.py --check
+          python tools/release_manifest.py --check
       - name: Scan this repository with itself
         run: vibeaudit scan . --external none --fail-on high --no-color -q
 

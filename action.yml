@@ -18,9 +18,9 @@ inputs:
     required: false
     default: "false"
   fail-on-config-drift:
-    description: 'On pull requests, fail when the pull request adds excludes, disabled rules or other weakening settings, .vibeauditignore lines, feedback verdicts or inline "vibeaudit: ignore" comments ("true" or "false"; default false only warns).'
+    description: 'On pull requests, fail when the pull request adds excludes, disabled rules or other weakening settings, .vibeauditignore lines, feedback verdicts or inline "vibeaudit: ignore" comments ("true" or "false"; default true fails closed).'
     required: false
-    default: "false"
+    default: "true"
   args:
     description: Extra arguments for `vibeaudit scan`, for example "--offline --diff origin/main".
     default: ""
@@ -116,14 +116,22 @@ runs:
         VIBEAUDIT_ARGS: ${{ inputs.args }}
         VIBEAUDIT_BASE: ${{ github.base_ref }}
         VIBEAUDIT_PR: ${{ github.event.pull_request.number }}
+        VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
         set -f
         if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
         git fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
+        cfg=""
+        if [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then
+          cfg="--base origin/$VIBEAUDIT_BASE"
+          if ! git show "origin/$VIBEAUDIT_BASE:.vibeaudit.toml" > /dev/null 2>&1 && ! git show "origin/$VIBEAUDIT_BASE:pyproject.toml" 2>/dev/null | grep -q '^\[tool\.vibeaudit'; then
+            cfg="$cfg --no-config"
+          fi
+        fi
         md="$RUNNER_TEMP/vibeaudit-pr.md"
         # only what this pull request changed; the scan cache makes this second pass fast
-        vibeaudit scan "$VIBEAUDIT_PATH" $VIBEAUDIT_ARGS --diff "origin/$VIBEAUDIT_BASE" --fail-on none --report "md:$md" > /dev/null || true
+        vibeaudit scan "$VIBEAUDIT_PATH" $cfg $VIBEAUDIT_ARGS --diff "origin/$VIBEAUDIT_BASE" --fail-on none --report "md:$md" > /dev/null || true
         run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
         body="$RUNNER_TEMP/vibeaudit-comment.md"
         {
@@ -149,9 +157,12 @@ runs:
       env:
         VIBEAUDIT_PATH: ${{ inputs.path }}
         VIBEAUDIT_BASE: ${{ github.base_ref }}
+        VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         # the comments must sit on lines of the pull request's own diff (from the merge base), which needs history
         if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
         git fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
-        vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" --post
+        base_flag=""
+        if [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then base_flag="--base origin/$VIBEAUDIT_BASE"; fi
+        vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" $base_flag --post

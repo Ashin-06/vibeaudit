@@ -139,14 +139,20 @@ class RubyScanner:
     # ---------------------------------------------------------------- routes
     def _routes(self, sf: SourceFile) -> None:
         code = sf.cache["ruby_code"]
-        stack: List[Tuple[str, str, str]] = []  # (path prefix, controller module, resource member prefix) per open block
+        stack: List[Tuple[str, str, str]] = []  # (path prefix, controller module, resource controller) per open block
         depth_marks: List[int] = []
         depth = 0
         for line_m in re.finditer(r"(?m)^[^\n]*$", code):
             line, off = line_m.group(0), line_m.start()
             s = line.strip()
-            prefix = "".join(p for p, _m, _r in stack)
+            prefix = ""
+            for p, _m, _r in stack:
+                if p == "__COLLECTION__":
+                    prefix = re.sub(r"/:[^/]+$", "", prefix)
+                else:
+                    prefix += p
             module = "".join(m for _p, m, _r in stack)
+            res_ctrl = next((c for _p, _m, c in reversed(stack) if c), "")
             opens = len(re.findall(r"\bdo\b(?:\s*\|[^|]*\|)?\s*$", s)) + \
                 (1 if re.match(r"(?:if|unless|case|begin|while|until|def|class|module)\b", s) else 0)
             closes = len(re.findall(r"(?:^|;)\s*end\b", s))
@@ -164,19 +170,33 @@ class RubyScanner:
                     stack.append(("/" + p if p else "", mod_opt.group(1) + "/" if mod_opt else "", ""))
                 depth += opens
                 depth_marks.append(depth)
+            elif re.match(r"(member|collection)\s+do\b", s) and opens and stack:
+                kind_blk = re.match(r"(member|collection)\s+do\b", s).group(1)  # type: ignore[union-attr]
+                stack.append(("__COLLECTION__" if kind_blk == "collection" else "", "", res_ctrl))
+                depth += opens
+                depth_marks.append(depth)
             else:
                 r = re.match(r"(resources|resource)\s*\(?\s*:(\w+)(.*)", s)
                 if r:
                     self._resources(sf, off, prefix, module, r.group(1) == "resource", r.group(2), r.group(3))
                     if opens:
-                        nested = ("/" + r.group(2) + ("" if r.group(1) == "resource" else "/:" + _singular(r.group(2)) + "_id"))
-                        stack.append((nested, "", ""))
+                        ctrl_opt = _option(r.group(3), "controller")
+                        ctrl_name = ctrl_opt[0] if ctrl_opt else (r.group(2) if r.group(1) != "resource" else r.group(2) + "s")
+                        nested = ("/" + (_option(r.group(3), "path") or [r.group(2)])[0]
+                                  + ("" if r.group(1) == "resource" else "/:" + _singular(r.group(2)) + "_id"))
+                        stack.append((nested, "", ctrl_name))
                         depth += opens
                         depth_marks.append(depth)
                         opens = 0
-                v = re.match(r"(get|post|put|patch|delete|match)\s*\(?\s*['\"]([^'\"]*)['\"](.*)", s)
+                v = re.match(r"""(get|post|put|patch|delete|match)\s*\(?\s*(?::([A-Za-z_]\w*)|['"]([^'"]*)['"])(.*)""", s)
                 if v:
-                    self._verb(sf, off, prefix, module, v.group(1), v.group(2), v.group(3))
+                    r_path = v.group(2) or v.group(3)
+                    rest = v.group(4)
+                    on_kind = re.search(r"\bon\s*:\s*:(member|collection)\b", rest)
+                    eff_prefix = prefix
+                    if (v.group(2) or (on_kind and on_kind.group(1) == "collection")) and on_kind and on_kind.group(1) == "collection":
+                        eff_prefix = re.sub(r"/:[^/]+$", "", eff_prefix)
+                    self._verb(sf, off, eff_prefix, module, v.group(1), r_path, rest, default_controller=res_ctrl)
                 elif opens:
                     depth += opens
             for _ in range(closes):
@@ -196,16 +216,18 @@ class RubyScanner:
                 continue
             self._route(sf, off, base + suffix, verb, controller, action)
 
-    def _verb(self, sf: SourceFile, off: int, prefix: str, module: str, verb: str, path: str, rest: str) -> None:
+    def _verb(self, sf: SourceFile, off: int, prefix: str, module: str, verb: str, path: str, rest: str,
+              default_controller: str = "") -> None:
         to = re.search(r"""\bto\s*:\s*['"]([\w/]+)#(\w+)['"]|=>\s*['"]([\w/]+)#(\w+)['"]""", rest)
         if to:
             controller, action = (to.group(1), to.group(2)) if to.group(1) else (to.group(3), to.group(4))
             controller = module + controller
         else:
             ctrl, act = _option(rest, "controller"), _option(rest, "action")
-            if not ctrl and not act:
-                return  # a redirect, a Rack app or `get 'x'` inside a resource block: no controller action to read
-            controller, action = module + (ctrl[0] if ctrl else ""), (act[0] if act else path.strip("/").split("/")[-1])
+            if not ctrl and not act and not default_controller:
+                return  # a redirect, a Rack app or `get 'x'` without a known controller
+            c_name = ctrl[0] if ctrl else default_controller
+            controller, action = module + c_name, (act[0] if act else path.strip("/").split("/")[-1])
         verbs = ["GET"] if verb == "get" else ["POST", "PUT", "PATCH", "DELETE"] if verb == "match" else [verb.upper()]
         for v in verbs[:1] if verb != "match" else ["GET"]:
             self._route(sf, off, prefix + "/" + path.lstrip("/"), v, controller, action)

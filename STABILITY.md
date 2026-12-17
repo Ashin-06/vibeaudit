@@ -33,8 +33,10 @@ showed the cause of an earlier demotion. `tests/test_rule_maturity.py` enforces 
 
 ## Legacy evidence
 
-Of the 95 stable rules, 77 are grandfathered without 5 labelled held-out findings at 90% or more. They are marked
-**legacy evidence**, apart from the confidence level: `"evidence": "legacy-evidence"` in
+<!-- stability-counts:start -->
+Of the 95 stable rules (94 static + 1 optional LLM review rule `AI001`), 77 are grandfathered without 5 labelled held-out findings at 90% or more.
+<!-- stability-counts:end -->
+They are marked **legacy evidence**, apart from the confidence level: `"evidence": "legacy-evidence"` in
 `src/vibeaudit/data/rule_evidence.json`, "legacy evidence" in docs/RULES.md, `rule_evidence` on each finding in the JSON
 report and the SARIF properties, and a note in the text, Markdown and HTML reports. A stable rule is otherwise
 `promoted` (a promotion record) or `held-out` (grandfathered, and its held-out findings meet the bar today).

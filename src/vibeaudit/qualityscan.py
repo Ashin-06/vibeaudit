@@ -63,7 +63,7 @@ JS_IMPORT = re.compile(
     re.M,
 )
 # example and documentation code runs with whatever the reader installs, not with the project's dependencies
-NOT_DEPLOYED = re.compile(r"(?i)(?:^|/)(?:examples?|docs?|samples?)/")
+NOT_DEPLOYED = re.compile(r"(?i)(?:^|/)(?:examples?|docs?|samples?|demos?)/")
 NOT_IMPLEMENTED_JS = re.compile(r"""\bthrow\s+new\s+Error\s*\(\s*['"`](?:not\s+(?:yet\s+)?implemented|unimplemented|implement\s+me|todo\b)[^'"`]*['"`]\s*\)""", re.I)
 
 
@@ -508,7 +508,7 @@ class QualityScanner:
         candidates = [base]
         stem, ext = os.path.splitext(base)
         if ext in (".js", ".jsx", ".mjs", ".cjs"):
-            candidates += [stem + e for e in (".ts", ".tsx", ".mts", ".cts")]  # ESM TypeScript: './a.js' is a.ts
+            candidates += [stem + e for e in (".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts")]  # ESM TypeScript: './a.js' is a.ts or a.d.ts
         candidates += [base + e for e in JS_EXTS] + [posixpath.join(base, "index" + e) for e in JS_EXTS]
         for c in candidates:
             if c in self.p._by_rel:  # existence only (an added or removed file resets the step memo)
@@ -541,7 +541,10 @@ class QualityScanner:
             if not spec or "?" in spec or "!" in spec or "*" in spec or ":" in spec.split("/")[0] or spec.startswith("/"):
                 continue
             # the match may start at the previous statement's `;` or `}`: report the line of the keyword itself
-            line = sf.line_at(m.start() + re.search(r"[A-Za-z]", m.group(0)).start())  # type: ignore[union-attr]
+            kw_idx = m.start() + re.search(r"[A-Za-z]", m.group(0)).start()  # type: ignore[union-attr]
+            if v is not None and not v.bare[kw_idx:min(len(v.bare), kw_idx + 4)].strip():
+                continue  # import/require inside a string literal or template string
+            line = sf.line_at(kw_idx)
             aliases, base_url = self._ts_config_for(rel)
             first = spec.split("/")[0]
             via_base_url = base_url is not None and not spec.startswith("@") and (
@@ -556,8 +559,25 @@ class QualityScanner:
                     or via_base_url or via_catch_all:
                 target, exists = self._resolve_js(sf, spec)
                 if not exists:
-                    self.add(sf, "QA006", line, f"Import `{spec}` does not resolve to a file in the project.")
-                elif target and m.group(2) and not m.group(1):
+                    in_try = False
+                    if (m.group(5) or m.group(6)) and v is not None:
+                        bare = v.bare
+                        # Optional runtime require()/import() guarded inside a `try { ... }` block
+                        depth_b = 0
+                        pos_b = kw_idx - 1
+                        while pos_b >= 0:
+                            if bare[pos_b] == "}":
+                                depth_b += 1
+                            elif bare[pos_b] == "{":
+                                if depth_b == 0:
+                                    if re.search(r"\btry\s*$", bare[max(0, pos_b - 20):pos_b]):
+                                        in_try = True
+                                    break
+                                depth_b -= 1
+                            pos_b -= 1
+                    if not generated and not in_try:
+                        self.add(sf, "QA006", line, f"Import `{spec}` does not resolve to a file in the project.")
+                elif target and m.group(2) and not m.group(1) and not generated:
                     self._check_js_names(sf, line, spec, target, m.group(2))
                 continue
             if declared is None or spec.startswith(("#", "$", "virtual:", "~")):
@@ -609,6 +629,13 @@ class QualityScanner:
             if not parts:
                 break
             parts.pop()
+        imp = self.p.get("config/importmap.rb")
+        if imp is not None and imp.text:
+            found = True
+            for m in re.finditer(r"""^\s*pin\s+['"]([^'"]+)['"]""", imp.text, re.M):
+                out.add(m.group(1))
+            for m in re.finditer(r"""^\s*pin_all_from\s+[^,\n]+,\s*under:\s*['"]([^'"]+)['"]""", imp.text, re.M):
+                out.add(m.group(1))
         return out if found else None
 
     def _workspace_names(self) -> Set[str]:

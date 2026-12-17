@@ -272,7 +272,9 @@ def file_routes(sf: SourceFile, security: "Security") -> List[Route]:
         for a in cls:
             if a.name in ("RequestMapping", "Path"):
                 base = _paths(a)[0]
-        class_auth = bool(names & security.auth_annotations) or any(CUSTOM.is_auth("@" + n) for n in names)
+        class_auth = bool(names & security.auth_annotations) or any(
+            CUSTOM.is_auth("@" + n) or CUSTOM_AUTH_ANN_NAME.search(n) for n in names
+        )
         for a0, b0 in _depth1_spans(bare, open_brace + 1, close):
             for ann_group in _member_groups(code, bare, a0, b0):
                 routes.extend(_routes_for(sf, code, bare, ann_group, b0, close, base, spring, class_auth, security))
@@ -313,7 +315,9 @@ def _routes_for(sf: SourceFile, code: str, bare: str, group: List[Annotation], s
             return []
         subpaths, verbs, framework = ([_paths(sub)[0]] if sub else [""]), [verb.name], "jax-rs"
     names = {a.name for a in group}
-    explicit = class_auth or bool(names & security.auth_annotations) or any(CUSTOM.is_auth("@" + n) for n in names)
+    explicit = class_auth or bool(names & security.auth_annotations) or any(
+        CUSTOM.is_auth("@" + n) or CUSTOM_AUTH_ANN_NAME.search(n) for n in names
+    )
     out = []
     for sub_path in subpaths:
         path = _join(base, sub_path)
@@ -512,6 +516,8 @@ class JvmScanner:
             open_routes = [r for r in rs if not r.has_auth and not PUBLIC_PATH.search(r.path)]
             if not open_routes:
                 continue
+            if not any(r.mutating or r.calls_llm or r.reads_body for r in open_routes):
+                continue  # read-only GET controller with no mutations or request bodies
             sf = self.p.get(rel)
             if sf is None:
                 continue

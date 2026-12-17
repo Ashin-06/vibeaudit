@@ -13,6 +13,7 @@ from collections import Counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__, compliance, coverage
+from .agentmap import TIER_CAPABILITY, TIER_LABELS
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary, flow_trace
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY, evidence_state
 
@@ -22,6 +23,12 @@ LEGACY_NOTE = " (rule with legacy evidence: stable before promotion records, bei
 
 def _legacy(rid: str) -> bool:
     return evidence_state(rid) == "legacy-evidence"
+
+
+def _evidence_tier(f: Finding) -> str:
+    ev = f.evidence if isinstance(f.evidence, dict) else {}
+    tier = str(ev.get("tier") or "")
+    return tier if tier in TIER_LABELS else ""
 
 
 TOOL_URL = "https://github.com/Ashin-06/vibeaudit"
@@ -258,6 +265,24 @@ def _languages_line(res: Result) -> str:
     return ", ".join(f"{k} ({v})" for k, v in langs.items())
 
 
+def _parser_mode_line(res: Result) -> str:
+    modes = res.meta.get("parser_modes")
+    if not isinstance(modes, dict) or not modes:
+        return ""
+    langs = {str(k).lower() for k in (res.meta.get("languages") or {})}
+    wanted: List[str] = []
+    if any("javascript" in k or "typescript" in k for k in langs):
+        wanted.extend(["js", "ts", "tsx"])
+    if "go" in langs:
+        wanted.append("go")
+    if "rust" in langs:
+        wanted.append("rust")
+    if any("java" in k for k in langs):
+        wanted.append("java")
+    keys = [k for k in wanted if k in modes] or [k for k in modes]
+    return ", ".join(f"{k}={modes[k]}" for k in keys)
+
+
 # ------------------------------------------------------------------- text
 def _cli_arg(path: str) -> str:
     return f'"{path}"' if " " in path else path
@@ -333,6 +358,12 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
     lang_line = _languages_line(res)
     if lang_line:
         out.append("Languages: " + lang_line)
+    pmode_line = _parser_mode_line(res)
+    if pmode_line:
+        out.append("Parsers: " + pmode_line)
+    for pw in res.meta.get("parser_warnings") or []:
+        if isinstance(pw, dict) and pw.get("impact"):
+            out.append(paint(f"Parser notice ({pw.get('language', 'unknown')}={pw.get('mode', 'regex')}): {pw['impact']}", "33"))
     for i, line in enumerate(_coverage_lines(res)):
         out.append(paint(line, "1;33" if _incomplete(res) else "32") if i == 0 else "  " + line)
     out.append("")
@@ -375,6 +406,8 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
         if verbose:
             if not terminal or f.verification_status != "static":
                 out.append(f"  Severity: {f.severity} | Confidence: {f.confidence or 'high'} | Verification: {f.verification_status}")
+            if (tier := _evidence_tier(f)):
+                out.append(f"  Evidence tier: {tier} ({TIER_LABELS[tier]})")
             if len(grp) == 1 and f.snippet:
                 out.append(f"    > {f.snippet[:160]}")
             if f.why and f.rule_id not in explained:
@@ -452,6 +485,11 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
         for ap in paths[:5]:
             pkg = f" [{ap['package']}]" if ap.get("package") else ""
             out.append(f"    - [{ap['severity'].upper()}]{pkg} {ap['title']}")
+    cap_warns = [f for f in res.findings if _evidence_tier(f) == TIER_CAPABILITY]
+    if cap_warns:
+        out.append(f"  Agent capability warnings ({len(cap_warns)}, no data flow traced; not confirmed attack paths):")
+        for cw in cap_warns[:5]:
+            out.append(f"    - [{cw.severity.upper()}] {cw.rule_id} {cw.file}:{cw.line} {cw.title}")
     if terminal and cli_path is not None:
         out += _closing(res, cli_path, paint)
     text = "\n".join(map(printable, out)) + "\n"
@@ -490,6 +528,45 @@ def _code_flows(ev: Optional[dict]) -> List[dict]:
         "message": {"text": f"{t['kind']}: {t['note']}" if t["note"] else t["kind"]}}} for t in steps]}]}]
 
 
+def _policy_summary(res: Result) -> Dict[str, Any]:
+    """Collect configuration weakening, drift, and feedback override telemetry for reports."""
+    config_disabled = list(res.meta.get("config_disabled") or [])
+    disabled = list(res.meta.get("disabled") or [])
+    excluded_files = int(res.meta.get("excluded_count") or 0)
+    suppressions = list(res.meta.get("suppressions") or [])
+    feedback_hidden = int(res.meta.get("feedback_hidden") or 0)
+    feedback_demoted = dict(res.meta.get("feedback_demoted") or {})
+    drift = res.meta.get("config_drift")
+    has_drift = isinstance(drift, dict) and bool(drift.get("settings") or drift.get("suppressions"))
+    warnings: List[str] = []
+    if config_disabled:
+        warnings.append(f"Project configuration disables {len(config_disabled)} rule(s)/category(ies): {', '.join(config_disabled)}.")
+    if excluded_files:
+        warnings.append(f"Project configuration excluded {excluded_files} file(s) from scanning.")
+    if has_drift and isinstance(drift, dict):
+        base = drift.get("base", "base")
+        for d in drift.get("settings") or []:
+            what = f"adds {d['added']!r}" if "added" in d else f"changes {d['from']!r} -> {d['to']!r}"
+            warnings.append(f"Config drift vs {base}: {d['setting']} {what}.")
+        for s in drift.get("suppressions") or []:
+            warnings.append(f"Config drift vs {base}: new inline suppression at {s['file']}:{s['line']}.")
+    if feedback_hidden:
+        warnings.append(f"Repository feedback (.vibeaudit/feedback.json) hid {feedback_hidden} finding(s).")
+    if feedback_demoted:
+        warnings.append("Repository feedback demoted rule(s) to preview: " + ", ".join(sorted(feedback_demoted)) + ".")
+    return {
+        "config_disabled": config_disabled,
+        "disabled": disabled,
+        "excluded_files": excluded_files,
+        "suppressions": len(suppressions),
+        "feedback_hidden": feedback_hidden,
+        "feedback_demoted": feedback_demoted,
+        **({"config_drift": drift} if isinstance(drift, dict) else {}),
+        "warnings": warnings,
+        "weakened": bool(config_disabled or has_drift or feedback_hidden or feedback_demoted),
+    }
+
+
 def render_sarif(res: Result) -> str:
     level = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
     rule_ids = sorted({f.rule_id for f in res.findings})
@@ -522,6 +599,7 @@ def render_sarif(res: Result) -> str:
             **({"codeFlows": flows} if (flows := _code_flows(f.evidence)) else {}),
             "properties": {"severity": f.severity, "confidence": f.confidence or "high", "verification_status": f.verification_status,
                            "confidences": f.confidences,
+                           **({"evidence_tier": tier} if (tier := _evidence_tier(f)) else {}),
                            **({"rule_evidence": evidence_state(f.rule_id)} if evidence_state(f.rule_id) else {}),
                            "checklist": f.checklist(),
                            "context": getattr(f, "context", "production") or "production",
@@ -539,15 +617,33 @@ def render_sarif(res: Result) -> str:
         "results": results,
     }
     cov = res.meta.get("coverage")
-    props: Dict = {"score_model": res.score_model}
+    policy = _policy_summary(res)
+    props: Dict = {
+        "score_model": res.score_model,
+        "policy": {k: v for k, v in policy.items() if k not in ("warnings", "weakened")},
+        **({"parser_modes": pmodes} if isinstance((pmodes := res.meta.get("parser_modes")), dict) and pmodes else {}),
+        **({"parser_warnings": pwarns} if isinstance((pwarns := res.meta.get("parser_warnings")), list) and pwarns else {}),
+    }
+    notifications: List[dict] = []
     if isinstance(cov, dict):
         props["coverage"] = cov
+        notifications.extend(
+            {"level": "warning", "message": {"text": str(msg)}}
+            for msg in ([_cov(res)["headline"]] if _incomplete(res) else []) + (cov.get("incomplete_reasons") or [])
+        )
+    for w in policy["warnings"]:
+        notifications.append({"level": "warning", "message": {"text": w}})
+    for pw in res.meta.get("parser_warnings") or []:
+        if isinstance(pw, dict) and pw.get("impact"):
+            notifications.append({
+                "level": "warning",
+                "descriptor": {"id": "vibeaudit.parserFallback"},
+                "message": {"text": f"[{pw.get('language', 'unknown')}={pw.get('mode', 'regex')}] {pw['impact']}"},
+            })
+    if isinstance(cov, dict) or notifications:
         run_obj["invocations"] = [{
-            "executionSuccessful": cov.get("overall_status") == "complete",
-            "toolExecutionNotifications": [
-                {"level": "warning", "message": {"text": str(msg)}}
-                for msg in ([_cov(res)["headline"]] if _incomplete(res) else []) + (cov.get("incomplete_reasons") or [])
-            ],
+            "executionSuccessful": cov.get("overall_status") == "complete" if isinstance(cov, dict) else True,
+            "toolExecutionNotifications": notifications,
         }]
     run_obj["properties"] = props
     doc = {
@@ -577,6 +673,9 @@ def render_markdown(res: Result) -> str:
     lang_line = _languages_line(res)
     if lang_line:
         out += [f"Languages: {lang_line}", ""]
+    pmode_line = _parser_mode_line(res)
+    if pmode_line:
+        out += [f"Parsers: {pmode_line}", ""]
     for i, line in enumerate(_coverage_lines(res)):
         out += [f"**{_md(line)}**" if i == 0 else _md(line), ""]
     if res.is_empty_scan:
@@ -600,15 +699,39 @@ def render_markdown(res: Result) -> str:
     out += [f"| {_cat(k)} | {v} |" for k, v in Counter(f.category for f in res.findings).most_common()]
     for note in res.meta.get("notes", []):
         out += ["", f"> Note: {_md(note)}"]
+    policy = _policy_summary(res)
+    if policy["weakened"] or policy["warnings"]:
+        out += ["", "> [!WARNING]", "> **Policy & configuration notice**"]
+        for w in policy["warnings"]:
+            out.append(f"> - {_md(w)}")
+    pwarns = res.meta.get("parser_warnings") or []
+    if pwarns:
+        out += ["", "> [!NOTE]", "> **Parser mode notice (regex fallback)**"]
+        for pw in pwarns:
+            if isinstance(pw, dict) and pw.get("impact"):
+                out.append(f"> - `{_md(str(pw.get('language', 'unknown')))}`: {_md(str(pw['impact']))}")
     if _unknown_surface(res):
         out += ["", f"> {_md(_unknown_surface(res))}"]
     out += ["", f"> Limits: {LIMITS_NOTE} [What vibeaudit does not check]({LIMITATIONS_URL}): a pass is not a certification. "
             f"[Rules per language and framework]({COVERAGE_URL})."]
+    md_paths = (res.meta.get("attack_graph") or {}).get("paths") or []
+    if md_paths:
+        out += ["", f"## Attack paths ({len(md_paths)}, ranked)", "",
+                "Each step is linked to the next by data-flow evidence (candidates until verified).", ""]
+        for ap in md_paths[:20]:
+            out.append(f"- **[{ap['severity'].upper()}]** {_md(ap.get('label', 'candidate attack path'))}: {_md(ap['title'])}")
+    md_cap_warns = [f for f in res.findings if _evidence_tier(f) == TIER_CAPABILITY]
+    if md_cap_warns:
+        out += ["", f"## Agent capability warnings ({len(md_cap_warns)}, no data flow traced)", "",
+                "Co-located capabilities without traced context or argument flow; capability warnings only, not confirmed attack paths.", ""]
+        for cw in md_cap_warns[:20]:
+            out.append(f"- **[{cw.severity.upper()}]** `{cw.rule_id}` {_code(f'{cw.file}:{cw.line}')} - {_md(cw.title)}")
     out += ["", "## Findings", ""]
     if not res.findings:
         out.append(_no_findings(res))
     for grp in _group_findings(res.findings):
         f = grp[0]
+        tier = _evidence_tier(f)
         if len(grp) > 1:
             n_files = len({item.file for item in grp})
             locs = ", ".join(_code(f"{item.file}:{item.line}" if item.line else item.file) for item in grp[:5])
@@ -620,6 +743,7 @@ def render_markdown(res: Result) -> str:
                 "",
                 f"- **Confidence:** {f.confidence or 'high'}{LEGACY_NOTE if _legacy(f.rule_id) else ''}",
                 f"- **Verification:** {f.verification_status}",
+                *([f"- **Evidence tier:** {tier} ({_md(TIER_LABELS[tier])})"] if tier else []),
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
             ]
@@ -633,6 +757,7 @@ def render_markdown(res: Result) -> str:
             out += [
                 f"- **Confidence:** {f.confidence or 'high'}{LEGACY_NOTE if _legacy(f.rule_id) else ''}",
                 f"- **Verification:** {f.verification_status}",
+                *([f"- **Evidence tier:** {tier} ({_md(TIER_LABELS[tier])})"] if tier else []),
                 f"- **Why it matters:** {_md(f.why)}",
                 f"- **Fix:** {_md(f.fix)}",
                 "- **Verification checklist:**",
@@ -666,6 +791,8 @@ border-left:5px solid var(--info);border-radius:8px;padding:12px 14px;margin:10p
 .medium .sev{color:var(--med)}.low .sev{color:var(--low)}.loc{font-family:ui-monospace,Consolas,monospace;font-size:13px;
 word-break:break-all}pre{background:var(--code);padding:8px 10px;border-radius:6px;overflow-x:auto;font-size:13px;margin:8px 0;scrollbar-color:var(--line) var(--code)}
 .cov{margin-top:8px;font-weight:600}.cov.partial{border:2px solid var(--high);border-radius:8px;padding:8px 12px}
+.policy-alert{border:2px solid var(--high);background:var(--card);border-radius:8px;padding:12px 14px;margin:16px 0}
+.policy-alert h2{margin:0 0 6px;font-size:16px;color:var(--high)}
 dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 0}
 """
 JS = """
@@ -692,6 +819,9 @@ def render_html(res: Result) -> str:
     lang_line = _languages_line(res)
     if lang_line:
         parts.append(f"<div class=\"muted\">Languages: {e(lang_line)}</div>")
+    pmode_line = _parser_mode_line(res)
+    if pmode_line:
+        parts.append(f"<div class=\"muted\">Parsers: {e(pmode_line)}</div>")
     for i, line in enumerate(_coverage_lines(res)):
         kind = 'muted"' if i else 'cov partial" role="alert"' if _incomplete(res) else 'cov"'
         parts.append(f'<div class="{kind}>{e(line)}</div>')
@@ -709,6 +839,18 @@ def render_html(res: Result) -> str:
             f"<div class=\"tile\"><span class=\"muted\">{e(k)}</span><b>{v}</b>of 100</div>" for k, v in res.domain_scores.items()) + "</div>")
     for note in res.meta.get("notes", []):
         parts.append(f"<p class=\"muted\">Note: {e(note)}</p>")
+    policy = _policy_summary(res)
+    if policy["weakened"] or policy["warnings"]:
+        items_html = "".join(f"<li>{e(w)}</li>" for w in policy["warnings"])
+        parts.append(f"<section class=\"policy-alert\" role=\"alert\"><h2>Configuration &amp; Policy Notice</h2><ul>{items_html}</ul></section>")
+    pwarns = res.meta.get("parser_warnings") or []
+    if pwarns:
+        p_items = "".join(
+            f"<li><code>{e(str(pw.get('language', 'unknown')))}</code> ({e(str(pw.get('mode', 'regex')))}): {e(str(pw['impact']))}</li>"
+            for pw in pwarns if isinstance(pw, dict) and pw.get("impact")
+        )
+        if p_items:
+            parts.append(f"<section class=\"policy-alert\" role=\"note\"><h2>Parser Mode Notice (Regex Fallback)</h2><ul>{p_items}</ul></section>")
     parts.append("<div class=\"filters\" role=\"group\" aria-label=\"Filter by severity\">"
                  "<button data-sev=\"all\" aria-pressed=\"true\">All</button>"
                  + "".join(f"<button data-sev=\"{s}\" aria-pressed=\"false\">{s.title()}</button>" for s in SEVERITIES[:4])
@@ -743,15 +885,27 @@ def render_html(res: Result) -> str:
             parts.append(f"<li>{e(a['route'])} <span class=\"loc\">{e(a['file'])}:{a['line']}</span>: "
                          + ", ".join(f"{e(st['rule_id'])} ({e(st['file'])}:{st['line']})" for st in a["findings"]) + "</li>")
         parts.append("</ul>")
-    if paths or assoc:
+    html_cap_warns = [f for f in res.findings if _evidence_tier(f) == TIER_CAPABILITY]
+    if html_cap_warns:
+        parts.append(f"<h2>Agent capability warnings ({len(html_cap_warns)}, no data flow traced)</h2>"
+                     "<p class=\"muted\">Co-located capabilities without traced data or context flow: capability warnings only, "
+                     "not confirmed attack paths.</p><ul>")
+        for cw in html_cap_warns[:40]:
+            parts.append(f"<li><span class=\"sev\">{e(cw.severity)}</span> <b>{e(cw.rule_id)}</b> "
+                         f"<span class=\"loc\">{e(cw.file)}:{cw.line}</span> - {e(cw.title)}</li>")
+        parts.append("</ul>")
+    if paths or assoc or html_cap_warns:
         parts.append("<h2>Findings</h2>")
     if not res.findings:
         parts.append(f"<p>{e(_no_findings(res))}</p>")
     for f in res.findings:
         loc = f"{f.file}:{f.line}" if f.line else f.file
+        tier = _evidence_tier(f)
         parts.append(f"<section class=\"f {e(f.severity)}\"><div><span class=\"sev\">{e(f.severity)}</span> "
                      f"<b>{e(f.rule_id)}</b> {e(f.title)} <span class=\"muted\">({e(_cat(f.category))}, confidence: {e(f.confidence or 'high')}{e(LEGACY_NOTE) if _legacy(f.rule_id) else ''}, verification: {e(f.verification_status)})</span></div>")
         parts.append(f"<div class=\"loc\">{e(loc)}</div><div>{e(f.message)}</div>")
+        if tier:
+            parts.append(f"<div class=\"muted\">Evidence tier: <b>{e(tier)}</b> ({e(TIER_LABELS[tier])})</div>")
         parts.append("<div class=\"muted\">" + " | ".join(
             f"{name.capitalize()} confidence: <b>{e(c['level'])}</b> ({e(c['basis'])})" for name, c in f.confidences.items()) + "</div>")
         if evidence_summary(f.evidence):

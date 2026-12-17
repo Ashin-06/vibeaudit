@@ -99,7 +99,50 @@ def comment_for(f: Finding, fix_lines: Optional[Tuple[int, int, str]], prefix: s
     return c
 
 
-def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_comments: int = 30, project=None) -> Dict:
+def _format_drift(drift: Optional[Dict]) -> str:
+    if not isinstance(drift, dict):
+        return ""
+    settings = drift.get("settings") or []
+    suppressions = drift.get("suppressions") or []
+    if not settings and not suppressions:
+        return ""
+    base = neutralise(str(drift.get("base", "base")))
+    lines = ["", f"### Configuration & Suppression Drift (vs `{base}`)", ""]
+    for d in settings:
+        what = f"adds `{neutralise(repr(d['added']))}`" if "added" in d else f"changes `{neutralise(repr(d['from']))}` -> `{neutralise(repr(d['to']))}`"
+        lines.append(f"- `{neutralise(str(d.get('setting', '')))}` {what}")
+    for s in suppressions:
+        lines.append(f"- new inline suppression at `{neutralise(str(s.get('file', '')))}:{int(s.get('line') or 0)}`")
+    return "\n".join(lines)
+
+
+def _format_attack_paths(attack_paths: Optional[List[Dict]]) -> str:
+    if not attack_paths:
+        return ""
+    items = [p for p in attack_paths if isinstance(p, dict)]
+    if not items:
+        return ""
+    lines = ["", "### Correlated Attack Paths", ""]
+    for p in items[:10]:
+        sev = neutralise(str(p.get("severity") or "high"))
+        title = neutralise(str(p.get("title") or p.get("summary") or p.get("id") or "attack path"))
+        raw_steps = p.get("steps") or []
+        rendered_steps: List[str] = []
+        for step in raw_steps:
+            if isinstance(step, dict):
+                s = step.get("label") or step.get("file") or step.get("stage") or str(step)
+            else:
+                s = str(step)
+            rendered_steps.append(f"`{neutralise(s)}`")
+        chain = " -> ".join(rendered_steps)
+        lines.append(f"- **{sev}** {title}" + (f": {chain}" if chain else ""))
+    if len(items) > 10:
+        lines.append(f"- ... and {len(items) - 10} more correlated attack path(s)")
+    return "\n".join(lines)
+
+
+def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_comments: int = 30, project=None,
+          drift: Optional[Dict] = None, attack_paths: Optional[List[Dict]] = None) -> Dict:
     """The review payload for `findings` (already limited to changed lines)."""
     ordered = sorted((f for f in findings if f.line), key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.file, f.line))
     comments = []
@@ -109,6 +152,8 @@ def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_co
     extra = len(ordered) - len(comments)
     summary = (f"vibeaudit found {len(ordered)} issue{'s' if len(ordered) != 1 else ''} on the changed lines."
                + (f" The {extra} least severe are not commented; run `vibeaudit scan --diff` to see them." if extra > 0 else ""))
+    summary += _format_drift(drift)
+    summary += _format_attack_paths(attack_paths)
     return {"event": "COMMENT", "body": summary, "comments": comments}
 
 
@@ -189,7 +234,7 @@ def repo_prefix(root: Path) -> str:
 
 
 def run(path: str, base: str, opts, do_post: bool, max_comments: int, out: Callable[[str], None],
-        log: Callable[[str], None], env: Optional[Dict[str, str]] = None) -> int:
+        log: Callable[[str], None], env: Optional[Dict[str, str]] = None, drift: Optional[Dict] = None) -> int:
     from .files import Project
     from .gitdiff import DiffError, changed
     from .scanner import scan
@@ -204,7 +249,9 @@ def run(path: str, base: str, opts, do_post: bool, max_comments: int, out: Calla
     opts.changes = changes
     res = scan(path, opts)
     review = build(root, res.findings, changes, repo_prefix(root), max_comments,
-                   Project(root, opts.excludes, opts.max_file_bytes))
+                   Project(root, opts.excludes, opts.max_file_bytes, ignore_file=not getattr(opts, "no_config", False),
+                           ignore_lines=getattr(opts, "ignore_lines", None)),
+                   drift=drift, attack_paths=res.meta.get("attack_paths"))
     if not do_post:
         out(json.dumps(review, indent=2))
         return 0

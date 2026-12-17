@@ -4,7 +4,7 @@ Generated from `src/vibeaudit/verify.py` (CHECKS and PROBES) by `python tools/ge
 
 A rule listed here gets a runtime probe; every other rule gets `not_tested`. A probe ends in `dynamically_confirmed`, `dynamically_refuted` (only for the conditions it lists as tested), or `inconclusive` with the exact missing prerequisite (test users, `--allow-writes`, a route, a local target, a decisive answer).
 
-23 rules have a probe.
+32 rules have a probe.
 
 | Rule | Title | Probe | Conditions tested |
 | --- | --- | --- | --- |
@@ -16,6 +16,12 @@ A rule listed here gets a runtime probe; every other rule gets `not_tested`. A p
 | AUTH016 | Query not scoped to the current tenant | `idor` | owner, non-owner, other tenant |
 | AUTH017 | Admin or feature-flag endpoint without a role check | `auth` | anonymous, regular user (baseline), admin (baseline) |
 | AUTH018 | Next.js middleware matcher skips API routes | `auth` | anonymous, regular user (baseline), admin (baseline) |
+| AUTH027 | Record reached by a request id with no owner condition | `idor` | owner, non-owner, other tenant |
+| AUTH028 | Record loaded by id without the caller's tenant scope | `idor` | owner, non-owner, other tenant |
+| AUTH029 | Route or router without the auth check its siblings have | `auth` | anonymous, regular user (baseline), admin (baseline) |
+| AUTH030 | Record reached by id without the owner scope its sibling handlers use | `idor` | owner, non-owner, other tenant |
+| AUTH031 | Ownership checked on one record, another record changed | `idor` | owner, non-owner, other tenant |
+| AUTH032 | Delete handler without the role check its sibling actions have | `role` | anonymous, regular user, admin |
 | BE005 | Server-side request forgery (SSRF) | `ssrf` | private address, private host name, redirect |
 | BE006 | Path traversal | `traversal` | absolute path, relative ../ path |
 | BE008 | Open redirect | `redirect` | foreign URL |
@@ -25,7 +31,10 @@ A rule listed here gets a runtime probe; every other rule gets `not_tested`. A p
 | JAVA001 | Spring controllers with no security configuration | `auth` | anonymous, regular user (baseline), admin (baseline) |
 | JAVA003 | Security chain permits every request | `auth` | anonymous, regular user (baseline), admin (baseline) |
 | LLM004 | LLM endpoint without rate limiting | `rate` | burst, sustained |
+| MCP003 | Remote MCP tool performs a privileged action with no authorization | `auth` | anonymous, regular user (baseline), admin (baseline) |
+| MCP004 | MCP tool loads state by a model-supplied id with no owner check | `idor` | owner, non-owner, other tenant |
 | MCP005 | SSRF through an MCP tool's URL argument | `ssrf` | private address, private host name, redirect |
+| MCP007 | MCP server on all interfaces with auth off by default | `auth` | anonymous, regular user (baseline), admin (baseline) |
 | REL007 | Route without the rate limit its sibling routes have | `rate` | burst, sustained |
 | TRUST001 | Sensitive route without the auth check other routes have | `auth` | anonymous, regular user (baseline), admin (baseline) |
 | VOICE003 | Voice enrollment or replacement without auth | `auth` | anonymous, regular user (baseline), admin (baseline) |

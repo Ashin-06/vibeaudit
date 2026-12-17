@@ -139,6 +139,10 @@ class Tool:
     scope: str = ""  # the def or class it is nested in (a tool factory's body), "" at module level
     env: List[str] = field(default_factory=list)  # environment keys (credentials) its code reads
     action_args: Dict[str, str] = field(default_factory=dict)  # capability -> the arguments of that call
+    irreversible: Dict[str, str] = field(default_factory=dict)  # irreversible op category -> call
+    irreversible_guarded: bool = False
+    provenance_guarded: bool = False
+    delegation_guarded: bool = False
 
     @property
     def module(self) -> str:
@@ -157,7 +161,8 @@ class Tool:
                 "params": self.params,
                 "actions": self.actions, "reads_untrusted": self.untrusted, "reads_private": self.private,
                 "sends_out": self.egress, "guards": sorted({g for gs in self.guards.values() for g in gs}),
-                "credentials": self.env}
+                "credentials": self.env, "irreversible": self.irreversible,
+                "irreversible_guarded": self.irreversible_guarded, "provenance_guarded": self.provenance_guarded}
 
 
 def _close(text: str, i: int, py: bool = False) -> int:
@@ -289,8 +294,43 @@ Def = Tuple[str, str, List[str]]  # file, body, params
 #   returns_context_to  A's output becomes B's context (an agent-as-tool result, a delegated result, task context)
 #   shares_memory_with  A and B read and write the same memory (CrewAI memory=True, one store or checkpointer)
 AUTHORITY = ("can_invoke", "delegates_to")
+TIER_DATA_FLOW = "data_flow_evidence"
+TIER_PLAUSIBLE = "plausible_path"
+TIER_CAPABILITY = "capability_combination"
+TIER_LABELS = {
+    TIER_DATA_FLOW: "data-flow evidence (context/argument transfer traced)",
+    TIER_PLAUSIBLE: "plausible path (shared agent or delegation link, no variable-level data flow traced)",
+    TIER_CAPABILITY: "capability combination only (co-located capabilities, no data flow proved)",
+}
 JS_AGENT_CALL = re.compile(r"\b(generateText|streamText|generateObject|streamObject|createReactAgent|createAgent"
-                           r"|createToolCallingAgent)\s*\(|\bnew\s+(\w{0,40}Agent)\s*\(")
+                           r"|createToolCallingAgent|createSupervisor)\s*\(|\bnew\s+(\w{0,40}Agent)\s*\(")
+DELEGATION_GUARD = re.compile(
+    r"(?i)\b(?:require_?perm\w*|check_?role|verify_?scope|check_?auth\w*|authori[sz]e\w*|allowed_?callers"
+    r"|authori[sz]ed_?agents|human_?in_the_?loop|approval_?token)\s*(?:\(|[=:])"
+)
+CONFIRMATION_GUARD = re.compile(
+    r"(?i)\b(?:confirmed?|approved?|dry_?run|require_?confirmation|ask_?confirmation|approval_?token|verify_?approval)\b"
+)
+PROVENANCE_GUARD = re.compile(
+    r"(?i)\b(?:untrusted|treat_?as_?data|prompt_?guard|detect_?injection|strip_?instructions|sanitize_?untrusted)\b"
+    r"|</?untrusted|</?data>"
+)
+IRREVERSIBLE_ACTIONS: List[Tuple[str, "re.Pattern[str]"]] = [
+    ("payment", re.compile(
+        r"(?i)\bstripe\s*\.\s*(?:Refund|Charge|PaymentIntent|Transfer|Payout|refunds|charges|paymentIntents|"
+        r"transfers|payouts)\s*\.\s*(?:create|confirm|capture)\s*\(|\b(?:paypal|braintree|adyen|square)\w*\s*\.\s*\w+\s*\.\s*"
+        r"(?:create|refund|capture|transfer|disburse)\w*\s*\("
+    )),
+    ("destructive_delete", re.compile(
+        r"(?i)\bshutil\s*\.\s*rmtree\s*\(|\bfs(?:\s*\.\s*promises)?\s*\.\s*(?:rm|rmdir|unlink)(?:Sync)?\s*\("
+        r"|\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE|SCHEMA)\b"
+        r"|\b(?:delete_?(?:user|account|organi[sz]ation|tenant|workspace|bucket|project)|terminate_?instances"
+        r"|purge_?all|bulk_?delete|destroy_?all)\s*\("
+    )),
+    ("privilege_grant", re.compile(
+        r"(?i)\b(?:grant_?role|set_?iam_?policy|attach_?role_?policy|add_?admin|elevate_?privileges|assign_?role)\s*\("
+    )),
+]
 ENV_KEY = re.compile(r"""\benviron\s*(?:\[|\.\s*get\s*\()\s*['"](\w+)|\bgetenv\s*\(\s*['"](\w+)"""
                      r"""|\bprocess\s*\.\s*env\s*(?:\.\s*(\w+)|\[\s*['"](\w+))""")
 PY_SCOPE = re.compile(r"(?m)^([ \t]*)(?:async[ \t]+)?(def|class)[ \t]+(\w+)")
@@ -688,7 +728,7 @@ class AgentMap:
                     kind = "team" if callee in TEAM else "crew" if callee == "Crew" else "task" if callee == "Task" else "agent"
                     args = _split_args(code[m.end():close])
                 else:
-                    kind = "agent"
+                    kind = "team" if callee == "createSupervisor" else "agent"
                     inner = code[m.end():close].strip()
                     args = _split_args(inner[1:inner.rfind("}")], js=True) if inner.startswith("{") else {}
                 name = var.group(1) if var else callee if py else f"{callee}@{line}"
@@ -709,10 +749,11 @@ class AgentMap:
                 for r in refs:  # another agent given as a tool (`ops.as_tool()`): A invokes B, B's result comes back
                     self._link(key, "can_invoke", r)
                     self._link(r, "returns_context_to", key)
-                for r in self._agent_refs(node.args.get("handoffs", ""), node.file):
-                    self._link(key, "delegates_to", r)
+                for hkw in ("handoffs", "subAgents", "members"):
+                    for r in self._agent_refs(node.args.get(hkw, ""), node.file):
+                        self._link(key, "delegates_to", r)
             elif node.kind == "team":  # a supervisor or swarm hands work to its members and gets their results
-                for m_key in self._agent_refs(node.args.get("0", "") or node.args.get("agents", ""), node.file):
+                for m_key in self._agent_refs(node.args.get("0", "") or node.args.get("agents", "") or node.args.get("members", ""), node.file):
                     self._link(key, "delegates_to", m_key)
                     self._link(m_key, "returns_context_to", key)
             elif node.kind == "crew":
@@ -733,13 +774,17 @@ class AgentMap:
                 for b in keys:
                     self._link(a, "shares_memory_with", b)
         agent_names = {n.name for n in self.nodes.values() if n.kind == "agent"}
-        for key, node in self.nodes.items():  # a tool that runs another agent (`await ops_agent.run(q)`)
+        for key, node in self.nodes.items():  # a tool or agent call that runs/delegates to another agent
             for t in node.tools:
-                for other in re.findall(r"(?<![\w.])(\w+)\s*\.\s*(?:run|run_sync|arun|invoke|ainvoke|kickoff)\s*\(", t.body):
+                for other in re.findall(r"(?<![\w.])(\w+)\s*\.\s*(?:run|run_sync|arun|invoke|ainvoke|kickoff|handoff|delegateTo|transferTo)\s*\(", t.body):
                     if other in agent_names:
                         for r in self._agent_refs(other, t.file):
                             self._link(key, "can_invoke", r)
                             self._link(r, "returns_context_to", key)
+                for other in re.findall(r"\b(?:delegateTo|handoff|transferTo)\s*\(\s*(\w+)", t.body):
+                    if other in agent_names:
+                        for r in self._agent_refs(other, t.file):
+                            self._link(key, "delegates_to", r)
 
     def _crew(self, key: str, node: Node) -> None:
         """CrewAI: an agent with allow_delegation=True (every agent, in a hierarchical crew) delegates to the others
@@ -1000,6 +1045,36 @@ class AgentMap:
                 read = code[m.end():code.find("]", m.end())] if m.group(0).endswith("[") else _call_args(code, m)
                 if not t.private and tainted and _uses(read, tainted) and not re.search(r"['\"][wax]b?\+?['\"]", read):
                     t.private = f"a file or secret the model names ({m.group(0).strip(' ([')})"
+            if PROVENANCE_GUARD.search(body):
+                t.provenance_guarded = True
+            if DELEGATION_GUARD.search(code) or APPROVAL_FLAG.search(_blank(t.header)) or APPROVAL_CALL.search(code):
+                t.delegation_guarded = True
+            in_helper = code != _blank(t.body)
+            body_blank = _blank(t.body)
+            for ir_cat, ir_rx in IRREVERSIBLE_ACTIONS:
+                for m in ir_rx.finditer(code):
+                    call_txt = m.group(0)
+                    args = _call_args(body, m) if "(" in call_txt else code[max(0, m.start() - 40):m.end() + 120]
+                    if "fs" in call_txt.lower() and not re.search(r"(?i)\brecursive\s*:\s*true", args):
+                        continue
+                    if not (tainted and _uses(args, tainted)):
+                        continue
+                    before = code[:m.start()]
+                    confirm_before = bool(CONFIRMATION_GUARD.search(before) and re.search(r"(?i)\b(?:if|not|require|assert|raise|unless)\b", before))
+                    confirm_in_t = bool(in_helper and (APPROVAL_CALL.search(body_blank) or (CONFIRMATION_GUARD.search(body_blank) and re.search(r"(?i)\b(?:if|not|require|assert|raise|unless)\b", body_blank))))
+                    has_confirm = bool(APPROVAL_FLAG.search(_blank(t.header)) or APPROVAL_CALL.search(before) or confirm_before or confirm_in_t)
+                    if not has_confirm and ("rmtree" in call_txt.lower() or "fs" in call_txt.lower()):
+                        fw_guards = self._guards_for(t, "file write", code, file, m.start(), args, tainted)
+                        if "path confinement" in fw_guards or "allowlist" in fw_guards:
+                            has_confirm = True
+                    if ir_cat not in t.irreversible or (t.irreversible_guarded and not has_confirm):
+                        t.irreversible[ir_cat] = call_txt.strip(" (")
+                        if not t.irreversible_guarded and not t.irreversible:
+                            t.irreversible_guarded = has_confirm
+                        elif not has_confirm:
+                            t.irreversible_guarded = False
+                        elif len(t.irreversible) == 1:
+                            t.irreversible_guarded = True
 
     # ------------------------------------------------------------ agents
     def _package(self, rel: str) -> str:
@@ -1080,6 +1155,69 @@ class AgentMap:
                 if (f.rule_id, f.file, f.line) not in seen:
                     seen.add((f.rule_id, f.file, f.line))
                     out.append(f)
+        # LLM037: Cross-agent privilege escalation without authorization boundary
+        for _a_key, a_node in sorted(self.nodes.items()):
+            if a_node.kind not in ("agent", "team"):
+                continue
+            src_priv = _privileges(a_node.tools)
+            src_untrusted = any(t.untrusted for t in a_node.tools)
+            sf = self.p.get(a_node.file)
+            ctx_win = (sf.text or "")[max(0, a_node.pos - 250):a_node.end + 80] if sf and sf.text else ""
+            if DELEGATION_GUARD.search(ctx_win) or APPROVAL_FLAG.search(ctx_win) or APPROVAL_CALL.search(ctx_win):
+                continue
+            for kind in AUTHORITY:
+                for b_key in sorted(a_node.edges.get(kind, ())):
+                    b_node = self.nodes.get(b_key)
+                    if not b_node or b_node.kind != "agent":
+                        continue
+                    dst_priv = _privileges(b_node.tools)
+                    if not _lower(src_priv, dst_priv):
+                        continue
+                    gained = sorted(set(dst_priv) - set(src_priv))
+                    gained_caps = [c for c in gained if not c.startswith("credential ")]
+                    high_impact = {"shell", "code", "payment", "file write", "database"} & set(gained_caps)
+                    unguarded_dst = [t for t in b_node.tools if (t.unguarded() or (t.irreversible and not t.irreversible_guarded)) and not t.delegation_guarded]
+                    if not high_impact or not unguarded_dst:
+                        continue
+                    fkey = ("LLM037", a_node.file, a_node.line)
+                    if fkey in seen:
+                        continue
+                    seen.add(fkey)
+                    sev = "critical" if (src_untrusted and bool(SEVERE & high_impact)) else "high"
+                    f = Finding(
+                        "LLM037", a_node.file, a_node.line,
+                        f"Agent `{a_node.name}` ({kind} -> `{b_node.name}` at {b_node.file}:{b_node.line}) gains "
+                        f"higher privileges ({', '.join(gained)}) with no cross-agent authorization or approval boundary.",
+                        sev,
+                    )
+                    f.evidence = {
+                        "from_agent": a_node.name, "to_agent": b_node.name, "edge": kind,
+                        "gained_privileges": gained, "untrusted_exposure": src_untrusted,
+                        "handoff": True, "missing_controls": ["cross_agent_authorization"],
+                        "tier": TIER_PLAUSIBLE, "discovery": "heuristic",
+                    }
+                    out.append(f)
+        # LLM038: Irreversible actions without human approval or confirmation gate
+        for t in self.tools:
+            if not t.irreversible or t.irreversible_guarded:
+                continue
+            fkey = ("LLM038", t.file, t.line)
+            if fkey in seen:
+                continue
+            seen.add(fkey)
+            ops = ", ".join(f"{c} ({call})" for c, call in t.irreversible.items())
+            f = Finding(
+                "LLM038", t.file, t.line,
+                f"Tool `{t.name}` performs irreversible action ({ops}) from model-controlled input with no "
+                "approval flag or confirmation gate.",
+                "high",
+            )
+            f.evidence = {
+                "tool": t.name, "irreversible_actions": dict(t.irreversible),
+                "missing_controls": ["user_approval", "confirmation_gate"],
+                "tier": TIER_DATA_FLOW if t.params else TIER_CAPABILITY, "discovery": "heuristic",
+            }
+            out.append(f)
         return out
 
     def _chains(self, g: Group) -> List[Finding]:
@@ -1118,8 +1256,8 @@ class AgentMap:
                         f"Untrusted content can drive tool `{t.name}`: `{src.name}` ({src.file}:{src.line}) returns "
                         f"{src.untrusted} to the model, and `{t.name}` passes a model-chosen argument to {caps} with no "
                         "approval step, allowlist, path check or sandbox on that call." + scope + extra, sev)
-            tier = ("capability_combination" if not g.verified else
-                    "data_flow_evidence" if src is t and _reads_into(t, danger) else "plausible_path")
+            tier = (TIER_CAPABILITY if not g.verified else
+                    TIER_DATA_FLOW if src is t and _reads_into(t, danger) else TIER_PLAUSIBLE)
             f.evidence = {"chain": steps, "same_agent": "verified" if g.verified else "unverified",
                           "handoff": bool(g.agent) and (id(t) not in own or id(src) not in own),
                           "guarded_elsewhere_in_tool": protected,
@@ -1144,7 +1282,7 @@ class AgentMap:
             f.evidence = {"chain": [{"step": "untrusted content", "tool": src.name, "file": src.file, "line": src.line},
                                     {"step": "private data", "tool": p.name, "file": p.file, "line": p.line},
                                     {"step": "egress", "tool": e.name, "file": e.file, "line": e.line, "via": e.egress}],
-                          "kind": "capability combination", "tier": "capability_combination", "discovery": "heuristic",
+                          "kind": "capability combination", "tier": TIER_CAPABILITY, "discovery": "heuristic",
                           "same_agent": "verified" if g.verified else "unverified"}
             if g.agent:
                 f.evidence["agent"] = name

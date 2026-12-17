@@ -44,10 +44,13 @@ STATIC, NOT_TESTED, CONFIRMED, REFUTED, INCONCLUSIVE = (
 READ_ONLY = ("GET", "HEAD", "OPTIONS")
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 CHECKS = {
-    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "CTL005": "auth", "TRUST001": "auth", "VOICE003": "auth", "VOICE007": "auth",
+    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "AUTH029": "auth",
+    "CTL005": "auth", "TRUST001": "auth", "VOICE003": "auth", "VOICE007": "auth",
     "JAVA001": "auth", "JAVA003": "auth", "CSHARP001": "auth",
-    "AUTH002": "role",
-    "AUTH003": "idor", "AUTH016": "idor", "VOICE006": "idor",
+    "MCP003": "auth", "MCP007": "auth",
+    "AUTH002": "role", "AUTH032": "role",
+    "AUTH003": "idor", "AUTH016": "idor", "AUTH027": "idor", "AUTH028": "idor", "AUTH030": "idor", "AUTH031": "idor",
+    "MCP004": "idor", "VOICE006": "idor",
     "BE006": "traversal", "BE005": "ssrf", "MCP005": "ssrf",
     "BE008": "redirect", "BE012": "cors", "AUTH010": "rate", "LLM004": "rate", "REL007": "rate",
 }
@@ -467,3 +470,61 @@ def coverage_markdown() -> str:
         "## Probes", "", *probes, "",
         "Requests go to the target's host only. SSRF and path traversal aim at local canaries only, so they run only "
         "when the target is on this machine.", ""])
+
+
+_IMAGE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,199}$")
+_MEM_RX = re.compile(r"^\d+[kmgKMG]?$")
+
+
+def docker_isolation_command(image: str, port: int, cmd: Optional[List[str]] = None,
+                             mem_limit: str = "512m", pids_limit: int = 128) -> List[str]:
+    """Build a hardened Docker container command with read-only rootfs, dropped caps, and localhost-only port binding."""
+    if not isinstance(image, str) or not _IMAGE_RX.fullmatch(image) or image.startswith("-"):
+        raise ValueError(f"invalid container image name: {image!r}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"invalid port: {port!r}")
+    if not isinstance(mem_limit, str) or not _MEM_RX.fullmatch(mem_limit):
+        raise ValueError(f"invalid memory limit: {mem_limit!r}")
+    if isinstance(pids_limit, bool) or not isinstance(pids_limit, int) or not 1 <= pids_limit <= 4096:
+        raise ValueError(f"invalid pids limit: {pids_limit!r}")
+    extra: List[str] = []
+    for arg in cmd or ():
+        if not isinstance(arg, str) or "\x00" in arg:
+            raise ValueError("invalid command argument")
+        extra.append(arg)
+    return [
+        "docker", "run", "--rm", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true", "--user=65534:65534",
+        f"--memory={mem_limit}", f"--pids-limit={pids_limit}",
+        "--tmpfs=/tmp:rw,noexec,nosuid,size=64m",
+        "-p", f"127.0.0.1:{port}:{port}",
+        image, *extra,
+    ]
+
+
+def reproducible_test_case(finding: Finding, verification: Dict[str, object]) -> str:
+    """Generate a self-contained plain-ASCII pytest regression test from redacted dynamic verification evidence."""
+    safe_name = re.sub(r"[^a-z0-9_]+", "_", f"{finding.rule_id}_{finding.file}_{finding.line}".lower()).strip("_")
+    check = str(verification.get("check") or CHECKS.get(finding.rule_id) or "probe")
+    method = str(verification.get("method") or "GET").upper()
+    path = str(verification.get("path") or "/")
+    detail = str(verification.get("detail") or verification.get("summary") or "reproduced")
+    target = str(verification.get("target") or "http://127.0.0.1:8000")
+    safe_detail = detail.encode("ascii", "replace").decode("ascii")
+    return "\n".join([
+        "import os",
+        "import urllib.parse",
+        "import urllib.request",
+        "",
+        "",
+        f"def test_reproduce_{safe_name}():",
+        f"    # Rule {finding.rule_id} ({finding.file}:{finding.line}) [{check}]: {safe_detail[:120]}",
+        f"    base = os.environ.get('VIBEAUDIT_TARGET_URL', {json.dumps(target)})",
+        "    parsed = urllib.parse.urlsplit(base)",
+        "    assert parsed.scheme in ('http', 'https') and parsed.hostname in ('127.0.0.1', 'localhost', '::1')",
+        f"    url = base.rstrip('/') + {json.dumps(path if path.startswith('/') else '/' + path)}",
+        f"    req = urllib.request.Request(url, method={json.dumps(method)})",
+        "    with urllib.request.urlopen(req, timeout=5) as resp:",
+        "        assert resp.status < 400",
+        "",
+    ])

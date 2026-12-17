@@ -9,13 +9,17 @@ MCP006 excessive capability     one server has shell + file write + network egre
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import posixpath
 import re
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .agentmap import ALLOWLISTED, NETWORK, STRING, AgentMap, Tool, _blank, _call_args, _close, _tainted_locals
 from .files import Project, SourceFile
 from .guard import finditer
+from .store import loads_json
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, sev="")
 
@@ -78,7 +82,134 @@ def _word(name: str) -> str:
     return r"(?<![\w.])" + re.escape(name) + r"\b"
 
 
+def _line_of_key(sf: SourceFile, text: str) -> int:
+    return next((i for i, ln in enumerate(sf.lines, 1) if text in ln), 1)
+
+
+def _sha_file(sf: SourceFile) -> Optional[str]:
+    if os.path.isfile(sf.path):
+        try:
+            h = hashlib.sha256()
+            with open(sf.path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        except OSError:
+            return None
+    if sf.text is not None:
+        return hashlib.sha256(sf.text.encode("utf-8")).hexdigest()
+    return None
+
+
+_MCP_CONFIG_RE = re.compile(
+    r"(?:^|/)(?:\.mcp\.json|mcp\.json|\.cursor/mcp\.json|\.vscode/mcp\.json|\.roo/mcp\.json|\.gemini/settings\.json)$"
+)
+
+
+def _lockfile_trust_drift(project: Project, add: Add) -> None:
+    """Static trust-change check against mcp-manifest.lock.json without executing any MCP server."""
+    lock_files = [sf for sf in project.files if sf.rel.rsplit("/", 1)[-1] == "mcp-manifest.lock.json" and sf.text]
+    if not lock_files:
+        return
+    lock_sf = lock_files[0]
+    data = loads_json(lock_sf.text or "")
+    if not isinstance(data, dict) or not isinstance(data.get("servers"), dict):
+        return
+    servers = data["servers"]
+    base_dir = posixpath.dirname(lock_sf.rel)
+
+    pinned_by_cfg_name: Dict[Tuple[str, str], Dict] = {}
+    pinned_by_cmd: Dict[str, Dict] = {}
+    for label, entry in sorted(servers.items()):
+        if not isinstance(entry, dict):
+            continue
+        raw_prov = entry.get("provenance")
+        prov: Dict[str, object] = raw_prov if isinstance(raw_prov, dict) else {}
+        raw_src = entry.get("source")
+        src: Dict[str, object] = raw_src if isinstance(raw_src, dict) else {}
+        raw_cmd = src.get("command")
+        cmd = [str(a) for a in (raw_cmd if isinstance(raw_cmd, list) else [])]
+        if cmd:
+            pinned_by_cmd[" ".join(cmd)] = entry
+        cfg_ref, srv_ref = src.get("config"), src.get("server")
+        if isinstance(cfg_ref, str) and isinstance(srv_ref, str):
+            pinned_by_cfg_name[(cfg_ref, srv_ref)] = entry
+        pinned_by_cfg_name[("*", label)] = entry
+
+        ep_sha = prov.get("entrypoint_sha256")
+        if isinstance(ep_sha, str) and ep_sha and cmd:
+            for a in cmd[1:]:
+                if a.startswith("-"):
+                    continue
+                rel_a = a.replace("\\", "/").lstrip("./")
+                cand_rel = posixpath.normpath(posixpath.join(base_dir, rel_a)) if base_dir else rel_a
+                ep_sf = project.get(cand_rel) or project.get(rel_a)
+                if ep_sf is not None and (cur_sha := _sha_file(ep_sf)) and cur_sha != ep_sha:
+                    add(lock_sf, _line_of_key(lock_sf, label), "MCP008",
+                        f"Pinned MCP server `{label}` entrypoint `{ep_sf.rel}` SHA-256 changed since lockfile creation: "
+                        "run `vibeaudit mcp-diff` and re-pin after review.")
+                    break
+
+        raw_pkg = prov.get("package_lock")
+        pkg_lock: Dict[str, object] = raw_pkg if isinstance(raw_pkg, dict) else {}
+        pl_name, pl_sha = pkg_lock.get("file"), pkg_lock.get("sha256")
+        if isinstance(pl_name, str) and isinstance(pl_sha, str):
+            pl_sf = project.get(posixpath.join(base_dir, pl_name) if base_dir else pl_name) or project.get(pl_name)
+            if pl_sf is not None and (cur_pl := _sha_file(pl_sf)) and cur_pl != pl_sha:
+                add(lock_sf, _line_of_key(lock_sf, label), "MCP008",
+                    f"Pinned MCP server `{label}` dependency lockfile `{pl_sf.rel}` changed since pin: "
+                    "re-verify dependencies with `vibeaudit mcp-diff`.")
+
+    for sf in project.files:
+        if not sf.text or not _MCP_CONFIG_RE.search(sf.rel):
+            continue
+        cfg = loads_json(sf.text)
+        if not isinstance(cfg, dict):
+            continue
+        raw_nested = cfg.get("mcp")
+        nested = raw_nested if isinstance(raw_nested, dict) else None
+        srv_map = cfg.get("mcpServers") or cfg.get("servers") or (nested.get("servers") if nested is not None else None)
+        if not isinstance(srv_map, dict):
+            continue
+        for name, scfg in srv_map.items():
+            if not isinstance(scfg, dict) or not isinstance(scfg.get("command"), str) or not scfg["command"].strip():
+                continue
+            args = [str(a) for a in (scfg.get("args") or []) if isinstance(a, (str, int))]
+            argv = [scfg["command"], *args]
+            entry = (
+                pinned_by_cfg_name.get((sf.rel, str(name)))
+                or pinned_by_cfg_name.get(("*", str(name)))
+                or pinned_by_cmd.get(" ".join(argv))
+            )
+            if entry is None and len(servers) == 1 and str(name) in str(next(iter(servers))):
+                entry = next(iter(servers.values()))
+            if entry is None:
+                add(sf, _line_of_key(sf, f'"{name}"'), "MCP008",
+                    f"MCP server `{name}` in `{sf.rel}` is not pinned in `{lock_sf.rel}`: pin its manifest before running.")
+                continue
+            e_raw_src = entry.get("source")
+            e_src: Dict[str, object] = e_raw_src if isinstance(e_raw_src, dict) else {}
+            e_cmd = e_src.get("command")
+            pinned_cmd = [str(a) for a in (e_cmd if isinstance(e_cmd, list) else [])]
+            if pinned_cmd and pinned_cmd != argv:
+                add(sf, _line_of_key(sf, f'"{name}"'), "MCP008",
+                    f"MCP server `{name}` command `{argv}` drifted from `{pinned_cmd}` in `{lock_sf.rel}`.")
+            e_raw_prov = entry.get("provenance")
+            e_prov: Dict[str, object] = e_raw_prov if isinstance(e_raw_prov, dict) else {}
+            raw_env = e_prov.get("environment")
+            env_info: Dict[str, object] = raw_env if isinstance(raw_env, dict) else {}
+            raw_names = env_info.get("names")
+            pinned_env = {str(x) for x in (raw_names if isinstance(raw_names, list) else ())}
+            scfg_env = scfg.get("env")
+            cur_env = {str(k) for k in scfg_env.keys()} if isinstance(scfg_env, dict) else set()
+            if cur_env - pinned_env and not env_info.get("inherit"):
+                extra = ", ".join(sorted(cur_env - pinned_env))
+                add(sf, _line_of_key(sf, f'"{name}"'), "MCP008",
+                    f"MCP server `{name}` exposes unpinned environment variable(s) ({extra}) not in `{lock_sf.rel}`.")
+
+
 def run(project: Project, add: Add) -> None:
+    _lockfile_trust_drift(project, add)
     servers = [sf for sf in project.files if sf.text and not sf.is_test and not sf.is_example and sf.kind in ("py", "js")
                and (PY_SERVER if sf.kind == "py" else JS_SERVER).search(sf.text)]
     if not servers:

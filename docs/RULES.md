@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-250 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+253 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
-77 of the 95 stable rules have legacy evidence.
+77 of the 95 stable rules (94 static + 1 LLM review) have legacy evidence.
 
-155 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+158 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -2309,6 +2309,8 @@ References: CWE-215, A05:2021
 | [LLM034](#llm034) | high | experimental | unmeasured | Agent memory shared across users |
 | [LLM035](#llm035) | medium | experimental | unmeasured | Untrusted content written to persistent agent memory |
 | [LLM036](#llm036) | high | experimental | unmeasured | Agent memory retrieved without user isolation |
+| [LLM037](#llm037) | high | experimental | unmeasured | Cross-agent privilege escalation without authorization boundary |
+| [LLM038](#llm038) | high | experimental | unmeasured | Irreversible agent action without human approval or confirmation gate |
 | [VOICE008](#voice008) | high | experimental | unmeasured | Audio prompt injection |
 
 ### LLM001
@@ -2835,6 +2837,34 @@ How to fix: Derive the memory namespace, user_id or session_id from the session 
 
 References: CWE-639, LLM08:2025
 
+### LLM037
+
+**Cross-agent privilege escalation without authorization boundary** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A lower-privilege agent can delegate to or invoke a higher-privilege agent (gaining capabilities such as shell execution, payments, database writes, file writes, or credentials) with no permission check, caller allowlist, or human-approval gate on the handoff.
+
+How to fix: Restrict cross-agent handoffs with an explicit authorization check, allowed-caller check, or human approval requirement before invoking privileged downstream agents.
+
+References: CWE-269, LLM06:2025
+
+### LLM038
+
+**Irreversible agent action without human approval or confirmation gate** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An agent tool can trigger an irreversible operation (payment/refund/transfer, recursive/account deletion, DROP/TRUNCATE, or IAM/privilege grant) from model-controlled arguments without an approval flag, human-in-the-loop confirmation, or dry-run guard.
+
+How to fix: Require an explicit human approval step (for example needs_approval=True or interrupt()/confirm()) or verified confirmation gate before executing irreversible actions.
+
+References: CWE-862, LLM06:2025
+
 ### VOICE008
 
 **Audio prompt injection** (high, experimental)
@@ -2860,6 +2890,7 @@ References: CWE-77, A03:2021
 | [MCP005](#mcp005) | high | experimental | unmeasured | SSRF through an MCP tool's URL argument |
 | [MCP006](#mcp006) | medium | experimental | unmeasured | MCP server with excessive capability |
 | [MCP007](#mcp007) | high | experimental | unmeasured | MCP server on all interfaces with auth off by default |
+| [MCP008](#mcp008) | high | experimental | unmeasured | MCP lockfile trust drift or unpinned server configuration |
 
 ### MCP001
 
@@ -2958,6 +2989,20 @@ Why it matters: An MCP server served over HTTP passes an auth provider that stay
 How to fix: Bind to 127.0.0.1 by default, or refuse to start over HTTP on a public interface without auth configured.
 
 References: CWE-306, A01:2021
+
+### MCP008
+
+**MCP lockfile trust drift or unpinned server configuration** (high, experimental)
+
+Experimental: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An MCP client configuration adds an unpinned server outside mcp-manifest.lock.json, or a pinned server's command, environment policy, entrypoint script, or package lockfile drifted from its recorded SHA-256.
+
+How to fix: Re-audit the MCP server manifest and update the lockfile with `vibeaudit mcp-pin` before running the server.
+
+References: CWE-494, LLM03:2025
 
 ## Code quality and tests
 

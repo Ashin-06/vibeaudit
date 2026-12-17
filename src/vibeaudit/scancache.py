@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,7 +21,10 @@ MAX_SECRET_CACHE_ENTRIES = 10_000
 MAX_SNAPSHOT_FINDINGS = 50_000
 MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024
 MAX_SECRET_CACHE_BYTES = 10 * 1024 * 1024
+MAX_EVIDENCE_BYTES = 65_536
+MAX_EVIDENCE_DEPTH = 6
 RULE_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
+_CACHE_LOCK = threading.Lock()
 
 
 def _rel(v: Any) -> str:
@@ -56,6 +60,42 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
     }
 
 
+def _validate_evidence_node(val: Any, depth: int) -> None:
+    if depth > MAX_EVIDENCE_DEPTH:
+        raise ValueError("cached evidence nesting exceeds maximum depth")
+    if val is None or isinstance(val, (str, int, float, bool)):
+        return
+    if isinstance(val, list):
+        for item in val:
+            _validate_evidence_node(item, depth + 1)
+        return
+    if isinstance(val, dict):
+        for k, v in val.items():
+            if not isinstance(k, str):
+                raise ValueError("cached evidence keys must be strings")
+            if k == "file" and isinstance(v, str) and v:
+                _rel(v)
+            elif k == "line" and v is not None:
+                _line(v)
+            else:
+                _validate_evidence_node(v, depth + 1)
+        return
+    raise ValueError("cached evidence contains unsupported value type")
+
+
+def _validate_evidence(ev: Any) -> Optional[Dict[str, Any]]:
+    """Schema-validate nested finding evidence loaded from disk, rejecting path escapes or extreme payloads."""
+    if ev is None:
+        return None
+    if not isinstance(ev, dict):
+        raise ValueError("cached evidence must be a mapping")
+    raw = json.dumps(ev, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > MAX_EVIDENCE_BYTES:
+        raise ValueError("cached evidence exceeds byte limit")
+    _validate_evidence_node(ev, 0)
+    return ev
+
+
 def _finding_from_cache(d: Dict[str, Any]) -> Finding:
     """Rebuild a cached finding, rejecting anything a scan could not have produced (the cache sits outside the
     project, but a tampered file must not inject paths, severities or a dynamic confirmation)."""
@@ -76,7 +116,7 @@ def _finding_from_cache(d: Dict[str, Any]) -> Finding:
         llm_reason=None if d.get("llm_reason") is None else str(d["llm_reason"]),
         # never `confirmed`: only a probe in this run confirms a finding dynamically
         reachable=str(d.get("reachable", "unknown")),
-        evidence=d.get("evidence") if isinstance(d.get("evidence"), dict) else None,
+        evidence=_validate_evidence(d.get("evidence")),
         dependency_reachability=str(d.get("dependency_reachability")) if d.get("dependency_reachability") in (
             "reachable", "unreachable", "unknown") else "",
         confidence=str(d["confidence"]) if d.get("confidence") in ("high", "medium", "low") else "high",
@@ -113,6 +153,7 @@ def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]
     h = hashlib.sha256()
     cached_feed = feed.cached()
     feed_ver = str(cached_feed.get("version")) if cached_feed else "shipped"
+    feed_state = repr(sorted((str(k), repr(v)) for k, v in feed.status().items()))
     header = "|".join([
         str(CACHE_FORMAT),
         __version__,
@@ -123,7 +164,13 @@ def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]
         repr(list(opts.sanitizers)),
         repr(list(opts.public_paths)),
         repr(sorted(opts.excludes)),
+        str(bool(getattr(opts, "no_config", False))),
+        str(bool(getattr(opts, "feedback", True))),
+        repr(sorted(getattr(opts, "config_disabled", ()))),
+        repr(sorted(getattr(opts, "disabled", ()))),
+        repr(list(getattr(opts, "ignore_lines", None) or ())),
         feed_ver,
+        feed_state,
         # refreshed package and model lists; a retired model's message depends on the date
         repr([_signature_of(store.cache_dir() / "data" / name) for name in sorted(updater.FILES)]),
         dt.date.today().isoformat(),
@@ -206,17 +253,18 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
         return None, info
     t0 = time.perf_counter()
     path = _snapshot_path(project.root)
-    try:
-        st_size = path.stat().st_size
-    except OSError:
-        info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-        return None, info
-    info["snapshot_bytes"] = st_size
-    if st_size > MAX_SNAPSHOT_BYTES:
-        info["reason"] = "oversized"
-        info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-        return None, info
-    doc = store.read_json(path, max_bytes=MAX_SNAPSHOT_BYTES)
+    with _CACHE_LOCK:
+        try:
+            st_size = path.stat().st_size
+        except OSError:
+            info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return None, info
+        info["snapshot_bytes"] = st_size
+        if st_size > MAX_SNAPSHOT_BYTES:
+            info["reason"] = "oversized"
+            info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return None, info
+        doc = store.read_json(path, max_bytes=MAX_SNAPSHOT_BYTES)
     if not isinstance(doc, dict):
         info["reason"] = "corrupt"
         info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -278,7 +326,8 @@ def save_snapshot_info(project: Project, fingerprint: str, findings: List[Findin
     if len(payload) > MAX_SNAPSHOT_BYTES:
         out["write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return out
-    ok = store.write_atomic(_snapshot_path(project.root), payload)
+    with _CACHE_LOCK:
+        ok = store.write_atomic(_snapshot_path(project.root), payload)
     out["written"] = ok
     out["write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     if ok:

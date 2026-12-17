@@ -1,10 +1,12 @@
 """Second-labeller kit: a blind, stratified sample of labelled findings, and agreement with the maintainers' labels.
 
     python tools/labelling_kit.py sample              # writes benchmark/second-label/sample.json (no verdicts, no code)
+    python tools/labelling_kit.py sample-legacy [--priority P0|P1|P2] [--out DIR]
     python tools/labelling_kit.py show                # prints each item with its code, from your checkout
     python tools/labelling_kit.py export SHEET.csv    # a blank answer sheet (no verdicts, no code) for a spreadsheet
     python tools/labelling_kit.py kappa ANSWERS       # agreement with the maintainers' labels
     python tools/labelling_kit.py kappa A B           # agreement between two reviewers, without the maintainers
+    python tools/labelling_kit.py report A B --reviewer-a-id ID1 --reviewer-b-id ID2 [--tuner-id T]
 
 `show` needs the corpus checked out (python tools/benchmark.py fetch). Answers are a JSON object
 {"<id>": "tp" | "fp", ...} keyed by the ids in sample.json, or the CSV from `export` with its verdict column filled
@@ -48,7 +50,7 @@ def sample() -> int:
     by_cat: Dict[str, List[dict]] = defaultdict(list)
     for lb in labels:
         by_cat[getattr(RULES.get(lb["rule"]), "category", "other")].append(lb)
-    rnd = random.Random(SEED)
+    rnd = random.Random(SEED)  # noqa: S311 - deterministic benchmark sampling, not security/crypto
     picked: List[dict] = []
     # proportional to each category's share, at least 3 per category, so rare categories are represented
     for _cat, items in sorted(by_cat.items()):
@@ -155,14 +157,93 @@ def kappa(answers_path: str, other_path: str = "") -> int:
     return 0
 
 
+def sample_legacy(priority: str = "", out_dir: Path = OUT) -> int:
+    """Blind sample targeting grandfathered legacy-evidence stable rules, optionally filtered by P0/P1/P2."""
+    import validation_programme as VP
+    from vibeaudit.rules import RULES
+
+    queue = VP.build_queue()
+    target_rules = {
+        str(it["rule_id"])
+        for it in queue["rules"]  # type: ignore[attr-defined]
+        if not priority or it["priority"] == priority.upper()
+    }
+    labels = [lb for lb in _labels() if lb["rule"] in target_rules]
+    if not labels:
+        print("no labelled findings match the requested legacy-rule priority")
+        return 1
+    rnd = random.Random(SEED)  # noqa: S311 - deterministic benchmark sampling, not security/crypto
+    picked = rnd.sample(labels, min(SIZE, len(labels)))
+    repos = {r["name"]: r for r in B.corpus()}
+    items, key = [], {}
+    for i, lb in enumerate(picked, 1):
+        sid = f"L{i:03d}"
+        rule = RULES.get(lb["rule"])
+        repo = repos[lb["repo"]]
+        items.append({
+            "id": sid, "repo": repo["url"], "commit": repo["commit"], "file": lb["file"], "line": lb["line"],
+            "rule": lb["rule"], "split": "heldout" if repo.get("heldout") else "tuned",
+            "title": getattr(rule, "title", ""), "why": getattr(rule, "why", ""),
+        })
+        key[sid] = {"repo": lb["repo"], "rule": lb["rule"], "file": lb["file"], "line": lb["line"]}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "sample.json").write_text(json.dumps({"seed": SEED, "legacy_only": True, "items": items}, indent=1) + "\n", encoding="utf-8")
+    (out_dir / "key.json").write_text(json.dumps(key, indent=1) + "\n", encoding="utf-8")
+    print(f"wrote {len(items)} legacy findings to {out_dir / 'sample.json'}")
+    return 0
+
+
+def report(args: List[str]) -> int:
+    """Delegate dual-reviewer certification metrics (kappa, Wilson CI, per-rule precision, tuned vs held-out)."""
+    import argparse
+    import validation_programme as VP
+
+    p = argparse.ArgumentParser(prog="labelling_kit.py report")
+    p.add_argument("answers_a")
+    p.add_argument("answers_b")
+    p.add_argument("--reviewer-a-id", required=True)
+    p.add_argument("--reviewer-b-id", required=True)
+    p.add_argument("--tuner-id", default="")
+    p.add_argument("--sample", default=str(OUT / "sample.json"))
+    p.add_argument("--min-kappa", type=float, default=VP.DEFAULT_MIN_KAPPA)
+    p.add_argument("--out", default="")
+    ns = p.parse_args(args)
+    code, rep = VP.certify_annotations(
+        Path(ns.answers_a), Path(ns.answers_b),
+        ns.reviewer_a_id, ns.reviewer_b_id, Path(ns.sample),
+        tuner_id=ns.tuner_id, min_kappa=ns.min_kappa,
+    )
+    txt = json.dumps(rep, indent=1) + "\n"
+    if ns.out:
+        Path(ns.out).write_text(txt, encoding="utf-8", newline="\n")
+    print(txt, end="")
+    return code
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "sample":
         sys.exit(sample())
+    if len(sys.argv) >= 2 and sys.argv[1] == "sample-legacy":
+        prio = ""
+        out = OUT
+        i = 2
+        while i < len(sys.argv):
+            if sys.argv[i] == "--priority" and i + 1 < len(sys.argv):
+                prio = sys.argv[i + 1]
+                i += 2
+            elif sys.argv[i] == "--out" and i + 1 < len(sys.argv):
+                out = Path(sys.argv[i + 1])
+                i += 2
+            else:
+                i += 1
+        sys.exit(sample_legacy(prio, out))
     if len(sys.argv) >= 2 and sys.argv[1] == "show":
         sys.exit(show())
     if len(sys.argv) >= 3 and sys.argv[1] == "export":
         sys.exit(export(sys.argv[2]))
     if len(sys.argv) >= 3 and sys.argv[1] == "kappa":
         sys.exit(kappa(sys.argv[2], sys.argv[3] if len(sys.argv) >= 4 else ""))
+    if len(sys.argv) >= 4 and sys.argv[1] == "report":
+        sys.exit(report(sys.argv[2:]))
     print(__doc__)
     sys.exit(2)
