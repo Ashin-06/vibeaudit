@@ -241,6 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_p = sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
     mcp_p.add_argument("--root", action="append", default=[], metavar="DIR",
                        help="confine filesystem tools to DIR (repeatable; defaults to current working directory)")
+    mcp_p.add_argument("--untrusted", action="store_true",
+                       help="fail-closed untrusted-project mode: ignore repository config, .vibeauditignore, baselines and feedback unless opted in")
     mpin = sub.add_parser("mcp-pin", help="start stdio MCP servers (this runs their code; only tools/list is asked) and pin "
                                           "a SHA-256 of every tool definition in mcp-manifest.lock.json")
     mpin.add_argument("target", nargs="*", help="a server command (quoted, or after --), or with --config the server names "
@@ -1874,7 +1876,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not os.path.isdir(r):
                 print(f"vibeaudit: --root is not a directory: {r}", file=sys.stderr)
                 return 2
-        return mcp_main(roots=a.root or None)
+        return mcp_main(roots=a.root or None, untrusted=a.untrusted)
     if a.command == "scan":
         return cmd_scan(a)
     if a.command == "impact":

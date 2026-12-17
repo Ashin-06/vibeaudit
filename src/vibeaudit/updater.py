@@ -15,11 +15,12 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from importlib import resources
 from typing import Callable, Dict, List, Optional
 
-from .store import cache_dir, validate_http_url, write_atomic, write_json
+from .store import cache_dir, open_no_redirect, validate_http_url, write_atomic, write_json
 
 DATA_URL = os.environ.get("VIBEAUDIT_DATA_URL", "https://raw.githubusercontent.com/Ashin-06/vibeaudit/main/src/vibeaudit/data/")
 FEED_BASE = "https://raw.githubusercontent.com/Ashin-06/vibeaudit/threat-feed/"
@@ -80,14 +81,15 @@ def data_bytes(name: str) -> bytes:
 
 def _download(url: str) -> bytes:
     headers = {"User-Agent": "vibeaudit-update"}
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    if token and url.startswith("https://raw.githubusercontent.com/"):
-        headers["Authorization"] = f"token {token}"  # needed while the repository is private
     try:
-        validate_http_url(url)
+        url = validate_http_url(url)
     except ValueError as e:
         raise ValueError(str(e)) from None
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310 - scheme validated above
+    parts = urllib.parse.urlsplit(url)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and parts.scheme.lower() == "https" and (parts.hostname or "").lower() == "raw.githubusercontent.com":
+        headers["Authorization"] = f"token {token}"  # strict host check + no-redirect below protect token
+    with open_no_redirect(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310 - scheme validated above
         data = resp.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("file is too large")

@@ -20,12 +20,13 @@ import os
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .model import SEVERITY_RANK, Finding
-from .store import loads_json, validate_http_url
+from .store import loads_json, open_no_redirect, same_origin, validate_http_url
 
 MARKER = "<!-- vibeaudit:{} -->"
 MARKER_RX = re.compile(r"<!-- vibeaudit:([0-9a-f]{32}) -->\s*$")  # only at the very end of our own comments
@@ -170,9 +171,16 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
                  "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=API_TIMEOUT) as resp:  # noqa: S310 - scheme validated above
-            return loads_json(resp.read().decode("utf-8") or "null"), dict(resp.headers)
+        with open_no_redirect(req, timeout=API_TIMEOUT) as resp:  # noqa: S310 - scheme validated above
+            raw = resp.read(10 * 1024 * 1024 + 1)
+            if len(raw) > 10 * 1024 * 1024:
+                raise ReviewError(f"GitHub API {method} {url.split('?')[0]}: response too large")
+            return loads_json(raw.decode("utf-8") or "null"), dict(resp.headers)
     except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            raise ReviewError(
+                f"GitHub API {method} {url.split('?')[0]}: HTTP {e.code} redirect blocked to protect credentials"
+            ) from None
         raise ReviewError(f"GitHub API {method} {url.split('?')[0]}: HTTP {e.code}") from None
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise ReviewError(f"GitHub API request failed: {e}") from None
@@ -180,7 +188,9 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
 
 def posted_fingerprints(api: str, repo: str, pr: int, token: str, request=_request, max_pages: int = 20) -> set:
     seen: set = set()
-    url: Optional[str] = f"{api}/repos/{repo}/pulls/{pr}/comments?per_page=100"
+    api_base = api.rstrip("/")
+    api_path = urllib.parse.urlsplit(api_base).path.rstrip("/")
+    url: Optional[str] = f"{api_base}/repos/{repo}/pulls/{pr}/comments?per_page=100"
     for _ in range(max_pages):
         if not url:
             break
@@ -191,7 +201,12 @@ def posted_fingerprints(api: str, repo: str, pr: int, token: str, request=_reque
             if isinstance(c, dict) and isinstance(c.get("user"), dict) and c["user"].get("type") == "Bot":
                 seen.update(MARKER_RX.findall(str(c.get("body", ""))))
         m = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", "") or headers.get("link", ""))
-        url = m.group(1) if m and m.group(1).startswith(api) else None
+        cand = m.group(1) if m else ""
+        if cand and same_origin(cand, api_base):
+            c_path = urllib.parse.urlsplit(cand).path
+            url = cand if (not api_path or c_path == api_path or c_path.startswith(api_path + "/")) else None
+        else:
+            url = None
     return seen
 
 

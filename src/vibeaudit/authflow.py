@@ -27,6 +27,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from . import heuristics as H
 from .files import Project, SourceFile, py_tree, walk
+from .lexer import js_views
 from .model import Route
 
 Add = Callable[..., None]
@@ -380,11 +381,19 @@ JS_FN_BLOCK = re.compile(
 )
 
 
-def _balanced(text: str, start: int, limit: int = 2000) -> str:
-    """The text inside the parentheses opened just before `start` (linear, capped)."""
-    depth, i, end = 1, start, min(len(text), start + limit)
+def _balanced(text: str, start: int, limit: int = 2000, bare: Optional[str] = None) -> str:
+    """The text inside the parentheses opened just before `start`, using lexer bare view so strings/comments are skipped."""
+    end = min(len(text), start + limit)
+    if bare is None or len(bare) < end:
+        scan = js_views(text[start:end]).bare
+        offset = start
+    else:
+        scan = bare
+        offset = 0
+    depth = 1
+    i = start
     while i < end:
-        ch = text[i]
+        ch = scan[i - offset]
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -422,24 +431,28 @@ def _js_model(m: re.Match, f: Optional[SourceFile] = None) -> str:
     return m.group(1) or m.group(3) or "adapter"
 
 
-def _js_helpers(files: List[SourceFile]) -> Dict[str, List[Tuple[SourceFile, int, int, List[str]]]]:
+def _js_helpers(
+    files: List[SourceFile],
+    bare_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, List[Tuple[SourceFile, int, int, List[str]]]]:
     """Index named JS/TS functions and service methods -> (SourceFile, start_line, end_line, param_names)."""
     out: Dict[str, List[Tuple[SourceFile, int, int, List[str]]]] = defaultdict(list)
     skip = {"if", "for", "while", "switch", "catch", "constructor", "return"}
     for f in files:
         txt = f.text or ""
-        for m in JS_FN_BLOCK.finditer(txt):
+        bare = bare_map[f.rel] if bare_map is not None and f.rel in bare_map else js_views(txt).bare
+        for m in JS_FN_BLOCK.finditer(bare):
             name = m.group(1) or m.group(3) or m.group(5)
             raw_p = m.group(2) if m.group(1) else m.group(4) if m.group(3) else m.group(6)
             if not name or name in skip:
                 continue
             start_line = txt.count("\n", 0, m.start()) + 1
-            open_b = txt.find("{", m.end() - 1)
+            open_b = bare.find("{", m.end() - 1)
             if open_b < 0:
                 continue
-            depth, i, n = 0, open_b, min(len(txt), open_b + 8000)
+            depth, i, n = 0, open_b, min(len(bare), open_b + 8000)
             while i < n:
-                ch = txt[i]
+                ch = bare[i]
                 if ch == "{":
                     depth += 1
                 elif ch == "}":
@@ -457,32 +470,33 @@ def _js_helpers(files: List[SourceFile]) -> Dict[str, List[Tuple[SourceFile, int
     return out
 
 
-def _js_call_args_split(text: str) -> List[str]:
+def _js_call_args_split(text: str, bare: Optional[str] = None) -> List[str]:
+    """Split top-level call arguments on `,`, using lexer bare view so strings/comments are ignored."""
+    scan = bare if (bare is not None and len(bare) == len(text)) else js_views(text).bare
     out: List[str] = []
-    cur: List[str] = []
+    start = 0
     depth = 0
-    for ch in text:
+    for idx, ch in enumerate(scan):
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
             depth = max(0, depth - 1)
         elif ch == "," and depth == 0:
-            out.append("".join(cur).strip())
-            cur = []
-            continue
-        cur.append(ch)
-    if cur or out:
-        out.append("".join(cur).strip())
+            out.append(text[start:idx].strip())
+            start = idx + 1
+    if start < len(text) or out:
+        out.append(text[start:].strip())
     return out
 
 
 def _js_scan(project: Project, add: Add) -> None:
     prod_js = [f for f in project.files if f.kind == "js" and f.context == "production" and f.text
                and not f.secrets_only and "/dist/" not in "/" + f.rel]
-    files = [f for f in prod_js if JS_QUERY.search(f.text or "")]
+    bare_map = {f.rel: js_views(f.text or "").bare for f in prod_js}
+    files = [f for f in prod_js if JS_QUERY.search(bare_map[f.rel])]
     if not files:
         return
-    helpers = _js_helpers(prod_js)
+    helpers = _js_helpers(prod_js, bare_map)
     # propagate request-tainted id arguments from controllers into service/repo helpers (2 hops)
     js_seeds: Dict[Tuple[str, int], Set[str]] = defaultdict(set)  # (rel, start_line) -> seeded param names
     js_caller_guards: Dict[Tuple[str, int], List[bool]] = defaultdict(list)
@@ -490,7 +504,8 @@ def _js_scan(project: Project, add: Add) -> None:
     for _hop in range(2):
         for f in prod_js:
             txt = f.text or ""
-            for m in call_rx.finditer(txt):
+            bare = bare_map[f.rel]
+            for m in call_rx.finditer(bare):
                 cname = m.group(1)
                 cands = helpers.get(cname)
                 if not cands:
@@ -501,8 +516,9 @@ def _js_scan(project: Project, add: Add) -> None:
                 if not (JS_SOURCE.search(cwin) or (f.rel, cstart) in js_seeds):
                     continue
                 ctaint = _js_tainted(cwin) | js_seeds.get((f.rel, cstart), set())
-                arg_text = _balanced(txt, m.end())
-                call_args = _js_call_args_split(arg_text)
+                arg_text = _balanced(txt, m.end(), bare=bare)
+                arg_bare = bare[m.end():m.end() + len(arg_text)]
+                call_args = _js_call_args_split(arg_text, arg_bare)
                 caller_has_identity = bool(IDENTITY.search(arg_text) or USER_KEY.search(arg_text) or JS_CALLER_ARG.search(arg_text))
                 reg = "\n".join(f.lines[max(0, cstart - 7):cstart])
                 caller_guarded = bool(ADMIN_ONLY.search(cwin + reg) or GUARD_CALL.search(cwin) or API_KEY.search(reg))
@@ -523,13 +539,15 @@ def _js_scan(project: Project, add: Add) -> None:
     calls: List[Tuple[SourceFile, re.Match, str]] = []
     scoped: Set[str] = set()
     for f in files:
-        for m in JS_QUERY.finditer(f.text or ""):
-            arg = _balanced(f.text or "", m.end())
+        txt = f.text or ""
+        bare = bare_map[f.rel]
+        for m in JS_QUERY.finditer(bare):
+            arg = _balanced(txt, m.end(), bare=bare)
             calls.append((f, m, arg))
-            if USER_KEY.search(arg) and IDENTITY.search(arg + " " + (f.text or "")[max(0, m.start() - 400):m.start()]):
+            if USER_KEY.search(arg) and IDENTITY.search(arg + " " + txt[max(0, m.start() - 400):m.start()]):
                 scoped.add(_js_model(m, f))
-        for m in JS_THIS_QUERY.finditer(f.text or ""):
-            arg = _balanced(f.text or "", m.end())
+        for m in JS_THIS_QUERY.finditer(bare):
+            arg = _balanced(txt, m.end(), bare=bare)
             calls.append((f, m, arg))
     seen: Set[Tuple[str, int]] = set()
     for f, m, arg in calls:

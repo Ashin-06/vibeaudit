@@ -22,7 +22,7 @@ from typing import Callable, Dict, List, Optional
 
 from .files import Project
 from .model import Finding
-from .store import TimedCache, loads_json, validate_http_url
+from .store import TimedCache, loads_json, open_no_redirect, validate_http_url
 from .secretscan import (DB_URL, GENERIC_ASSIGN, JWT, PASSWORD_ASSIGN, PRIVATE_KEY, PROVIDER_KEYS, SIGNING_FALLBACK,
                          SIGNING_LITERAL)
 
@@ -92,9 +92,14 @@ def _post(url: str, headers: Dict[str, str], body: dict) -> dict:
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers},
     )
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - scheme validated above
-            return loads_json(resp.read().decode("utf-8"))
+        with open_no_redirect(req, timeout=TIMEOUT) as resp:  # noqa: S310 - scheme validated above
+            raw = resp.read(10 * 1024 * 1024 + 1)
+            if len(raw) > 10 * 1024 * 1024:
+                raise LLMError("response from provider is too large")
+            return loads_json(raw.decode("utf-8"))
     except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            raise LLMError(f"HTTP {e.code} redirect from provider blocked to protect credentials") from None
         detail = e.read().decode("utf-8", "replace")[:300]
         raise LLMError(f"HTTP {e.code} from provider: {detail}") from None
     except (urllib.error.URLError, OSError, ValueError) as e:

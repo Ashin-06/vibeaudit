@@ -94,22 +94,65 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 def validate_http_url(url: str, *, allow_local_http: bool = False) -> str:
-    """Require an https:// URL (or http:// on loopback only when allow_local_http=True)."""
+    """Require an https:// URL (or http:// on loopback only when allow_local_http=True) without userinfo or control chars."""
     import urllib.parse
 
     if not isinstance(url, str) or not url.strip():
         raise ValueError("URL must be a non-empty string")
-    parts = urllib.parse.urlsplit(url.strip())
+    stripped = url.strip()
+    if any(ch in stripped for ch in ("\r", "\n", "\x00")):
+        raise ValueError("URL contains control characters")
+    parts = urllib.parse.urlsplit(stripped)
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("URL must not contain embedded credentials")
     if not host:
         raise ValueError(f"URL {url!r} has no host")
     if scheme == "https":
-        return url
+        return stripped
     if allow_local_http and scheme == "http" and host in LOCAL_HOSTS:
-        return url
+        return stripped
     allowed = "https:// (or http:// on localhost)" if allow_local_http else "https://"
     raise ValueError(f"unsafe URL scheme {parts.scheme!r}; only {allowed} is allowed")
+
+
+def same_origin(url_a: str, url_b: str) -> bool:
+    """True when `url_a` and `url_b` share scheme, hostname, and effective port."""
+    import urllib.parse
+
+    a = urllib.parse.urlsplit(url_a.strip())
+    b = urllib.parse.urlsplit(url_b.strip())
+    sa, sb = a.scheme.lower(), b.scheme.lower()
+    ha, hb = (a.hostname or "").lower(), (b.hostname or "").lower()
+    if not sa or sa != sb or not ha or ha != hb:
+        return False
+    default_port = 443 if sa == "https" else 80 if sa == "http" else None
+    pa = a.port if a.port is not None else default_port
+    pb = b.port if b.port is not None else default_port
+    return pa == pb
+
+
+class NoRedirectHandler:  # instantiated only via open_no_redirect / urllib
+    """Reject HTTP 3xx redirects so credentials never cross origins or bypass host validation."""
+
+    @staticmethod
+    def _build_base() -> type:
+        import urllib.request
+
+        class _Handler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+                return None
+
+        return _Handler
+
+
+def open_no_redirect(req: Any, timeout: float = 30.0) -> Any:
+    """Execute `urllib.request.Request` with automatic redirects disabled to prevent credential forwarding."""
+    import urllib.request
+
+    opener = urllib.request.build_opener(NoRedirectHandler._build_base()())
+    return opener.open(req, timeout=timeout)
 
 
 def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any:
@@ -335,6 +378,72 @@ def read_confined_bytes(root: Path, rel: Path, max_bytes: int) -> bytes:
         return _read_bounded_fd(fd, max_bytes)
     finally:
         os.close(fd)
+
+
+def verify_confined_path(root: Path, rel: Path, *, must_be_file: bool = True) -> Path:
+    """Validate every path component from `root` to `rel` without following symlinks or junctions."""
+    parts = _validate_rel_parts(rel)
+    root_res = root.resolve(strict=True)
+    parent_parts, leaf = parts[:-1], parts[-1]
+    if _supports_dir_fd_confinement() and must_be_file:
+        import errno
+
+        dir_fd = open_confined_dir(root_res, parent_parts)
+        o_nofol = getattr(os, "O_NOFOLLOW", 0)
+        o_clo = getattr(os, "O_CLOEXEC", 0)
+        try:
+            try:
+                fd = os.open(leaf, os.O_RDONLY | o_nofol | o_clo, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)):
+                    raise PermissionError("symlink") from None
+                raise
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise PermissionError("symlink")
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dir_fd)
+        return (root_res / rel).resolve(strict=True)
+
+    cur = root_res
+    rst = os.lstat(cur)
+    if _is_reparse_or_symlink(rst) or not stat.S_ISDIR(rst.st_mode):
+        raise PermissionError("symlink")
+    for part in parent_parts:
+        cur = cur / part
+        try:
+            lst = os.lstat(cur)
+        except FileNotFoundError:
+            if must_be_file:
+                raise
+            break
+        if _is_reparse_or_symlink(lst):
+            raise PermissionError("symlink")
+        if not stat.S_ISDIR(lst.st_mode):
+            raise NotADirectoryError(str(cur))
+        try:
+            if not cur.resolve(strict=True).is_relative_to(root_res):
+                raise PermissionError("outside_root")
+        except (OSError, RuntimeError, ValueError):
+            raise PermissionError("outside_root") from None
+    target = root_res / rel
+    try:
+        tlst = os.lstat(target)
+    except FileNotFoundError:
+        if must_be_file:
+            raise
+        return root_res / rel
+    if _is_reparse_or_symlink(tlst) or not stat.S_ISREG(tlst.st_mode):
+        raise PermissionError("symlink")
+    try:
+        resolved = target.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        raise PermissionError("outside_root") from None
+    if not resolved.is_relative_to(root_res):
+        raise PermissionError("outside_root")
+    return resolved
 
 
 def write_atomic_confined(

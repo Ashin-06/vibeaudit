@@ -23,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from .files import Project
 from .model import Finding
 from .secretscan import AWS_SECRET, PROVIDER_KEYS
+from .store import NoRedirectHandler, open_no_redirect
 
 MAX_CHECKS = 20  # per scan
 MIN_INTERVAL = 1.0  # seconds between calls
@@ -51,15 +52,12 @@ HOSTS = {"github": "api.github.com", "openai": "api.openai.com", "stripe": "api.
 Fetch = Callable[[urllib.request.Request], Tuple[int, bytes]]
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # type: ignore[no-untyped-def, unused-ignore]
-        return None  # the secret never follows a redirect to another URL
+_NoRedirect = NoRedirectHandler
 
 
 def _fetch(req: urllib.request.Request) -> Tuple[int, bytes]:
-    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with opener.open(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https hosts only, checked in _request
+        with open_no_redirect(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https hosts only, checked in _request
             return r.status, r.read(65536)
     except urllib.error.HTTPError as e:
         return e.code, e.read(65536) if e.fp else b""

@@ -13,6 +13,7 @@ import urllib.request
 from typing import Dict, List, Optional, Tuple
 
 from .model import Finding
+from .store import open_no_redirect
 
 # tables vibe-coded apps usually have; the project's own CREATE TABLE names are tried first
 COMMON_TABLES = [
@@ -85,7 +86,7 @@ class SupabaseProbe:
             "apikey": self.key, "Authorization": f"Bearer {self.key}", "Accept": "application/json",
             "User-Agent": "vibeaudit-probe"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - http(s) checked above
+            with open_no_redirect(req, timeout=self.timeout) as resp:  # noqa: S310 - http(s) checked above
                 body = resp.read(200_000)
                 return resp.status, json.loads(body.decode("utf-8", "replace") or "null")
         except urllib.error.HTTPError as e:

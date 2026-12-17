@@ -37,6 +37,9 @@ TIER_LABEL = {TIER_ASSOC: "code association (no data flow shown)", TIER_POTENTIA
               TIER_VERIFIED: "verified attack path"}
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 GENERIC_NAMES = {"self", "this", "req", "request", "res", "response", "ctx", "app", "os", "json", "str", "data", "args"}
+SHARED_STORE_NAME = re.compile(
+    r"(?i)(?:session|cache|redis|store|memory|state|queue|topic|bucket|table|db|collection|context|prompt_store)"
+)
 NAME = re.compile(r"[A-Za-z_$][\w$]{2,}")
 MAX_PATHS = 50
 MAX_DEPTH = 6
@@ -121,7 +124,7 @@ def _names(text: object) -> set:
     return {n for n in NAME.findall(str(text or "")) if n.lower() not in GENERIC_NAMES}
 
 
-def relation(a: Finding, b: Finding) -> Optional[Tuple[str, str]]:
+def relation(a: Finding, b: Finding, *, same_route: bool = False) -> Optional[Tuple[str, str]]:
     """(evidence type, why) when the static evidence shows data moving from finding `a` to finding `b`, else None."""
     if a is b or not _ev(a, "sink"):  # only a data-flow finding (one with a traced sink) can feed another
         return None
@@ -137,7 +140,10 @@ def relation(a: Finding, b: Finding) -> Optional[Tuple[str, str]]:
     a_call, b_expr = _ev(a, "sink").get("call"), src.get("expr")
     shared = _names(a_call) & _names(b_expr)
     if shared and a_sink[0] == src.get("file") and isinstance(src.get("line"), int) and a_sink[1] < src["line"]:
-        name = sorted(shared)[0]
+        store_hits = [n for n in sorted(shared) if SHARED_STORE_NAME.search(n)]
+        if not same_route and not store_hits:
+            return None
+        name = store_hits[0] if store_hits else sorted(shared)[0]
         return SHARED, f"{a.rule_id} writes `{name}` at {a_sink[0]}:{a_sink[1]} and {b.rule_id} reads it at line {src['line']}"
     return None
 
@@ -180,13 +186,16 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         keys |= {(h.get("file"), h.get("line")) for h in (flow if isinstance(flow, list) else []) if isinstance(h, dict)}
         for k in keys:
             touches.setdefault(k, []).append(b)
+    route_by_f = {id(f): route_of(f, routes) for f in fs}
     for a in fs:
         if not _ev(a, "sink"):
             continue
         sink = _sink_loc(a)
+        ra = route_by_f.get(id(a))
         at = [sink, (a.file, a.line)] + [(sink[0], n) for n in sorted(_names(_ev(a, "sink").get("call")))]
         for b in {id(b): b for k in at for b in touches.get(k, [])}.values():
-            rel = relation(a, b)
+            rb = route_by_f.get(id(b))
+            rel = relation(a, b, same_route=(ra is not None and ra is rb))
             if rel:
                 e = _edge(fnode(a), _loc(*_sink_loc(a)), fnode(b), _loc(_source(b).get("file"), _source(b).get("line")),
                           rel[0], rel[1], [_verification(a), _verification(b)])

@@ -420,6 +420,141 @@ def _py_scopes(text: str) -> Dict[int, str]:
     return out
 
 
+_READ_APPROVAL_ARG = re.compile(r"""(?i)\b(?:read|list|view|fetch|search|get|lookup|query)(?:_[a-z0-9_]+)?\b""")
+_ACTION_CAP_WORDS: Dict[str, Tuple[str, ...]] = {
+    "shell": ("shell", "cmd", "command", "exec", "run", "bash", "sh", "subprocess"),
+    "code": ("code", "eval", "exec", "script", "python", "js"),
+    "file write": ("write", "file", "path", "save", "edit", "delete", "rm", "unlink", "mkdir"),
+    "database": ("sql", "db", "database", "query", "delete", "update", "insert", "drop", "table"),
+    "payment": ("pay", "payment", "charge", "refund", "transfer", "payout", "stripe"),
+    "message": ("mail", "email", "message", "send", "notify", "chat", "sms", "post"),
+}
+
+
+def _dominating_before(code: str, pos: int, is_py: bool) -> str:
+    """Return statements/headers preceding `pos` on the control-flow path reaching `pos`, skipping closed sibling blocks."""
+    prefix = code[:pos]
+    if is_py:
+        ln_start = prefix.rfind("\n") + 1
+        cur_line = prefix[ln_start:]
+        action_indent = len(cur_line.expandtabs(4)) - len(cur_line.lstrip(" \t").expandtabs(4))
+        cur_indent = action_indent
+        skip_if_chain = False
+        kept: List[str] = []
+        for raw_ln in reversed(prefix[:ln_start].splitlines()):
+            stripped = raw_ln.lstrip(" \t")
+            if not stripped:
+                continue
+            ind = len(raw_ln[:len(raw_ln) - len(stripped)].expandtabs(4))
+            if ind > cur_indent:
+                continue
+            if ind == cur_indent:
+                if re.match(r"^(?:elif\b|else\s*:|except\b|finally\s*:)", stripped):
+                    skip_if_chain = True
+                    continue
+                if skip_if_chain and re.match(r"^(?:if\b|try\b)", stripped):
+                    skip_if_chain = False
+                    continue
+            else:
+                skip_if_chain = False
+                cur_indent = ind
+            kept.append(raw_ln)
+        return ("\n".join(reversed(kept)) + ("\n" if kept else "") + cur_line)
+    # JS/TS: exclude closed `{ ... }` sibling blocks before `pos`
+    out_chars: List[str] = []
+    depth = 0
+    for ch in reversed(prefix):
+        if ch == "}":
+            depth += 1
+        elif ch == "{":
+            if depth > 0:
+                depth -= 1
+            else:
+                out_chars.append(ch)
+        elif depth == 0:
+            out_chars.append(ch)
+    return "".join(reversed(out_chars))
+
+
+def _approval_call_guards(dom_before: str, cap: str, used: List[str]) -> bool:
+    """True when a dominating approval primitive protects this mutating/dangerous action."""
+    cap_words = _ACTION_CAP_WORDS.get(cap, (cap,))
+    for m in APPROVAL_CALL.finditer(dom_before):
+        call_txt = m.group(0).lower()
+        if "interrupt" in call_txt or "human_in_the_loop" in call_txt:
+            return True
+        ln_start = dom_before.rfind("\n", 0, m.start()) + 1
+        ln_end = dom_before.find("\n", m.end())
+        stmt = dom_before[ln_start:len(dom_before) if ln_end < 0 else ln_end]
+        tail = dom_before[ln_start:]
+        arg_str = ""
+        if "(" in stmt:
+            arg_str = stmt[stmt.find("(") + 1:]
+        mentions_cap = any(w in stmt.lower() for w in cap_words) or any(_uses(stmt, [v]) for v in used)
+        # Skip an approval explicitly naming a read-only action when protecting a dangerous/mutating action.
+        if arg_str and _READ_APPROVAL_ARG.search(arg_str) and not mentions_cap:
+            continue
+        if re.search(r"\b(?:if|not|assert|raise|return)\b", stmt) or "!=" in stmt or "==" in stmt:
+            return True
+        # Assigned result checked in a subsequent dominating guard: `ok = await request_approval(...)` + `if not ok:`
+        assign_m = re.match(r"^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*=", stmt)
+        if assign_m:
+            var = assign_m.group(1)
+            after_stmt = tail[len(stmt):]
+            if re.search(r"\b(?:if|not|assert|raise|return)\b[^\n]*\b" + re.escape(var) + r"\b", after_stmt):
+                return True
+            continue
+        # Bare blocking approval call (`await_approval(...)`, `require_approval(...)`, `confirm(...)`) not on read-only arg
+        if mentions_cap or re.search(r"(?i)\b(?:await_?approval|require_?confirm\w*|require_?approval\w*)\b", call_txt):
+            return True
+        # Unchecked `request_approval("...")` / `confirm("...")` without target or control-flow check is insufficient
+        if not arg_str.strip(") \t"):
+            return True
+    return False
+
+
+def _sandbox_guards_action(code: str, pos: int, is_py: bool) -> bool:
+    """True only when `pos` executes inside a sandbox API call or an enclosing sandbox block."""
+    ln_start = code.rfind("\n", 0, pos) + 1
+    ln_end = code.find("\n", pos)
+    action_line = code[ln_start:len(code) if ln_end < 0 else ln_end]
+    if SANDBOX.search(action_line) or re.search(
+        r"(?i)\b(?:sandbox\w*|container\w*|microvm\w*)\s*\.\s*(?:run|exec|commands|eval|shell)\b", action_line
+    ):
+        return True
+    if is_py:
+        action_indent = len(code[ln_start:pos].expandtabs(4)) - len(code[ln_start:pos].lstrip(" \t").expandtabs(4))
+        min_indent = action_indent
+        for raw_ln in reversed(code[:ln_start].splitlines()):
+            stripped = raw_ln.lstrip(" \t")
+            if not stripped:
+                continue
+            ind = len(raw_ln[:len(raw_ln) - len(stripped)].expandtabs(4))
+            if ind < min_indent:
+                min_indent = ind
+                if re.match(r"^(?:async[ \t]+)?with\b", stripped) and (
+                    SANDBOX.search(stripped) or re.search(r"(?i)\bsandbox\b", stripped)
+                ):
+                    return True
+        return False
+    # JS/TS: check enclosing `{` headers strictly wrapping `pos`
+    depth = 0
+    prefix = code[:pos]
+    for idx in range(len(prefix) - 1, -1, -1):
+        ch = prefix[idx]
+        if ch == "}":
+            depth += 1
+        elif ch == "{":
+            if depth > 0:
+                depth -= 1
+            else:
+                hdr_start = max(0, idx - 120)
+                hdr = prefix[hdr_start:idx]
+                if SANDBOX.search(hdr) or re.search(r"(?i)\bsandbox\b", hdr):
+                    return True
+    return False
+
+
 class AgentMap:
     def __init__(self, project: Project):
         self.p = project
@@ -953,37 +1088,39 @@ class AgentMap:
 
     # ------------------------------------------------------------ classification
     def _guards_for(self, t: Tool, cap: str, code: str, file: str, pos: int, args: str, tainted: List[str]) -> List[str]:
-        """The guards that protect this one action: nothing else in the tool counts."""
+        """The guards that dominate and protect this one action: sibling branches and unrelated calls do not count."""
         found = []
-        before = code[:pos]
-        # approval: a flag on the tool, or an approval call that runs before this action (in a helper's body, any
-        # approval in the tool itself runs before the helper is called)
-        in_helper = code != _blank(t.body)
-        if APPROVAL_FLAG.search(_blank(t.header)) or APPROVAL_CALL.search(before) or \
-                (in_helper and APPROVAL_CALL.search(_blank(t.body))):
-            found.append("approval")
+        is_py = file.endswith(".py")
+        dom_before = _dominating_before(code, pos, is_py)
         used = [v for v in tainted if _uses(args, [v])]
         # and the values those came from: `skill_dir = BASE / slug` after `slug = sanitize(name)` checks skill_dir too
-        assigned = re.findall(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*(?::[^=\n]*)?=(?!=)([^\n]*)", before)
+        assigned = re.findall(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*(?::[^=\n]*)?=(?!=)([^\n]*)", dom_before)
         for _ in range(3):
             used += [w for name, rhs in assigned if name in used
                      for w in re.findall(r"[A-Za-z_]\w*", STRING.sub("", rhs)) if w in tainted and w not in used]
-        for m in ALLOWLISTED.finditer(before):
-            line = before[before.rfind("\n", 0, m.start()) + 1:m.end() + 80]
+        in_helper = code != _blank(t.body)
+        t_is_py = t.file.endswith(".py")
+        t_dom = _dominating_before(_blank(t.body), len(t.body), t_is_py) if in_helper else ""
+        if APPROVAL_FLAG.search(_blank(t.header)) or _approval_call_guards(dom_before, cap, used) or (
+            in_helper and _approval_call_guards(t_dom, cap, used)
+        ):
+            found.append("approval")
+        for m in ALLOWLISTED.finditer(dom_before):
+            line = dom_before[dom_before.rfind("\n", 0, m.start()) + 1:m.end() + 80]
             if any(_uses(line, [v]) for v in used):
                 found.append("allowlist")
                 break
-        if cap in ("shell", "code") and SANDBOX.search(code):
+        if cap in ("shell", "code") and _sandbox_guards_action(code, pos, is_py):
             found.append("sandbox")
         if cap == "file write":
             # a value the path came from was checked: x.resolve().is_relative_to(base), or x = safe_path(...)
-            for m in CONFINE_PRIMITIVE.finditer(before):
-                line = before[before.rfind("\n", 0, m.start()) + 1:m.end() + 120]
+            for m in CONFINE_PRIMITIVE.finditer(dom_before):
+                line = dom_before[dom_before.rfind("\n", 0, m.start()) + 1:m.end() + 120]
                 if any(_uses(line, [v]) for v in used):
                     found.append("path confinement")
                     break
             else:
-                for m in re.finditer(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*=[ \t]*(?:await[ \t]+)?(\w+)[ \t]*\(", before):
+                for m in re.finditer(r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?(\w+)[ \t]*=[ \t]*(?:await[ \t]+)?(\w+)[ \t]*\(", dom_before):
                     if m.group(1) in used and self._confines(m.group(2), file):
                         found.append("path confinement")
                         break

@@ -87,3 +87,22 @@ def test_rank_follows_evidence_and_confirmation_not_category_count():
     signed_in = Route("app.py", 10, "/search", ["GET"], BODY, "flask", "py", has_auth=True)
     open_score = attackgraph.build([sqli], [ROUTE])["paths"][0]["score"]
     assert attackgraph.build([sqli], [signed_in])["paths"][0]["score"] < open_score
+
+
+def test_unrelated_functions_sharing_local_variable_name_do_not_form_shared_edge():
+    r1 = Route("app.py", 1, "/a", ["POST"], "    line\n" * 6, "flask", "py", has_auth=False)
+    r2 = Route("app.py", 15, "/b", ["POST"], "    line\n" * 6, "flask", "py", has_auth=False)
+    f1 = _f("BE001", 4, make_evidence("request", "BE001", "app.py", 4, "save(payload)", source_line=2,
+                                      source_expr="request.json['payload']"))
+    f2 = _f("BE002", 18, make_evidence("request", "BE002", "app.py", 18, "subprocess.run(payload)", source_line=16,
+                                       source_expr="payload"))
+    g = attackgraph.build([f1, f2], [r1, r2])
+    assert not [e for e in g["edges"] if e["evidence_type"] == "shared_state"]
+
+    # Explicit shared-store identifier still connects when written before read
+    f3 = _f("BE001", 4, make_evidence("request", "BE001", "app.py", 4, "redis_cache.set(x)", source_line=2,
+                                      source_expr="request.json['x']"))
+    f4 = _f("BE003", 18, make_evidence("model_output", "BE003", "app.py", 18, "render(redis_cache.get())", source_line=16,
+                                       source_expr="redis_cache.get('x')"))
+    g2 = attackgraph.build([f3, f4], [r1, r2])
+    assert any(e["evidence_type"] == "shared_state" for e in g2["edges"])

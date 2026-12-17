@@ -1,9 +1,10 @@
 """Persistent content-hash scan cache and per-file secret scan cache."""
 from __future__ import annotations
 
-import hashlib
 import datetime as dt
+import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -19,20 +20,38 @@ from .projectscan import outer_repo_state
 CACHE_FORMAT = 2
 MAX_SECRET_CACHE_ENTRIES = 10_000
 MAX_SNAPSHOT_FINDINGS = 50_000
+MAX_SNAPSHOT_ROUTES = 20_000
 MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024
 MAX_SECRET_CACHE_BYTES = 10 * 1024 * 1024
 MAX_EVIDENCE_BYTES = 65_536
 MAX_EVIDENCE_DEPTH = 6
+MAX_EVIDENCE_KEYS = 128
+MAX_EVIDENCE_LIST_ITEMS = 256
+MAX_EVIDENCE_STRING_LEN = 4096
+MAX_EVIDENCE_KEY_LEN = 128
+MAX_EVIDENCE_NODES = 2000
+MAX_ROUTE_BODY_LEN = 65_536
+VALID_ROUTE_METHOD = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]{0,19}|\*)$")
+VALID_EVIDENCE_TIERS = frozenset({"data_flow_evidence", "plausible_path", "capability_combination"})
 RULE_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
 _CACHE_LOCK = threading.Lock()
 
 
 def _rel(v: Any) -> str:
     """A cached path must be relative to the scan root: no absolute, drive, UNC or `..` path from a tampered cache."""
-    s = str(v)
-    if not_relative(s):
+    if not isinstance(v, str) or not v or "\x00" in v:
+        raise ValueError("cached path must be a non-empty string")
+    if not_relative(v):
         raise ValueError("cached path is not relative to the root")
-    return s
+    return v
+
+
+def _bounded_str(v: Any, limit: int = 8192, *, name: str = "field") -> str:
+    if not isinstance(v, str):
+        raise ValueError(f"cached {name} must be a string")
+    if "\x00" in v or len(v) > limit:
+        raise ValueError(f"cached {name} exceeds bounds or contains NUL")
+    return v
 
 
 def _flag(v: Any) -> bool:
@@ -60,25 +79,57 @@ def _finding_to_cache(f: Finding) -> Dict[str, Any]:
     }
 
 
-def _validate_evidence_node(val: Any, depth: int) -> None:
+def _validate_evidence_node(val: Any, depth: int, budget: List[int]) -> None:
     if depth > MAX_EVIDENCE_DEPTH:
         raise ValueError("cached evidence nesting exceeds maximum depth")
-    if val is None or isinstance(val, (str, int, float, bool)):
+    budget[0] += 1
+    if budget[0] > MAX_EVIDENCE_NODES:
+        raise ValueError("cached evidence node count exceeds limit")
+    if val is None or isinstance(val, bool) or isinstance(val, int):
+        return
+    if isinstance(val, float):
+        if math.isnan(val) or math.isinf(val):
+            raise ValueError("cached evidence float must be finite")
+        return
+    if isinstance(val, str):
+        if "\x00" in val or len(val) > MAX_EVIDENCE_STRING_LEN:
+            raise ValueError("cached evidence string exceeds bounds")
         return
     if isinstance(val, list):
+        if len(val) > MAX_EVIDENCE_LIST_ITEMS:
+            raise ValueError("cached evidence list exceeds item limit")
         for item in val:
-            _validate_evidence_node(item, depth + 1)
+            _validate_evidence_node(item, depth + 1, budget)
         return
     if isinstance(val, dict):
+        if len(val) > MAX_EVIDENCE_KEYS:
+            raise ValueError("cached evidence dict exceeds key limit")
         for k, v in val.items():
-            if not isinstance(k, str):
-                raise ValueError("cached evidence keys must be strings")
-            if k == "file" and isinstance(v, str) and v:
-                _rel(v)
+            if not isinstance(k, str) or not k or len(k) > MAX_EVIDENCE_KEY_LEN or "\x00" in k:
+                raise ValueError("cached evidence keys must be bounded strings")
+            if k == "file" and v is not None:
+                if not isinstance(v, str):
+                    raise ValueError("cached evidence file must be a string")
+                if v:
+                    _rel(v)
             elif k == "line" and v is not None:
                 _line(v)
+            elif depth == 0 and k in ("source", "sink") and v is not None:
+                if not isinstance(v, dict):
+                    raise ValueError(f"cached evidence {k} must be a mapping")
+                _validate_evidence_node(v, depth + 1, budget)
+            elif depth == 0 and k in ("flow", "chain") and v is not None:
+                if not isinstance(v, list):
+                    raise ValueError(f"cached evidence {k} must be a list")
+                for step in v:
+                    if not isinstance(step, dict):
+                        raise ValueError(f"cached evidence {k} elements must be mappings")
+                _validate_evidence_node(v, depth + 1, budget)
+            elif depth == 0 and k == "tier" and v is not None:
+                if not isinstance(v, str) or v not in VALID_EVIDENCE_TIERS:
+                    raise ValueError("cached evidence tier is invalid")
             else:
-                _validate_evidence_node(v, depth + 1)
+                _validate_evidence_node(v, depth + 1, budget)
         return
     raise ValueError("cached evidence contains unsupported value type")
 
@@ -89,38 +140,47 @@ def _validate_evidence(ev: Any) -> Optional[Dict[str, Any]]:
         return None
     if not isinstance(ev, dict):
         raise ValueError("cached evidence must be a mapping")
-    raw = json.dumps(ev, separators=(",", ":"))
+    _validate_evidence_node(ev, 0, [0])
+    raw = json.dumps(ev, separators=(",", ":"), allow_nan=False)
     if len(raw.encode("utf-8")) > MAX_EVIDENCE_BYTES:
         raise ValueError("cached evidence exceeds byte limit")
-    _validate_evidence_node(ev, 0)
     return ev
 
 
-def _finding_from_cache(d: Dict[str, Any]) -> Finding:
+def _finding_from_cache(d: Any) -> Finding:
     """Rebuild a cached finding, rejecting anything a scan could not have produced (the cache sits outside the
     project, but a tampered file must not inject paths, severities or a dynamic confirmation)."""
-    sev = str(d.get("severity", ""))
-    if sev and sev not in SEVERITIES or not RULE_ID.match(str(d["rule_id"])):
+    if not isinstance(d, dict):
+        raise ValueError("cached finding must be a mapping")
+    sev = _bounded_str(d.get("severity", ""), 32, name="severity")
+    rid = _bounded_str(d["rule_id"], 80, name="rule_id")
+    if (sev and sev not in SEVERITIES) or not RULE_ID.match(rid):
         raise ValueError("cached finding has an unknown severity or rule id")
+    llm_verdict = d.get("llm_verdict")
+    llm_reason = d.get("llm_reason")
     return Finding(
-        rule_id=str(d["rule_id"]), file=_rel(d["file"]), line=_line(d["line"]),
-        message=str(d["message"]), severity=sev,
-        snippet=str(d.get("snippet", "")), source=str(d.get("source", "vibeaudit")),
-        title=str(d.get("title", "")), category=str(d.get("category", "")),
-        why=str(d.get("why", "")), fix=str(d.get("fix", "")),
-        cwe=str(d.get("cwe", "")), owasp=str(d.get("owasp", "")),
-        fingerprint=str(d.get("fingerprint", "")),
+        rule_id=rid, file=_rel(d["file"]), line=_line(d["line"]),
+        message=_bounded_str(d["message"], 8192, name="message"), severity=sev,
+        snippet=_bounded_str(d.get("snippet", ""), 4096, name="snippet"),
+        source=_bounded_str(d.get("source", "vibeaudit"), 64, name="source"),
+        title=_bounded_str(d.get("title", ""), 512, name="title"),
+        category=_bounded_str(d.get("category", ""), 64, name="category"),
+        why=_bounded_str(d.get("why", ""), 4096, name="why"),
+        fix=_bounded_str(d.get("fix", ""), 4096, name="fix"),
+        cwe=_bounded_str(d.get("cwe", ""), 128, name="cwe"),
+        owasp=_bounded_str(d.get("owasp", ""), 128, name="owasp"),
+        fingerprint=_bounded_str(d.get("fingerprint", ""), 128, name="fingerprint"),
         preview=_flag(d.get("preview", False)),
         gates_in_preview=_flag(d.get("gates_in_preview", False)),
-        llm_verdict=None if d.get("llm_verdict") is None else str(d["llm_verdict"]),
-        llm_reason=None if d.get("llm_reason") is None else str(d["llm_reason"]),
+        llm_verdict=None if llm_verdict is None else _bounded_str(llm_verdict, 64, name="llm_verdict"),
+        llm_reason=None if llm_reason is None else _bounded_str(llm_reason, 2048, name="llm_reason"),
         # never `confirmed`: only a probe in this run confirms a finding dynamically
-        reachable=str(d.get("reachable", "unknown")),
+        reachable=_bounded_str(d.get("reachable", "unknown"), 64, name="reachable"),
         evidence=_validate_evidence(d.get("evidence")),
         dependency_reachability=str(d.get("dependency_reachability")) if d.get("dependency_reachability") in (
             "reachable", "unreachable", "unknown") else "",
         confidence=str(d["confidence"]) if d.get("confidence") in ("high", "medium", "low") else "high",
-        asi=str(d.get("asi", "")),
+        asi=_bounded_str(d.get("asi", ""), 128, name="asi"),
     )
 
 
@@ -133,14 +193,33 @@ def _route_to_cache(r: Route) -> Dict[str, Any]:
     }
 
 
-def _route_from_cache(d: Dict[str, Any]) -> Route:
+def _route_from_cache(d: Any) -> Route:
+    if not isinstance(d, dict):
+        raise ValueError("cached route must be a mapping")
+    raw_methods = d.get("methods", ())
+    if not isinstance(raw_methods, list) or len(raw_methods) > 16:
+        raise ValueError("cached route methods must be a bounded list")
+    methods = []
+    for m in raw_methods:
+        ms = _bounded_str(m, 20, name="route.method")
+        if not VALID_ROUTE_METHOD.fullmatch(ms):
+            raise ValueError("cached route method is invalid")
+        methods.append(ms)
+    raw_params = d.get("params", ())
+    if not isinstance(raw_params, list) or len(raw_params) > 64:
+        raise ValueError("cached route params must be a bounded list")
+    params = [_bounded_str(p, 128, name="route.param") for p in raw_params]
     return Route(
-        file=_rel(d["file"]), line=_line(d["line"]), path=str(d["path"]),
-        methods=[str(m) for m in d.get("methods", ())],
-        body=str(d.get("body", "")), framework=str(d.get("framework", "")),
-        lang=str(d.get("lang", "")), has_auth=_flag(d.get("has_auth", False)),
-        calls_llm=_flag(d.get("calls_llm", False)), reads_body=_flag(d.get("reads_body", False)),
-        params=[str(p) for p in d.get("params", ())], resolved=_flag(d.get("resolved", True)),
+        file=_rel(d["file"]), line=_line(d["line"]), path=_bounded_str(d["path"], 1024, name="route.path"),
+        methods=methods,
+        body=_bounded_str(d.get("body", ""), MAX_ROUTE_BODY_LEN, name="route.body"),
+        framework=_bounded_str(d.get("framework", ""), 64, name="route.framework"),
+        lang=_bounded_str(d.get("lang", ""), 64, name="route.lang"),
+        has_auth=_flag(d.get("has_auth", False)),
+        calls_llm=_flag(d.get("calls_llm", False)),
+        reads_body=_flag(d.get("reads_body", False)),
+        params=params,
+        resolved=_flag(d.get("resolved", True)),
     )
 
 
@@ -283,7 +362,12 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
         return None, info
     raw_findings = doc.get("findings")
     raw_routes = doc.get("routes")
-    if not isinstance(raw_findings, list) or not isinstance(raw_routes, list) or len(raw_findings) > MAX_SNAPSHOT_FINDINGS:
+    if (
+        not isinstance(raw_findings, list)
+        or not isinstance(raw_routes, list)
+        or len(raw_findings) > MAX_SNAPSHOT_FINDINGS
+        or len(raw_routes) > MAX_SNAPSHOT_ROUTES
+    ):
         info["reason"] = "corrupt"
         info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return None, info

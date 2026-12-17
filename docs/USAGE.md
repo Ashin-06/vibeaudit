@@ -763,6 +763,9 @@ By default, `vibeaudit mcp` automatically confines file and directory tools to w
 client during `initialize` (`rootUri`, `workspaceFolders`, `roots`). Set `VIBEAUDIT_MCP_ROOTS` using your OS
 path separator (for example `VIBEAUDIT_MCP_ROOTS=/home/user/work`) to override or enforce explicit roots even
 before `initialize`. Set `VIBEAUDIT_MCP_AUDIT=1` to emit structured JSON tool-call audit records to `stderr`.
+Pass `vibeaudit mcp --untrusted` (or set `VIBEAUDIT_MCP_UNTRUSTED=1`) when auditing untrusted repositories so
+repository-controlled `.vibeaudit.toml`, `.vibeauditignore`, baselines, and feedback are ignored by default
+unless a call explicitly passes `trust_repo_config: true`.
 
 ## Testing your own MCP server (`vibeaudit mcp-test`)
 

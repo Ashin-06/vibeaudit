@@ -607,6 +607,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         **({"suppressions": suppression_log} if suppression_log else {}),
         **({"expired_suppressions": expired_log} if expired_log else {}),
         "include_preview": opts.include_preview,
+        "no_config": bool(opts.no_config),
         "gate_severe_preview": opts.gate_severe_preview, "disabled": sorted(opts.disabled),
         "config_disabled": sorted(opts.config_disabled),
         **({"external_configs_detected": ext_configs} if ext_configs else {}),
