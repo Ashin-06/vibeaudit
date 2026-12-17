@@ -61,10 +61,10 @@ Status summary: **9/12** code/CI gates implemented; **3/12** external human/vali
 | `benchmark/precision_by_language.json` | 53544 | `833a074d55c9c7561b75213a5d9ff73b7bbe5e0d8d7f1f747ce96c8ee7463646` |
 | `benchmark/agents/cases.json` | 10393 | `7b3359a812221e44148a713e593d7482e5826fdae6b72ad74bf377acfad87249` |
 | `STABILITY.md` | 16157 | `09fd4b6404fd236ba8cd29eadcfed0864f6bb3842b41b5be6c9f1265fd8c8846` |
-| `docs/RULES.md` | 203915 | `a3de59f53c1b8bb5fdb303741494a2d67b1721d1ce1f95226fa0e74e1baf7b94` |
+| `docs/RULES.md` | 205152 | `87903a58b6d30660811c88682058ae27b1f1fc697885d2dee05688d1662c6a0e` |
 | `docs/PRECISION_DASHBOARD.md` | 6182 | `4c2997ac4265ad0888b4c34abb32eaa65ca57cee0993dd4553d5f199e8cf7dc0` |
 | `docs/VERIFY_COVERAGE.md` | 5025 | `462203f28cb015bb3073e6c6aa4e7d6335d6b99c4d0615f2d5741abddd3f8a85` |
-| `docs/PROJECT_OVERVIEW.md` | 21654 | `a19e30468cf935e586e0c0bc32211bf4763e53cbd4c5e094d82cbee5c15e4363` |
+| `docs/PROJECT_OVERVIEW.md` | 21656 | `c5321e67af071cba33556ea2b32ab3f4dd8ea3bffae30a9df634926c2e10ac04` |
 
 ## Offline Verification Commands
 

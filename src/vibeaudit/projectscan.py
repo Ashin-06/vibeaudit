@@ -15,7 +15,7 @@ from .lexer import py_views
 from .phpscan import php_views
 from .rustscan import rust_views
 from .model import Finding, Route
-from .store import loads_json
+from .store import loads_json, run_git
 from .aiscan import SERVICE_ROLE
 
 # a Supabase client in use, not the word: a secret-redaction table naming "Supabase secret key" is not a project
@@ -154,8 +154,7 @@ ROOT_TEST_FILE = re.compile(r"^(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?
 def _git_root(root: Path) -> Optional[Path]:
     """Enclosing git top-level directory when `root` is a subfolder inside a repository."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],  # noqa: S603, S607 - fixed git invocation
-                             capture_output=True, stdin=subprocess.DEVNULL, timeout=5, check=False)
+        out = run_git(["rev-parse", "--show-toplevel"], repo=root, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:

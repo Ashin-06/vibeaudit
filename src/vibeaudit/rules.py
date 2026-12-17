@@ -409,7 +409,7 @@ _R = [
     Rule("FE007", "Hardcoded localhost URL in frontend code", "frontend", "low",
          "A localhost API URL works on the developer's machine and silently breaks (or calls the visitor's "
          "own machine) in production.",
-         "Read the API base URL from configuration or use relative paths.", "CWE-1188", "",
+         "Read the API base URL from configuration or use relative paths.", "CWE-1188", "A05:2021",
          preview=True,
          preview_reason="Benchmark precision 86% (6 of 7): a localhost URL used only when the app itself runs on "
                         "localhost is reported too."),
@@ -646,7 +646,7 @@ _R = [
          preview=True, preview_reason=NEW_IN_070),
     Rule("CFG013", "Kubernetes container without resource limits", "config", "low",
          "Without CPU and memory limits one runaway or attacked pod can starve every other workload on the "
-         "node.", "Set `resources.requests` and `resources.limits` for every container.", "CWE-770", "",
+         "node.", "Set `resources.requests` and `resources.limits` for every container.", "CWE-770", "A05:2021",
          preview=True, preview_reason=NEW_IN_070),
     Rule("CFG014", "Public S3 bucket", "config", "high",
          "A public-read ACL or disabled public access block exposes every object in the bucket to the "
@@ -728,16 +728,16 @@ _R = [
          "running (and holding memory and connections) until the process exits, and request handlers that start "
          "one leak a goroutine per request.",
          "Pass a `context.Context` and leave the loop on `<-ctx.Done()` (or a done channel), so the goroutine stops "
-         "with its request or at shutdown.", "CWE-772", "", preview=True, preview_reason=NEW_IN_0100),
+         "with its request or at shutdown.", "CWE-772", "A04:2021", preview=True, preview_reason=NEW_IN_0100),
     Rule("GO002", "HTTP response body never closed", "reliability", "medium",
          "An HTTP response body that is not closed keeps its connection out of the pool. Under load the program "
          "runs out of connections or file descriptors.",
-         "Add `defer resp.Body.Close()` right after checking the error.", "CWE-772", "",
+         "Add `defer resp.Body.Close()` right after checking the error.", "CWE-772", "A04:2021",
          preview=True, preview_reason=NEW_IN_0100),
     Rule("GO003", "Map written concurrently without a lock", "reliability", "high",
          "A package-level map is written from HTTP handlers or goroutines, which run concurrently, and nothing "
          "locks it. Concurrent map writes make the Go runtime stop the whole program.",
-         "Guard the map with a `sync.Mutex` (or `sync.RWMutex`), or use `sync.Map`.", "CWE-362", "",
+         "Guard the map with a `sync.Mutex` (or `sync.RWMutex`), or use `sync.Map`.", "CWE-362", "A04:2021",
          preview=True, preview_reason=NEW_IN_0100),
     Rule("GO004", "SQL built with string formatting (Go)", "backend", "medium",
          "The query text is built with `fmt.Sprintf` or `+`. Today's values may be safe, but the next change that "
@@ -748,14 +748,15 @@ _R = [
     Rule("QA001", "No automated tests", "quality", "medium",
          "AI-generated code often looks right and is subtly wrong. Without tests nobody notices until users "
          "do, and every future AI edit can silently break existing behaviour.",
-         "Add tests for the critical paths first (auth, payments, data writes) and run them in CI.", "", "",
+         "Add tests for the critical paths first (auth, payments, data writes) and run them in CI.",
+         "CWE-1078", "A04:2021",
          preview=True, preview_reason="Held-out 6 of 8 (75.0%) after the Java held-out repositories: Java tests under "
                                       "src/test were not counted. Fixed (tests in every language count); it leaves "
                                       "preview again on fresh held-out data, not on the repositories that showed the cause."),
     Rule("QA002", "No continuous integration", "quality", "low",
          "Without CI, tests and security checks only run when someone remembers to run them.",
          "Add a CI workflow (for example GitHub Actions) that runs tests and `vibeaudit scan` on every push.",
-         "", ""),
+         "CWE-1059", "A05:2021"),
     Rule("QA003", "Exception silently swallowed", "quality", "low",
          "An empty except/catch hides failures, including failed auth or payment calls, and makes incidents "
          "very hard to debug.",
@@ -766,81 +767,81 @@ _R = [
     Rule("QA004", "Security placeholder or TODO left in code", "quality", "medium",
          "Comments like \"TODO: add auth\" or \"in production, use...\" are where assistants leave "
          "unfinished security work that then ships.",
-         "Implement the missing control now, or track it as a blocking issue before launch.", "CWE-1188", "",
+         "Implement the missing control now, or track it as a blocking issue before launch.", "CWE-1188", "A04:2021",
          preview=True,
          preview_reason="Benchmark precision 87% (13 of 15): TODO and FIXME notes that are not about security "
                         "are reported too."),
     Rule("QA005", "Unfinished stub left in code", "quality", "medium",
          "A route handler or function that only passes, raises NotImplementedError or throws 'not implemented' is "
          "a placeholder an assistant left behind. The feature silently does nothing or crashes when used.",
-         "Implement the function, or remove it and every caller until it is ready.", "CWE-1164", "",
+         "Implement the function, or remove it and every caller until it is ready.", "CWE-1164", "A04:2021",
          preview=True,
          preview_reason="Benchmark precision 0% (0 of 5): methods that deliberately report an unsupported "
                         "operation are reported as unfinished stubs."),
     Rule("QA006", "Import of a file or name that does not exist", "quality", "high",
          "The code imports a local module, file or function that is not in the project. Assistants invent helper "
          "names that sound right; the app crashes on start-up or when that code path runs.",
-         "Create the missing module or function, or import the one that actually exists.", "CWE-1164", "",
+         "Create the missing module or function, or import the one that actually exists.", "CWE-1164", "A04:2021",
          preview=True,
          preview_reason="Held-out precision 15% (4 of 27): a TypeScript import ending in .js that resolves to a "
                         ".d.ts file is reported as missing."),
     Rule("QA007", "Package imported but not declared as a dependency", "quality", "medium",
          "The package is installed on the author's machine but missing from requirements.txt, pyproject.toml or "
          "package.json, so a clean install (CI, Docker, production) fails with an import error.",
-         "Add the package with a pinned version to the project's dependency file.", "CWE-1104", "",
+         "Add the package with a pinned version to the project's dependency file.", "CWE-1104", "A06:2021",
          preview=True, preview_reason="Held-out 6 of 7 (85.7%) after the Rust held-out repositories: an example "
                                       "script importing a client that is not published under that name."),
     Rule("QA008", "TypeScript checking disabled for a whole file", "quality", "low",
          "`// @ts-nocheck` hides every type error in the file, including the ones that would catch broken AI edits.",
-         "Remove @ts-nocheck and fix or narrowly suppress the individual errors.", "", ""),
+         "Remove @ts-nocheck and fix or narrowly suppress the individual errors.", "CWE-1078", "A04:2021"),
     Rule("QA009", "Pages Router code in an App Router file", "quality", "medium",
          "`getServerSideProps` and the other Pages Router data functions are never called in the App Router, so "
          "the page renders without the data or checks they hold; `next/router` throws there, and a \"use client\" "
          "file cannot export metadata. AI assistants mix the two routers because their training data does.",
          "In the App Router fetch data in the server component or a route handler, import `useRouter` from "
-         "`next/navigation`, and export metadata from a server component.", "CWE-1164", "",
+         "`next/navigation`, and export metadata from a server component.", "CWE-1164", "A04:2021",
          preview=True, preview_reason=NEW_IN_084),
     Rule("QA010", "Made-up data used as a fallback", "quality", "medium",
          "When a request or query fails, the code returns mock, fake or dummy data instead of an error. Users see "
          "invented content, and the outage never shows up in monitoring.",
          "Show an error or empty state, log the failure, and keep mock data in tests, stories or behind an "
-         "explicit development switch.", "CWE-754", "", preview=True, preview_reason=NEW_IN_084),
+         "explicit development switch.", "CWE-754", "A04:2021", preview=True, preview_reason=NEW_IN_084),
     Rule("QA011", "Same function copied into several files", "quality", "low",
          "A function with the same name and the same code is defined in more than one file of a package. A fix "
          "made in one copy does not reach the others, which then drift apart.",
-         "Keep one copy in a shared module and import it everywhere.", "CWE-1041", ""),
+         "Keep one copy in a shared module and import it everywhere.", "CWE-1041", "A04:2021"),
     Rule("TQ001", "Test mocks away the authorization it relies on", "quality", "medium",
          "The test file patches an auth or permission check to always pass and no test in it checks that a "
          "caller without access is refused, so a broken check would never fail the suite.",
          "Keep the real check in at least one test and add a case where an unauthorized caller gets 401 or 403.",
-         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+         "CWE-1164", "A04:2021", preview=True, preview_reason=NEW_CTL),
     Rule("TQ002", "Security tests without a negative case", "quality", "medium",
          "An auth, permission or tenant test file only tests callers that are allowed. Removing the check would "
          "not fail any test.",
          "Add tests for an anonymous caller, a caller with the wrong role and a caller who does not own the record.",
-         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+         "CWE-1164", "A04:2021", preview=True, preview_reason=NEW_CTL),
     Rule("TQ003", "Security test asserts only the status code", "quality", "low",
          "A test about access control checks the status code and nothing else. A handler that returns 200 with "
          "someone else's data, or with an error body, still passes.",
-         "Also assert the response body (whose data came back) or the state that changed.", "CWE-1164", "",
+         "Also assert the response body (whose data came back) or the state that changed.", "CWE-1164", "A04:2021",
          preview=True, preview_reason=NEW_CTL),
     Rule("TQ004", "Denied-write test never checks the data is unchanged", "quality", "medium",
          "The test sends a write as a caller who should be refused and checks only for the 401/403/404. A handler "
          "that writes first and refuses afterwards passes the test.",
          "After the refused request, read the record back and assert it was not created, changed or deleted.",
-         "CWE-1164", "", preview=True, preview_reason=NEW_CTL),
+         "CWE-1164", "A04:2021", preview=True, preview_reason=NEW_CTL),
     Rule("CLM001", "Security claim in the docs contradicted by a finding", "quality", "medium",
          "The README, SECURITY.md or docs promise a control (single-use tokens, a tamper-evident log, rate limits, "
          "encryption at rest, data that never leaves the server), and a finding in the code shows the control is "
          "missing or broken. Users and reviewers trust the promise.",
          "Fix the finding the message names, or correct the claim. Run `vibeaudit claims` for every claim, the tests "
-         "and code that back it, and what contradicts it.", "CWE-1059", "", preview=True,
+         "and code that back it, and what contradicts it.", "CWE-1059", "A04:2021", preview=True,
          preview_reason="New with `vibeaudit claims`: measured on unit fixtures only, not yet on held-out repos."),
     Rule("DATA001", "Database query inside a loop (N+1)", "data", "medium",
          "One query per item turns a page with 100 rows into 101 round trips: slow pages, timeouts and database "
          "load that grows with your data.",
          "Fetch everything in one query (IN / join / include / select_related / prefetch_related) or batch the "
-         "writes (createMany, bulk_create, executemany).", "CWE-1050", "",
+         "writes (createMany, bulk_create, executemany).", "CWE-1050", "A04:2021",
          preview=True,
          preview_reason="Benchmark precision 20% (1 of 5): a loop over a few fixed items, a deliberate per-row "
                        "transaction or an offline job looks the same as a request-time N+1."),
@@ -851,11 +852,12 @@ _R = [
          "CWE-213", "A01:2021"),
     Rule("DATA003", "Destructive database migration", "data", "low",
          "DROP TABLE, DROP COLUMN, TRUNCATE and column type changes destroy data and can lock big tables.",
-         "Back up first, deploy in steps (stop writing, copy, then drop) and keep a down migration.", "", ""),
+         "Back up first, deploy in steps (stop writing, copy, then drop) and keep a down migration.",
+         "CWE-664", "A04:2021"),
     Rule("DATA004", "Money stored as a floating-point number", "data", "medium",
          "Floats cannot represent most decimal amounts exactly (0.1 + 0.2 != 0.3), so totals, refunds and balances "
          "drift by cents.",
-         "Store integer cents or use NUMERIC/DECIMAL columns and Decimal types.", "CWE-1339", ""),
+         "Store integer cents or use NUMERIC/DECIMAL columns and Decimal types.", "CWE-1339", "A04:2021"),
     Rule("DATA005", "Private table readable by everyone", "data", "high",
          "A Supabase policy `for select using (true)` on a table that holds users, orders, messages or keys lets "
          "anyone with the public anon key read every row.",
@@ -864,28 +866,32 @@ _R = [
     Rule("DATA006", "Timestamp without time zone", "data", "low",
          "Naive datetimes and `timestamp without time zone` columns silently mix local and UTC times, which breaks "
          "expiry checks, schedules and reports across regions and daylight saving.",
-         "Use timezone-aware values: `datetime.now(timezone.utc)` and `timestamptz` columns.", "", "", preview=True,
+         "Use timezone-aware values: `datetime.now(timezone.utc)` and `timestamptz` columns.",
+         "CWE-682", "A04:2021", preview=True,
          preview_reason="Held-out 11 of 23 (47.8%) after the corpus grew to 125 repositories: MySQL, SQLite and H2 "
                         "timestamp columns, which the Postgres advice does not fit, were reported; it leaves preview on a fresh held-out batch, not on the repositories that showed the cause."),
     Rule("DATA007", "Environment variable missing from the example env file", "data", "low",
          "The code reads a variable that .env.example does not document, so the next deploy or teammate setup "
          "crashes or silently runs with a missing setting.",
-         "Add the variable (with a placeholder value) to .env.example.", "", "",
+         "Add the variable (with a placeholder value) to .env.example.", "CWE-1188", "A05:2021",
          preview=True,
          preview_reason="Benchmark precision 50% (6 of 12): a setting that is optional by design (an SDK default, "
                        "a feature that is simply off) looks the same as a required one."),
     Rule("DATA008", "Database client created per request", "data", "medium",
          "Creating a client, pool or engine inside a handler opens new connections on every request and exhausts "
          "the database's connection limit under load.",
-         "Create one client at module level (and reuse it via globalThis in Next.js development).", "CWE-400", ""),
+         "Create one client at module level (and reuse it via globalThis in Next.js development).",
+         "CWE-400", "A04:2021"),
     Rule("DATA009", "SQLite file database on a serverless host", "data", "medium",
          "Serverless platforms give each request a fresh, read-only or throw-away file system, so data written to a "
          "SQLite file disappears or fails to save.",
-         "Use a hosted database (Postgres, MySQL, Turso, D1) or a mounted persistent volume.", "", ""),
+         "Use a hosted database (Postgres, MySQL, Turso, D1) or a mounted persistent volume.",
+         "CWE-732", "A05:2021"),
     Rule("DATA010", "Several writes without a transaction", "data", "low",
          "When one of several related writes fails halfway (for example charge recorded but order not created), "
          "the data is left inconsistent.",
-         "Wrap related writes in a transaction (prisma.$transaction, db.transaction, BEGIN/COMMIT).", "CWE-662", "",
+         "Wrap related writes in a transaction (prisma.$transaction, db.transaction, BEGIN/COMMIT).",
+         "CWE-662", "A04:2021",
          preview=True,
          preview_reason="Benchmark precision 89% (8 of 9): writes in separate webhook event branches or helpers "
                        "are counted as one handler's writes."),
@@ -893,20 +899,20 @@ _R = [
          "A plain CREATE INDEX on a table that already holds data blocks every insert, update and delete on it "
          "until the index is built, which can take minutes on a large table.",
          "Use `CREATE INDEX CONCURRENTLY` in its own migration that does not run in a transaction (Alembic: "
-         "`autocommit_block()`; Django: `AddIndexConcurrently`).", "CWE-833", "",
+         "`autocommit_block()`; Django: `AddIndexConcurrently`).", "CWE-833", "A04:2021",
          preview=True, preview_reason=NEW_IN_083),
     Rule("DATA012", "Foreign key without an index", "data", "low",
          "Postgres does not index foreign key columns. Every delete or key update in the referenced table, and "
          "every join on the key, scans the referencing table; with ON DELETE CASCADE it also locks it.",
-         "Add an index on the foreign key column, for example `CREATE INDEX ON orders (user_id)`.", "CWE-1050",
-         "", preview=True,
+         "Add an index on the foreign key column, for example `CREATE INDEX ON orders (user_id)`.",
+         "CWE-1050", "A04:2021", preview=True,
          preview_reason="Held-out 19 of 28 (67.9%) after the Rust held-out repositories: MariaDB/MySQL migrations, "
                         "where InnoDB indexes every foreign key itself, were reported."),
     Rule("DATA013", "Redis key without an expiry", "data", "low",
          "Keys written without a TTL stay until something deletes them; caches, sessions and rate-limit "
          "counters then grow until Redis runs out of memory or starts evicting keys you need.",
          "Set an expiry when writing (`set(key, value, ex=3600)`, `set(key, value, { EX: 3600 })`) or call "
-         "`expire` right after.", "CWE-401", "", preview=True,
+         "`expire` right after.", "CWE-401", "A04:2021", preview=True,
          preview_reason="Held-out 6 of 6, but 6 of 8 over the whole corpus (75%): kept in preview until more "
                        "held-out findings are labelled."),
     Rule("DATA014", "Personal data in vector store metadata", "data", "medium",
@@ -919,37 +925,39 @@ _R = [
          "On a cache miss each request recomputes the value itself. When a hot key expires, every request in that "
          "moment runs the same expensive query or call at once.",
          "Let one request refill the key while the others wait or serve the stale value (a lock with SET NX, "
-         "single-flight, stale-while-revalidate, or a caching library that does this).", "CWE-400", "",
+         "single-flight, stale-while-revalidate, or a caching library that does this).", "CWE-400", "A04:2021",
          preview=True, preview_reason=NEW_IN_088),
     Rule("DATA016", "Background job not safe to retry", "data", "medium",
          "Queues and schedulers retry jobs after errors and timeouts, and sometimes deliver a job twice. This job "
          "charges, emails or inserts with nothing that makes a second run harmless.",
          "Make the job idempotent: pass an idempotency key to payment APIs, record processed job ids, or use an "
-         "upsert or a unique constraint.", "CWE-837", "", preview=True, preview_reason=NEW_IN_088),
+         "upsert or a unique constraint.", "CWE-837", "A04:2021", preview=True, preview_reason=NEW_IN_088),
     Rule("REL001", "Outbound HTTP request without a timeout", "reliability", "medium",
          "`requests` and `urlopen` wait forever by default. One slow or dead upstream API ties up a worker per "
          "request until the whole service stops responding.",
-         "Always pass a timeout, for example `requests.get(url, timeout=10)`.", "CWE-1088", ""),
+         "Always pass a timeout, for example `requests.get(url, timeout=10)`.", "CWE-1088", "A04:2021"),
     Rule("REL002", "Blocking call inside an async handler", "reliability", "medium",
          "time.sleep, requests and subprocess block the event loop, so every other request on that worker waits "
          "until the call finishes.",
          "Use the async equivalent (asyncio.sleep, httpx.AsyncClient, asyncio.create_subprocess_exec) or run the "
-         "call in a thread with asyncio.to_thread.", "CWE-1050", ""),
+         "call in a thread with asyncio.to_thread.", "CWE-1050", "A04:2021"),
     Rule("REL003", "Webhook handler is not idempotent", "reliability", "medium",
          "Payment and other providers retry webhooks. Without recording the event id, a retry credits a customer, "
          "creates an order or sends an email twice.",
-         "Store each processed event id (unique constraint) and skip events you have already handled.", "CWE-837", ""),
+         "Store each processed event id (unique constraint) and skip events you have already handled.",
+         "CWE-837", "A04:2021"),
     Rule("REL004", "Upload accepted without a size limit", "reliability", "medium",
          "Reading an upload with no size limit lets one large request exhaust memory or disk and crash the server.",
          "Set a limit (MAX_CONTENT_LENGTH, multer limits.fileSize, a size check before reading) and stream large "
-         "files.", "CWE-770", ""),
+         "files.", "CWE-770", "A04:2021"),
     Rule("REL005", "In-memory state on a serverless host", "reliability", "medium",
          "Serverless functions run many short-lived instances that do not share memory, so rate limits, sessions and "
          "caches kept in a module-level Map or object silently reset and never apply across instances.",
-         "Keep shared state in Redis/Upstash, the database or the platform's KV store.", "", ""),
+         "Keep shared state in Redis/Upstash, the database or the platform's KV store.", "CWE-400", "A05:2021"),
     Rule("REL006", "No health-check endpoint", "reliability", "low",
          "Load balancers, containers and uptime monitors need a cheap endpoint to tell a dead instance from a live one.",
-         "Add GET /health (or /healthz) that returns 200 when the app and its database are reachable.", "", ""),
+         "Add GET /health (or /healthz) that returns 200 when the app and its database are reachable.",
+         "CWE-778", "A09:2021"),
     Rule("LLM010", "Vector search without a user or tenant filter", "llm", "medium",
          "In a multi-user app, a similarity search over one shared index returns the closest documents from every "
          "user, so one user's question can surface another user's private files in the answer.",
@@ -963,7 +971,8 @@ _R = [
     Rule("LLM012", "Retired or deprecated model hardcoded", "llm", "medium",
          "The provider has retired (or announced the retirement of) this model id, so requests fail or will fail "
          "without warning.",
-         "Move to a current model and keep the model id in configuration rather than in code.", "", ""),
+         "Move to a current model and keep the model id in configuration rather than in code.",
+         "CWE-1104", "LLM03:2025"),
     Rule("LLM013", "MCP server with broad access", "llm", "high",
          "An MCP filesystem server rooted at / or the home folder lets the agent (and any prompt injection it reads) "
          "read or change every file, including SSH keys and credentials; a remote server over plain HTTP exposes the "
@@ -1027,7 +1036,7 @@ _R = [
          "The project has tests, but none of them touches the code that builds prompts or calls the model, and "
          "there is no eval setup. A changed prompt or model can quietly break answers.",
          "Add tests that run the prompt code with a stubbed model, and a small eval set (promptfoo, deepeval, "
-         "ragas or your own) that checks real answers before a prompt or model change ships.", "CWE-1164", "",
+         "ragas or your own) that checks real answers before a prompt or model change ships.", "CWE-1164", "LLM09:2025",
          preview=True, preview_reason=NEW_IN_086),
     Rule("LLM025", "Prompt-injection text in an agent instruction file", "llm", "high",
          "Coding agents follow CLAUDE.md, AGENTS.md, .cursorrules and similar files as if the developer wrote them. "
@@ -1039,86 +1048,88 @@ _R = [
     # ------------------------------------------------------- UI, UX and a11y
     Rule("UI001", "Image without alt text", "ui", "low",
          "Screen-reader users get the file name or nothing, and the image is invisible to search engines.",
-         "Add alt text that says what the image shows, or alt=\"\" for purely decorative images.", "CWE-1078"),
+         "Add alt text that says what the image shows, or alt=\"\" for purely decorative images.", "CWE-1078", "A04:2021"),
     Rule("UI002", "Click handler on a non-interactive element", "ui", "low",
          "A div or span with onClick cannot be focused or triggered with the keyboard, so keyboard and "
          "screen-reader users cannot use it.",
-         "Use a <button> (or <a> for navigation); otherwise add role, tabIndex and an onKeyDown handler.", "CWE-1078"),
+         "Use a <button> (or <a> for navigation); otherwise add role, tabIndex and an onKeyDown handler.", "CWE-1078", "A04:2021"),
     Rule("UI003", "Form field without a label", "ui", "low",
          "Without a label, screen readers announce only \"edit text\", and placeholder text disappears as soon as "
          "the user types.",
-         "Wrap the field in a <label>, point a <label htmlFor> at its id, or add aria-label.", "CWE-1078"),
+         "Wrap the field in a <label>, point a <label htmlFor> at its id, or add aria-label.", "CWE-1078", "A04:2021"),
     Rule("UI004", "Control that does nothing", "ui", "medium",
          "A button whose handler is empty or only logs, or a link to \"#\", looks finished but does nothing: a "
          "typical sign of generated UI that was never wired up.",
-         "Wire the control to its action, or remove it until the feature exists."),
+         "Wire the control to its action, or remove it until the feature exists.", "CWE-1164", "A04:2021"),
     Rule("UI005", "Array index used as key for a changing list", "ui", "low",
          "When items are added, removed or reordered, React reuses the wrong component state (inputs keep the old "
          "text, the wrong row stays checked).",
-         "Use a stable id from the item as the key."),
+         "Use a stable id from the item as the key.", "CWE-670", "A04:2021"),
     Rule("UI006", "Destructive action without confirmation", "ui", "low",
          "A delete or remove that runs on a single click, with no confirmation or undo, loses user data on a "
          "misclick.",
          "Ask for confirmation (a dialog), or offer undo for a few seconds before deleting for good.",
+         "CWE-841", "A04:2021",
          preview=True,
          preview_reason="Benchmark precision 71% (5 of 7): a confirmation dialog in a parent component, or a "
                        "removal from local state only, is not seen."),
     Rule("UI007", "Hydration mismatch", "ui", "medium",
          "Random numbers or the current time rendered on the server differ on the client, so React reports a "
          "hydration error and re-renders the page.",
-         "Compute the value in useEffect after mount, or pass it from the server as a prop."),
+         "Compute the value in useEffect after mount, or pass it from the server as a prop.", "CWE-665", "A04:2021"),
     Rule("UI008", "Effect without cleanup", "ui", "medium",
          "An effect that starts a timer, listener or subscription without returning a cleanup function leaks it "
          "on every remount (twice in development), causing duplicate events and memory growth.",
-         "Return a function from the effect that clears the timer, removes the listener or unsubscribes.", "CWE-401"),
+         "Return a function from the effect that clears the timer, removes the listener or unsubscribes.", "CWE-401", "A04:2021"),
     Rule("UI009", "Data loaded without loading or error state", "ui", "low",
          "If the request is slow the user sees an empty screen; if it fails the error is swallowed and the screen "
          "stays empty with no explanation.",
          "Track loading and error state (or use a data library such as SWR or React Query) and render both.",
+         "CWE-754", "A04:2021",
          preview=True, preview_reason="Held-out 4 of 5 (80.0%) after the Go held-out repositories: an effect that "
                                       "only fills a form field was reported."),
     Rule("UI010", "Placeholder content left in the UI", "ui", "low",
          "Lorem ipsum in shipped pages makes the product look unfinished.",
-         "Replace it with real copy, or hide the section until it has content."),
+         "Replace it with real copy, or hide the section until it has content.", "CWE-1188", "A04:2021"),
     Rule("UI011", "No error page", "ui", "low",
          "Without app/error.tsx a thrown error replaces the page with the generic Next.js \"Application error\" "
          "screen, with no way back.",
-         "Add app/error.tsx (and app/global-error.tsx) with a friendly message and a retry button."),
+         "Add app/error.tsx (and app/global-error.tsx) with a friendly message and a retry button.", "CWE-755", "A05:2021"),
     Rule("UI012", "Missing page metadata or viewport", "ui", "low",
          "Pages without a title and description look broken in tabs, bookmarks and search results; without a "
          "viewport tag phones show a tiny zoomed-out page.",
-         "Export metadata (title, description) from the root layout and include the viewport meta tag."),
+         "Export metadata (title, description) from the root layout and include the viewport meta tag.", "CWE-1059", "A05:2021"),
     Rule("UI013", "Link to a page that does not exist", "ui", "medium",
          "The link points to a path with no matching page or route, so users land on a 404.",
-         "Fix the path, or create the page."),
+         "Fix the path, or create the page.", "CWE-602", "A04:2021"),
     Rule("UI014", "Image without width and height", "ui", "low",
          "The browser cannot reserve space for an image without dimensions, so the content below jumps when "
          "it loads (cumulative layout shift, a Core Web Vital).",
          "Set `width` and `height` (the intrinsic size is enough; CSS can still scale it), or give the image "
-         "a fixed box with CSS such as `aspect-ratio`."),
+         "a fixed box with CSS such as `aspect-ratio`.", "CWE-1078", "A04:2021"),
     Rule("UI015", "Form error not announced to screen readers", "ui", "low",
          "An error message that only appears next to the field is invisible to a screen reader user, who "
          "hears nothing when the form is rejected.",
          "Give the message an id and point the input's `aria-describedby` at it, with `aria-invalid` on the "
-         "input, or render it in a `role=\"alert\"` element.", preview=True, preview_reason=NEW_IN_071),
+         "input, or render it in a `role=\"alert\"` element.", "CWE-1078", "A04:2021", preview=True, preview_reason=NEW_IN_071),
     Rule("UI016", "Focus outline removed", "ui", "medium",
          "`outline: none` with no replacement leaves keyboard users unable to see which control has focus "
          "(WCAG 2.4.7).",
          "Keep the outline, or replace it with a visible `:focus-visible` style such as a ring, border or "
-         "box-shadow.", preview=True, preview_reason=NEW_IN_071),
+         "box-shadow.", "CWE-1078", "A04:2021", preview=True, preview_reason=NEW_IN_071),
     Rule("UI017", "Link to an asset that does not exist", "ui", "medium",
          "The image, font, icon or file is not in the public folder, so the browser gets a 404: a broken "
          "image or a missing font.",
-         "Add the file to the public folder, or fix the path.", preview=True, preview_reason=NEW_IN_071),
+         "Add the file to the public folder, or fix the path.", "CWE-668", "A05:2021", preview=True, preview_reason=NEW_IN_071),
     # ------------------------------------------------- frontend-backend contracts
     Rule("API001", "Frontend calls an API path that no route handles", "contracts", "medium",
          "The browser code requests a path that no backend route in this project serves, so the request always "
          "fails with 404: often a renamed route or a route the model forgot to write.",
-         "Create the route, or fix the path in the call."),
+         "Create the route, or fix the path in the call.", "CWE-628", "A04:2021"),
     Rule("API002", "Frontend calls an API route with the wrong method", "contracts", "medium",
          "The route exists but does not accept this HTTP method, so the request fails with 405 (or reaches a "
          "different handler than intended).",
-         "Send the method the route handles, or add a handler for this method."),
+         "Send the method the route handles, or add a handler for this method.", "CWE-628", "A04:2021"),
     Rule("CFG019", "Security headers missing on responses", "config", "low",
          "The running app answers without a Content-Security-Policy, X-Content-Type-Options or frame protection "
          "(and over HTTPS, without Strict-Transport-Security), so a browser applies none of those defences. Reported "
@@ -1302,8 +1313,8 @@ _R = [
          "Two route groups under different prefixes implement the same resource (cart, checkout, orders). They drift "
          "apart: a fix or an authorization check lands in one and the other keeps the bug. This is an architecture note, "
          "not a vulnerability.",
-         "Keep one implementation and have the other prefix forward to it, or delete the unused one.", "", "",
-         preview=True, preview_reason=NEW_REVIEW),
+         "Keep one implementation and have the other prefix forward to it, or delete the unused one.",
+         "CWE-1041", "A04:2021", preview=True, preview_reason=NEW_REVIEW),
     Rule("CFG021", "Session cookie without the Secure flag", "config", "medium",
          "COOKIE_SECURE=false in a deployed config, a settings default of False, or a cookie set with secure=False and no "
          "environment switch sends the session cookie over plain HTTP, where anyone on the network can read it.",
@@ -1318,8 +1329,8 @@ _R = [
     Rule("QA015", "Integration tests never run by CI", "quality", "low",
          "The project has integration or end-to-end tests, but CI excludes them (--ignore, -m 'not integration', "
          "testpaths) or never names them, so a green build says nothing about the flows they cover.",
-         "Run them in a CI job (with the database or services they need), or delete them if they are dead.", "", "",
-         preview=True, preview_reason=NEW_REVIEW),
+         "Run them in a CI job (with the database or services they need), or delete them if they are dead.",
+         "CWE-1059", "A04:2021", preview=True, preview_reason=NEW_REVIEW),
     Rule("TRUST001", "Sensitive route without the auth check other routes have", "auth", "high",
          "Some routes check who is calling, but a route named for consent, tokens, revocation, audit, enrollment, keys "
          "or roles does not (or no route in the app checks, and this one changes security state). Anyone can "
@@ -1504,7 +1515,8 @@ _R = [
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
-         "Check the issue by hand before acting on it; suppress or disable AI001 if it is a false alarm.", "", ""),
+         "Check the issue by hand before acting on it; suppress or disable AI001 if it is a false alarm.",
+         "CWE-710", "LLM09:2025"),
 ]
 
 RULES: Dict[str, Rule] = {r.id: r for r in _R}

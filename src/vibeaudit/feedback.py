@@ -54,8 +54,10 @@ def reviewer() -> str:
     import getpass
     import subprocess
 
+    from .store import run_git
+
     try:
-        name = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()  # noqa: S603,S607 - fixed git invocation
+        name = run_git(["config", "--global", "--get", "user.name"], timeout=5, text=True, allow_global_config=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         name = ""
     try:

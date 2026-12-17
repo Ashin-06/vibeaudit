@@ -10,6 +10,8 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Optional, Set
 
+from .store import run_git
+
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 # rel path -> changed line numbers in the new version, or None for "every line" (a new untracked file)
@@ -22,8 +24,7 @@ class DiffError(Exception):
 
 def _git(root: Path, *args: str) -> str:
     try:
-        out = subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args],  # noqa: S603, S607 - fixed git invocation
-                             capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
+        out = run_git(args, repo=root, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise DiffError(f"git is not available: {e}") from None
     if out.returncode != 0:

@@ -339,19 +339,10 @@ def _closing(res: Result, path: str, paint: Callable[[str, str], str]) -> List[s
     return out + ["", f"{paint('Next', '1')} ({why})", f"  {command}"]
 
 
-def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Optional[str] = None) -> str:
-    """The text report. With `cli_path` (the path as typed) it is the terminal version: one line for findings that do
-    not gate or are below high, each rule's why and fix once, and a closing block with the next command."""
-    terminal = verbose and cli_path is not None
-    explained: set = set()
-    mark = secrets.token_hex(8)  # turned into colors after the text itself was made printable
-
-    def paint(s: str, code: str) -> str:
-        return f"<{mark}{code}>{s}</{mark}>" if color else s
-
-    colors = {"critical": "1;37;41", "high": "1;31", "medium": "33", "low": "36", "info": "2"}
-    out = []
-    out.append(paint(f"vibeaudit {__version__}", "1") + f"  scanned {res.meta.get('files_scanned', 0)} files in {res.root}")
+def _render_text_header(
+    res: Result, paint: Callable[[str, str], str], terminal: bool, verbose: bool, groups: List[List[Finding]]
+) -> List[str]:
+    out = [paint(f"vibeaudit {__version__}", "1") + f"  scanned {res.meta.get('files_scanned', 0)} files in {res.root}"]
     stack = res.meta.get("stack") or []
     if stack:
         out.append("Stack: " + ", ".join(stack))
@@ -369,7 +360,6 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
     out.append("")
     if not res.findings and not res.is_empty_scan:
         out += [_no_findings(res), ""]
-    groups = _group_findings(res.findings)
     if verbose and not terminal and len(res.findings) > 5:
         out.append(paint("Top 5 findings (fix these first)", "1"))
         top_items = groups[:5] if len(groups) >= 5 else [[f] for f in res.findings[:5]]
@@ -381,6 +371,15 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
             prio = f"{f.priority} " if getattr(f, "priority", "") else ""
             out.append(f"  [{prio}{f.severity.upper()}]{conf} {f.rule_id} {loc} - {f.title}{cnt}")
         out.append("")
+    return out
+
+
+def _render_text_groups(
+    groups: List[List[Finding]], paint: Callable[[str, str], str],
+    colors: Dict[str, str], verbose: bool, terminal: bool,
+) -> List[str]:
+    out: List[str] = []
+    explained: set = set()
     for grp in groups:
         f = grp[0]
         tag = paint(f"[{f.severity.upper()}]", colors[f.severity])
@@ -421,8 +420,13 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
             if len(grp) == 1 and f.llm_verdict:
                 out.append(f"  LLM triage: {f.llm_verdict} - {f.llm_reason}")
         out.append("")
-    if out[-1]:
-        out.append("")
+    return out
+
+
+def _render_text_summary(
+    res: Result, paint: Callable[[str, str], str], verbose: bool, terminal: bool, cli_path: Optional[str]
+) -> List[str]:
+    out: List[str] = []
     c = res.counts
     out.append(paint("Summary", "1"))
     out.append("  " + "  ".join(f"{s}: {c[s]}" for s in SEVERITIES if s != "info") + f"   total: {len(res.findings)}")
@@ -448,7 +452,6 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
         fixable = sum(1 for f in res.findings if f.rule_id in fix.FIXERS)
         if fixable:
             out.append(f"  Tip: {fixable} findings can be fixed automatically with `vibeaudit fix`.")
-        # the three worst stable findings, one per rule, so a first-time user knows where to start
         first: List[str] = []
         seen: set = set()
         for f in sorted(res.gating, key=lambda f: SEVERITIES.index(f.severity) if f.severity in SEVERITIES else 9):
@@ -492,6 +495,25 @@ def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Option
             out.append(f"    - [{cw.severity.upper()}] {cw.rule_id} {cw.file}:{cw.line} {cw.title}")
     if terminal and cli_path is not None:
         out += _closing(res, cli_path, paint)
+    return out
+
+
+def render_text(res: Result, color: bool, verbose: bool = True, cli_path: Optional[str] = None) -> str:
+    """The text report. With `cli_path` (the path as typed) it is the terminal version: one line for findings that do
+    not gate or are below high, each rule's why and fix once, and a closing block with the next command."""
+    terminal = verbose and cli_path is not None
+    mark = secrets.token_hex(8)  # turned into colors after the text itself was made printable
+
+    def paint(s: str, code: str) -> str:
+        return f"<{mark}{code}>{s}</{mark}>" if color else s
+
+    colors = {"critical": "1;37;41", "high": "1;31", "medium": "33", "low": "36", "info": "2"}
+    groups = _group_findings(res.findings)
+    out = _render_text_header(res, paint, terminal, verbose, groups)
+    out += _render_text_groups(groups, paint, colors, verbose, terminal)
+    if out[-1]:
+        out.append("")
+    out += _render_text_summary(res, paint, verbose, terminal, cli_path)
     text = "\n".join(map(printable, out)) + "\n"
     return re.sub(f"<{mark}([\\d;]+)>", lambda m: f"\033[{m.group(1)}m", text).replace(f"</{mark}>", "\033[0m") if color else text
 

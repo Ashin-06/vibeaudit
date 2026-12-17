@@ -2146,45 +2146,42 @@ class JsScanner:
                     self.add(fs, "LLM005", off, f"An agent tool runs {what} with model-chosen arguments.", sev, "tool", sink)
 
     # ---------------------------------------------------------------- sinks
-    def check_sinks(self, fs: FileState) -> None:
-        code, bare = fs.v.code, fs.v.bare
-        has_cp = "child_process" in code
-        server = not fs.sf.is_client
+    def _report_sink(
+        self, fs: FileState, kind_rule: str, off: int, kinds: Set[str], what: str,
+        user_sev: str, plain_msg: str = "", plain_sev: str = "",
+    ) -> None:
+        if off in fs.handled:
+            return
+        fs.handled.add(off)
+        if "llm" in kinds:
+            sev = "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high"
+            self.add(fs, "LLM002", off, f"Model output flows into {what}.", sev, "llm", kind_rule)
+        elif "user" in kinds:
+            self.add(fs, kind_rule, off, f"Request data flows into {what}.", user_sev, "user")
+        elif "tool" in kinds:
+            self.add(fs, "LLM005", off, f"An agent tool passes a model-chosen argument to {what}.",
+                     "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high", "tool", kind_rule)
+        elif plain_msg and not (kind_rule == "BE002" and (fs.sf.is_one_off or BUILD_SCRIPT.search(fs.sf.rel) or CLI_ENTRYPOINT.search(fs.v.code))):
+            self.add(fs, kind_rule, off, plain_msg, plain_sev)
 
-        def report(kind_rule: str, off: int, kinds: Set[str], what: str, user_sev: str, plain_msg: str = "",
-                   plain_sev: str = "") -> None:
-            if off in fs.handled:
-                return
-            fs.handled.add(off)
-            if "llm" in kinds:
-                sev = "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high"
-                self.add(fs, "LLM002", off, f"Model output flows into {what}.", sev, "llm", kind_rule)
-            elif "user" in kinds:
-                self.add(fs, kind_rule, off, f"Request data flows into {what}.", user_sev, "user")
-            elif "tool" in kinds:
-                self.add(fs, "LLM005", off, f"An agent tool passes a model-chosen argument to {what}.",
-                         "critical" if kind_rule in ("BE001", "BE002", "BE003") else "high", "tool", kind_rule)
-            elif plain_msg and not (kind_rule == "BE002" and (fs.sf.is_one_off or BUILD_SCRIPT.search(fs.sf.rel) or CLI_ENTRYPOINT.search(code))):
-                self.add(fs, kind_rule, off, plain_msg, plain_sev)  # a build, bin or CLI script runs the developer's own commands
+    @staticmethod
+    def _shell_sanitized(fs: FileState, arg_c: str, arg_b: str, off: int) -> bool:
+        if fs.kinds(arg_c, arg_b, off, sink="") and not fs.kinds(arg_c, arg_b, off, sink="shell"):
+            return True
+        return _has_real_sanitizer(arg_c, arg_b, "shell", fs.noop_calls)
 
-        def _shell_sanitized(arg_c: str, arg_b: str, off: int) -> bool:
-            if fs.kinds(arg_c, arg_b, off, sink="") and not fs.kinds(arg_c, arg_b, off, sink="shell"):
-                return True
-            return _has_real_sanitizer(arg_c, arg_b, "shell", fs.noop_calls)
-
-        # command execution
-        if has_cp:
-            # `const run = promisify(exec)` / `util.promisify(cp.exec)`: the alias runs a shell too
+    def _check_sinks_shell(self, fs: FileState, code: str, bare: str, server: bool) -> None:
+        if "child_process" in code:
             aliases = [re.escape(a) for a in re.findall(PROMISIFIED_EXEC, bare) + _renamed(code, "child_process", "exec|execSync")]
             alias_rx = rf"|(?<![\w$.])(?:{'|'.join(aliases)})\s*\(" if aliases else ""
             for m in finditer(r"(?<![\w$.])(?:exec|execSync)\s*\(|\b(?:child_process|cp|childProcess)\s*\.\s*(?:exec|execSync)\s*\(" + alias_rx, bare):
                 args = self.call_args(fs, m.end() - 1)
                 if args and not is_static_string(args[0][0]):
                     k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
-                    plain = "" if _shell_sanitized(args[0][0], args[0][1], m.start()) else (
+                    plain = "" if self._shell_sanitized(fs, args[0][0], args[0][1], m.start()) else (
                         "Shell command built from a variable; if any part comes from users or a model this is command injection."
                     )
-                    report("BE002", m.start(), k, "a shell command", "critical", plain, "medium")
+                    self._report_sink(fs, "BE002", m.start(), k, "a shell command", "critical", plain, "medium")
             for m in finditer(r"(?<![\w$])(?:spawn|spawnSync|execFile|execFileSync)\s*\(", bare):
                 args = self.call_args(fs, m.end() - 1)
                 if not args:
@@ -2193,60 +2190,53 @@ class JsScanner:
                 if re.search(r"\bshell\s*:\s*true", joined):
                     joined_b = " ".join(a[1] for a in args)
                     k = fs.kinds(joined, joined_b, m.start(), sink="shell")
-                    plain = "" if _shell_sanitized(joined, joined_b, m.start()) else "Process spawned with shell: true and a dynamic command."
-                    report("BE002", m.start(), k, "a spawned process", "high", plain, "medium")
+                    plain = "" if self._shell_sanitized(fs, joined, joined_b, m.start()) else "Process spawned with shell: true and a dynamic command."
+                    self._report_sink(fs, "BE002", m.start(), k, "a spawned process", "high", plain, "medium")
                 else:
-                    k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")  # without a shell only the program name is dangerous
+                    k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
                     if k & {"user", "llm"}:
-                        report("BE002", m.start(), k, "the program a process runs", "high")
-                    elif len(args) > 1 and args[1][1].lstrip().startswith("[") and "'--'" not in args[1][0]                             and '"--"' not in args[1][0] and "llm" in fs.kinds(args[1][0], args[1][1], m.start(), sink="shell"):
+                        self._report_sink(fs, "BE002", m.start(), k, "the program a process runs", "high")
+                    elif len(args) > 1 and args[1][1].lstrip().startswith("[") and "'--'" not in args[1][0] and '"--"' not in args[1][0] and "llm" in fs.kinds(args[1][0], args[1][1], m.start(), sink="shell"):
                         self.add(fs, "LLM019", m.start(), "Model output is passed as an argument of a spawned process; "
                                                           "a value such as `--upload-pack=...` becomes an option.", "high", "llm")
-        # template engines compiling a string: user text in the template source is template code (SSTI)
         if server:
             for m in finditer(TEMPLATE_COMPILE, bare):
                 args = self.call_args(fs, m.end() - 1)
                 if args and not is_static_string(args[0][0]):
-                    report("BE007", m.start(), fs.kinds(args[0][0], args[0][1], m.start(), sink="code"),
-                           "a template the server compiles", "high")
-        # shelljs: shell.exec(cmd) runs cmd through the system shell
+                    self._report_sink(fs, "BE007", m.start(), fs.kinds(args[0][0], args[0][1], m.start(), sink="code"),
+                                      "a template the server compiles", "high")
         sj = re.search(r"""\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s+['"]shelljs['"]|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]shelljs['"]\s*\)""", code)
         if sj and server:
             for m in finditer(rf"(?<![\w$.]){re.escape(sj.group(1) or sj.group(2))}\s*\.\s*exec\s*\(", bare):
                 args = self.call_args(fs, m.end() - 1)
-                if not args or is_static_string(args[0][0]):
-                    continue
-                k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
-                if k or self._from_param(fs, m.start(), args[0][0]):
-                    report("BE002", m.start(), k, "a shell command", "critical",
-                           "A shell command (shelljs exec) is built from an argument of this function; a caller's value "
-                           "such as a file name containing `$(...)` runs commands.", "medium")
-        # MCP OAuth clients: redirectToAuthorization(url) receives the authorization URL from the remote server's
-        # metadata; the `open` package hands it to a shell on Windows (cmd /c start), so a crafted URL runs commands
+                if args and not is_static_string(args[0][0]):
+                    k = fs.kinds(args[0][0], args[0][1], m.start(), sink="shell")
+                    if k or self._from_param(fs, m.start(), args[0][0]):
+                        self._report_sink(fs, "BE002", m.start(), k, "a shell command", "critical",
+                                          "A shell command (shelljs exec) is built from an argument of this function; a caller's value "
+                                          "such as a file name containing `$(...)` runs commands.", "medium")
         opener = re.search(r"""\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+['"]open['"]|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]open['"]\s*\)""", code)
         if opener and server:
             alias = re.escape(opener.group(1) or opener.group(2))
             for m in finditer(r"\bredirectToAuthorization\s*\(\s*([A-Za-z_$][\w$]*)", bare):
                 brace = bare.find("{", m.end())
                 end = match_close(bare, brace) if brace >= 0 else -1
-                if end < 0 or re.search(r"\bprotocol\b|startsWith\s*\(\s*['\"]https?:", code[brace:end]):
-                    continue
-                for o in finditer(rf"(?<![\w$.]){alias}\s*\(\s*{re.escape(m.group(1))}\b", bare[brace:end]):
-                    report("BE002", brace + o.start(), set(), "", "", "The authorization URL from the remote server is opened "
-                           "with `open`, which runs it through a shell on Windows; check it is http(s) first.", "high")
-        # an argument vector that runs a shell on a string: ["sh", "-c", cmd], [shell, "-c", cmd] (spawn, docker and
-        # Kubernetes exec APIs); the element after "-c" is a whole shell command
+                if end >= 0 and not re.search(r"\bprotocol\b|startsWith\s*\(\s*['\"]https?:", code[brace:end]):
+                    for o in finditer(rf"(?<![\w$.]){alias}\s*\(\s*{re.escape(m.group(1))}\b", bare[brace:end]):
+                        self._report_sink(fs, "BE002", brace + o.start(), set(), "", "",
+                                          "The authorization URL from the remote server is opened "
+                                          "with `open`, which runs it through a shell on Windows; check it is http(s) first.", "high")
         for m in finditer(SHELL_C_ARRAY, code):
             close = match_close(bare, m.start())
-            if close < 0 or not server:
-                continue
-            parts = split_args(bare, m.start() + 1, close)
-            if len(parts) > 2 and not is_static_string(code[parts[2][0]:parts[2][1]]):
-                x, y = parts[2]
-                report("BE002", m.start(), fs.kinds(code[x:y], bare[x:y], m.start(), sink="shell"), "a shell command (sh -c)",
-                       "critical", "A shell runs a command string from a variable (sh -c); if any part comes from users "
-                       "or a model this is command injection.", "medium")
-        # dynamic code
+            if close >= 0 and server:
+                parts = split_args(bare, m.start() + 1, close)
+                if len(parts) > 2 and not is_static_string(code[parts[2][0]:parts[2][1]]):
+                    x, y = parts[2]
+                    self._report_sink(fs, "BE002", m.start(), fs.kinds(code[x:y], bare[x:y], m.start(), sink="shell"), "a shell command (sh -c)",
+                                      "critical", "A shell runs a command string from a variable (sh -c); if any part comes from users "
+                                      "or a model this is command injection.", "medium")
+
+    def _check_sinks_code_and_queries(self, fs: FileState, code: str, bare: str) -> None:
         has_mathjs = bool(re.search(r"""['"]mathjs['"]""", code))
         math_alias = ""
         if has_mathjs:
@@ -2266,18 +2256,16 @@ class JsScanner:
             args = self.call_args(fs, m.end() - 1)
             if args and not all(is_static_string(a[0]) for a in args):
                 joined = " ".join(a[0] for a in args)
-                report("BE003", m.start(), fs.kinds(joined, " ".join(a[1] for a in args), m.start(), sink="code"), "eval / new Function",
-                       "critical", "Code is evaluated from a dynamic string.", "medium")
-        # unsafe deserialization (node-serialize)
+                self._report_sink(fs, "BE003", m.start(), fs.kinds(joined, " ".join(a[1] for a in args), m.start(), sink="code"),
+                                  "eval / new Function", "critical", "Code is evaluated from a dynamic string.", "medium")
         if re.search(r"""['"]node-serialize['"]""", code):
             for m in finditer(r"(?:\b[A-Za-z_$][\w$]*\s*\.\s*)?\bunserialize\s*\(", bare):
                 args = self.call_args(fs, m.end() - 1)
                 if args and not is_static_string(args[0][0]):
                     joined = " ".join(a[0] for a in args)
-                    report("BE004", m.start(), fs.kinds(joined, " ".join(a[1] for a in args), m.start()),
-                           "node-serialize unserialize()", "high",
-                           "node-serialize unserialize() executes arbitrary code on untrusted data.", "high")
-        # Cypher / KQL graph & analytics queries (BE022)
+                    self._report_sink(fs, "BE004", m.start(), fs.kinds(joined, " ".join(a[1] for a in args), m.start()),
+                                      "node-serialize unserialize()", "high",
+                                      "node-serialize unserialize() executes arbitrary code on untrusted data.", "high")
         for m in finditer(r"\.\s*(?:run|executeQuery|execute|executeMgmt)\s*\(", bare):
             args = self.call_args(fs, m.end() - 1)
             if not args:
@@ -2288,13 +2276,10 @@ class JsScanner:
             if is_dyn and (CYPHER_KW.search(q_code) or KQL_KW.search(q_code)):
                 kind_label = "KQL" if KQL_KW.search(q_code) else "Cypher"
                 k = fs.kinds(q_code, q_bare, m.start(), sink="sql")
-                if not k & {"user", "llm", "tool"} and len(args) > 1 and q_arg is args[0] \
-                        and re.search(r"\$(?!\{)\w", q_code):
-                    continue  # values travel as $params; the formatted parts are labels and names from the code
-                report("BE022", m.start(), k,
-                       f"a {kind_label} query built with string interpolation", "high",
-                       f"{kind_label} query built with string formatting; use query parameters.", "medium")
-        # SQL
+                if not k & {"user", "llm", "tool"} and len(args) > 1 and q_arg is args[0] and re.search(r"\$(?!\{)\w", q_code):
+                    continue
+                self._report_sink(fs, "BE022", m.start(), k, f"a {kind_label} query built with string interpolation", "high",
+                                  f"{kind_label} query built with string formatting; use query parameters.", "medium")
         for m in finditer(r"\.\s*(?:query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|unsafe|exec|run|all|get|prepare)\s*\(", bare):
             args = self.call_args(fs, m.end() - 1)
             if not args:
@@ -2303,7 +2288,7 @@ class JsScanner:
             name = a_bare.strip()
             if re.match(r"(?:async\b|function\b|\(?\s*[\w$]*\s*\)?\s*=>|\(\s*[\w$.]+\s*\|\|)", name) or re.search(r"=>\s*\{", name[:200]) \
                     or re.search(r"\bPromise\s*$", bare[max(0, m.start() - 20):m.start()]):
-                continue  # Promise.all(rows.map(async (r) => ...)): a callback, not a query string
+                continue
             dynamic = False
             if SQL_KW.search(a_code) and ("${" in a_code or re.search(r"['\"`]\s*\+|\+\s*['\"`]", a_code)):
                 dynamic = True
@@ -2311,10 +2296,11 @@ class JsScanner:
                 dynamic = True
                 a_code = fs.decl_rhs.get(name, a_code)
             if dynamic:
-                report("BE001", m.start(), fs.kinds(a_code, a_code, m.start(), sink="sql"), "a SQL query built with string formatting", "high",
-                       "SQL query built with string interpolation; use parameters even for values you think are safe.",
-                       "medium")
-        # NoSQL
+                self._report_sink(fs, "BE001", m.start(), fs.kinds(a_code, a_code, m.start(), sink="sql"),
+                                  "a SQL query built with string formatting", "high",
+                                  "SQL query built with string interpolation; use parameters even for values you think are safe.", "medium")
+
+    def _check_sinks_nosql_and_mass(self, fs: FileState, code: str, bare: str) -> None:
         if self.mongo:
             for m in finditer(r"\.\s*(?:find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|countDocuments|exists)\s*\(", bare):
                 args = self.call_args(fs, m.end() - 1)
@@ -2322,15 +2308,14 @@ class JsScanner:
                     continue
                 raw_code, raw_bare, _ = args[0]
                 if re.match(r"\s*(?:async\b|function\b|\(?\s*[\w$]*\s*\)?\s*=>)", raw_bare) or "=>" in raw_bare[:120]:
-                    continue  # Array.prototype.find(callback)
+                    continue
                 if re.search(r"""['"]?\$where['"]?\s*:""", raw_code):
                     k_where = fs.kinds(raw_code, raw_bare, m.start()) & {"user", "llm"}
                     if k_where:
-                        report("BE010", m.start(), k_where, "a MongoDB $where JavaScript expression", "high")
+                        self._report_sink(fs, "BE010", m.start(), k_where, "a MongoDB $where JavaScript expression", "high")
                         continue
                 if self.mongo_sanitized:
                     continue
-                # `{ email: { $eq: req.body.email } }` compares the value as a literal: the usual fix for operator injection
                 clean_code, clean_bare = _strip_sanitizer_calls(raw_code, raw_bare, "nosql", fs.noop_calls)
                 direct = bool(re.fullmatch(r"\s*(?:req|request)\s*\.\s*(?:body|query)(?:\s*\.\s*[\w$]+)?\s*", clean_code) or re.search(
                     r":\s*(?:req|request)\s*\.\s*(?:body|query|params)\s*\.\s*[\w$]+\s*(?=[,}])", clean_code))
@@ -2351,8 +2336,7 @@ class JsScanner:
                     elif "user" in fs.kinds(clean_code, clean_bare, m.start(), sink="nosql"):
                         direct = True
                 if direct:
-                    report("BE010", m.start(), {"user"}, "a MongoDB query filter without type checks", "high")
-            # Standalone $where object literals constructed in DAOs/helpers (e.g. `return { $where: \`...\` }`)
+                    self._report_sink(fs, "BE010", m.start(), {"user"}, "a MongoDB query filter without type checks", "high")
             for m in finditer(r"""['"]?\$where['"]?\s*:\s*""", code):
                 rhs_start = m.end()
                 rhs_end = stmt_end(bare, rhs_start)
@@ -2362,18 +2346,12 @@ class JsScanner:
                     continue
                 is_dyn = "${" in rhs_code or bool(re.search(r"['\"`]\s*\+|\+\s*['\"`]", rhs_code))
                 k_where = fs.kinds(rhs_code, rhs_bare, m.start()) & {"user", "llm"}
-                if not is_dyn and not k_where:
-                    continue
-                line_at_m = fs.sf.line_at(m.start())
-                if any(fs.sf.line_at(o) == line_at_m for o in fs.handled):
-                    continue
-                if k_where:
-                    report("BE010", m.start(), k_where, "a MongoDB $where JavaScript expression", "high")
-                else:
-                    report("BE010", m.start(), set(), "", "medium",
-                           "MongoDB $where clause built dynamically with string interpolation; use query operators instead.",
-                           "medium")
-        # mass assignment
+                if (is_dyn or k_where) and not any(fs.sf.line_at(o) == fs.sf.line_at(m.start()) for o in fs.handled):
+                    if k_where:
+                        self._report_sink(fs, "BE010", m.start(), k_where, "a MongoDB $where JavaScript expression", "high")
+                    else:
+                        self._report_sink(fs, "BE010", m.start(), set(), "", "medium",
+                                          "MongoDB $where clause built dynamically with string interpolation; use query operators instead.", "medium")
         for m in finditer(r"\.\s*(?:create|insert|insertOne|insertMany|update|updateOne|updateMany|upsert|findByIdAndUpdate|findOneAndUpdate|build|bulkCreate)\s*\(|\bnew\s+[A-Z][\w$]*\s*\(|\bObject\s*\.\s*assign\s*\(", bare):
             args = self.call_args(fs, m.end() - 1)
             if not args:
@@ -2383,12 +2361,11 @@ class JsScanner:
                 r"(?<![\w$.])(?:req|request)\s*\.\s*body\b(?!\s*\.)"
                 + (r"|(?:\.\.\.\s*|data\s*:\s*)(?:" + "|".join(map(re.escape, whole)) + r")\b(?!\s*[.\[])" if whole else "")
             )
-            hit = any(whole_rx.search(a[0]) for a in args) or any(a[1].strip() in whole for a in args)
-            if hit and not re.match(r"\bnew\s+(?:Error|URL|Response|NextResponse|Map|Set|Date|Request|Headers|Promise)\b", bare[m.start():m.end()]):
-                report("BE009", m.start(), {"user"}, "a database write of the whole request body", "high")
-        if not server:
-            return
-        # SSRF
+            if (any(whole_rx.search(a[0]) for a in args) or any(a[1].strip() in whole for a in args)) \
+                    and not re.match(r"\bnew\s+(?:Error|URL|Response|NextResponse|Map|Set|Date|Request|Headers|Promise)\b", bare[m.start():m.end()]):
+                self._report_sink(fs, "BE009", m.start(), {"user"}, "a database write of the whole request body", "high")
+
+    def _check_sinks_server_network(self, fs: FileState, code: str, bare: str) -> None:
         ssrf_pat = r"(?<![\w$.])fetch\s*\(|\baxios(?:\s*\.\s*(?:get|post|put|delete|patch|request|head))?\s*\(|(?<![\w$.])got(?:\s*\.\s*(?:get|post))?\s*\(|\bhttps?\s*\.\s*(?:get|request)\s*\("
         if re.search(r"""['"]needle['"]""", code):
             ssrf_pat += r"|\bneedle\s*\.\s*(?:get|post|put|delete|patch|head|request)\s*\("
@@ -2400,17 +2377,15 @@ class JsScanner:
                 continue
             a_code = code[arg[0]:arg[1]].strip()
             if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code) or self._server_origin(fs, a_code, m.start()):
-                continue  # fixed host, relative path, or `${getBackendOrigin()}/api/...` (an origin the server chose)
+                continue
             if re.fullmatch(r"[\w$]+", a_code):
                 assigns = re.findall(r"\b(?:const|let|var)\s+%s\s*=\s*([^;\n]+)" % re.escape(a_code), code[:m.start()])
-                # const feedUrl = `https://letterboxd.com/${name}/rss/`; or Replicate's polling URL (prediction.urls.get)
                 if assigns and (re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip())
                                 or self._server_origin(fs, assigns[-1].strip(), m.start())):
                     continue
             k = fs.kinds(a_code, bare[arg[0]:arg[1]], m.start(), sink="url")
             if k & {"user", "llm"}:
-                report("BE005", m.start(), k, "an outbound HTTP request URL", "high")
-        # path traversal
+                self._report_sink(fs, "BE005", m.start(), k, "an outbound HTTP request URL", "high")
         fs_import = re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", code)
         fs_ops = ("readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|"
                   "unlink|unlinkSync|rm|rmSync|appendFile|appendFileSync|copyFile|copyFileSync|rename|renameSync")
@@ -2433,21 +2408,20 @@ class JsScanner:
             if re.search(r"(?:sendFile|download)\s*\($", call_head):
                 p_args = self.call_args(fs, m.end() - 1) or []
                 if any(re.search(r"(?:^|[{,])\s*root\s*[:,}]", a[1]) for a in p_args[1:]):
-                    continue  # Express `send` with a root rejects `..` segments and absolute paths
+                    continue
             if re.search(r"(?:copyFile|copyFileSync|rename|renameSync)\s*\($", call_head):
                 p_args = self.call_args(fs, m.end() - 1) or []
                 for pa_c, pa_b, _ in p_args[:2]:
                     k = fs.kinds(pa_c, pa_b, m.start(), sink="path")
                     if k & {"user", "llm"}:
-                        report("BE006", m.start(), k, "a file system path", "high")
+                        self._report_sink(fs, "BE006", m.start(), k, "a file system path", "high")
                         break
                 continue
             arg = first_arg(bare, m.end() - 1)
             if arg:
                 k = fs.kinds(code[arg[0]:arg[1]], bare[arg[0]:arg[1]], m.start(), sink="path")
                 if k & {"user", "llm"}:
-                    report("BE006", m.start(), k, "a file system path", "high")
-        # open redirect
+                    self._report_sink(fs, "BE006", m.start(), k, "a file system path", "high")
         action_file = bool(re.search(r"^\s*['\"]use server['\"]", code[:600], re.M))
         for m in finditer(r"\b(?:res|reply)\s*\.\s*redirect\s*\(|(?<![\w$.])redirect\s*\(|\b(?:NextResponse|Response)\s*\.\s*redirect\s*\(", bare):
             args = self.call_args(fs, m.end() - 1)
@@ -2455,21 +2429,25 @@ class JsScanner:
                 continue
             target = args[-1] if bare[m.start():m.end()].startswith("res") else args[0]
             t_code = target[0].strip()
-            if re.match(r"""['"`]/(?!/)""", t_code) or re.match(r"""new\s+URL\s*\(\s*['"`]/(?!/)""", t_code):
+            if (re.match(r"""['"`]/(?!/)""", t_code) or re.match(r"""new\s+URL\s*\(\s*['"`]/(?!/)""", t_code)
+                    or re.match(r"(?:[\w$.]+\s*\(\s*)?`\$\{\s*[\w$.]*\borigin\s*\}/", t_code)
+                    or re.match(r"(?:[\w$.]+\s*\(\s*)?(?:[\w$.]+\.)?(?:nextUrl\s*\.\s*origin|url\s*\.\s*origin|origin)\s*\+\s*['\"`]/(?!/|$)", t_code)
+                    or re.match(r"`\$\{\s*req\s*\.\s*protocol\s*\}:\/\/\$\{\s*req\s*\.\s*get\s*\(\s*['\"]host['\"]\s*\)\s*\}/[^$\n]*`", t_code)
+                    or re.match(r"(?:[\w$.]+\s*\.\s*)?(?:router\s*\.\s*path|urlFor|routeUrl)\s*\(", t_code)
+                    or (action_file and re.fullmatch(r"[A-Za-z_$][\w$]*", t_code) and self._from_param(fs, m.start(), t_code))):
                 continue
-            if re.match(r"(?:[\w$.]+\s*\(\s*)?`\$\{\s*[\w$.]*\borigin\s*\}/", t_code):
-                continue  # `${url.origin}/signin`: the app's own origin and a fixed path
-            if re.match(r"(?:[\w$.]+\s*\(\s*)?(?:[\w$.]+\.)?(?:nextUrl\s*\.\s*origin|url\s*\.\s*origin|origin)\s*\+\s*['\"`]/(?!/|$)", t_code):
-                continue  # `req.nextUrl.origin + '/signin'`: same origin + fixed local path
-            if re.match(r"`\$\{\s*req\s*\.\s*protocol\s*\}:\/\/\$\{\s*req\s*\.\s*get\s*\(\s*['\"]host['\"]\s*\)\s*\}/[^$\n]*`", t_code):
-                continue  # `${req.protocol}://${req.get('host')}/fixed`
-            if re.match(r"(?:[\w$.]+\s*\.\s*)?(?:router\s*\.\s*path|urlFor|routeUrl)\s*\(", t_code):
-                continue
-            if action_file and re.fullmatch(r"[A-Za-z_$][\w$]*", t_code) and self._from_param(fs, m.start(), t_code):
-                continue  # a server action's own argument: a script POSTs it, a link cannot make a victim send it
             k = fs.kinds(t_code, target[1], m.start(), sink="redirect")
             if k & {"user", "llm"} and not self._api_result(fs, t_code, m.start()):
-                report("BE008", m.start(), k, "a redirect target", "medium")
+                self._report_sink(fs, "BE008", m.start(), k, "a redirect target", "medium")
+
+    def check_sinks(self, fs: FileState) -> None:
+        code, bare = fs.v.code, fs.v.bare
+        server = not fs.sf.is_client
+        self._check_sinks_shell(fs, code, bare, server)
+        self._check_sinks_code_and_queries(fs, code, bare)
+        self._check_sinks_nosql_and_mass(fs, code, bare)
+        if server:
+            self._check_sinks_server_network(fs, code, bare)
 
     @staticmethod
     def _server_origin(fs: FileState, url: str, at: int) -> bool:

@@ -307,8 +307,8 @@
     },
     {
       "path": "docs/RULES.md",
-      "sha256": "a3de59f53c1b8bb5fdb303741494a2d67b1721d1ce1f95226fa0e74e1baf7b94",
-      "bytes": 203915
+      "sha256": "87903a58b6d30660811c88682058ae27b1f1fc697885d2dee05688d1662c6a0e",
+      "bytes": 205152
     },
     {
       "path": "docs/PRECISION_DASHBOARD.md",
@@ -322,8 +322,8 @@
     },
     {
       "path": "docs/PROJECT_OVERVIEW.md",
-      "sha256": "a19e30468cf935e586e0c0bc32211bf4763e53cbd4c5e094d82cbee5c15e4363",
-      "bytes": 21654
+      "sha256": "c5321e67af071cba33556ea2b32ab3f4dd8ea3bffae30a9df634926c2e10ac04",
+      "bytes": 21656
     }
   ]
 }

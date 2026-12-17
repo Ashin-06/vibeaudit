@@ -194,3 +194,61 @@ async def bundle(file: UploadFile):
     return zf.namelist()
 '''
     assert found(tmp_path, {"main.py": app}, ("REL026",)) == [("main.py", 9, "REL026")]
+
+
+def test_data025_vf03_response_model_await_and_js_variants(tmp_path):
+    py_app = '''from fastapi import FastAPI
+from pydantic import BaseModel
+app = FastAPI()
+
+
+class ConsentRecord(BaseModel):
+    consent_id: str
+    voiceprint_embedding: list[float]
+
+
+async def create_consent() -> ConsentRecord:
+    return ConsentRecord(consent_id="c1", voiceprint_embedding=[0.1, 0.2])
+
+
+@app.post("/api/consent/create", response_model=ConsentRecord)
+async def issue():
+    rec: ConsentRecord = await create_consent()
+    return rec
+
+
+@app.post("/api/consent/async")
+async def issue_async():
+    rec = await create_consent()
+    return rec.model_dump()
+'''
+    js_app = '''const express = require("express");
+const app = express();
+app.post("/api/voice/enroll", (req, res) => {
+  res.json({ id: "u1", voiceprint: req.body.vec });
+});
+'''
+    assert found(tmp_path / "py", {"main.py": py_app}, ("DATA025",)) == [("main.py", 16, "DATA025"), ("main.py", 24, "DATA025")]
+    assert found(tmp_path / "js", {"server.js": js_app}, ("DATA025",)) == [("server.js", 3, "DATA025")]
+
+
+def test_data027_vf06_multiline_decoded_audio_vs_raw_upload(tmp_path):
+    bad_ev = '''import hashlib
+import librosa
+
+
+def record_evidence(upload_path):
+    samples, sr = librosa.load(upload_path, sr=16000)
+    pcm = samples.astype("float32")
+    digest = hashlib.sha256(pcm).hexdigest()
+    return digest
+'''
+    good_ev = '''import hashlib
+
+
+def record_evidence(raw_upload_bytes):
+    digest = hashlib.sha256(raw_upload_bytes).hexdigest()
+    return digest
+'''
+    assert found(tmp_path / "bad", {"evidence.py": bad_ev}, ("DATA027",)) == [("evidence.py", 8, "DATA027")]
+    assert found(tmp_path / "good", {"evidence.py": good_ev}, ("DATA027",)) == []

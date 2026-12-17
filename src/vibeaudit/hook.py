@@ -23,7 +23,7 @@ from .files import (BINARY_EXTS, LOCKFILES, SKIP_DIRS, SourceFile, _generated, _
                     read_ignore_file)
 from .guard import GUARD
 from .model import SEVERITIES, SUPPRESS, TEST_FILE_RULES, Finding, at_least
-from .store import loads_json
+from .store import loads_json, run_git
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 Staged = Dict[str, Tuple[str, Set[int]]]  # rel -> (staged text, added line numbers)
@@ -36,10 +36,11 @@ class HookError(Exception):
 def staged(root: Path) -> Staged:
     """Every added, copied, modified or renamed file in the index: its staged text and the added lines."""
     try:
-        out = subprocess.run(  # noqa: S603 - fixed git diff invocation
-            ["git", "-c", "core.quotePath=false", "-C", str(root), "diff", "--cached", "--no-color", "--no-ext-diff",  # noqa: S607
-             "--no-prefix", "--relative", "--diff-filter=ACMR", "-U2147483647"],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
+        out = run_git(
+            ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-prefix", "--relative", "--diff-filter=ACMR", "-U2147483647"],
+            repo=root,
+            timeout=120,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         raise HookError(f"git is not available: {e}") from None
     if out.returncode != 0:

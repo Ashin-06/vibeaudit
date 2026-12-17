@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
-from .store import loads_json
+from .store import loads_json, run_git
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "bower_components", "jspm_packages", "vendor",
@@ -396,9 +396,7 @@ class SourceFile:
 
 def _git(root: Path, *args: str) -> Optional[str]:
     try:
-        out = subprocess.run(  # noqa: S603 - fixed git invocation
-            ["git", "-C", str(root), *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=False  # noqa: S607
-        )
+        out = run_git(args, repo=root, timeout=60, quote_path=True)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:

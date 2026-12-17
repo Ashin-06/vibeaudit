@@ -2094,16 +2094,8 @@ class PyScanner:
                 return True
         return False
 
-    def check_call(self, call: ast.Call, ctx: Ctx) -> None:
-        self._note_call(call, ctx)
-        d = dotted(call.func)
-        cd = self._canonical(call.func, ctx)
-        name = last_name(call.func)
-        kws: Dict[str, ast.AST] = {k.arg: k.value for k in call.keywords if k.arg}
-        arg0 = call.args[0] if call.args else None
-        t0 = self.taint(arg0, ctx) if arg0 is not None else {}
-        is_attr = isinstance(call.func, ast.Attribute)
-
+    def _check_call_queries(self, call: ast.Call, ctx: Ctx, name: str, kws: Dict[str, ast.AST],
+                            arg0: Optional[ast.AST], is_attr: bool) -> None:
         # Cypher / KQL queries (BE022)
         if is_attr and name in ("run", "execute_query", "query", "ro_query"):
             qnode = kws.get("query") or arg0
@@ -2117,8 +2109,7 @@ class PyScanner:
                     elif not self.sf.is_one_off and not _cypher_structure_only(qsrc, call, qnode, ctx.assigned, self.sf.text or ""):
                         self.add("BE022", call, "Cypher query built with string formatting; use `$param` parameters.", "medium")
         if is_attr and name in ("execute", "execute_query", "execute_mgmt", "execute_streaming_query"):
-            file_txt = self.sf.text or ""
-            if "kusto" in file_txt.lower():
+            if "kusto" in (self.sf.text or "").lower():
                 q_cands = [kws.get("query"), call.args[1] if len(call.args) > 1 else None, arg0]
                 for qc in q_cands:
                     if qc is None:
@@ -2158,14 +2149,16 @@ class PyScanner:
                 t_mongo = self.taint(arg0, ctx, sink="nosql")
                 if "user" in t_mongo and not _safe_mongo_filter(msrc):
                     self.sink(call, {"user": t_mongo["user"]}, "BE010", "a MongoDB query filter without type checks", "high", False)
-        # vector-store metadata filter chosen by the model: it decides whose documents are retrieved or deleted
+        # vector-store metadata filter chosen by the model
         if is_attr and name in VECTOR_METHODS:
             for vkw in call.keywords:
                 if vkw.arg in VECTOR_FILTER_KWS:
                     t_vec = {key: v for key, v in self.taint(vkw.value, ctx).items() if key in ("tool", "llm")}
                     if t_vec and self.sink(call, t_vec, "LLM005", "a vector-store metadata filter", "high", False):
                         break
-        # SQL
+
+    def _check_call_sql(self, call: ast.Call, ctx: Ctx, d: str, name: str, kws: Dict[str, ast.AST],
+                        arg0: Optional[ast.AST], is_attr: bool) -> None:
         recv = call.func.value if isinstance(call.func, ast.Attribute) else None
         db_call = recv is not None and (name in RAW_SQL_METHODS or (name in DB_ONLY_METHODS and bool(DB_RECEIVER.search(last_name(recv)))
                                                                     and not LLM_RECEIVER.search(dotted(recv))))
@@ -2176,20 +2169,19 @@ class PyScanner:
                 t_sql = self.taint(arg0, ctx, sink="sql")
                 formatted = is_formatted(src) and re.search(r"(?i)\b(select|insert|update|delete|drop|create|alter|where)\b", string_parts(src))
                 if formatted and all(fragment_safe(p, ctx.assigned) or self._checked_ident(p) for p in interpolated(src)):
-                    pass  # only bind markers are formatted in; the values are passed as parameters
+                    pass
                 elif db_call and isinstance(arg0, ast.Name) and _screened(next((t for f, t in self.trees if f.rel == self.sf.rel), None),
                                                                         call.lineno, arg0.id):
-                    pass  # raw SQL from the caller, but screened by a pattern or keyword check that returns first
+                    pass
                 elif t_sql and (formatted or ctx.kind == "tool" or not isinstance(src, (ast.Constant, ast.JoinedStr, ast.BinOp))) \
                         and not (isinstance(src, ast.Call) and last_name(src.func) in ORM_BUILDERS):
                     self.sink(call, t_sql, "BE001", "a SQL query", "high", True)
                 elif formatted and all(self._literal_loop_name(p, call) or self._literal_list_join(p, call)
                                        or fragment_safe(p, ctx.assigned) or self._int_counter_node(p, call)
                                        for p in interpolated(src)):
-                    pass  # for table in ['alerts', 'users']: execute('DROP TABLE %s' % table): fixed names
-                elif formatted and not self.sf.is_one_off and not db_call:  # a migration formats in its own constant identifiers
+                    pass
+                elif formatted and not self.sf.is_one_off and not db_call:
                     self.add("BE001", call, "SQL query built with string formatting; use parameters even for values you think are safe.", "medium")
-        # Django QuerySet.extra(where=[...], select={...}) and RawSQL(): the strings are SQL
         if (is_attr and name == "extra") or (name == "RawSQL" and arg0 is not None):
             q_nodes: List[Optional[ast.AST]] = [arg0] if name == "RawSQL" else [kws.get(k) for k in ("where", "select", "tables", "order_by")]
             for q_node in q_nodes:
@@ -2204,19 +2196,19 @@ class PyScanner:
                     if t_x:
                         self.sink(call, t_x, "BE001", "SQL in a Django extra() / RawSQL() clause", "high", True)
                         break
-        # shell
+
+    def _check_call_shell_and_code(self, call: ast.Call, ctx: Ctx, cd: str, name: str,
+                                   kws: Dict[str, ast.AST], arg0: Optional[ast.AST]) -> bool:
         if cd in ("os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput") or cd.endswith("create_subprocess_shell"):
             if arg0 is not None and const_str(arg0) is None:
                 t_sh = self.taint(arg0, ctx, sink="shell")
                 if not self.sink(call, t_sh, "BE002", "a shell command", "critical", True):
                     if not (self.taint(arg0, ctx, sink="") and not t_sh) and not self._is_shell_safe_expr(arg0, ctx) and not self._developer_command(ctx, arg0):
                         self.add("BE002", call, "Shell command built from a variable; if any part comes from users or a model this is command injection.", "medium")
-        elif (cd.startswith("subprocess.") and cd.rsplit(".", 1)[-1] in ("run", "call", "check_call", "check_output", "Popen"))                 or cd.endswith("create_subprocess_exec"):
+        elif (cd.startswith("subprocess.") and cd.rsplit(".", 1)[-1] in ("run", "call", "check_call", "check_output", "Popen")) or cd.endswith("create_subprocess_exec"):
             shell = kws.get("shell")
             shell_on = isinstance(shell, ast.Constant) and shell.value is True
-            argv = self.resolve(arg0, ctx) if arg0 is not None else None
-            if cd.endswith("create_subprocess_exec"):
-                argv = ast.List(elts=list(call.args), ctx=ast.Load())  # exec(prog, *args): an argv, never a shell
+            argv = ast.List(elts=list(call.args), ctx=ast.Load()) if cd.endswith("create_subprocess_exec") else (self.resolve(arg0, ctx) if arg0 is not None else None)
             if arg0 is not None:
                 t_sh = self.taint(arg0, ctx, sink="shell")
                 if shell_on and const_str(arg0) is None:
@@ -2225,8 +2217,8 @@ class PyScanner:
                             self.add("BE002", call, "subprocess with shell=True and a dynamic command.", "medium")
                 elif isinstance(argv, (ast.List, ast.Tuple)) and argv.elts:
                     script = _shell_c_script(argv.elts)
-                    program = self.taint(argv.elts[0], ctx, sink="")  # shlex.quote escapes for a shell, not a program name
-                    if script is not None:  # ["sh", "-c", cmd]: the shell parses cmd
+                    program = self.taint(argv.elts[0], ctx, sink="")
+                    if script is not None:
                         self.sink(call, self.taint(script, ctx, sink="shell"), "BE002", "a shell command (sh -c)", "critical", True)
                     elif program:
                         self.sink(call, program, "BE002", "the program a subprocess runs", "high", True)
@@ -2234,75 +2226,122 @@ class PyScanner:
                         self.check_model_argument(call, argv.elts, ctx)
                 elif t_sh:
                     self.sink(call, t_sh, "BE002", "a subprocess command", "high", True)
-        # user-controlled dynamic function dispatch: getattr(obj, tainted)(...) or globals()[tainted](...)
         dispatch = self.resolve(call.func, ctx) if isinstance(call.func, ast.Name) else call.func
         if isinstance(dispatch, ast.Call) and isinstance(dispatch.func, ast.Name) and dispatch.func.id == "getattr" and len(dispatch.args) >= 2:
-            t_disp = self.taint(dispatch.args[1], ctx, sink="code")
-            if t_disp:
+            if (t_disp := self.taint(dispatch.args[1], ctx, sink="code")):
                 self.sink(call, t_disp, "BE003", "getattr() dynamic call dispatch", "critical", True)
         elif isinstance(dispatch, ast.Subscript) and isinstance(dispatch.value, ast.Call) \
                 and isinstance(dispatch.value.func, ast.Name) and dispatch.value.func.id in ("globals", "locals", "vars"):
-            t_disp = self.taint(dispatch.slice, ctx, sink="code")
-            if t_disp:
+            if (t_disp := self.taint(dispatch.slice, ctx, sink="code")):
                 self.sink(call, t_disp, "BE003", f"{dispatch.value.func.id}() dynamic call dispatch", "critical", True)
-        # dynamic code
         code_fn = cd.removeprefix("builtins.")
         if code_fn in ("eval", "exec", "compile") and arg0 is not None and const_str(arg0) is None \
-                and not (isinstance(call.func, ast.Name) and name in self._own_functions()):  # not the module's own eval()
+                and not (isinstance(call.func, ast.Name) and name in self._own_functions()):
             t_code = self.taint(arg0, ctx, sink="code")
             if not self.sink(call, t_code, "BE003", f"{code_fn}()", "critical", True) and not self._trusted_code(arg0, ctx):
                 self.add("BE003", call, f"{code_fn}() on a dynamic string.", "medium")
-        # SymPy parses with eval: sympify() / parse_expr() on request data runs code
-        elif name in ("sympify", "parse_expr") and arg0 is not None:
-            t_code = self.taint(arg0, ctx, sink="code")
-            if t_code:
+            return True
+        if name in ("sympify", "parse_expr") and arg0 is not None:
+            if (t_code := self.taint(arg0, ctx, sink="code")):
                 self.sink(call, t_code, "BE003", f"{name}() (it evaluates the string)", "critical", True)
-        # files
-        elif (isinstance(call.func, ast.Name) and name == "open") or d in (
+            return True
+        return False
+
+    def _check_call_files_and_http(self, call: ast.Call, ctx: Ctx, d: str, cd: str, name: str,
+                                   kws: Dict[str, ast.AST], arg0: Optional[ast.AST], is_attr: bool) -> bool:
+        if (isinstance(call.func, ast.Name) and name == "open") or d in (
                 "os.remove", "os.unlink", "shutil.rmtree", "os.rmdir", "os.makedirs", "os.mkdir",
                 "io.open", "codecs.open", "aiofiles.open") or name in ("send_file", "FileResponse", "send_from_directory"):
             if arg0 is not None:
                 self.sink(call, self.taint(arg0, ctx, sink="path"), "BE006", "a file system path", "high", False)
-        elif d in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace"):
+            return True
+        if d in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace"):
             for pa in call.args[:2]:
                 if self.sink(call, self.taint(pa, ctx, sink="path"), "BE006", "a file system path", "high", False):
                     break
-        elif is_attr and isinstance(call.func, ast.Attribute) and name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "open", "rename"):
+            return True
+        if is_attr and isinstance(call.func, ast.Attribute) and name in ("read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "open", "rename"):
             recv = call.func.value
             path_sink = "path_rw" if name in ("read_text", "read_bytes", "write_text", "write_bytes", "open") else "path"
             t_recv = self.taint(recv, ctx, sink=path_sink)
-            resolved_recv = self.resolve(recv, ctx)
-            is_path_obj = self._is_path_expr(recv, resolved_recv)
+            is_path_obj = self._is_path_expr(recv, self.resolve(recv, ctx))
             if t_recv and any(k in t_recv for k in ("tool", "user", "llm")):
-                if is_path_obj or name in ("read_text", "read_bytes", "write_text", "write_bytes") \
-                        or ("tool" in t_recv and name != "open"):
+                if is_path_obj or name in ("read_text", "read_bytes", "write_text", "write_bytes") or ("tool" in t_recv and name != "open"):
                     self.sink(call, t_recv, "BE006", "a file system path", "high", False)
             elif name == "rename" and is_path_obj and len(call.args) == 1:
                 self.sink(call, self.taint(call.args[0], ctx, sink="path"), "BE006", "a file system path", "high", False)
-        # archive extraction: tar members named `../x` or absolute paths land outside the target directory
-        elif (is_attr and name == "extractall" and "filter" not in kws) or cd == "shutil.unpack_archive":
+            return True
+        if (is_attr and name == "extractall" and "filter" not in kws) or cd == "shutil.unpack_archive":
             src_node = arg0 if cd == "shutil.unpack_archive" else call.func.value  # type: ignore[attr-defined]
             archive = self.resolve(src_node, ctx) if src_node is not None else None
             is_zip = isinstance(archive, ast.Call) and last_name(archive.func) == "ZipFile"
-            if src_node is not None and not is_zip and "filter" not in kws:  # zipfile strips `..` and drive letters itself
+            if src_node is not None and not is_zip and "filter" not in kws:
                 self.sink(call, {k: v for k, v in self.taint(src_node, ctx, sink="").items() if k in ("user", "tool")},
                           "BE006", "an archive extracted without a member filter (tar slip)", "high", False)
-        # outbound HTTP
-        elif (root_name(call.func) in (("requests", "httpx", "urllib3", "aiohttp") + tuple(ctx.http_clients))
-              and name in ("get", "post", "put", "patch", "delete", "head", "request", "urlopen", "stream")) or d.endswith("urlopen"):
+            return True
+        if (root_name(call.func) in (("requests", "httpx", "urllib3", "aiohttp") + tuple(ctx.http_clients))
+                and name in ("get", "post", "put", "patch", "delete", "head", "request", "urlopen", "stream")) or d.endswith("urlopen"):
             req_target: Optional[ast.AST] = call.args[1] if name == "request" and len(call.args) > 1 else arg0
             if req_target is None:
                 req_target = kws.get("url")
             if req_target is not None:
                 tt = self.taint(req_target, ctx, sink="url")
-                fixed_host = self._fixed_host(self.resolve(req_target, ctx))
-                if tt and not fixed_host:
+                if tt and not self._fixed_host(self.resolve(req_target, ctx)):
                     self.sink(call, tt, "BE005", "an outbound HTTP request URL", "high", False)
             if isinstance(kw_v := kws.get("verify"), ast.Constant) and kw_v.value is False:
                 self.add("BE013", call, "TLS certificate verification disabled (verify=False).")
-        # templates / html / redirects
-        elif (name == "render_template_string" or (is_attr and name == "from_string")
-              or cd in ("jinja2.Template", "mako.template.Template", "django.template.Template")) and arg0 is not None:
+            return True
+        return False
+
+    def _is_safe_redirect_call(self, arg0: ast.AST, ctx: Ctx) -> bool:
+        r_target = self.resolve(arg0, ctx)
+        while isinstance(r_target, ast.BinOp) and isinstance(r_target.op, ast.Add) and _leading_query_or_fragment(r_target.right):
+            r_target = r_target.left
+        base = r_target
+        has_query_or_safe_suffix = False
+        while isinstance(base, ast.BinOp) and isinstance(base.op, ast.Add):
+            right_s = const_str(base.right)
+            if _leading_query_or_fragment(base.right) or (right_s is not None and not right_s.startswith("//")):
+                has_query_or_safe_suffix = True
+            base = self.resolve(base.left, ctx)
+        if has_query_or_safe_suffix and (
+            (isinstance(base, ast.Call) and last_name(base.func) in ("url_for", "reverse", "reverse_lazy", "resolve_url", "url_path_for"))
+            or bool(re.fullmatch(r"request\.(?:host_url|url_root)", ast.unparse(base)))
+        ):
+            r_target = base
+        same_site = bool(re.fullmatch(r"request\.(?:url|base_url|url_root|host_url|full_path|path)(?:\.\w+\(.*\)|\[[^\]]*\])?",
+                                      ast.unparse(r_target), re.S))
+        same_site = same_site or (isinstance(r_target, ast.Call) and last_name(r_target.func) in (
+            "url_for", "reverse", "reverse_lazy", "resolve_url", "url_path_for", "first", "get_object_or_404"))
+        same_site = same_site or (
+            isinstance(r_target, ast.Call) and last_name(r_target.func) == "urljoin" and len(r_target.args) >= 2
+            and bool(re.fullmatch(r"request\.(?:host_url|url_root|base_url)", ast.unparse(r_target.args[0])))
+            and (s_arg := const_str(r_target.args[1])) is not None
+            and s_arg.startswith("/") and not s_arg.startswith("//")
+        )
+        same_site = same_site or (
+            isinstance(r_target, ast.JoinedStr) and bool(r_target.values)
+            and isinstance(r_target.values[0], ast.FormattedValue)
+            and bool(re.fullmatch(r"request\.(?:host_url|url_root)", ast.unparse(r_target.values[0].value)))
+            and (len(r_target.values) == 1 or (isinstance(r_target.values[1], ast.Constant)
+                                              and isinstance(r_target.values[1].value, str)
+                                              and not r_target.values[1].value.startswith("/")))
+        )
+        safe_fstring = (
+            isinstance(arg0, ast.JoinedStr) and bool(arg0.values)
+            and isinstance(arg0.values[0], ast.Constant)
+            and isinstance(arg0.values[0].value, str)
+            and arg0.values[0].value.startswith("/")
+            and not arg0.values[0].value.startswith("//")
+            and len(arg0.values[0].value) > 1
+        )
+        return same_site or safe_fstring
+
+    def _check_call_templates_deser_and_web(self, call: ast.Call, ctx: Ctx, d: str, cd: str, name: str,
+                                            kws: Dict[str, ast.AST], arg0: Optional[ast.AST],
+                                            t0: Dict[str, int], is_attr: bool) -> None:
+        if (name == "render_template_string" or (is_attr and name == "from_string")
+                or cd in ("jinja2.Template", "mako.template.Template", "django.template.Template")) and arg0 is not None:
             t_html = self.taint(arg0, ctx, sink="html")
             if not self.sink(call, t_html, "BE007", f"{name}() (the string is compiled as a template)", "high", False) \
                     and name == "render_template_string" and is_formatted(arg0):
@@ -2313,59 +2352,12 @@ class PyScanner:
             if not self.sink(call, tt, "FE001", f"{name}() (raw HTML)", "high", False) and arg0 is not None and is_formatted(arg0):
                 self.add("FE001", call, f"{name}() marks a formatted string as safe HTML.", "medium")
         elif name in ("redirect", "RedirectResponse", "HttpResponseRedirect") and arg0 is not None:
-            # redirecting to the request's own URL (http -> https, trailing slash) goes back to the same site
-            r_target = self.resolve(arg0, ctx)
-            while isinstance(r_target, ast.BinOp) and isinstance(r_target.op, ast.Add) and _leading_query_or_fragment(r_target.right):
-                r_target = r_target.left
-            # Unwind left-associative `+` chains whose leftmost base is url_for(...) / request.host_url
-            base = r_target
-            has_query_or_safe_suffix = False
-            while isinstance(base, ast.BinOp) and isinstance(base.op, ast.Add):
-                right_s = const_str(base.right)
-                if _leading_query_or_fragment(base.right) or (right_s is not None and not right_s.startswith("//")):
-                    has_query_or_safe_suffix = True
-                base = self.resolve(base.left, ctx)
-            if has_query_or_safe_suffix and (
-                (isinstance(base, ast.Call) and last_name(base.func) in (
-                    "url_for", "reverse", "reverse_lazy", "resolve_url", "url_path_for"))
-                or bool(re.fullmatch(r"request\.(?:host_url|url_root)", ast.unparse(base)))
-            ):
-                r_target = base
-            same_site = bool(re.fullmatch(r"request\.(?:url|base_url|url_root|host_url|full_path|path)(?:\.\w+\(.*\)|\[[^\]]*\])?",
-                                          ast.unparse(r_target), re.S))
-            # url_for() / reverse() build a path of this app; redirect(obj) uses the model's get_absolute_url()
-            same_site = same_site or (isinstance(r_target, ast.Call) and last_name(r_target.func) in (
-                "url_for", "reverse", "reverse_lazy", "resolve_url", "url_path_for", "first", "get_object_or_404"))
-            same_site = same_site or (
-                isinstance(r_target, ast.Call) and last_name(r_target.func) == "urljoin" and len(r_target.args) >= 2
-                and bool(re.fullmatch(r"request\.(?:host_url|url_root|base_url)", ast.unparse(r_target.args[0])))
-                and (s_arg := const_str(r_target.args[1])) is not None
-                and s_arg.startswith("/") and not s_arg.startswith("//")
-            )
-            same_site = same_site or (
-                isinstance(r_target, ast.JoinedStr) and bool(r_target.values)
-                and isinstance(r_target.values[0], ast.FormattedValue)
-                and bool(re.fullmatch(r"request\.(?:host_url|url_root)", ast.unparse(r_target.values[0].value)))
-                and (len(r_target.values) == 1 or (isinstance(r_target.values[1], ast.Constant)
-                                                  and isinstance(r_target.values[1].value, str)
-                                                  and not r_target.values[1].value.startswith("/")))
-            )
-            # f"/{x}" where the prefix is literally just "/" lets x="/evil.com" become "//evil.com"
-            safe_fstring = (
-                isinstance(arg0, ast.JoinedStr) and bool(arg0.values)
-                and isinstance(arg0.values[0], ast.Constant)
-                and isinstance(arg0.values[0].value, str)
-                and arg0.values[0].value.startswith("/")
-                and not arg0.values[0].value.startswith("//")
-                and len(arg0.values[0].value) > 1
-            )
-            if not same_site and not safe_fstring:
+            if not self._is_safe_redirect_call(arg0, ctx):
                 self.sink(call, self.taint(arg0, ctx, sink="redirect"), "BE008", "a redirect target", "medium", False)
-        # deserialization and model loading
         elif cd in ("pickle.loads", "pickle.load", "cPickle.loads", "cPickle.load", "_pickle.loads", "_pickle.load", "dill.loads", "dill.load",
                     "cloudpickle.loads", "cloudpickle.load", "marshal.loads", "marshal.load", "jsonpickle.decode", "shelve.open", "yaml.unsafe_load"):
-            # shelve.open takes the path of the app's own database; only a request-chosen path is reported
-            if not self.sink(call, t0, "BE004", cd + "()", "high", True) and cd != "shelve.open"                     and not self.sf.is_one_off and not (arg0 is not None and self._own_store_read(arg0, ctx)):
+            if not self.sink(call, t0, "BE004", cd + "()", "high", True) and cd != "shelve.open" \
+                    and not self.sf.is_one_off and not (arg0 is not None and self._own_store_read(arg0, ctx)):
                 self.add("BE004", call, f"{cd}() can execute code if the data is ever attacker-controlled.", "medium")
         elif (d in ("json.loads", "json.load") and arg0 is not None and "llm" in t0 and ctx.try_depth == 0
               and not H.JSON_MODE.search("\n".join(self.sf.lines[max(t0["llm"] - 1, 0):call.lineno]))):
@@ -2374,38 +2366,34 @@ class PyScanner:
             loader = ast.unparse(kws["Loader"]) if "Loader" in kws else (ast.unparse(call.args[1]) if len(call.args) > 1 else "")
             if "Safe" not in loader and "BaseLoader" not in loader:
                 self.add("BE004", call, "yaml.load without SafeLoader can construct arbitrary Python objects.", "high" if t0 else "medium")
-        elif d.endswith("torch.load") or d == "load" and root_name(call.func) == "torch":
+        elif d.endswith("torch.load") or (d == "load" and root_name(call.func) == "torch"):
             wo = kws.get("weights_only")
             if not (isinstance(wo, ast.Constant) and wo.value is True):
                 self.add("LLM008", call, "torch.load without weights_only=True unpickles arbitrary code.", "high" if t0 else "medium")
         elif name == "load_model" and isinstance(kw_sm := kws.get("safe_mode"), ast.Constant) and kw_sm.value is False:
             self.add("LLM008", call, "Keras load_model with safe_mode=False can run code from the model file.")
-        # JWT
         elif d.endswith("jwt.decode") or (name == "decode" and root_name(call.func) == "jwt"):
             opts = ast.unparse(kws["options"]) if "options" in kws else ""
             algs = ast.unparse(kws["algorithms"]) if "algorithms" in kws else ""
             if (isinstance(kw_ver := kws.get("verify"), ast.Constant) and kw_ver.value is False) or re.search(r"verify_signature['\"]\s*:\s*False", opts) or re.search(r"(?i)['\"]none['\"]", algs):
                 self.add("BE016", call, "JWT decoded without verifying the signature.")
-        # weak password hashing
         elif d.startswith("hashlib.") and name in ("md5", "sha1", "sha256", "sha512", "sha224", "sha384", "new") and arg0 is not None:
             if re.search(r"(?i)pass|pwd", ast.unparse(arg0)):
                 self.add("BE014", call, f"Password hashed with {name}; use bcrypt/argon2.")
-        # debug
         elif name == "run" and is_attr and isinstance(kw_dbg := kws.get("debug"), ast.Constant) and kw_dbg.value is True and root_name(call.func) not in ("subprocess", "asyncio", "uvicorn"):
             self.add("BE011", call, "App started with debug=True.")
-        # CORS
         elif name == "CORS":
             self.check_cors_flask(call, kws)
         elif name == "add_middleware" and call.args and last_name(call.args[0]) == "CORSMiddleware":
             origins = ast.unparse(kws.get("allow_origins", ast.Constant(""))) + ast.unparse(kws.get("allow_origin_regex", ast.Constant("")))
             creds = isinstance(kw_ac := kws.get("allow_credentials"), ast.Constant) and kw_ac.value is True
-            if creds and re.search(r"['\"]\*['\"]|['\"]\.\*['\"]", origins):  # without credentials no cookies are sent
+            if creds and re.search(r"['\"]\*['\"]|['\"]\.\*['\"]", origins):
                 self.add("BE012", call, "CORS allows any origin together with credentials.", "high")
-        # CSRF
-        # trust_remote_code
+
+    def _check_call_mass_and_tools(self, call: ast.Call, ctx: Ctx, d: str, name: str,
+                                    kws: Dict[str, ast.AST], arg0: Optional[ast.AST], is_attr: bool) -> None:
         if isinstance(kw_trc := kws.get("trust_remote_code"), ast.Constant) and kw_trc.value is True:
             self.add("LLM008", call, "trust_remote_code=True runs Python code from the model repository.")
-        # mass assignment
         for kw in call.keywords:
             if kw.arg is None and not (isinstance(kw.value, ast.Call) and last_name(kw.value.func) in ("dict", "model_dump", "dump", "validated_data")):
                 tk = self.taint(kw.value, ctx)
@@ -2416,7 +2404,6 @@ class PyScanner:
             self.add("BE009", call, "setattr() with a request-controlled attribute name.")
         if name == "update" and is_attr and isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Attribute) and call.func.value.attr == "__dict__" and arg0 is not None and self.taint(arg0, ctx):
             self.add("BE009", call, "Object __dict__ updated from request data.")
-        # agent tools defined inline: Tool(name=..., func=lambda cmd: ...)
         if name in ("Tool", "StructuredTool", "DynamicTool", "FunctionTool", "from_function"):
             fn = kws.get("func") or kws.get("coroutine") or next((a for a in call.args if isinstance(a, ast.Lambda)), None)
             if isinstance(fn, ast.Lambda) and id(fn) not in self.tool_lambda_nodes:
@@ -2428,9 +2415,25 @@ class PyScanner:
                 for n in walk_shallow(fn.body):
                     if isinstance(n, ast.Call):
                         self.check_call(n, sub)
-        # LLM-specific
         self.check_llm_call(call, ctx, d, kws)
         self.check_log_secret(call, d)
+
+    def check_call(self, call: ast.Call, ctx: Ctx) -> None:
+        self._note_call(call, ctx)
+        d = dotted(call.func)
+        cd = self._canonical(call.func, ctx)
+        name = last_name(call.func)
+        kws: Dict[str, ast.AST] = {k.arg: k.value for k in call.keywords if k.arg}
+        arg0 = call.args[0] if call.args else None
+        t0 = self.taint(arg0, ctx) if arg0 is not None else {}
+        is_attr = isinstance(call.func, ast.Attribute)
+
+        self._check_call_queries(call, ctx, name, kws, arg0, is_attr)
+        self._check_call_sql(call, ctx, d, name, kws, arg0, is_attr)
+        if not self._check_call_shell_and_code(call, ctx, cd, name, kws, arg0):
+            if not self._check_call_files_and_http(call, ctx, d, cd, name, kws, arg0, is_attr):
+                self._check_call_templates_deser_and_web(call, ctx, d, cd, name, kws, arg0, t0, is_attr)
+        self._check_call_mass_and_tools(call, ctx, d, name, kws, arg0, is_attr)
 
     @staticmethod
     def _allowlisted(test: ast.AST) -> List[str]:

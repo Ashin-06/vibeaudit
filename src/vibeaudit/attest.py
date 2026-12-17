@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .model import SEVERITIES, at_least
-from .store import cache_dir
+from .store import cache_dir, run_git
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -67,8 +67,7 @@ def data_bundle() -> Dict[str, object]:
 
 def _git(repo: Path, *args: str) -> str:
     try:
-        out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=30,  # noqa: S603, S607 - fixed git subcommands
-                             check=False)
+        out = run_git(args, repo=repo, timeout=30, text=True)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.strip() if out.returncode == 0 else ""

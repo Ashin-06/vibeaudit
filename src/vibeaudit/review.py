@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .model import SEVERITY_RANK, Finding
-from .store import loads_json, open_no_redirect, same_origin, validate_http_url
+from .store import loads_json, open_no_redirect, run_git, same_origin, validate_http_url
 
 MARKER = "<!-- vibeaudit:{} -->"
 MARKER_RX = re.compile(r"<!-- vibeaudit:([0-9a-f]{32}) -->\s*$")  # only at the very end of our own comments
@@ -241,8 +241,7 @@ def github_context(env: Dict[str, str]) -> Tuple[str, str, int, str]:
 def repo_prefix(root: Path) -> str:
     """The scanned folder relative to the repository root ("" at the root), for review comment paths."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-prefix"], capture_output=True,  # noqa: S603, S607 - fixed git invocation
-                             stdin=subprocess.DEVNULL, timeout=30, check=False)
+        out = run_git(["rev-parse", "--show-prefix"], repo=root, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.decode("utf-8", "replace").strip() if out.returncode == 0 else ""

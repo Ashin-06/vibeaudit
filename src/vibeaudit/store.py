@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -698,3 +699,123 @@ class TimedCache:
             keep = {k: v for k, v in self._data.items() if now - v[0] <= self.ttl}  # drop expired entries
             if write_json(cache_dir() / self.name, keep):
                 self._dirty = False
+
+
+# --------------------------------------------------------------------------- hardened git execution
+_GIT_STRIP_ENV = (
+    "GIT_EXTERNAL_DIFF",
+    "GIT_DIFF_OPTS",
+    "GIT_EXEC_PATH",
+    "GIT_TEMPLATE_DIR",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_PROXY_COMMAND",
+    "GIT_PAGER",
+    "PAGER",
+    "GIT_CONFIG",
+)
+
+_GIT_HARDEN_CONFIG = (
+    "core.fsmonitor=false",
+    f"core.hooksPath={os.devnull}",
+    "core.sshCommand=false",
+    "core.pager=cat",
+    "core.symlinks=false",
+    "diff.external=",
+    "diff.mnemonicPrefix=false",
+    "credential.helper=",
+    "protocol.ext.allow=never",
+    "filter.lfs.process=",
+    "filter.lfs.smudge=",
+    "filter.lfs.clean=",
+    *(("core.autocrlf=input",) if os.name == "nt" else ()),
+)
+
+
+def git_safe_env(*, allow_global_config: bool = False, extra_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Environment for `git` invocations on untrusted repositories with external hooks/config isolated."""
+    env = dict(os.environ)
+    for key in _GIT_STRIP_ENV:
+        env.pop(key, None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    if not allow_global_config:
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_ALLOW_PROTOCOL"] = ""
+    env["GIT_ASKPASS"] = ""
+    env["SSH_ASKPASS"] = ""
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
+def _build_git_argv(args: Sequence[str], *, repo: Optional[Path] = None, quote_path: bool = False) -> List[str]:
+    """Construct an isolated `git` argv with `-c` hardening and subcommand external-helper guards."""
+    argv: List[str] = ["git"]
+    for cfg in _GIT_HARDEN_CONFIG:
+        argv.extend(["-c", cfg])
+    if not quote_path:
+        argv.extend(["-c", "core.quotePath=false"])
+    if repo is not None:
+        argv.extend(["-C", str(repo)])
+    arg_list = list(args)
+    if arg_list:
+        subcmd = arg_list[0]
+        extra_flags: List[str] = []
+        if subcmd in ("diff", "log") and "--no-ext-diff" not in arg_list:
+            extra_flags.append("--no-ext-diff")
+        if subcmd in ("diff", "log", "show") and "--no-textconv" not in arg_list:
+            extra_flags.append("--no-textconv")
+        if extra_flags:
+            arg_list = [subcmd, *extra_flags, *arg_list[1:]]
+    argv.extend(arg_list)
+    return argv
+
+
+def run_git(
+    args: Sequence[str],
+    *,
+    repo: Optional[Path] = None,
+    timeout: float = 60.0,
+    text: bool = False,
+    check: bool = False,
+    allow_global_config: bool = False,
+    quote_path: bool = False,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> subprocess.CompletedProcess[Any]:
+    """Run a `git` command with isolated config/env and disabled hooks, fsmonitor, ext-diff, and textconv."""
+    argv = _build_git_argv(args, repo=repo, quote_path=quote_path)
+    env = git_safe_env(allow_global_config=allow_global_config, extra_env=extra_env)
+    return subprocess.run(  # noqa: S603 - hardcoded hardened git wrapper
+        argv,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        env=env,
+        timeout=timeout,
+        text=text,
+        check=check,
+    )
+
+
+def popen_git(
+    args: Sequence[str],
+    *,
+    repo: Optional[Path] = None,
+    stdout: Any = subprocess.PIPE,
+    stderr: Any = subprocess.PIPE,
+    stdin: Any = subprocess.DEVNULL,
+    quote_path: bool = False,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> subprocess.Popen[bytes]:
+    """Start a streaming `git` process with isolated config/env and disabled hooks/fsmonitor/helpers."""
+    argv = _build_git_argv(args, repo=repo, quote_path=quote_path)
+    env = git_safe_env(allow_global_config=False, extra_env=extra_env)
+    return subprocess.Popen(  # noqa: S603 - hardcoded hardened git wrapper
+        argv,
+        stdout=stdout,
+        stderr=stderr,
+        stdin=stdin,
+        env=env,
+    )

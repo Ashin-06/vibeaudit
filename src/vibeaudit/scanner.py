@@ -9,7 +9,7 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import claims, correlate, coverage, external, feed, files, parallel, parse, plugins, rpcscan, scancache, store, tracing
 from .deps import DepScanner
@@ -292,189 +292,159 @@ def _scan(root: str, opts: Options, project: Optional[Project] = None,
         GUARD.memo = files.DISK = None
 
 
-def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding], emit: Callable[[Finding], None],
-                  start: float) -> Result:
-    notes: List[str] = []
-    GUARD.scale_to(len(project.files))
-    deadline = (time.perf_counter() + opts.scan_timeout) if (opts.scan_timeout and opts.scan_timeout > 0) else None
-    scan_timed_out = False
+class _Deadline:
+    def __init__(self, timeout_s: float):
+        self.limit = (time.perf_counter() + timeout_s) if timeout_s > 0 else None
+        self.timed_out = False
 
-    def _expired() -> bool:
-        nonlocal scan_timed_out
-        if deadline is not None and time.perf_counter() >= deadline:
-            scan_timed_out = True
+    def expired(self) -> bool:
+        if self.limit is not None and time.perf_counter() >= self.limit:
+            self.timed_out = True
             return True
         return False
 
-    js_routes: list = []
-    py_routes: list = []
-    go_routes: list = []
-    poly_routes: list = []
-    all_routes: list = []
-    history_info = None
-    ran: List[str] = []
-    parser_modes = parse.mode()
-    effective_jobs = parallel.resolve_jobs(opts.jobs)
+
+def _run_external_scanners(
+    opts: Options, project: Project, clock: _Deadline, notes: List[str], ran: List[str], raw: List[Finding],
+) -> Tuple[Dict[str, List[str]], Dict[str, Dict[str, str]]]:
+    ext_configs: Dict[str, List[str]] = {}
+    ext_coverage: Dict[str, Dict[str, str]] = {}
+    if opts.external == "none" or clock.expired():
+        return ext_configs, ext_coverage
+    wanted = external.TOOLS if opts.external == "auto" else [t.strip() for t in opts.external.split(",") if t.strip()]
+    detected = external.detect_repo_configs(project.root)
+    ext_configs = {t: detected[t] for t in wanted if t in detected}
+    if ext_configs and not opts.no_config:
+        desc = ", ".join(f"{t}: {', '.join(paths)}" for t, paths in sorted(ext_configs.items()))
+        msg = f"Repo-local external scanner config(s) detected ({desc}); they may suppress external findings (use --no-config to isolate untrusted repos)."
+        notes.append(msg)
+        opts.log(f"warning: {msg}")
+    for tool in wanted:
+        if clock.expired():
+            break
+        if tool not in external.TOOLS:
+            notes.append(f"Unknown external tool {tool!r} ignored.")
+            continue
+        if opts.offline and tool in external.NEEDS_NETWORK:
+            continue
+        if not external.available(tool):
+            if opts.external != "auto":
+                notes.append(f"{tool} is not installed; skipped.")
+            continue
+        opts.log(f"running {tool} ...")
+        external.LAST_ISOLATION.pop(tool, None)
+        res = (GUARD.run("<project>", tool, external.run_tool, tool, project.root, True)
+               if opts.no_config else GUARD.run("<project>", tool, external.run_tool, tool, project.root))
+        if res is None:
+            notes.append(f"{tool} failed to run or produced no readable output.")
+            ext_coverage[tool] = {"status": "failed", "isolation": "none", "detail": "failed to run or produced no readable output"}
+            continue
+        iso = external.LAST_ISOLATION.get(tool) or {"isolation": "full" if opts.no_config else "none", "detail": ""}
+        ext_coverage[tool] = {
+            "status": "partial" if iso["isolation"] == "partial" else "complete",
+            "isolation": iso["isolation"],
+            "detail": iso.get("detail", ""),
+        }
+        if iso["isolation"] == "partial":
+            msg = f"{tool} isolation under --no-config is partial ({iso.get('detail') or 'repo ignore files may apply'})."
+            notes.append(msg)
+            opts.log(f"warning: {msg}")
+        ran.append(tool)
+        raw.extend(res)
+    return ext_configs, ext_coverage
+
+
+def _run_code_scanners(
+    opts: Options, project: Project, clock: _Deadline, parser_modes: Dict[str, str],
+    effective_jobs: int, raw: List[Finding], emit: Callable[[Finding], None], notes: List[str],
+) -> Tuple[list, bool, bool, Optional[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]:
     has_overlays = bool(getattr(project, "overlays", None))
     single_rel = getattr(project, "single_file", None)
-    can_cache = opts.cache and store.ENABLED and project.step_memo is None and deadline is None and not has_overlays and single_rel is None
+    can_cache = opts.cache and store.ENABLED and project.step_memo is None and clock.limit is None and not has_overlays and single_rel is None
     snap_fp = scancache.project_fingerprint(project, opts, parser_modes) if can_cache else ""
+    all_routes: list = []
     cached_hit = False
-    code_checked = True
     parallel_used = False
     parallel_fallback: Optional[Dict[str, Any]] = None
     save_info: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
-    if can_cache:
-        loaded, cache_info = scancache.load_snapshot_info(project, snap_fp)
-    else:
-        loaded, cache_info = None, {
-            "hit": False, "reason": "disabled", "read_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0,
-        }
+    loaded, cache_info = (
+        scancache.load_snapshot_info(project, snap_fp) if can_cache
+        else (None, {"hit": False, "reason": "disabled", "read_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0})
+    )
     if loaded is not None:
         cached_hit = True
         c_raw, c_routes = loaded
         raw.extend(c_raw)
         all_routes.extend(c_routes)
-    else:
-        if effective_jobs > 1 and len(project.files) >= parallel.PARALLEL_MIN_FILES and project.step_memo is None and deadline is None and not has_overlays:
-            par_out = parallel.run_parallel(project, opts, effective_jobs)
-            if par_out.ok:
-                raw.extend(par_out.findings)
-                all_routes.extend(par_out.routes)
-                project.disk.update(par_out.disk)
-                GUARD.skipped.extend(par_out.skipped)
-                GUARD.internal_errors.extend(par_out.internal_errors)
-                for rel in par_out.generated:
-                    gen = project.get(rel)
-                    if gen is not None:
-                        gen.skip_reason = "generated_bundle"
-                parallel_used = True
-            elif par_out.error:
-                opts.log(f"warning: {par_out.error}")
-                notes.append(par_out.error)
-                parallel_fallback = {
-                    "reason": par_out.fallback_reason,
-                    "task": par_out.failed_task,
-                    "error": par_out.error,
-                }
-        if not parallel_used:
-            project.preload()
-            stages = [
-                lambda: js_routes.extend(JsScanner(project, emit).run()),
-                lambda: py_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run()),
-                lambda: go_routes.extend(GoScanner(project, emit).run()),
-                lambda: go_routes.extend(RustScanner(project, emit).run()),
-                lambda: go_routes.extend(CsScanner(project, emit).run()),
-                lambda: go_routes.extend(PhpScanner(project, emit).run()),
-                lambda: go_routes.extend(RubyScanner(project, emit).run()),
-                lambda: go_routes.extend(SwiftScanner(project, emit).run()),
-                lambda: go_routes.extend(ElixirScanner(project, emit).run()),
-                lambda: DartScanner(project, emit).run(),
-                lambda: XxeScanner(project, emit).run(),
-                lambda: GuardScanner(project, emit).run(),
-                lambda: poly_routes.extend(PolyScanner(project, emit).run()),
-                lambda: all_routes.extend(js_routes + py_routes + go_routes + poly_routes + rpcscan.routes(project)),
-                lambda: SecretScanner(project, emit).run(),
-            ]
-            for stage in stages:
-                if _expired():
-                    break
-                stage()
-            if not all_routes and (js_routes or py_routes or go_routes or poly_routes):
-                all_routes = js_routes + py_routes + go_routes + poly_routes
-            post_route_builtin = [
-                lambda: ProjectScanner(project, emit, all_routes).run(),
-                lambda: QualityScanner(project, emit).run(),
-                lambda: DataScanner(project, emit, all_routes).run(),
-                lambda: ReliabilityScanner(project, emit, all_routes).run(),
-                lambda: AiScanner(project, emit, all_routes).run(),
-                lambda: GUARD.run("<project>", "agent chains", agentmap.run, project, emit),
-                lambda: UiScanner(project, emit).run(),
-                lambda: ContractScanner(project, emit, all_routes).run(),
-            ]
-            for stage in post_route_builtin:
-                if _expired():
-                    break
-                stage()
-        code_checked = not scan_timed_out
-        if can_cache and not scan_timed_out and not GUARD.skipped and not GUARD.internal_errors:
-            save_info = scancache.save_snapshot_info(project, snap_fp, list(raw), list(all_routes))
-    if opts.history and not _expired():
-        history_info = GUARD.run("<project>", "git history secrets", scan_git_history, project.root, emit, opts.history_commits)
-    if not _expired():
-        plugins.run(project, all_routes, emit)
-    if not _expired():
-        deps = DepScanner(project, emit, opts.offline, opts.risk_signals)
-        GUARD.run("<project>", "dependency checks", deps.run)
-        notes += deps.notes
+        return all_routes, True, False, None, cache_info, save_info
 
-    ext_configs: Dict[str, List[str]] = {}
-    ext_coverage: Dict[str, Dict[str, str]] = {}
-    if opts.external != "none" and not _expired():
-        wanted = external.TOOLS if opts.external == "auto" else [t.strip() for t in opts.external.split(",") if t.strip()]
-        detected = external.detect_repo_configs(project.root)
-        ext_configs = {t: detected[t] for t in wanted if t in detected}
-        if ext_configs and not opts.no_config:
-            desc = ", ".join(f"{t}: {', '.join(paths)}" for t, paths in sorted(ext_configs.items()))
-            msg = f"Repo-local external scanner config(s) detected ({desc}); they may suppress external findings (use --no-config to isolate untrusted repos)."
-            notes.append(msg)
-            opts.log(f"warning: {msg}")
-        for tool in wanted:
-            if _expired():
+    if effective_jobs > 1 and len(project.files) >= parallel.PARALLEL_MIN_FILES and project.step_memo is None and clock.limit is None and not has_overlays:
+        par_out = parallel.run_parallel(project, opts, effective_jobs)
+        if par_out.ok:
+            raw.extend(par_out.findings)
+            all_routes.extend(par_out.routes)
+            project.disk.update(par_out.disk)
+            GUARD.skipped.extend(par_out.skipped)
+            GUARD.internal_errors.extend(par_out.internal_errors)
+            for rel in par_out.generated:
+                if (gen := project.get(rel)) is not None:
+                    gen.skip_reason = "generated_bundle"
+            parallel_used = True
+        elif par_out.error:
+            opts.log(f"warning: {par_out.error}")
+            notes.append(par_out.error)
+            parallel_fallback = {"reason": par_out.fallback_reason, "task": par_out.failed_task, "error": par_out.error}
+
+    if not parallel_used:
+        project.preload()
+        js_routes, py_routes, go_routes, poly_routes = [], [], [], []
+        stages = [
+            lambda: js_routes.extend(JsScanner(project, emit).run()),
+            lambda: py_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run()),
+            lambda: go_routes.extend(GoScanner(project, emit).run()),
+            lambda: go_routes.extend(RustScanner(project, emit).run()),
+            lambda: go_routes.extend(CsScanner(project, emit).run()),
+            lambda: go_routes.extend(PhpScanner(project, emit).run()),
+            lambda: go_routes.extend(RubyScanner(project, emit).run()),
+            lambda: go_routes.extend(SwiftScanner(project, emit).run()),
+            lambda: go_routes.extend(ElixirScanner(project, emit).run()),
+            lambda: DartScanner(project, emit).run(),
+            lambda: XxeScanner(project, emit).run(),
+            lambda: GuardScanner(project, emit).run(),
+            lambda: poly_routes.extend(PolyScanner(project, emit).run()),
+            lambda: all_routes.extend(js_routes + py_routes + go_routes + poly_routes + rpcscan.routes(project)),
+            lambda: SecretScanner(project, emit).run(),
+        ]
+        for stage in stages:
+            if clock.expired():
                 break
-            if tool not in external.TOOLS:
-                notes.append(f"Unknown external tool {tool!r} ignored.")
-                continue
-            if opts.offline and tool in external.NEEDS_NETWORK:
-                continue
-            if not external.available(tool):
-                if opts.external != "auto":
-                    notes.append(f"{tool} is not installed; skipped.")
-                continue
-            opts.log(f"running {tool} ...")
-            external.LAST_ISOLATION.pop(tool, None)
-            if opts.no_config:
-                res = GUARD.run("<project>", tool, external.run_tool, tool, project.root, True)
-            else:
-                res = GUARD.run("<project>", tool, external.run_tool, tool, project.root)
-            if res is None:
-                notes.append(f"{tool} failed to run or produced no readable output.")
-                ext_coverage[tool] = {
-                    "status": "failed",
-                    "isolation": "none",
-                    "detail": "failed to run or produced no readable output",
-                }
-                continue
-            iso = external.LAST_ISOLATION.get(tool) or {
-                "isolation": "full" if opts.no_config else "none",
-                "detail": "",
-            }
-            tool_status = "partial" if iso["isolation"] == "partial" else "complete"
-            ext_coverage[tool] = {
-                "status": tool_status,
-                "isolation": iso["isolation"],
-                "detail": iso.get("detail", ""),
-            }
-            if iso["isolation"] == "partial":
-                msg = f"{tool} isolation under --no-config is partial ({iso.get('detail') or 'repo ignore files may apply'})."
-                notes.append(msg)
-                opts.log(f"warning: {msg}")
-            ran.append(tool)
-            raw.extend(res)
+            stage()
+        if not all_routes and (js_routes or py_routes or go_routes or poly_routes):
+            all_routes = js_routes + py_routes + go_routes + poly_routes
+        post_route_builtin = [
+            lambda: ProjectScanner(project, emit, all_routes).run(),
+            lambda: QualityScanner(project, emit).run(),
+            lambda: DataScanner(project, emit, all_routes).run(),
+            lambda: ReliabilityScanner(project, emit, all_routes).run(),
+            lambda: AiScanner(project, emit, all_routes).run(),
+            lambda: GUARD.run("<project>", "agent chains", agentmap.run, project, emit),
+            lambda: UiScanner(project, emit).run(),
+            lambda: ContractScanner(project, emit, all_routes).run(),
+        ]
+        for stage in post_route_builtin:
+            if clock.expired():
+                break
+            stage()
+    if can_cache and not clock.timed_out and not GUARD.skipped and not GUARD.internal_errors:
+        save_info = scancache.save_snapshot_info(project, snap_fp, list(raw), list(all_routes))
+    return all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info
 
-    suppression_log: List[Dict[str, object]] = []
-    missing_reason_log: List[Dict[str, object]] = []
-    expired_log: List[Dict[str, object]] = []
-    findings = finalize(project, raw, opts, suppression_log=suppression_log,
-                        missing_reason_log=missing_reason_log, expired_log=expired_log)
-    if opts.verify_secrets and not opts.offline and not _expired():
-        from . import secretverify
 
-        GUARD.run("<project>", "secret verification", secretverify.run, project, findings, notes, opts.log)
-    # docs claims are checked against the final findings, so a suppressed one contradicts nothing
-    findings += finalize(project, claims.findings(project, findings), opts, suppression_log=suppression_log,
-                         missing_reason_log=missing_reason_log, expired_log=expired_log)
-    prioritise(findings, all_routes)
+def _apply_feedback_and_notes(
+    opts: Options, project: Project, findings: List[Finding], notes: List[str],
+    suppression_log: List[Dict[str, object]], missing_reason_log: List[Dict[str, object]],
+    expired_log: List[Dict[str, object]], all_routes: list, history_info: Any, scan_timed_out: bool,
+) -> Tuple[int, Dict[str, Dict[str, object]]]:
     if missing_reason_log:
         notes.append(
             f"{len(missing_reason_log)} inline ignore comment(s) without a reason were not applied "
@@ -484,79 +454,49 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         notes.append(
             f"{len(expired_log)} inline suppression(s) have expired and were not applied (see meta.expired_suppressions)."
         )
-    if opts.changes is not None:
-        from .gitdiff import keep
-
-        findings = [f for f in findings if keep(opts.changes, f.file, f.line)]
-    if single_rel is not None:
-        findings = [f for f in findings if f.file == single_rel]
     hidden = 0
     demoted: Dict[str, Dict[str, object]] = {}
     if opts.feedback:
-        from .feedback import false_positives, noisy_rules
+        from .feedback import apply_memory, false_positives, noisy_rules
 
         reviewed = false_positives(project.root)
         if reviewed:
-            # A critical finding is never hidden by feedback: anyone who can edit the shared file in a pull
-            # request could otherwise make one disappear. Use an inline suppression or the baseline, which review sees.
             kept_critical = sum(1 for f in findings if f.fingerprint in reviewed and f.severity == "critical")
             before = len(findings)
-            findings = [f for f in findings if f.fingerprint not in reviewed or f.severity == "critical"]
+            findings[:] = [f for f in findings if f.fingerprint not in reviewed or f.severity == "critical"]
             hidden = before - len(findings)
             if hidden:
                 notes.append(f"{hidden} findings marked as false positives or accepted in .vibeaudit/feedback.json are hidden.")
             if kept_critical:
                 notes.append(f"{kept_critical} critical findings are marked in .vibeaudit/feedback.json but still reported: "
                              "feedback cannot hide critical findings.")
-        from .feedback import apply_memory
-
-        remembered = apply_memory(findings, project.root.resolve().name)
-        if remembered:
+        if (remembered := apply_memory(findings, project.root.resolve().name)):
             notes.append(f"{remembered} findings look like ones you marked false positive in other repositories; "
                          "they are kept, at low confidence, with the reason.")
-        noisy = noisy_rules(project.root)
-        if noisy:
-            demoted_hits: Set[str] = set()
+        for rule, (fp, total, rate) in sorted((noisy_rules(project.root) or {}).items()):
+            applied = False
             for f in findings:
-                if f.rule_id in noisy and not f.preview and f.severity != "critical":
-                    f.preview = True
-                    f.gates_in_preview = False
-                    demoted_hits.add(f.rule_id)
-            for rule in sorted(demoted_hits):
-                fp, total, rate = noisy[rule]
+                if f.rule_id == rule and not f.preview and f.severity != "critical":
+                    f.preview, f.gates_in_preview = True, False
+                    applied = True
+            if applied:
                 demoted[rule] = {"false_positive": fp, "total": total, "rate": round(rate, 3)}
                 notes.append(
                     f"{rule} was demoted to preview for this repository ({fp} of {total} reviewed findings, "
                     f"{rate:.0%}, were marked false positive in .vibeaudit/feedback.json)."
                 )
-    generated = sum(1 for sf in project.files if sf.skip_reason == "generated_bundle")
-    if generated:
+    if (generated := sum(1 for sf in project.files if sf.skip_reason == "generated_bundle")):
         notes.append(f"{generated} generated, minified or vendored files were checked for secrets only.")
     if GUARD.skipped:
         notes.append(f"{len(GUARD.skipped)} file checks were skipped (time budget or nesting); see meta.skipped.")
     if GUARD.internal_errors:
         notes.append(f"{len(GUARD.internal_errors)} internal errors; results may be incomplete. Please report them.")
-
-    if opts.llm and not _expired():
-        from . import llm
-        try:
-            provider = llm.Provider(opts.llm, opts.llm_model)
-            llm.triage(project, findings, provider, opts.llm_max_requests, notes.append)
-            if opts.llm_review and not _expired():
-                risky = _risky_files(project, findings, all_routes)
-                extra = llm.review(project, findings, risky, provider, opts.llm_max_requests, notes.append)
-                findings = finalize(project, findings + extra, opts, already=True)
-            notes.append(f"LLM ({provider.name}/{provider.model}) used {provider.requests} requests.")
-        except llm.LLMError as e:
-            notes.append(f"LLM checks skipped: {e}")
-
     if scan_timed_out:
         notes.append(f"Scan timed out after {opts.scan_timeout}s (--scan-timeout); remaining analyzers were skipped.")
     if len(project.files) == 0:
         notes.append("No files were scanned (directory is empty or all files were excluded).")
     excluded = getattr(project, "excluded_count", 0)
     if excluded or opts.config_disabled or suppression_log:
-        # always visible: a pull request that adds an exclude or an ignore comment cannot hide findings silently
         notes.append(f"Config: excluded {excluded} files, disabled {len(opts.config_disabled)} rules, "
                      f"{len(suppression_log)} inline suppressions (--no-config shows what the project config hides).")
     if opts.config_disabled:
@@ -565,26 +505,99 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             f"Project config disables {len(dis_list)} rule(s)/category(ies): {', '.join(dis_list)} "
             "(use --no-config to audit untrusted code)."
         )
+    if history_info and history_info.get("timeline"):
+        current_pairs = {(f.file, f.rule_id) for f in findings if "git history" not in f.message}
+        for entry in history_info["timeline"]:
+            if (entry["file"], entry["rule_id"]) in current_pairs:
+                entry["current_exposure"] = True
+    return hidden, demoted
+
+
+def _append_history_notes(history_info: Dict[str, Any], meta: Dict[str, Any], notes: List[str]) -> None:
+    meta["history"] = history_info
+    meta["history_commits_scanned"] = history_info.get("commits_scanned", 0)
+    h_status = history_info.get("status", "complete")
+    msgs = {
+        "truncated_commits": f"Git history scan stopped after {history_info['commits_scanned']} commits (--history-commits limit); older history was not checked.",
+        "truncated_size": "Git history scan stopped at the 20 MB patch stream limit; remaining commits were not checked.",
+        "timeout": "Git history scan timed out before reaching older commits.",
+        "git_error": "Git history scan failed; commit history was not checked.",
+        "not_git": "Git history scan skipped: target directory has no .git repository.",
+    }
+    if h_status in msgs:
+        notes.append(msgs[h_status])
+
+
+def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding], emit: Callable[[Finding], None],
+                  start: float) -> Result:
+    notes: List[str] = []
+    GUARD.scale_to(len(project.files))
+    clock = _Deadline(opts.scan_timeout or 0.0)
+    parser_modes = parse.mode()
+    effective_jobs = parallel.resolve_jobs(opts.jobs)
+    single_rel = getattr(project, "single_file", None)
+
+    all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info = _run_code_scanners(
+        opts, project, clock, parser_modes, effective_jobs, raw, emit, notes,
+    )
+    code_checked = not clock.timed_out
+    history_info = (GUARD.run("<project>", "git history secrets", scan_git_history, project.root, emit, opts.history_commits)
+                    if opts.history and not clock.expired() else None)
+    if not clock.expired():
+        plugins.run(project, all_routes, emit)
+    if not clock.expired():
+        deps = DepScanner(project, emit, opts.offline, opts.risk_signals)
+        GUARD.run("<project>", "dependency checks", deps.run)
+        notes += deps.notes
+
+    ran: List[str] = []
+    ext_configs, ext_coverage = _run_external_scanners(opts, project, clock, notes, ran, raw)
+
+    suppression_log: List[Dict[str, object]] = []
+    missing_reason_log: List[Dict[str, object]] = []
+    expired_log: List[Dict[str, object]] = []
+    findings = finalize(project, raw, opts, suppression_log=suppression_log,
+                        missing_reason_log=missing_reason_log, expired_log=expired_log)
+    if opts.verify_secrets and not opts.offline and not clock.expired():
+        from . import secretverify
+
+        GUARD.run("<project>", "secret verification", secretverify.run, project, findings, notes, opts.log)
+    findings += finalize(project, claims.findings(project, findings), opts, suppression_log=suppression_log,
+                         missing_reason_log=missing_reason_log, expired_log=expired_log)
+    prioritise(findings, all_routes)
+    if opts.changes is not None:
+        from .gitdiff import keep
+
+        findings = [f for f in findings if keep(opts.changes, f.file, f.line)]
+    if single_rel is not None:
+        findings = [f for f in findings if f.file == single_rel]
+    hidden, demoted = _apply_feedback_and_notes(
+        opts, project, findings, notes, suppression_log, missing_reason_log, expired_log, all_routes, history_info, clock.timed_out,
+    )
+    if opts.llm and not clock.expired():
+        from . import llm
+
+        try:
+            provider = llm.Provider(opts.llm, opts.llm_model)
+            llm.triage(project, findings, provider, opts.llm_max_requests, notes.append)
+            if opts.llm_review and not clock.expired():
+                extra = llm.review(project, findings, _risky_files(project, findings, all_routes), provider, opts.llm_max_requests, notes.append)
+                findings = finalize(project, findings + extra, opts, already=True)
+            notes.append(f"LLM ({provider.name}/{provider.model}) used {provider.requests} requests.")
+        except llm.LLMError as e:
+            notes.append(f"LLM checks skipped: {e}")
+
     stack = _stack(project)
     if "Clerk" in stack:
         mw = next((f for f in project.files if re.search(r"(?:^|/)(?:src/)?middleware\.[jt]s$", f.rel)), None)
         if mw is not None and "clerkMiddleware" in (mw.text or "") and not re.search(r"\bprotect\s*\(", mw.text or ""):
             notes.append(f"{mw.rel} uses clerkMiddleware() without protect(): Clerk protects no route by default, so "
                          "every page and API route is public unless it checks auth() itself.")
-    if history_info and history_info.get("timeline"):
-        current_pairs = {(f.file, f.rule_id) for f in findings if "git history" not in f.message}
-        for entry in history_info["timeline"]:
-            if (entry["file"], entry["rule_id"]) in current_pairs:
-                entry["current_exposure"] = True
     cov = coverage.build(project, opts, GUARD.skipped, GUARD.internal_errors, parser_modes, history_info,
-                         scan_timed_out=scan_timed_out, external_status=ext_coverage, routes=all_routes, code_checked=code_checked)
+                         scan_timed_out=clock.timed_out, external_status=ext_coverage, routes=all_routes, code_checked=code_checked)
     scan_cache_meta: Dict[str, Any] = {
-        "hit": cached_hit,
-        "reason": cache_info["reason"],
-        "jobs": effective_jobs,
-        "parallel_used": parallel_used,
-        "read_ms": cache_info["read_ms"],
-        "write_ms": save_info["write_ms"],
+        "hit": cached_hit, "reason": cache_info["reason"], "jobs": effective_jobs, "parallel_used": parallel_used,
+        "read_ms": cache_info["read_ms"], "write_ms": save_info["write_ms"],
         "snapshot_bytes": cache_info["snapshot_bytes"] if cached_hit else save_info["snapshot_bytes"],
         "cached_findings": cache_info["cached_findings"] if cached_hit else save_info["cached_findings"],
     }
@@ -594,10 +607,8 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         "files_scanned": len(project.files), "duration_seconds": round(time.time() - start, 2),
         **({"single_file": single_rel} if single_rel is not None else {}),
         **({"profile": opts.profile} if opts.profile else {}),
-        "score_model": opts.score_model,
-        "scan_cache": scan_cache_meta,
-        "stack": stack, "languages": (langs := _languages(project)),
-        "parser_modes": parser_modes,
+        "score_model": opts.score_model, "scan_cache": scan_cache_meta, "stack": stack,
+        "languages": (langs := _languages(project)), "parser_modes": parser_modes,
         "parser_warnings": (parser_warnings := parse.fallback_warnings(parser_modes, langs.keys())),
         "external_tools": ran, "offline": opts.offline, "notes": notes,
         "routes_found": len(all_routes), "git": project.is_git,
@@ -606,8 +617,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
         "excluded_count": getattr(project, "excluded_count", 0),
         **({"suppressions": suppression_log} if suppression_log else {}),
         **({"expired_suppressions": expired_log} if expired_log else {}),
-        "include_preview": opts.include_preview,
-        "no_config": bool(opts.no_config),
+        "include_preview": opts.include_preview, "no_config": bool(opts.no_config),
         "gate_severe_preview": opts.gate_severe_preview, "disabled": sorted(opts.disabled),
         "config_disabled": sorted(opts.config_disabled),
         **({"external_configs_detected": ext_configs} if ext_configs else {}),
@@ -623,28 +633,14 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     if meta["threat_feed"]["disabled_rules"]:
         notes.append("The threat feed's kill switch turned off: " + ", ".join(meta["threat_feed"]["disabled_rules"]) + ".")
     if history_info is not None:
-        meta["history"] = history_info
-        meta["history_commits_scanned"] = history_info.get("commits_scanned", 0)
-        h_status = history_info.get("status", "complete")
-        if h_status == "truncated_commits":
-            notes.append(f"Git history scan stopped after {history_info['commits_scanned']} commits (--history-commits limit); older history was not checked.")
-        elif h_status == "truncated_size":
-            notes.append("Git history scan stopped at the 20 MB patch stream limit; remaining commits were not checked.")
-        elif h_status == "timeout":
-            notes.append("Git history scan timed out before reaching older commits.")
-        elif h_status == "git_error":
-            notes.append("Git history scan failed; commit history was not checked.")
-        elif h_status == "not_git":
-            notes.append("Git history scan skipped: target directory has no .git repository.")
+        _append_history_notes(history_info, meta, notes)
     if opts.changes is not None:
         meta["changed_files"] = len(opts.changes)
     res = Result(str(project.root), findings, meta, all_routes)
     meta["verification"] = {
-        "coverage_status": cov["overall_status"],
-        "gating_findings": len(res.gating),
+        "coverage_status": cov["overall_status"], "gating_findings": len(res.gating),
         "non_gating_findings": len(res.findings) - len(res.gating),
-        "suppressed_findings": len(suppression_log),
-        "expired_suppressions": len(expired_log),
+        "suppressed_findings": len(suppression_log), "expired_suppressions": len(expired_log),
         "analyzers_active": sorted(k for k, v in cov["scanners"].items() if v.get("status") != "not_applicable"),
     }
     if opts.baseline:

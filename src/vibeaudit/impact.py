@@ -31,6 +31,7 @@ from typing import Dict, Iterator, List, Optional, Set, Tuple
 from . import heuristics as H
 from .agentmap import _close
 from .gitdiff import DiffError, _git
+from .store import run_git
 
 CONTROLS: Dict[str, "re.Pattern[str]"] = {
     "authentication": H.AUTH_EVIDENCE,
@@ -177,8 +178,7 @@ def extract(root: Path, rev: str, dest: Path) -> None:
     if not rev or rev.startswith("-"):
         raise DiffError(f"not a git revision: {rev!r}")
     try:
-        data = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", rev],  # noqa: S603, S607 - fixed git invocation
-                              capture_output=True, stdin=subprocess.DEVNULL, timeout=300, check=False)
+        data = run_git(["archive", "--format=tar", rev], repo=root, timeout=300)
     except (OSError, subprocess.SubprocessError) as e:
         raise DiffError(f"git is not available: {e}") from None
     if data.returncode != 0:
