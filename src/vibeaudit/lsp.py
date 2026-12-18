@@ -29,6 +29,8 @@ from .store import loads_json
 
 MAX_MESSAGE = 32 * 1024 * 1024  # bytes in one JSON-RPC message
 MAX_HEADER = 8192
+MAX_OPEN_DOCS = 500
+MAX_TOTAL_DOC_BYTES = 64 * 1024 * 1024
 DEBOUNCE = 0.25  # seconds without edits before a re-scan
 SEVERITY = {"critical": 1, "high": 1, "medium": 2, "low": 3, "info": 4}  # Error, Warning, Information, Hint
 
@@ -341,6 +343,20 @@ class Server:
                                  "hoverProvider": True},
                 "serverInfo": {"name": "vibeaudit", "version": __version__}}
 
+    def _store_doc(self, rel: str, text: str) -> bool:
+        if len(text) > MAX_MESSAGE or len(text.encode("utf-8", "ignore")) > MAX_MESSAGE:
+            self.log(f"ignored oversized buffer update for {rel}")
+            return False
+        if rel not in self.docs and len(self.docs) >= MAX_OPEN_DOCS:
+            self.log(f"ignored buffer for {rel}: too many open documents ({MAX_OPEN_DOCS})")
+            return False
+        used = sum(len(v) for k, v in self.docs.items() if k != rel)
+        if used + len(text) > MAX_TOTAL_DOC_BYTES:
+            self.log(f"ignored buffer for {rel}: total open document buffer limit reached")
+            return False
+        self.docs[rel] = text
+        return True
+
     def document(self, method: str, params: dict) -> None:
         doc = params.get("textDocument") or {}
         rel = self.rel_of(doc.get("uri"))
@@ -349,13 +365,13 @@ class Server:
         self.uris[rel] = doc["uri"]
         if method == "textDocument/didOpen":
             text = doc.get("text")
-            if isinstance(text, str) and len(text) <= MAX_MESSAGE:
-                self.docs[rel] = text
+            if isinstance(text, str):
+                self._store_doc(rel, text)
         elif method == "textDocument/didChange":
             changes = params.get("contentChanges")
             if isinstance(changes, list) and changes and isinstance(changes[-1], dict) and isinstance(changes[-1].get("text"), str) \
                     and "range" not in changes[-1]:
-                self.docs[rel] = changes[-1]["text"]  # full sync: the last change is the whole document
+                self._store_doc(rel, changes[-1]["text"])  # full sync: the last change is the whole document
         elif method == "textDocument/didClose":
             self.docs.pop(rel, None)
         self.dirty = True

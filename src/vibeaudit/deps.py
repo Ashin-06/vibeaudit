@@ -18,11 +18,12 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .files import Project, SourceFile
 from .model import Finding
-from .store import TimedCache, loads_json, loads_toml, validate_http_url
+from .store import TimedCache, loads_json, loads_toml, open_safe_https, validate_http_url
 
 Emit = Callable[[Finding], None]
 USER_AGENT = "vibeaudit (+https://github.com/Ashin-06/vibeaudit)"
 TIMEOUT = 10
+MAX_JSON_RESPONSE = 10 * 1024 * 1024
 NEW_PACKAGE_DAYS = 30
 REGISTRY_ECOSYSTEMS = ("PyPI", "npm", "Pub", "RubyGems")
 
@@ -464,9 +465,12 @@ def _get_json(url: str, data: Optional[bytes] = None) -> Tuple[int, Optional[dic
     )
     for attempt in range(MAX_ATTEMPTS):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - scheme validated above
+            with open_safe_https(req, timeout=TIMEOUT) as resp:  # noqa: S310 - scheme and redirects validated
                 status = getattr(resp, "status", 200)
-                doc = loads_json(resp.read().decode("utf-8"))
+                raw = resp.read(MAX_JSON_RESPONSE + 1)
+                if len(raw) > MAX_JSON_RESPONSE:
+                    raise ValueError("JSON response exceeds size limit")
+                doc = loads_json(raw.decode("utf-8"))
             BREAKER.record(host, True)
             if status == 200 and isinstance(doc, dict):
                 return status, doc

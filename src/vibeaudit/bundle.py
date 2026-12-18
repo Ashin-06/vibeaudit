@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .store import cache_dir, loads_json, validate_http_url, write_atomic
+from .store import cache_dir, loads_json, open_safe_https, validate_http_url, write_atomic
 
 OSV_DUMP = "https://osv-vulnerabilities.storage.googleapis.com/{}/all.zip"
 ECOSYSTEMS = ("PyPI", "npm", "Go", "Maven", "crates.io", "NuGet", "Packagist", "Pub", "RubyGems")
@@ -44,6 +44,9 @@ MAX_DATA = 10_000_000
 MAX_MANIFEST_BYTES = 1_000_000
 MAX_BUNDLE_MEMBERS = 64
 MAX_BUNDLE_UNCOMPRESSED = 600_000_000
+MAX_DUMP_MEMBERS = 250_000
+MAX_DUMP_MEMBER_BYTES = 20_000_000
+MAX_DUMP_UNCOMPRESSED = 2_000_000_000
 MAX_COMPRESSION_RATIO = 200
 RATIO_CHECK_MIN_BYTES = 1_000_000
 FORMAT = 1
@@ -58,40 +61,54 @@ def norm(name: str, ecosystem: str) -> str:
 
 
 # ------------------------------------------------------------------ the index
+def _index_advisory(
+    doc: dict, ecosystem: str, counts: Dict[str, int], packages: Dict[str, List[dict]]
+) -> None:
+    """Record affected package entries from one parsed OSV advisory document."""
+    counts["advisories"] += 1
+    used = False
+    for aff in doc.get("affected") or []:
+        pkg = (aff or {}).get("package") or {}
+        if pkg.get("ecosystem") != ecosystem or not isinstance(pkg.get("name"), str):
+            continue
+        versions = [v for v in aff.get("versions") or [] if isinstance(v, str)]
+        # Go advisories list no versions, only SEMVER ranges: keep those and match the ranges offline
+        semver = ecosystem in SEMVER_ECOSYSTEMS and any((r or {}).get("type") in range_types(ecosystem)
+                                                        for r in aff.get("ranges") or [])
+        if not versions and not semver:
+            counts["without_versions"] += 1
+            continue
+        severity = (doc.get("database_specific") or {}).get("severity")
+        packages.setdefault(norm(pkg["name"], ecosystem), []).append({
+            "id": str(doc.get("id", "?")), "summary": str(doc.get("summary", ""))[:300],
+            "database_specific": {"severity": severity} if isinstance(severity, str) else {},
+            "affected": [{"package": pkg, "ranges": aff.get("ranges") or []}], "versions": versions})
+        used = True
+    counts["used"] += used
+
+
 def build_index(dump: bytes, ecosystem: str) -> Tuple[bytes, Dict[str, int]]:
     """A gzipped JSON index from an OSV all.zip of one ecosystem, and counts for the log."""
     packages: Dict[str, List[dict]] = {}
     counts = {"advisories": 0, "used": 0, "without_versions": 0}
+    total_uncompressed = 0
     with zipfile.ZipFile(io.BytesIO(dump)) as z:
-        for info in z.infolist():
-            if not info.filename.endswith(".json") or info.file_size > 20_000_000:
+        infos = z.infolist()
+        if len(infos) > MAX_DUMP_MEMBERS:
+            raise BundleError(f"OSV dump has too many entries ({len(infos)} > {MAX_DUMP_MEMBERS})")
+        for info in infos:
+            if not info.filename.endswith(".json") or info.file_size > MAX_DUMP_MEMBER_BYTES:
                 continue
+            raw = _read_member(z, info, MAX_DUMP_MEMBER_BYTES)
+            total_uncompressed += len(raw)
+            if total_uncompressed > MAX_DUMP_UNCOMPRESSED:
+                raise BundleError("OSV dump uncompressed size exceeds limit")
             try:
-                doc = loads_json(z.read(info))
+                doc = loads_json(raw)
             except ValueError:
                 continue
-            if not isinstance(doc, dict) or doc.get("withdrawn"):
-                continue
-            counts["advisories"] += 1
-            used = False
-            for aff in doc.get("affected") or []:
-                pkg = (aff or {}).get("package") or {}
-                if pkg.get("ecosystem") != ecosystem or not isinstance(pkg.get("name"), str):
-                    continue
-                versions = [v for v in aff.get("versions") or [] if isinstance(v, str)]
-                # Go advisories list no versions, only SEMVER ranges: keep those and match the ranges offline
-                semver = ecosystem in SEMVER_ECOSYSTEMS and any((r or {}).get("type") in range_types(ecosystem)
-                                                                for r in aff.get("ranges") or [])
-                if not versions and not semver:
-                    counts["without_versions"] += 1
-                    continue
-                severity = (doc.get("database_specific") or {}).get("severity")
-                packages.setdefault(norm(pkg["name"], ecosystem), []).append({
-                    "id": str(doc.get("id", "?")), "summary": str(doc.get("summary", ""))[:300],
-                    "database_specific": {"severity": severity} if isinstance(severity, str) else {},
-                    "affected": [{"package": pkg, "ranges": aff.get("ranges") or []}], "versions": versions})
-                used = True
-            counts["used"] += used
+            if isinstance(doc, dict) and not doc.get("withdrawn"):
+                _index_advisory(doc, ecosystem, counts, packages)
     index = {"format": FORMAT, "ecosystem": ecosystem, "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
              "counts": counts, "packages": packages}
     return gzip.compress(json.dumps(index, separators=(",", ":")).encode("utf-8")), counts
@@ -341,7 +358,7 @@ def _download(url: str) -> bytes:
         validate_http_url(url)
     except ValueError as e:
         raise BundleError(str(e)) from None
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "vibeaudit-update"}), timeout=300) as resp:  # noqa: S310 - scheme validated above
+    with open_safe_https(urllib.request.Request(url, headers={"User-Agent": "vibeaudit-update"}), timeout=300) as resp:  # noqa: S310 - scheme and redirects validated
         data = resp.read(MAX_DUMP + 1)
     if len(data) > MAX_DUMP:
         raise BundleError("the OSV dump is larger than expected")

@@ -181,6 +181,13 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         return host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
 
+    def _origin_ok(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and origin not in (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"):
+            return False
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        return not sfs or sfs in ("same-origin", "none")
+
     def _token_ok(self) -> bool:
         got = self.headers.get("X-Studio-Token") or ""
         return bool(got) and hmac.compare_digest(got.encode("utf-8", "replace"), self.token.encode())
@@ -194,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, resources.files("vibeaudit").joinpath("studio_assets", name).read_bytes(), ctype)
         if not url.path.startswith("/api/"):
             return self._json(404, {"error": "not found"})
+        if not self._origin_ok():
+            return self._json(403, {"error": "cross-origin request rejected"})
         if not self._token_ok():
             return self._json(403, {"error": "missing or wrong token"})
         try:
@@ -218,6 +227,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if not self._host_ok():
             return self._json(403, {"error": "unexpected Host header"})
+        if not self._origin_ok():
+            return self._json(403, {"error": "cross-origin request rejected"})
         if not self._token_ok():
             return self._json(403, {"error": "missing or wrong token"})
         path = urlparse(self.path).path
@@ -232,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, data)
 
     def _triage(self) -> None:
+        if self.headers.get("Transfer-Encoding"):
+            return self._json(400, {"error": "Transfer-Encoding is not supported"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n).decode("utf-8")) if 0 < n <= 4096 else None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Callable, Dict, List, Optional
 
 from .heuristics import mask
 from .model import Finding
-from .store import loads_json
+from .store import _is_reparse_or_symlink, loads_json, read_confined_bytes
 
 TOOLS = ("gitleaks", "osv-scanner", "bandit", "semgrep")
 NEEDS_NETWORK = {"osv-scanner", "semgrep"}
@@ -200,32 +201,51 @@ def detect_repo_configs(root: Path) -> Dict[str, List[str]]:
     return found
 
 
+def _is_link_entry(path: Path) -> bool:
+    """True when `path` is a symlink or Windows reparse point/junction (or cannot be lstat'd)."""
+    try:
+        return _is_reparse_or_symlink(os.lstat(path))
+    except OSError:
+        return True
+
+
 def _stage_semgrep_tree(root: Path, dest: Path) -> Optional[str]:
     """Stage regular repository files into `dest` omitting repo-controlled Semgrep config/ignore files."""
     file_count = 0
     total_bytes = 0
     try:
+        root_res = root.resolve(strict=True)
         dest.mkdir(parents=True, exist_ok=True)
-        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root_res, topdown=True, followlinks=False):
+            dir_p = Path(dirpath)
             dirnames[:] = sorted(
-                d for d in dirnames
-                if d not in _STAGE_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d))
+                d for d in dirnames if d not in _STAGE_SKIP_DIRS and not _is_link_entry(dir_p / d)
             )
-            rel_dir = os.path.relpath(dirpath, root)
+            rel_dir = os.path.relpath(dirpath, root_res)
             for fname in sorted(filenames):
                 if fname in _SEMGREP_IGNORE_NAMES:
                     continue
-                src = Path(dirpath) / fname
-                if src.is_symlink() or not src.is_file():
+                src = dir_p / fname
+                if _is_link_entry(src):
                     continue
-                st = src.stat()
-                file_count += 1
-                total_bytes += st.st_size
-                if file_count > MAX_ISOLATION_STAGE_FILES or total_bytes > MAX_ISOLATION_STAGE_BYTES:
+                lst = os.lstat(src)
+                if not stat.S_ISREG(lst.st_mode):
+                    continue
+                rem = MAX_ISOLATION_STAGE_BYTES - total_bytes
+                if file_count + 1 > MAX_ISOLATION_STAGE_FILES or lst.st_size > rem:
+                    return "repository exceeded staging limit"
+                try:
+                    rel_file = src.relative_to(root_res)
+                    data = read_confined_bytes(root_res, rel_file, rem)
+                except PermissionError:
+                    continue
+                except ValueError:
                     return "repository exceeded staging limit"
                 out_dir = dest if rel_dir == "." else dest / rel_dir
                 out_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, out_dir / fname)
+                (out_dir / fname).write_bytes(data)
+                file_count += 1
+                total_bytes += len(data)
         (dest / ".semgrepignore").write_text("", encoding="utf-8")
     except OSError as exc:
         return f"staging failed ({exc})"
@@ -234,6 +254,7 @@ def _stage_semgrep_tree(root: Path, dest: Path) -> Optional[str]:
 
 def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Finding]]:
     """Run an external scanner. When `no_config` is True, isolate it from repo-committed ignore/config files."""
+    root = root.resolve()
     if name == "gitleaks":
         LAST_ISOLATION["gitleaks"] = {
             "isolation": "full" if no_config else "none",

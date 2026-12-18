@@ -20,8 +20,8 @@ class Resp:
         self.body = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.status = status
 
-    def read(self):
-        return self.body
+    def read(self, n=-1):
+        return self.body if n is None or n < 0 else self.body[:n]
 
     def __enter__(self):
         return self
@@ -58,7 +58,7 @@ def transport(monkeypatch):
                 return outcome
         raise AssertionError("unplanned request " + url)
 
-    monkeypatch.setattr(deps.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(deps, "open_safe_https", fake_urlopen)
     monkeypatch.setattr(deps.time, "sleep", lambda s: sleeps.append(s))
     deps.BREAKER.reset()
     return plan, calls, sleeps

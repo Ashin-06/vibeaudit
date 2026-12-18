@@ -174,6 +174,35 @@ def diff_tokens(files: Dict[str, Tuple[Optional[str], Optional[str]]], patterns:
 
 
 # ------------------------------------------------------------------ git plumbing
+MAX_ARCHIVE_MEMBERS = 50_000
+MAX_ARCHIVE_MEMBER_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
+
+
+def _safe_tar_members(tar: tarfile.TarFile) -> List[tarfile.TarInfo]:
+    """Filter tar entries to safe relative regular files/dirs and enforce archive size caps."""
+    members: List[tarfile.TarInfo] = []
+    total_bytes = 0
+    for m in tar.getmembers():
+        if not (m.isfile() or m.isdir()):
+            continue
+        if not m.name or m.name.startswith(("/", "\\", "..")) or ":" in m.name:
+            continue
+        parts = Path(m.name).parts
+        if Path(m.name).is_absolute() or ".." in parts:
+            continue
+        members.append(m)
+        if len(members) > MAX_ARCHIVE_MEMBERS:
+            raise DiffError("git archive exceeds maximum file count")
+        if m.isfile():
+            if m.size < 0 or m.size > MAX_ARCHIVE_MEMBER_BYTES:
+                raise DiffError("git archive contains an oversized file")
+            total_bytes += m.size
+            if total_bytes > MAX_ARCHIVE_TOTAL_BYTES:
+                raise DiffError("git archive exceeds maximum uncompressed size")
+    return members
+
+
 def extract(root: Path, rev: str, dest: Path) -> None:
     if not rev or rev.startswith("-"):
         raise DiffError(f"not a git revision: {rev!r}")
@@ -184,9 +213,8 @@ def extract(root: Path, rev: str, dest: Path) -> None:
     if data.returncode != 0:
         raise DiffError(data.stderr.decode("utf-8", "replace").strip() or "git archive failed")
     with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
-        members = [m for m in tar.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith(("/", ".."))
-                   and ".." not in Path(m.name).parts]
-        tar.extractall(dest, members=members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # type: ignore[arg-type]  # noqa: S202 - members filtered above: regular files inside dest only
+        members = _safe_tar_members(tar)
+        tar.extractall(dest, members=members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # type: ignore[arg-type]  # noqa: S202 - members filtered and size-bounded above
 
 
 def changed_files(root: Path, point: str) -> Dict[str, Tuple[Optional[str], Optional[str]]]:

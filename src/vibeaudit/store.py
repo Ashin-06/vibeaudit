@@ -156,6 +156,55 @@ def open_no_redirect(req: Any, timeout: float = 30.0) -> Any:
     return opener.open(req, timeout=timeout)
 
 
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "x-goog-api-key",
+})
+
+
+class SafeHttpsRedirectHandler:
+    """Allow bounded HTTPS-only redirects while stripping sensitive headers on cross-origin hops."""
+
+    @staticmethod
+    def _build_base(max_redirects: int = 5) -> type:
+        import urllib.error
+        import urllib.request
+
+        class _Handler(urllib.request.HTTPRedirectHandler):
+            max_redirections = max_redirects
+
+            def redirect_request(
+                self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+            ) -> Any:
+                try:
+                    validate_http_url(newurl, allow_local_http=False)
+                except ValueError as exc:
+                    raise urllib.error.URLError(f"unsafe redirect destination: {exc}") from None
+                new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                if new_req is not None and not same_origin(req.full_url, newurl):
+                    new_req.headers = {
+                        k: v for k, v in new_req.headers.items() if k.lower() not in _SENSITIVE_REDIRECT_HEADERS
+                    }
+                    new_req.unredirected_hdrs = {
+                        k: v for k, v in new_req.unredirected_hdrs.items()
+                        if k.lower() not in _SENSITIVE_REDIRECT_HEADERS
+                    }
+                return new_req
+
+        return _Handler
+
+
+def open_safe_https(req: Any, timeout: float = 30.0, max_redirects: int = 5) -> Any:
+    """Execute `urllib.request.Request` allowing only bounded HTTPS redirects and stripping cross-origin secrets."""
+    import urllib.request
+
+    opener = urllib.request.build_opener(SafeHttpsRedirectHandler._build_base(max_redirects=max_redirects)())
+    return opener.open(req, timeout=timeout)
+
+
 def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any:
     for attempt in range(3):
         try:
