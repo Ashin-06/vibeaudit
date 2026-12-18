@@ -26,8 +26,11 @@ from .agentmap import ACTIONS, NETWORK, AgentMap
 from .files import Project
 from .mcp_probe import printable
 from .mcpscan import NEEDS_AUTHZ, VALUE_FLAGS
+from .store import loads_json, read_bounded_bytes
 
 LOCK_NAME = "mcp-manifest.lock.json"
+MAX_CONFIG_BYTES = 10 * 1024 * 1024
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 CAPABILITIES = {
     "shell": re.compile(r"(?i)(?<![a-z])(?:exec\w*|shell|bash|terminal|subprocess|run_?(?:command|cmd|code|script)|command|eval|powershell)(?![a-z])"),
     "file write": re.compile(r"(?i)(?<![a-z])(?:write|save|create|delete|remove|edit|move|overwrite|append|upload)_?(?:file|dir\w*|path)s?(?![a-z])"
@@ -197,8 +200,8 @@ def capabilities(tool: Dict[str, Any]) -> List[str]:
 def config_servers(path: str) -> Dict[str, Tuple[List[str], Dict[str, str]]]:
     """The stdio servers of an MCP client config (`mcpServers`, VS Code's `servers`): name -> (argv, env)."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+        raw = read_bounded_bytes(Path(path), MAX_CONFIG_BYTES)
+        data = loads_json(raw.decode("utf-8"))
     except (OSError, ValueError) as e:
         raise PinError(f"cannot read MCP config {path}: {e}") from None
     nested = data.get("mcp") if isinstance(data, dict) else None
@@ -223,6 +226,9 @@ def command(source: Dict[str, Any], base: str) -> Tuple[List[str], Dict[str, str
     if container:  # `docker run -i --rm IMAGE` + the server command; env goes in by name (`-e NAME`), never in argv
         at = container.index("run") + 1 if "run" in container else len(container)
         names = [*env, *pass_env]
+        for n in names:
+            if not ENV_NAME_RE.fullmatch(n):
+                raise PinError(f"invalid environment variable name {n!r}")
         argv = container[:at] + [x for n in names for x in ("-e", n)] + container[at:] + argv
     return argv, env, pass_env
 
@@ -527,8 +533,8 @@ def cli_diff(lockfile: str, fmt: str, timeout: float, allow_exec: bool = False) 
     print(RUN_WARNING, file=sys.stderr)
 
     try:
-        with open(lockfile, encoding="utf-8") as fh:
-            lock = json.load(fh)
+        raw = read_bounded_bytes(Path(lockfile), MAX_CONFIG_BYTES)
+        lock = loads_json(raw.decode("utf-8"))
         base = os.path.dirname(os.path.abspath(lockfile))
         servers = lock.get("servers") if isinstance(lock, dict) else None
         if isinstance(servers, dict) and not consent({k: v.get("source") or {} for k, v in servers.items()

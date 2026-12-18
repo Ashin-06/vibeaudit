@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from .fix import JS_FIX_EXTS, Change, Plan
 from .rules import RULES
+from .store import _validate_rel_parts, read_json, verify_confined_path
 
 MARKER = "VIBEAUDIT-REGRESSION"
 RUN_TIMEOUT = 180
@@ -128,11 +129,10 @@ def _test_dir(root: Path, names: Sequence[str]) -> str:
 
 def js_runner(root: Path) -> Optional[Tuple[str, Path]]:
     """("vitest" or "jest", the runner binary in node_modules), when the project declares and installed one."""
-    try:
-        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    pkg = read_json(root / "package.json")
+    if not isinstance(pkg, dict):
         return None
-    deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})} if isinstance(pkg, dict) else {}
+    deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
     for name in ("vitest", "jest"):
         if name in deps:
             exe = root / "node_modules" / ".bin" / (name + (".cmd" if os.name == "nt" else ""))
@@ -201,7 +201,16 @@ def _run(cmd: List[str], cwd: str) -> Tuple[int, str]:
 
 def _prove(root: Path, c: Change, rule: str, test_path: str, test_text: str, runner: Tuple[str, Path]) -> Tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="vibeaudit-prove-") as tmp:
-        src, test = Path(tmp, c.file), Path(tmp, test_path)
+        tmp_res = Path(tmp).resolve()
+        try:
+            _validate_rel_parts(Path(c.file))
+            _validate_rel_parts(Path(test_path))
+            src = (tmp_res / c.file).resolve()
+            test = (tmp_res / test_path).resolve()
+            if not src.is_relative_to(tmp_res) or not test.is_relative_to(tmp_res):
+                return "not-proved", "refused unsafe file path outside temporary directory"
+        except (PermissionError, ValueError, OSError):
+            return "not-proved", "refused unsafe file path outside temporary directory"
         src.parent.mkdir(parents=True, exist_ok=True)
         test.parent.mkdir(parents=True, exist_ok=True)
         test.write_text(test_text, encoding="utf-8")
@@ -276,8 +285,14 @@ def write_tests(root: Path, proofs: Sequence[Proof]) -> List[str]:
 
     written = []
     for p in proofs:
+        if p.status != "proved":
+            continue
+        try:
+            verify_confined_path(root, Path(p.test_file), must_be_file=False)
+        except (PermissionError, OSError):
+            continue
         path = root / p.test_file
-        if p.status == "proved" and not path.exists():
+        if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             if write_atomic(path, p.test_text.encode("utf-8")):
                 written.append(p.test_file)

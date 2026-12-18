@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import tomllib  # noqa: F401 - exposed for tests and callers
 
 from .model import SEVERITIES
-from .store import loads_toml
+from .store import _validate_rel_parts, loads_toml, verify_confined_path
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "vibe-web": {"fail_on": "high", "min_severity": "low", "disable": []},
@@ -206,6 +206,19 @@ def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> D
     return {"settings": settings, "suppressions": suppressions}
 
 
+def _confine_repo_baseline(root: Path, raw_baseline: str, where: str) -> str:
+    """Require repository-configured `baseline` paths to stay inside `root` without symlinks."""
+    rel = Path(raw_baseline)
+    try:
+        _validate_rel_parts(rel)
+        verify_confined_path(root, rel, must_be_file=False)
+    except (PermissionError, OSError):
+        raise ConfigError(
+            f"{where}: `baseline` must stay inside the project root without symlinks: {raw_baseline!r}"
+        ) from None
+    return str(root / raw_baseline)
+
+
 def project_options(root: str, config: Optional[str] = None, **overrides):
     """Options for scanning `root` with its own configuration file (or `config`) applied, then `overrides` on
     top. Used by the Python API, the MCP server, `vibeaudit routes` and `vibeaudit feedback`, so every entry
@@ -222,7 +235,12 @@ def project_options(root: str, config: Optional[str] = None, **overrides):
     prof = PROFILES.get(str(prof_name), {}) if prof_name else {}
     baseline = cfg.get("baseline")
     if baseline and cfg_path:
-        baseline = str(Path(cfg_path).parent / str(baseline))
+        cfg_root = Path(cfg_path).parent
+        baseline = (
+            _confine_repo_baseline(cfg_root, str(baseline), cfg_path)
+            if config is None
+            else str(cfg_root / str(baseline))
+        )
     disabled = {x.strip() for d in list(prof.get("disable", ())) + list(cfg.get("disable", []))
                 for x in str(d).split(",") if x.strip()}
     values = {

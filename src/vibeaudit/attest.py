@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .model import SEVERITIES, at_least
-from .store import cache_dir, run_git
+from .store import cache_dir, loads_json, read_bounded_bytes, run_git
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -34,10 +34,37 @@ PREDICATE_TYPE = "https://github.com/Ashin-06/vibeaudit/blob/main/docs/ATTESTATI
 VERIFIER_ID = "https://github.com/Ashin-06/vibeaudit"
 SSH_NAMESPACE = "vibeaudit-attestation"
 TIMEOUT = 120
+MAX_REPORT_BYTES = 50 * 1024 * 1024
+MAX_ATTESTATION_BYTES = 20 * 1024 * 1024
+MAX_SIG_BYTES = 1 * 1024 * 1024
 
 
 class AttestError(Exception):
     pass
+
+
+def _reject_cli_arg(value: Optional[str], label: str) -> None:
+    if value and (value.startswith("-") or any(ch in value for ch in ("\r", "\n", "\x00"))):
+        raise AttestError(f"invalid {label}: {value!r}")
+
+
+def _safe_file_arg(value: str, label: str) -> str:
+    if any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise AttestError(f"invalid {label}: {value!r}")
+    return str(Path(value).resolve())
+
+
+def _decode_ssh_sig(sig_obj: dict) -> bytes:
+    raw_sig = sig_obj.get("sig")
+    if not isinstance(raw_sig, str) or len(raw_sig) > MAX_SIG_BYTES * 2:
+        raise AttestError("malformed SSH signature encoding")
+    try:
+        decoded = base64.b64decode(raw_sig, validate=True)
+    except ValueError:
+        raise AttestError("malformed SSH signature encoding") from None
+    if len(decoded) > MAX_SIG_BYTES:
+        raise AttestError("SSH signature is too large")
+    return decoded
 
 
 def pae(payload_type: str, payload: bytes) -> bytes:
@@ -74,11 +101,13 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def statement(report_path: Path, repo: Path, fail_on: str = "high") -> dict:
-    raw = report_path.read_bytes()
     try:
-        report = json.loads(raw)
+        raw = read_bounded_bytes(report_path, MAX_REPORT_BYTES)
+        report = loads_json(raw)
+    except OSError as e:
+        raise AttestError(f"{report_path} cannot be read: {e}") from None
     except ValueError as e:
-        raise AttestError(f"{report_path} is not a JSON report: {e}") from None
+        raise AttestError(f"{report_path} is not a valid JSON report: {e}") from None
     if not isinstance(report, dict) or report.get("tool") != "vibeaudit" or not isinstance(report.get("findings"), list):
         raise AttestError(f"{report_path} is not a vibeaudit JSON report (`vibeaudit scan --report json:FILE`)")
     if fail_on not in (*SEVERITIES[:4], "none"):
@@ -126,6 +155,14 @@ def _run(cmd: List[str], data: Optional[bytes] = None) -> subprocess.CompletedPr
         raise AttestError(f"`{cmd[0]}` failed: {e}") from None
 
 
+def _validate_sig_list(raw_sigs: object) -> List[dict]:
+    if raw_sigs is None:
+        return []
+    if not isinstance(raw_sigs, list) or not all(isinstance(s, dict) for s in raw_sigs):
+        raise AttestError("malformed signatures list")
+    return list(raw_sigs)
+
+
 def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         blob = Path(tmp) / "pae.bin"
@@ -133,14 +170,16 @@ def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
         if method == "ssh":
             if not key:
                 raise AttestError("--sign ssh needs --key (your SSH private key, or its .pub with an agent)")
-            out = _run(["ssh-keygen", "-Y", "sign", "-n", SSH_NAMESPACE, "-f", key, str(blob)])
+            safe_key = _safe_file_arg(key, "--key")
+            out = _run(["ssh-keygen", "-Y", "sign", "-n", SSH_NAMESPACE, "-f", safe_key, str(blob)])
             sig = Path(str(blob) + ".sig")
             if out.returncode or not sig.is_file():
                 raise AttestError("ssh-keygen could not sign: " + out.stderr.decode("utf-8", "replace").strip())
-            return {"keyid": f"ssh:{_ssh_fingerprint(key)}", "sig": base64.b64encode(sig.read_bytes()).decode()}
+            return {"keyid": f"ssh:{_ssh_fingerprint(safe_key)}", "sig": base64.b64encode(sig.read_bytes()).decode()}
         if method == "sigstore":
             bundle = Path(tmp) / "bundle.json"
-            cmd = ["cosign", "sign-blob", "--yes", "--bundle", str(bundle), *(["--key", key] if key else []), str(blob)]
+            cosign_key = _safe_file_arg(key, "--key") if key else None
+            cmd = ["cosign", "sign-blob", "--yes", "--bundle", str(bundle), *(["--key", cosign_key] if cosign_key else []), str(blob)]
             out = _run(cmd)
             if out.returncode or not bundle.is_file():
                 raise AttestError("cosign could not sign: " + out.stderr.decode("utf-8", "replace").strip())
@@ -151,7 +190,8 @@ def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
 
 
 def _ssh_fingerprint(key: str) -> str:
-    pub = key if key.endswith(".pub") else key + ".pub"
+    safe_key = _safe_file_arg(key, "--key")
+    pub = safe_key if safe_key.endswith(".pub") else safe_key + ".pub"
     out = _run(["ssh-keygen", "-l", "-f", pub]) if Path(pub).is_file() else None
     return out.stdout.decode().split()[1] if out is not None and out.returncode == 0 and out.stdout.split() else ""
 
@@ -169,16 +209,21 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
     """The statement, and what was checked. Raises AttestError when the envelope is malformed or a check fails."""
     if not isinstance(env, dict) or env.get("payloadType") != PAYLOAD_TYPE or not isinstance(env.get("payload"), str):
         raise AttestError("not a DSSE envelope with an in-toto payload")
+    if len(env["payload"]) > MAX_ATTESTATION_BYTES:
+        raise AttestError("the payload is too large")
     try:
         payload = base64.b64decode(env["payload"], validate=True)
-        stmt = json.loads(payload)
+        stmt = loads_json(payload)
     except ValueError:
         raise AttestError("the payload is not base64-encoded JSON") from None
     if not isinstance(stmt, dict) or stmt.get("_type") != STATEMENT_TYPE or stmt.get("predicateType") != PREDICATE_TYPE:
         raise AttestError("the payload is not a vibeaudit scan statement")
     if stmt.get("predicate", {}).get("verificationResult") not in ("PASSED", "FAILED"):
         raise AttestError("the statement has no verificationResult")
-    sigs = env.get("signatures") or []
+    _reject_cli_arg(identity, "--identity")
+    _reject_cli_arg(cert_identity, "--cert-identity")
+    _reject_cli_arg(cert_issuer, "--cert-oidc-issuer")
+    sigs = _validate_sig_list(env.get("signatures"))
     if not sigs:
         if not allow_unsigned:
             raise AttestError("the attestation is unsigned: nothing proves who made it (pass --allow-unsigned to read it anyway)")
@@ -194,9 +239,9 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
                 if not (allowed_signers and identity):
                     raise AttestError("an SSH signature needs --allowed-signers FILE and --identity PRINCIPAL")
                 sig = Path(tmp) / "sig"
-                sig.write_bytes(base64.b64decode(s.get("sig", "")))
-                out = _run(["ssh-keygen", "-Y", "verify", "-f", allowed_signers, "-I", identity, "-n", SSH_NAMESPACE,
-                            "-s", str(sig)], message)
+                sig.write_bytes(_decode_ssh_sig(s))
+                out = _run(["ssh-keygen", "-Y", "verify", "-f", _safe_file_arg(allowed_signers, "--allowed-signers"),
+                            "-I", identity, "-n", SSH_NAMESPACE, "-s", str(sig)], message)
                 if out.returncode:
                     raise AttestError("SSH signature check failed: " + out.stderr.decode("utf-8", "replace").strip())
                 checked.append(f"SSH signature by {identity} ({kid[4:] or 'key'})")
@@ -206,7 +251,7 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
                 if kid == "cosign-key":
                     if not key:
                         raise AttestError("a cosign key signature needs --key PUBLIC_KEY")
-                    extra = ["--key", key]
+                    extra = ["--key", _safe_file_arg(key, "--key")]
                 else:
                     if not (cert_identity and cert_issuer):
                         raise AttestError("a sigstore signature needs --cert-identity and --cert-oidc-issuer")

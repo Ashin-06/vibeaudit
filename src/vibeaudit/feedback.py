@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .store import read_json, write_json
+from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, read_json, verify_confined_path, write_json
 
 FILE = Path(".vibeaudit") / "feedback.json"
 VERDICTS = ("false-positive", "confirmed", "accepted")  # accepted: a known risk, hidden until "expires"
@@ -28,8 +28,18 @@ _HELPER_SKIP = {
 _HELPER_HINT = re.compile(r"(?i)(?:auth|user|session|token|jwt|verify|check|require|ensure|guard|protect|perm|role|admin|login|tenant|api_?key)")
 
 
+def _ensure_confined_feedback(root: Path) -> Path:
+    root_p = Path(root)
+    verify_confined_path(root_p, FILE, must_be_file=False)
+    return root_p / FILE
+
+
 def load(root: Path) -> List[Dict]:
-    data = read_json(Path(root) / FILE)
+    try:
+        raw = read_confined_bytes(Path(root), FILE, MAX_JSON_FILE_BYTES)
+        data = loads_json(raw.decode("utf-8"))
+    except (OSError, PermissionError, ValueError):
+        return []
     entries = data.get("entries") if isinstance(data, dict) else None
     return [e for e in entries if isinstance(e, dict) and isinstance(e.get("fingerprint"), str)
             and e.get("verdict") in VERDICTS] if isinstance(entries, list) else []
@@ -84,7 +94,8 @@ def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Opti
         entries.append(entry)
         if verdict == "false-positive":
             remember(finding.rule_id, getattr(finding, "snippet", ""), Path(root).resolve().name, note)
-    write_json(Path(root) / FILE, {"version": 1, "entries": entries})
+    out_path = _ensure_confined_feedback(root)
+    write_json(out_path, {"version": 1, "entries": entries})
     return entry
 
 
@@ -124,7 +135,8 @@ def record(root: Path, rule: str, file: str, line: int, verdict: str, note: str 
              "verdict": verdict, "note": note, "date": dt.date.today().isoformat(), "message": match.message,
              "by": reviewer()}
     entries = [e for e in load(root) if e["fingerprint"] != match.fingerprint] + [entry]
-    write_json(Path(root) / FILE, {"version": 1, "entries": entries})
+    out_path = _ensure_confined_feedback(root)
+    write_json(out_path, {"version": 1, "entries": entries})
     if verdict == "false-positive":
         remember(match.rule_id, match.snippet, Path(root).resolve().name, note)
     return entry

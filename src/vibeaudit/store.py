@@ -227,6 +227,17 @@ def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any
     return None
 
 
+def read_bounded_bytes(path: Path, max_bytes: int) -> bytes:
+    """Read `path` up to `max_bytes`, failing before allocating if the file size or content exceeds the cap."""
+    with open(path, "rb") as fh:
+        if os.fstat(fh.fileno()).st_size > max_bytes:
+            raise ValueError("file exceeds size limit")
+        raw = fh.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError("file exceeds size limit")
+    return raw
+
+
 def write_atomic(path: Path, data: bytes) -> bool:
     """Write via a temporary file and rename, so readers never see half a file. False if it failed."""
     try:

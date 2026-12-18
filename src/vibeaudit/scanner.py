@@ -42,7 +42,6 @@ from .contracts import ContractScanner
 from .report import Result
 from .rules import RULES
 from .secretscan import SecretScanner, scan_git_history
-from .store import loads_json
 
 FOLLOWED = "(passed in through the call at "
 
@@ -663,12 +662,15 @@ def _risky_files(project: Project, findings: List[Finding], routes) -> List[str]
 
 def read_baseline(path: str) -> "Optional[tuple[Set[str], Optional[int]]]":
     """The fingerprints in a JSON report used as a baseline, and its score (None in reports without one)."""
-    try:
-        data = loads_json(Path(path).read_text(encoding="utf-8"))
-        fingerprints = {f["fingerprint"] for f in data.get("findings", []) if "fingerprint" in f}
-    except (OSError, ValueError, AttributeError, TypeError):
+    data = store.read_json(Path(path), max_bytes=store.MAX_JSON_FILE_BYTES)
+    if not isinstance(data, dict):
         return None
-    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    try:
+        fingerprints = {f["fingerprint"] for f in data.get("findings", []) if isinstance(f, dict) and "fingerprint" in f}
+    except (ValueError, AttributeError, TypeError):
+        return None
+    raw_summary = data.get("summary")
+    summary: Dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
     score = summary.get("score")
     return fingerprints, (score if isinstance(score, int) and not isinstance(score, bool) else None)
 

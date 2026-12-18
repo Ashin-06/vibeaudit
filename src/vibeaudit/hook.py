@@ -23,7 +23,7 @@ from .files import (BINARY_EXTS, LOCKFILES, SKIP_DIRS, SourceFile, _generated, _
                     read_ignore_file)
 from .guard import GUARD
 from .model import SEVERITIES, SUPPRESS, TEST_FILE_RULES, Finding, at_least
-from .store import loads_json, run_git
+from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, run_git, verify_confined_path
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 Staged = Dict[str, Tuple[str, Set[int]]]  # rel -> (staged text, added line numbers)
@@ -98,6 +98,10 @@ class StagedProject:
                 for name in ("production.py", "prod.py", "live.py"):
                     rel = folder + name
                     if rel not in known and (root / rel).is_file():
+                        try:
+                            verify_confined_path(root, Path(rel), must_be_file=True)
+                        except (OSError, PermissionError):
+                            continue
                         self.files.append(SourceFile(root, rel))
                         known.add(rel)
         self._by_rel = {f.rel: f for f in self.files}
@@ -170,9 +174,11 @@ def _known(root: Path, cfg: dict) -> Set[str]:
     hidden = set(false_positives(root))
     if cfg.get("baseline"):
         try:
-            data = loads_json((root / str(cfg["baseline"])).read_text(encoding="utf-8"))
-            hidden |= {f["fingerprint"] for f in data.get("findings", []) if isinstance(f, dict) and "fingerprint" in f}
-        except (OSError, ValueError, AttributeError, TypeError):
+            raw = read_confined_bytes(root, Path(str(cfg["baseline"])), MAX_JSON_FILE_BYTES)
+            data = loads_json(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                hidden |= {f["fingerprint"] for f in data.get("findings", []) if isinstance(f, dict) and "fingerprint" in f}
+        except (OSError, PermissionError, ValueError, AttributeError, TypeError):
             pass
     return hidden
 

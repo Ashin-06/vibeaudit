@@ -26,7 +26,7 @@ from importlib import resources
 from typing import Dict, List, Optional, Tuple
 
 from .bundle import norm
-from .store import cache_dir, loads_json, read_json
+from .store import cache_dir, loads_json, read_bounded_bytes, read_json
 
 FEED = "threat_feed.json"
 MAX_FEED_BYTES = 2_000_000
@@ -186,8 +186,8 @@ def cached() -> Optional[dict]:
     if not path.is_file():  # only after `vibeaudit update` or a bundle import
         return None
     try:
-        doc = open_feed(path.read_bytes())
-    except (OSError, FeedError) as e:
+        doc = open_feed(read_bounded_bytes(path, MAX_FEED_BYTES))
+    except (OSError, ValueError, FeedError) as e:
         _warn(f"the threat feed {path} was not used ({e}); using the threat data shipped with vibeaudit")
         return None
     if expired(doc):
@@ -240,8 +240,8 @@ def status() -> dict:
     st = state()
     doc = cached()
     try:
-        raw = (cache_dir() / "data" / FEED).read_bytes() if doc is not None else b""
-    except OSError:
+        raw = read_bounded_bytes(cache_dir() / "data" / FEED, MAX_FEED_BYTES) if doc is not None else b""
+    except (OSError, ValueError):
         doc = None
     if doc is not None:
         return {"source": "feed", "channel": st["installed_channel"] or st["channel"], "version": doc["version"], "created": doc.get("created"),

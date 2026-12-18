@@ -13,7 +13,7 @@ import urllib.request
 from typing import Dict, List, Optional, Tuple
 
 from .model import Finding
-from .store import open_no_redirect
+from .store import loads_json, open_no_redirect, validate_http_url
 
 # tables vibe-coded apps usually have; the project's own CREATE TABLE names are tried first
 COMMON_TABLES = [
@@ -64,9 +64,10 @@ def discover(project) -> Tuple[Optional[str], Optional[str], List[str]]:
 
 class SupabaseProbe:
     def __init__(self, url: str, key: str, timeout: float = 8.0, rate: float = 5.0, max_requests: int = 120):
-        parts = urllib.parse.urlsplit(url.strip())
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
-            raise ValueError("the Supabase URL must be http(s) with a host and no credentials")
+        url = validate_http_url(url, allow_local_http=True)
+        if not isinstance(key, str) or any(ch in key for ch in ("\r", "\n", "\x00")):
+            raise ValueError("the Supabase key must not contain control characters")
+        parts = urllib.parse.urlsplit(url)
         self.base = f"{parts.scheme}://{parts.netloc}"
         self.key = key
         self.timeout = timeout
@@ -88,7 +89,7 @@ class SupabaseProbe:
         try:
             with open_no_redirect(req, timeout=self.timeout) as resp:  # noqa: S310 - http(s) checked above
                 body = resp.read(200_000)
-                return resp.status, json.loads(body.decode("utf-8", "replace") or "null")
+                return resp.status, loads_json(body.decode("utf-8", "replace") or "null")
         except urllib.error.HTTPError as e:
             return e.code, None
         except (urllib.error.URLError, OSError, ValueError):
