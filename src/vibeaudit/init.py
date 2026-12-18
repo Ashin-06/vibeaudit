@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__
 from .files import Project
 from .scanner import _languages, _stack
+from .store import verify_confined_path, write_atomic
 
 STARTER_CONFIG = """# vibeaudit configuration (see docs/USAGE.md#configuration)
 fail-on = "high"
@@ -108,6 +109,29 @@ def _claude_hooks_json() -> str:
     }, indent=2) + "\n"
 
 
+def _write_init_target(
+    root: Path, rel: str, content: str, force: bool
+) -> Tuple[Optional[str], Optional[Dict[str, str]]]:
+    """Write one starter file atomically after confirming it stays confined inside `root` without symlinks."""
+    try:
+        verify_confined_path(root, Path(rel), must_be_file=False)
+    except (PermissionError, OSError):
+        return None, {"file": rel, "reason": "refused symlink or path outside project root"}
+    dest = root / rel
+    if dest.exists() and not force:
+        reason = "already exists"
+        try:
+            if rel == ".pre-commit-config.yaml" and "vibeaudit" in dest.read_text(encoding="utf-8", errors="replace"):
+                reason = "already configures vibeaudit"
+        except OSError:
+            pass
+        return None, {"file": rel, "reason": reason}
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not write_atomic(dest, content.encode("utf-8")):
+        return None, {"file": rel, "reason": "cannot write file"}
+    return rel, None
+
+
 def run(root: Path, ci: str = "github", hook: bool = True, force: bool = False,
         mcp: bool = False, agent_hooks: bool = False, profile: str | None = None) -> Dict[str, Any]:
     """Write starter `.vibeaudit.toml`, pre-commit hook, CI template, and optional MCP/agent configs."""
@@ -139,19 +163,11 @@ def run(root: Path, ci: str = "github", hook: bool = True, force: bool = False,
     created: List[str] = []
     skipped: List[Dict[str, str]] = []
     for rel, content in targets:
-        dest = root / rel
-        if dest.exists() and not force:
-            reason = "already exists"
-            try:
-                if rel == ".pre-commit-config.yaml" and "vibeaudit" in dest.read_text(encoding="utf-8", errors="replace"):
-                    reason = "already configures vibeaudit"
-            except OSError:
-                pass
-            skipped.append({"file": rel, "reason": reason})
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content.encode("utf-8"))
-        created.append(rel)
+        added, skipped_item = _write_init_target(root, rel, content, force)
+        if added is not None:
+            created.append(added)
+        if skipped_item is not None:
+            skipped.append(skipped_item)
     return {
         "root": str(root),
         "stack": stack,

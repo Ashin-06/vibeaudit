@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import gzip
 import http.client
 import json
 import re
@@ -43,9 +42,9 @@ def pep503(name: str) -> str:
 
 
 def _load_popular(fn: str) -> List[str]:
-    from .updater import data_bytes
+    from .updater import _names, data_bytes
 
-    return gzip.decompress(data_bytes(fn)).decode("utf-8").split()
+    return _names(data_bytes(fn))
 
 
 _POPULAR: Dict[str, Tuple[Set[str], List[str]]] = {}

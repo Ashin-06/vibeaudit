@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 from . import mcp_probe, mcppin
 from .mcp_probe import McpClosed, McpProbeError, McpReplyError, McpTimeout, Session, printable
 from .proctree import ConnectionWatch
+from .store import loads_json
 
 CONFIRMED, NOT_REPRODUCED, NOT_TESTED, STATIC = STATUSES = (
     "dynamically-confirmed", "not-reproduced", "not-tested", "static-suspicion")
@@ -969,7 +970,7 @@ def cli(a: Any) -> int:
         for item in a.args:
             name, _, text = item.partition("=")
             try:
-                value = json.loads(text)
+                value = loads_json(text)
             except ValueError:
                 value = None
             if not isinstance(value, dict):

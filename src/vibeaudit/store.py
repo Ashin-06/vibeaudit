@@ -238,6 +238,17 @@ def read_bounded_bytes(path: Path, max_bytes: int) -> bytes:
     return raw
 
 
+def sha256_file(path: Path) -> str:
+    """Compute SHA-256 hex digest of `path` in fixed 64 KB chunks without reading the full file into memory."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def write_atomic(path: Path, data: bytes) -> bool:
     """Write via a temporary file and rename, so readers never see half a file. False if it failed."""
     try:

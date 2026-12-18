@@ -276,7 +276,7 @@ def project_fingerprint(project: Project, opts: Any, parser_mode: Dict[str, str]
 
 def _file_digest(path: Path) -> str:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return store.sha256_file(path)
     except OSError:
         return ""
 

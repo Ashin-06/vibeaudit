@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .store import cache_dir, loads_json, open_safe_https, validate_http_url, write_atomic
+from .store import cache_dir, loads_json, open_safe_https, read_bounded_bytes, validate_http_url, write_atomic
 
 OSV_DUMP = "https://osv-vulnerabilities.storage.googleapis.com/{}/all.zip"
 ECOSYSTEMS = ("PyPI", "npm", "Go", "Maven", "crates.io", "NuGet", "Packagist", "Pub", "RubyGems")
@@ -146,8 +146,8 @@ def load_index(ecosystem: str) -> Optional[dict]:
     """The imported index for an ecosystem, or None."""
     if ecosystem not in _LOADED:
         try:
-            _LOADED[ecosystem] = _check_index(index_path(ecosystem).read_bytes(), ecosystem)
-        except (OSError, BundleError):
+            _LOADED[ecosystem] = _check_index(read_bounded_bytes(index_path(ecosystem), MAX_INDEX), ecosystem)
+        except (OSError, ValueError, BundleError):
             _LOADED[ecosystem] = None
     return _LOADED[ecosystem]
 
@@ -243,7 +243,7 @@ def export(path: Path, osv: List[str], log: Callable[[str], None], fetch: Option
 
     members: Dict[str, bytes] = {f"data/{name}": data_bytes(name) for name in FILES}
     if feed.cached() is not None:  # signed, so the air-gapped machine checks it the same way
-        members[f"data/{feed.FEED}"] = (cache_dir() / "data" / feed.FEED).read_bytes()
+        members[f"data/{feed.FEED}"] = read_bounded_bytes(cache_dir() / "data" / feed.FEED, feed.MAX_FEED_BYTES)
     for eco in osv:
         if eco not in ECOSYSTEMS:
             raise BundleError(f"unknown ecosystem {eco!r} (use {', '.join(ECOSYSTEMS)})")

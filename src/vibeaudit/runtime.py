@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import List
 
+from .store import read_bounded_bytes, write_atomic
+
 PUBLIC_HINTS = re.compile(r"(?i)(?:^|/)(?:login|signin|signup|register|health|healthz|ready|live|ping|metrics|docs|openapi)")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 PROD_VALUES = ("prod", "production")
@@ -99,10 +101,14 @@ class FastAPIMiddleware:
                 self.log_path.parent.mkdir(parents=True, exist_ok=True)
                 existing: List[str] = []
                 if self.log_path.is_file():
-                    existing = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    try:
+                        existing = read_bounded_bytes(self.log_path, 10 * 1024 * 1024).decode("utf-8", "replace").splitlines()
+                    except ValueError:
+                        existing = []
                 lines = existing[-(self.max_entries - 1):] if self.max_entries > 1 else []
                 lines.append(json.dumps(entry, separators=(",", ":")))
-                self.log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                if not write_atomic(self.log_path, ("\n".join(lines) + "\n").encode("utf-8")):
+                    self.errors += 1
         except OSError:
             # Fail-open: telemetry storage issues must never disrupt staging traffic.
             self.errors += 1

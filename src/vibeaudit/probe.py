@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 from . import heuristics as H
 from .exploit import SQL_ERRORS, ExploitError, PARAM_SEG, validate_localhost
 from .model import Finding, Route
+from .store import loads_json
 
 MAX_BODY = 65536
 MARKER = "vb4ud1t"
@@ -500,7 +501,7 @@ def _graphql(self, canary: Canary) -> None:
         got = self.t.request("POST", gpath, dict(self.auth, **{"Content-Type": "application/json"}),
                              body=_json.dumps({"query": INTROSPECTION}))
         try:
-            schema = _json.loads(got[2])["data"]["__schema"]
+            schema = loads_json(got[2])["data"]["__schema"]
         except (ValueError, KeyError, TypeError):
             continue
         types = {t["name"]: t for t in schema["types"] if t.get("fields")}
@@ -540,17 +541,15 @@ def _graphql(self, canary: Canary) -> None:
 def login(target: Target, url_path: str, credentials: str) -> Dict[str, str]:
     """Sign in with JSON credentials and return the headers that carry the session: a bearer token from the JSON
     answer (access_token, token, auth_token, jwt), else the cookies it sets."""
-    import json as _json
-
     try:
-        _json.loads(credentials)
+        loads_json(credentials)
     except ValueError:
         raise ExploitError("--login-json must be a JSON object, e.g. '{\"username\": \"a\", \"password\": \"b\"}'") from None
     st, hdrs, text, _s = target.request("POST", url_path, {"Content-Type": "application/json"}, body=credentials)
     if not 200 <= st < 300:
         raise ExploitError(f"sign-in at {url_path} answered HTTP {st}")
     try:
-        data = _json.loads(text)
+        data = loads_json(text)
     except ValueError:
         data = {}
     found = _token(data)
@@ -728,10 +727,8 @@ def _openapi_yaml_ops(text: str) -> List[Tuple[str, str, int, List[str], bool, b
 
 
 def _openapi_json_ops(text: str) -> List[Tuple[str, str, int, List[str], bool, bool]]:
-    import json as _json
-
     try:
-        doc = _json.loads(text)
+        doc = loads_json(text)
     except ValueError:
         return []
     paths = doc.get("paths") if isinstance(doc, dict) else None

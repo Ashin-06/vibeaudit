@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .model import SEVERITIES, at_least
-from .store import cache_dir, loads_json, read_bounded_bytes, run_git
+from .store import cache_dir, loads_json, read_bounded_bytes, run_git, sha256_file
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -87,7 +87,7 @@ def data_bundle() -> Dict[str, object]:
     extra = [cache_dir() / "data" / feed.FEED, *sorted((cache_dir() / "osv").glob("*.json.gz"))]
     for path in extra:
         if path.is_file():
-            files[f"{path.parent.name}/{path.name}"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            files[f"{path.parent.name}/{path.name}"] = sha256_file(path)
     canon = json.dumps(dict(sorted(files.items())), separators=(",", ":")).encode()
     return {"sha256": hashlib.sha256(canon).hexdigest(), "files": dict(sorted(files.items()))}
 
@@ -183,7 +183,7 @@ def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
             out = _run(cmd)
             if out.returncode or not bundle.is_file():
                 raise AttestError("cosign could not sign: " + out.stderr.decode("utf-8", "replace").strip())
-            doc = json.loads(bundle.read_text(encoding="utf-8"))
+            doc = loads_json(read_bounded_bytes(bundle, MAX_ATTESTATION_BYTES).decode("utf-8"))
             sig = doc.get("base64Signature") or (doc.get("messageSignature") or {}).get("signature", "")
             return {"keyid": "sigstore" if not key else "cosign-key", "sig": sig, "sigstoreBundle": doc}
     raise AttestError(f"unknown signing method {method!r} (use ssh or sigstore)")

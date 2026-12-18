@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from .config import ConfigError
 from .model import SEVERITIES
 from .rules import CATEGORIES, RULES
-from .store import loads_toml
+from .store import loads_toml, read_bounded_bytes
 
 FILE = ".vibeaudit-policy.toml"
 KEYS = ("allowed_severities", "required_rules", "min_coverage")
@@ -27,7 +27,7 @@ def load(path: Path, required: bool = True) -> Optional[Dict[str, Any]]:
             raise ConfigError(f"policy file not found: {path}")
         return None
     try:
-        data = loads_toml(path.read_text(encoding="utf-8"))
+        data = loads_toml(read_bounded_bytes(path, 1 * 1024 * 1024).decode("utf-8"))
     except (OSError, ValueError) as e:
         raise ConfigError(f"{path}: cannot read TOML: {e}") from None
     unknown = sorted(set(data) - set(KEYS))

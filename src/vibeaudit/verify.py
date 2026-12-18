@@ -38,6 +38,7 @@ from .llm import redact
 from .model import Finding, Route
 from .probe import (FILEISH, LOGOUT_PATH, PARAM_SEG, REDIRECT_CANARY, REDIRECTISH, URLISH, Canary, Target, concrete,
                     param_names, signed_out)
+from .store import loads_json, read_bounded_bytes
 
 STATIC, NOT_TESTED, CONFIRMED, REFUTED, INCONCLUSIVE = (
     "static", "not_tested", "dynamically_confirmed", "dynamically_refuted", "inconclusive")
@@ -96,7 +97,7 @@ def load_users(path: Optional[str] = None) -> Dict[str, Dict[str, str]]:
     VIBEAUDIT_OTHER_TENANT / VIBEAUDIT_ADMIN, one 'Header: value' per line. Missing users are empty."""
     if path:
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            data = loads_json(read_bounded_bytes(Path(path), 1 * 1024 * 1024).decode("utf-8"))
         except (OSError, ValueError) as e:
             raise ExploitError(f"cannot read the users file {path}: {e}") from None
         users = {k: (data.get(k) or {}) if isinstance(data, dict) else {} for k in USER_KEYS}

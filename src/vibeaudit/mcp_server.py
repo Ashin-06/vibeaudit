@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import IO, Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .store import loads_json, read_confined_bytes, verify_confined_path
+from .store import loads_json, read_bounded_bytes, read_confined_bytes, verify_confined_path
 
 ECOSYSTEMS = ("PyPI", "npm", "Pub", "RubyGems", "Go", "Maven", "crates.io", "NuGet", "Packagist")
 
@@ -787,7 +787,7 @@ def _syntax_error(path: Path, *, root: Optional[Path] = None, rel: Optional[Path
         if root is not None and rel is not None:
             text = read_confined_bytes(root, rel, 2_000_000).decode("utf-8")
         else:
-            text = path.read_text(encoding="utf-8")
+            text = read_bounded_bytes(path, 2_000_000).decode("utf-8")
     except (OSError, PermissionError, ValueError, UnicodeDecodeError):
         return ""
     try:
@@ -795,8 +795,7 @@ def _syntax_error(path: Path, *, root: Optional[Path] = None, rel: Optional[Path
             import ast
             ast.parse(text, filename=path.name)
         elif path.suffix == ".json":
-            import json
-            json.loads(text)
+            loads_json(text)
     except SyntaxError as e:
         return f"{path.name} line {e.lineno}: {e.msg}"
     except ValueError as e:

@@ -17,6 +17,7 @@ from .config import load as load_config
 from .model import SEVERITIES, at_least
 from .report import EXTENSIONS, RENDERERS, Result, render_text, write_report
 from .rules import CATEGORIES, RULES, confidence, known_limitations
+from .store import loads_json, read_bounded_bytes
 
 
 def _reconfigure_streams() -> None:
@@ -768,7 +769,7 @@ def cmd_attest(a: argparse.Namespace) -> int:
 
     try:
         if a.attest_cmd == "verify":
-            env = json.loads(Path(a.attestation).read_text(encoding="utf-8"))
+            env = loads_json(read_bounded_bytes(Path(a.attestation), attest.MAX_ATTESTATION_BYTES * 2).decode("utf-8"))
             stmt, checked = attest.verify(env, a.allowed_signers, a.identity, a.cert_identity, a.cert_oidc_issuer,
                                           a.key, a.allow_unsigned)
             pred = stmt["predicate"]
@@ -1517,7 +1518,7 @@ def cmd_policy(a: argparse.Namespace) -> int:
             over = {"min_severity": "info", **({"offline": True} if a.offline else {})}
             report = json.loads(render_json(scan(str(target), project_options(str(target), a.config, **over))))
         else:
-            report = json.loads(target.read_text(encoding="utf-8"))
+            report = loads_json(read_bounded_bytes(target, 50 * 1024 * 1024).decode("utf-8"))
         broken = policy.check(rules or {}, report if isinstance(report, dict) else {})
     except (ConfigError, OSError, ValueError) as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
