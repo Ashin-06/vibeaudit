@@ -1,0 +1,516 @@
+{
+ "proposals": [
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PR249BB247/rule.py",
+    "tests/fixtures/proposals/PR249BB247/fixed.py",
+    "tests/fixtures/proposals/PR249BB247/vulnerable.py"
+   ],
+   "id": "PR249BB247",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-88"
+    ],
+    "id": "GHSA-2vj2-hwgx-6f23",
+    "input": "advisory",
+    "packages": [
+     "npm/codebase-memory-mcp",
+     "pip/codebase-memory-mcp"
+    ],
+    "url": "https://github.com/advisories/GHSA-2vj2-hwgx-6f23"
+   },
+   "status": "draft",
+   "title": "GHSA-2vj2-hwgx-6f23 in codebase-memory-mcp: codebase-memory-mcp: git option injection through base_branch in detect_changes allows writing a file outside the projec"
+  },
+  {
+   "class": "sqli",
+   "files": [
+    "proposals/PR29CAE634/rule.py",
+    "tests/fixtures/proposals/PR29CAE634/fixed.py",
+    "tests/fixtures/proposals/PR29CAE634/vulnerable.py"
+   ],
+   "id": "PR29CAE634",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-74",
+     "CWE-89"
+    ],
+    "id": "GHSA-45pg-36p6-83v9",
+    "input": "advisory",
+    "packages": [
+     "PyPI/langchain",
+     "PyPI/langchain-community"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-45pg-36p6-83v9"
+   },
+   "status": "draft",
+   "title": "GHSA-45pg-36p6-83v9 in langchain: Langchain SQL Injection vulnerability"
+  },
+  {
+   "class": "command",
+   "files": [
+    "proposals/PR2F093E7D/rule.py",
+    "tests/fixtures/proposals/PR2F093E7D/fixed.py",
+    "tests/fixtures/proposals/PR2F093E7D/vulnerable.py"
+   ],
+   "id": "PR2F093E7D",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-77",
+     "CWE-94"
+    ],
+    "id": "GHSA-53gh-p8jc-7rg8",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-53gh-p8jc-7rg8"
+   },
+   "status": "draft",
+   "title": "GHSA-53gh-p8jc-7rg8 in litellm: LiteLLM Vulnerable to Remote Code Execution (RCE)"
+  },
+  {
+   "class": "path",
+   "files": [
+    "proposals/PR363BDB04/rule.py",
+    "tests/fixtures/proposals/PR363BDB04/fixed.py",
+    "tests/fixtures/proposals/PR363BDB04/vulnerable.py"
+   ],
+   "id": "PR363BDB04",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-73"
+    ],
+    "id": "GHSA-4g5m-c9r5-49xf",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-4g5m-c9r5-49xf"
+   },
+   "status": "draft",
+   "title": "GHSA-4g5m-c9r5-49xf in litellm: LiteLLM: Local file read via request-supplied OIDC file references"
+  },
+  {
+   "class": "code",
+   "files": [
+    "proposals/PR364B798C/rule.py",
+    "tests/fixtures/proposals/PR364B798C/fixed.py",
+    "tests/fixtures/proposals/PR364B798C/vulnerable.py"
+   ],
+   "id": "PR364B798C",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-74",
+     "CWE-94"
+    ],
+    "id": "GHSA-2xxc-73fv-36f7",
+    "input": "advisory",
+    "packages": [
+     "PyPI/llama-index"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-2xxc-73fv-36f7"
+   },
+   "status": "draft",
+   "title": "GHSA-2xxc-73fv-36f7 in llama-index: llama-index vulnerable to arbitrary code execution"
+  },
+  {
+   "class": "missing-auth",
+   "files": [
+    "proposals/PR57578288/rule.py",
+    "tests/fixtures/proposals/PR57578288/fixed.py",
+    "tests/fixtures/proposals/PR57578288/vulnerable.py"
+   ],
+   "id": "PR57578288",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-20",
+     "CWE-862"
+    ],
+    "id": "GHSA-3xr8-qfvj-9p9j",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3xr8-qfvj-9p9j"
+   },
+   "status": "draft",
+   "title": "GHSA-3xr8-qfvj-9p9j in litellm: Arbitrary file deletion in litellm"
+  },
+  {
+   "class": "sqli",
+   "files": [
+    "proposals/PR5E222B9E/rule.py",
+    "tests/fixtures/proposals/PR5E222B9E/fixed.py",
+    "tests/fixtures/proposals/PR5E222B9E/vulnerable.py"
+   ],
+   "id": "PR5E222B9E",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-89"
+    ],
+    "id": "GHSA-2jxw-4hm4-6w87",
+    "input": "advisory",
+    "packages": [
+     "PyPI/llama-index"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-2jxw-4hm4-6w87"
+   },
+   "status": "draft",
+   "title": "GHSA-2jxw-4hm4-6w87 in llama-index: SQL injection in llama-index"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PR767B5ADF/rule.py",
+    "tests/fixtures/proposals/PR767B5ADF/fixed.py",
+    "tests/fixtures/proposals/PR767B5ADF/vulnerable.py"
+   ],
+   "id": "PR767B5ADF",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-76"
+    ],
+    "id": "GHSA-46cm-pfwv-cgf8",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-46cm-pfwv-cgf8"
+   },
+   "status": "draft",
+   "title": "GHSA-46cm-pfwv-cgf8 in litellm: LiteLLM has Server-Side Template Injection vulnerability in /completions endpoint"
+  },
+  {
+   "class": "deserialization",
+   "files": [
+    "proposals/PR829A00F0/rule.py",
+    "tests/fixtures/proposals/PR829A00F0/fixed.py",
+    "tests/fixtures/proposals/PR829A00F0/vulnerable.py"
+   ],
+   "id": "PR829A00F0",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-502"
+    ],
+    "id": "GHSA-3644-q5cj-c5c7",
+    "input": "advisory",
+    "packages": [
+     "PyPI/langchain",
+     "PyPI/langchain-classic"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3644-q5cj-c5c7"
+   },
+   "status": "draft",
+   "title": "GHSA-3644-q5cj-c5c7 in langchain: LangSmith SDK: Public prompt pull deserializes untrusted manifests without trust boundary warning"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PR948D23CB/rule.py",
+    "tests/fixtures/proposals/PR948D23CB/fixed.py",
+    "tests/fixtures/proposals/PR948D23CB/vulnerable.py"
+   ],
+   "id": "PR948D23CB",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-287",
+     "CWE-303"
+    ],
+    "id": "GHSA-4jcj-7x88-m979",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-4jcj-7x88-m979"
+   },
+   "status": "draft",
+   "title": "GHSA-4jcj-7x88-m979 in litellm: LiteLLM: MCP Proxy Has Improper Authentication"
+  },
+  {
+   "class": "code",
+   "files": [
+    "proposals/PRB189C142/rule.py",
+    "tests/fixtures/proposals/PRB189C142/fixed.py",
+    "tests/fixtures/proposals/PRB189C142/vulnerable.py"
+   ],
+   "id": "PRB189C142",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-94"
+    ],
+    "id": "GHSA-2qmj-7962-cjq8",
+    "input": "advisory",
+    "packages": [
+     "PyPI/langchain"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-2qmj-7962-cjq8"
+   },
+   "status": "draft",
+   "title": "GHSA-2qmj-7962-cjq8 in langchain: langchain arbitrary code execution vulnerability"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PRB366C758/rule.py",
+    "tests/fixtures/proposals/PRB366C758/fixed.py",
+    "tests/fixtures/proposals/PRB366C758/vulnerable.py"
+   ],
+   "id": "PRB366C758",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-400",
+     "CWE-674"
+    ],
+    "id": "GHSA-3hjh-jh2h-vrg6",
+    "input": "advisory",
+    "packages": [
+     "PyPI/langchain",
+     "PyPI/langchain-community"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3hjh-jh2h-vrg6"
+   },
+   "status": "draft",
+   "title": "GHSA-3hjh-jh2h-vrg6 in langchain: Denial of service in langchain-community"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PRB81CB1D1/rule.py",
+    "tests/fixtures/proposals/PRB81CB1D1/fixed.py",
+    "tests/fixtures/proposals/PRB81CB1D1/vulnerable.py"
+   ],
+   "id": "PRB81CB1D1",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-290"
+    ],
+    "id": "GHSA-4xpc-pv4p-pm3w",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-4xpc-pv4p-pm3w"
+   },
+   "status": "draft",
+   "title": "GHSA-4xpc-pv4p-pm3w in litellm: LiteLLM: Authentication Bypass via Host Header Injection"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PRB9AFB7B5/rule.py",
+    "tests/fixtures/proposals/PRB9AFB7B5/fixed.py",
+    "tests/fixtures/proposals/PRB9AFB7B5/vulnerable.py"
+   ],
+   "id": "PRB9AFB7B5",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-770"
+    ],
+    "id": "GHSA-46jr-4wx8-v453",
+    "input": "advisory",
+    "packages": [
+     "npm/@modelcontextprotocol/sdk",
+     "npm/@modelcontextprotocol/server"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-46jr-4wx8-v453"
+   },
+   "status": "draft",
+   "title": "GHSA-46jr-4wx8-v453 in @modelcontextprotocol/sdk: MCP TypeScript SDK: One HTTP request within the default size limit could exhaust server memory during validation"
+  },
+  {
+   "class": "path",
+   "files": [
+    "proposals/PRBD04FC3E/rule.py",
+    "tests/fixtures/proposals/PRBD04FC3E/fixed.py",
+    "tests/fixtures/proposals/PRBD04FC3E/vulnerable.py"
+   ],
+   "id": "PRBD04FC3E",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-22"
+    ],
+    "id": "GHSA-3363-2ph6-35wh",
+    "input": "advisory",
+    "packages": [
+     "PyPI/pipecat-ai"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3363-2ph6-35wh"
+   },
+   "status": "draft",
+   "title": "GHSA-3363-2ph6-35wh in pipecat-ai: Pipecat: Path Traversal in Pipecat Runner `/files` Endpoint \u2014 Arbitrary File Read via `%2F`-Encoded Separator"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PRBF23110F/rule.py",
+    "tests/fixtures/proposals/PRBF23110F/fixed.py",
+    "tests/fixtures/proposals/PRBF23110F/vulnerable.py"
+   ],
+   "id": "PRBF23110F",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-248"
+    ],
+    "id": "GHSA-3qhf-m339-9g5v",
+    "input": "advisory",
+    "packages": [
+     "PyPI/mcp"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3qhf-m339-9g5v"
+   },
+   "status": "draft",
+   "title": "GHSA-3qhf-m339-9g5v in mcp: MCP Python SDK vulnerability in the FastMCP Server causes validation error, leading to DoS"
+  },
+  {
+   "class": "missing-auth",
+   "files": [
+    "proposals/PRD0540D19/rule.py",
+    "tests/fixtures/proposals/PRD0540D19/fixed.py",
+    "tests/fixtures/proposals/PRD0540D19/vulnerable.py"
+   ],
+   "id": "PRD0540D19",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-639",
+     "CWE-862"
+    ],
+    "id": "GHSA-22jm-h49p-29qw",
+    "input": "advisory",
+    "packages": [
+     "npm/@modelcontextprotocol/sdk"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-22jm-h49p-29qw"
+   },
+   "status": "draft",
+   "title": "GHSA-22jm-h49p-29qw in @modelcontextprotocol/sdk: MCP TypeScript SDK: Experimental tasks were not tied to the session that created them"
+  },
+  {
+   "class": "generic",
+   "files": [
+    "proposals/PRDF6A3CA4/rule.py",
+    "tests/fixtures/proposals/PRDF6A3CA4/fixed.py",
+    "tests/fixtures/proposals/PRDF6A3CA4/vulnerable.py"
+   ],
+   "id": "PRDF6A3CA4",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-362"
+    ],
+    "id": "GHSA-345p-7cg4-v4c7",
+    "input": "advisory",
+    "packages": [
+     "npm/@modelcontextprotocol/sdk"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-345p-7cg4-v4c7"
+   },
+   "status": "draft",
+   "title": "GHSA-345p-7cg4-v4c7 in @modelcontextprotocol/sdk: @modelcontextprotocol/sdk has cross-client data leak via shared server/transport instance reuse"
+  },
+  {
+   "class": "path",
+   "files": [
+    "proposals/PRE8117A88/rule.py",
+    "tests/fixtures/proposals/PRE8117A88/fixed.py",
+    "tests/fixtures/proposals/PRE8117A88/vulnerable.py"
+   ],
+   "id": "PRE8117A88",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-22"
+    ],
+    "id": "GHSA-4pxc-9x5p-39fc",
+    "input": "advisory",
+    "packages": [
+     "npm/@circleci/mcp-server-circleci"
+    ],
+    "url": "https://github.com/advisories/GHSA-4pxc-9x5p-39fc"
+   },
+   "status": "draft",
+   "title": "GHSA-4pxc-9x5p-39fc in @circleci/mcp-server-circleci: CircleCI MCP Server: Path Traversal / Arbitrary File Write"
+  },
+  {
+   "class": "ssrf",
+   "files": [
+    "proposals/PREAB9708D/rule.py",
+    "tests/fixtures/proposals/PREAB9708D/fixed.py",
+    "tests/fixtures/proposals/PREAB9708D/vulnerable.py"
+   ],
+   "id": "PREAB9708D",
+   "kind": "advisory",
+   "language": "python",
+   "rule": null,
+   "source": {
+    "cwes": [
+     "CWE-918"
+    ],
+    "id": "GHSA-3cv6-jpf6-8222",
+    "input": "advisory",
+    "packages": [
+     "PyPI/litellm"
+    ],
+    "url": "https://osv.dev/vulnerability/GHSA-3cv6-jpf6-8222"
+   },
+   "status": "draft",
+   "title": "GHSA-3cv6-jpf6-8222 in litellm: LiteLLM: Authenticated SSRF and provider-credential exfiltration via unvalidated request-body routing parameters"
+  }
+ ]
+}
