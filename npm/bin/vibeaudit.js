@@ -10,6 +10,10 @@ const os = require("os");
 const path = require("path");
 
 const VERSION = require("../package.json").version;
+if (!/^[0-9A-Za-z._+-]+$/.test(String(VERSION))) {
+  console.error("vibeaudit: invalid package version");
+  process.exit(2);
+}
 const SPEC = `vibeaudit==${VERSION}`;
 const args = process.argv.slice(2);
 const win = process.platform === "win32";
@@ -59,10 +63,27 @@ function main() {
   const bin = path.join(venv, win ? "Scripts" : "bin");
   const exe = path.join(bin, win ? "vibeaudit.exe" : "vibeaudit");
   if (!fs.existsSync(exe)) {
+    const parent = path.dirname(venv);
+    fs.mkdirSync(parent, win ? { recursive: true } : { recursive: true, mode: 0o700 });
+    const tmp = `${venv}.tmp.${process.pid}.${Date.now()}`;
+    const tmpBin = path.join(tmp, win ? "Scripts" : "bin");
+    const tmpPip = path.join(tmpBin, win ? "python.exe" : "python");
     console.error(`vibeaudit: setting up ${SPEC} in ${venv} (once)`);
-    if (run(py[0], [...py.slice(1), "-m", "venv", venv]) !== 0) return 2;
-    const pip = path.join(bin, win ? "python.exe" : "python");
-    if (run(pip, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", SPEC]) !== 0) return 2;
+    try {
+      if (run(py[0], [...py.slice(1), "-m", "venv", tmp]) !== 0) return 2;
+      if (run(tmpPip, ["-m", "pip", "install", "--quiet", "--no-input", "--disable-pip-version-check", SPEC]) !== 0) return 2;
+      try {
+        fs.renameSync(tmp, venv);
+      } catch (err) {
+        if (!fs.existsSync(exe) && (!err || !["EEXIST", "ENOTEMPTY", "EPERM"].includes(err.code))) throw err;
+      }
+    } finally {
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      } catch (_err) {
+        // best-effort cleanup
+      }
+    }
   }
   const code = run(exe, args);
   return code === null ? 2 : code;

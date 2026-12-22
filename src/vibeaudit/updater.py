@@ -168,14 +168,14 @@ def _update_feed(log: Callable[[str], None], fetch: Callable[[str], bytes]) -> i
             os.utime(path)  # counts as checked, for the once-a-day refresh at scan start
         except OSError:
             pass
-        log(f"{feed.FEED}: already up to date ({st['channel']}, signed {doc['created'][:10]})")
+        log(f"{feed.FEED}: already up to date ({st['channel']}, signed {str(doc.get('created') or '')[:10]})")
         return 0
     if (old is not None and not write_atomic(path.parent / PREVIOUS, old)) or not write_atomic(path, raw) \
             or not set_state(installed_channel=st["channel"]):
         log(f"{feed.FEED}: could not write to {cache_dir() / 'data'}")
         return 1
     d = doc["data"]
-    log(f"{feed.FEED}: updated from {st['channel']} (signed {doc['created'][:10]}, {len(d.get('slopsquatted', []))} slopsquatted "
+    log(f"{feed.FEED}: updated from {st['channel']} (signed {str(doc.get('created') or '')[:10]}, {len(d.get('slopsquatted', []))} slopsquatted "
         f"names, {len(d.get('model_sunsets', []))} model sunsets, {len(d.get('prompt_injection', []))} injection patterns, "
         f"{len(d.get('disabled_rules', []))} disabled rules)")
     return 0

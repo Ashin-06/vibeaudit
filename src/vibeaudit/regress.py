@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .exploit import PARAM_SEG, SQL_ERRORS, _route_for
 from .model import Finding, Route
+from .store import read_bounded_bytes
 
 COVERED = ("AUTH001", "AUTH002", "AUTH003", "BE001", "BE002", "BE005", "BE006", "FE001")
 SQL_PAYLOAD = "vibeaudit'\")"
@@ -91,8 +92,8 @@ def _py_kind(root: Path, s: dict) -> str:
 
 def _read(p: Path) -> str:
     try:
-        return p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        return read_bounded_bytes(p, 2 * 1024 * 1024).decode("utf-8", errors="replace")
+    except (OSError, ValueError):
         return ""
 
 

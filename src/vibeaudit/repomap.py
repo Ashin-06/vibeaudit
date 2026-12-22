@@ -1322,17 +1322,57 @@ def _graph(project: Project, res: Any, opts: Any) -> Dict[str, Any]:
     }
 
 
+def _valid_node(n: Any) -> bool:
+    return (
+        isinstance(n, dict)
+        and isinstance(n.get("id"), str)
+        and isinstance(n.get("kind"), str)
+        and isinstance(n.get("name"), str)
+        and isinstance(n.get("file"), str)
+        and isinstance(n.get("line"), int)
+        and not isinstance(n.get("line"), bool)
+    )
+
+
+def _valid_edge(e: Any, ids: Set[str]) -> bool:
+    return (
+        isinstance(e, dict)
+        and e.get("from") in ids
+        and e.get("to") in ids
+        and isinstance(e.get("line"), int)
+        and not isinstance(e.get("line"), bool)
+        and isinstance(e.get("file"), str)
+        and isinstance(e.get("kind"), str)
+        and isinstance(e.get("resolved"), bool)
+    )
+
+
 def _usable(doc: Any) -> bool:
     """A cached graph is read back from disk: check every field the queries use."""
-    try:
-        ids = {n["id"] for n in doc["nodes"] if isinstance(n["kind"], str) and isinstance(n["name"], str) and isinstance(n["file"], str)
-               and isinstance(n["line"], int)}
-        return (doc["schema"] == SCHEMA and len(ids) == len(doc["nodes"]) and isinstance(doc["stats"]["nodes"], dict)
-                and isinstance(doc["hot_spots"], list) and isinstance(doc["entry_points"], list) and isinstance(doc["notes"], list)
-                and all(e["from"] in ids and e["to"] in ids and isinstance(e["line"], int) and isinstance(e["file"], str)
-                        and isinstance(e["kind"], str) and isinstance(e["resolved"], bool) for e in doc["edges"]))
-    except (KeyError, TypeError):
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         return False
+    stats = doc.get("stats")
+    nodes = doc.get("nodes")
+    edges = doc.get("edges")
+    if (
+        not isinstance(doc.get("project"), str)
+        or not isinstance(doc.get("notice"), str)
+        or not isinstance(stats, dict)
+        or not isinstance(stats.get("nodes"), dict)
+        or not isinstance(stats.get("languages"), dict)
+        or not isinstance(stats.get("edges"), int)
+        or not isinstance(stats.get("edges_resolved"), int)
+        or not isinstance(nodes, list)
+        or not isinstance(edges, list)
+        or not isinstance(doc.get("hot_spots"), list)
+        or not isinstance(doc.get("entry_points"), list)
+        or not isinstance(doc.get("notes"), list)
+    ):
+        return False
+    if not all(_valid_node(n) for n in nodes):
+        return False
+    ids = {n["id"] for n in nodes}
+    return len(ids) == len(nodes) and all(_valid_edge(e, ids) for e in edges)
 
 
 def build(root: str, opts: Any) -> Dict[str, Any]:

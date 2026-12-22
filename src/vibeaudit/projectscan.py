@@ -15,7 +15,7 @@ from .lexer import py_views
 from .phpscan import php_views
 from .rustscan import rust_views
 from .model import Finding, Route
-from .store import loads_json, run_git
+from .store import loads_json, read_confined_bytes, run_git
 from .aiscan import SERVICE_ROLE
 
 # a Supabase client in use, not the word: a secret-redaction table naming "Supabase secret key" is not a project
@@ -172,12 +172,20 @@ def _git_root(root: Path) -> Optional[Path]:
     return top
 
 
+def _env_file_has_secret(ctx: Path, name: str) -> bool:
+    try:
+        text = read_confined_bytes(ctx, Path(name), 1_000_000).decode("utf-8", errors="replace")[:100000]
+    except (OSError, PermissionError, ValueError):
+        return False
+    return env_has_secret(text)
+
+
 def copied_env(ctx: Path) -> str:
     """The first .env file in a Docker build context that `COPY .` puts in the image, or "". Only files that set a
     value count (not `use flake` in .envrc, not `TOKEN=` left empty)."""
     try:
         envs = [p.name for p in sorted(ctx.glob(".env*")) if p.is_file() and not ENV_EXAMPLE_RE.search(p.name)
-                and env_has_secret(p.read_text(encoding="utf-8", errors="replace")[:100000])]
+                and _env_file_has_secret(ctx, p.name)]
     except OSError:  # deleted while it was read
         return ""
     ignore = [p for p in read_ignore_file(ctx / ".dockerignore") if not p.startswith("!")]

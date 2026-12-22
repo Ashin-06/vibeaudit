@@ -55,6 +55,59 @@ def test_no_forbidden_primitives_in_src():
     assert violations == []
 
 
+def test_no_raw_json_or_toml_loads_outside_store():
+    raw_loaders = frozenset({"json.loads", "json.load", "tomllib.loads", "tomllib.load"})
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        if path.name == "store.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = _full_call_name(node.func)
+                if name in raw_loaders:
+                    violations.append(f"{path.name}:{node.lineno}: raw loader `{name}` (use store.loads_json/loads_toml)")
+    assert violations == []
+
+
+def test_no_shell_true_or_unsafe_xml_or_unverified_ssl():
+    unsafe_xml = frozenset({
+        "ET.parse", "ET.fromstring",
+        "ElementTree.parse", "ElementTree.fromstring",
+        "minidom.parse", "minidom.parseString",
+        "pulldom.parse", "pulldom.parseString",
+        "xml.sax.parse", "xml.sax.parseString",
+    })
+    ssl_allow = frozenset({"probe.py", "exploit.py"})
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _full_call_name(node.func)
+            if name in unsafe_xml:
+                violations.append(f"{path.name}:{node.lineno}: unsafe XML parser `{name}`")
+            if name == "ssl._create_unverified_context" and path.name not in ssl_allow:
+                violations.append(f"{path.name}:{node.lineno}: unexpected `{name}` outside loopback probers")
+            if name.startswith("subprocess."):
+                for kw in node.keywords:
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        violations.append(f"{path.name}:{node.lineno}: forbidden shell=True in `{name}`")
+    assert violations == []
+
+
+def test_no_raw_write_text_or_bytes_in_cli_and_report():
+    violations: list[str] = []
+    for fname in ("cli.py", "report.py"):
+        path = SRC_DIR / fname
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("write_text", "write_bytes"):
+                violations.append(f"{fname}:{node.lineno}: raw `{node.func.attr}` (use write_atomic / _write_output)")
+    assert violations == []
+
+
 def test_sha256_file_streams_multichunk(tmp_path):
     payload = os.urandom(150_000)
     target = tmp_path / "blob.bin"

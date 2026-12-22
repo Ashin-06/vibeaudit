@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -30,7 +31,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 from . import mcp_probe, mcppin
 from .mcp_probe import McpClosed, McpProbeError, McpReplyError, McpTimeout, Session, printable
 from .proctree import ConnectionWatch
-from .store import loads_json
+from .store import loads_json, write_atomic
 
 CONFIRMED, NOT_REPRODUCED, NOT_TESTED, STATIC = STATUSES = (
     "dynamically-confirmed", "not-reproduced", "not-tested", "static-suspicion")
@@ -981,8 +982,10 @@ def cli(a: Any) -> int:
               "Use it on your own servers only.", file=sys.stderr)
         if not mcppin.consent({"server": source}, base, "mcp-test", a.allow_exec):
             return 2
+        if isinstance(a.timeout, bool) or not isinstance(a.timeout, (int, float)) or not math.isfinite(float(a.timeout)) or float(a.timeout) <= 0:
+            raise mcppin.PinError("--timeout must be a positive finite number")
         plan = Plan(argv, env, tuple(a.env), list(a.tool), a.allow_writes, args, list(a.expect_host),
-                    min(max(0.5, a.timeout), 600.0), mcppin.implementation(source, base))
+                    min(max(0.5, float(a.timeout)), 600.0), mcppin.implementation(source, base))
         report = Harness(plan).run()
     except (mcppin.PinError, McpProbeError) as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
@@ -990,6 +993,6 @@ def cli(a: Any) -> int:
     text = json.dumps(report, indent=2) + "\n" if a.format == "json" else render(report)
     if a.output == "-":
         sys.stdout.write(text)
-    else:
-        Path(a.output).write_text(text, encoding="utf-8", newline="\n")
+    elif not write_atomic(Path(a.output), text.replace("\r\n", "\n").encode("utf-8")):
+        raise OSError(f"cannot write {a.output}")
     return 1 if any(r["status"] == CONFIRMED and r["severity"] != "info" for r in report["results"]) else 0

@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import datetime as dt
 import html
-import json
 from importlib import resources
 from typing import Dict, List
 
 from . import __version__
 from .model import SEVERITIES, Finding
 from .rules import RULES
+from .store import loads_json
 
 FRAMEWORKS = ("owasp", "owasp-llm", "eu-ai-act", "soc2", "hipaa", "gdpr", "dpdp", "cert-in", "rbi", "sebi-cscrf")
 INDIA = ("dpdp", "cert-in", "rbi", "sebi-cscrf")  # indicative: data["frameworks"][fw]["indicative"]
@@ -24,7 +24,7 @@ _MAP: List[dict] = []
 
 def mapping() -> dict:
     if not _MAP:
-        _MAP.append(json.loads(resources.files("vibeaudit").joinpath("data", "compliance_map.json").read_text(encoding="utf-8")))
+        _MAP.append(loads_json(resources.files("vibeaudit").joinpath("data", "compliance_map.json").read_text(encoding="utf-8")))
     return _MAP[0]
 
 

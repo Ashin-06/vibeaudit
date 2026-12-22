@@ -19,6 +19,7 @@ from .projectscan import outer_repo_state
 
 CACHE_FORMAT = 2
 MAX_SECRET_CACHE_ENTRIES = 10_000
+MAX_DISK_FACTS = 5000
 MAX_SNAPSHOT_FINDINGS = 50_000
 MAX_SNAPSHOT_ROUTES = 20_000
 MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024
@@ -303,8 +304,8 @@ def _disk_to_cache(project: Project) -> Optional[List[List[Any]]]:
 
 def _disk_unchanged(project: Project, items: Any) -> bool:
     """Every recorded fact still holds. Raises ValueError for an entry no scan could have written."""
-    if not isinstance(items, list):
-        raise ValueError("cached disk facts are not a list")
+    if not isinstance(items, list) or len(items) > MAX_DISK_FACTS:
+        raise ValueError("cached disk facts are not a bounded list")
     for item in items:
         kind, rel, *rest, value = item
         if kind not in ("disk", "file", "copied_env") or not isinstance(rel, str) or "\0" in rel \

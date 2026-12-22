@@ -13,11 +13,12 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .files import Project, SourceFile
 from .model import Finding
-from .store import TimedCache, loads_json, loads_toml, open_safe_https, validate_http_url
+from .store import TimedCache, loads_json, loads_toml, open_safe_https, read_confined_bytes, validate_http_url
 
 Emit = Callable[[Finding], None]
 USER_AGENT = "vibeaudit (+https://github.com/Ashin-06/vibeaudit)"
@@ -25,6 +26,13 @@ TIMEOUT = 10
 MAX_JSON_RESPONSE = 10 * 1024 * 1024
 NEW_PACKAGE_DAYS = 30
 REGISTRY_ECOSYSTEMS = ("PyPI", "npm", "Pub", "RubyGems")
+
+
+def _read_confined_lock(root: Path, rel: str) -> str:
+    try:
+        return read_confined_bytes(root, Path(rel), MAX_LOCK_BYTES).decode("utf-8", errors="replace").replace("\r\n", "\n")
+    except (OSError, PermissionError, ValueError):
+        return ""
 
 
 @dataclass
@@ -321,10 +329,11 @@ def _fill_from_lockfiles(project: Project, deps: List[Dep]) -> None:
             key = (folder, lock)
             if key not in cache:
                 path = project.root / folder / lock if folder else project.root / lock
+                rel_lock = f"{folder}/{lock}" if folder else lock
                 try:
                     from .files import file_signature
 
-                    cache[key] = (lock, path.read_text(encoding="utf-8", errors="replace") if file_signature(path) else "")
+                    cache[key] = (lock, _read_confined_lock(project.root, rel_lock) if file_signature(path) else "")
                 except OSError:
                     cache[key] = (lock, "")
             version = _locked_version(*cache[key], d)
@@ -390,10 +399,13 @@ def _locked_version(lock: str, text: str, d: Dep) -> Optional[str]:
 
 def _npm_lock_versions(project: Project, pkg: SourceFile) -> Dict[str, str]:
     base = pkg.rel.rsplit("/", 1)[0] + "/" if "/" in pkg.rel else ""
-    path = project.root / (base + "package-lock.json")
+    rel = base + "package-lock.json"
+    raw = _read_confined_lock(project.root, rel)
+    if not raw:
+        return {}
     try:
-        data = loads_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = loads_json(raw)
+    except ValueError:
         return {}
     out: Dict[str, str] = {}
     if not isinstance(data, dict):
@@ -1014,13 +1026,15 @@ def locked_packages(project: Project, direct: List[Dep]) -> List[Dep]:
     for folder, eco in folders:
         for lock in LOCKS[eco]:
             path = project.root / folder / lock if folder else project.root / lock
+            rel = f"{folder}/{lock}" if folder else lock
             try:
                 if not file_signature(path) or path.stat().st_size > MAX_LOCK_BYTES:
                     continue
-                text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            rel = f"{folder}/{lock}" if folder else lock
+            text = _read_confined_lock(project.root, rel)
+            if not text:
+                continue
             seen: Set[Tuple[str, str]] = set()
             for name, version, line in _lock_entries(lock, text):
                 key = pep503(name) if eco == "PyPI" else name
@@ -1417,14 +1431,15 @@ def pubspec_locked(project: Project, manifest: str) -> Dict[str, str]:
     from .files import file_signature
 
     folder = manifest.rsplit("/", 1)[0] if "/" in manifest else ""
-    path = project.root / folder / "pubspec.lock" if folder else project.root / "pubspec.lock"
+    rel = f"{folder}/pubspec.lock" if folder else "pubspec.lock"
+    path = project.root / rel
     try:
         if not file_signature(path):
             return {}
-        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    return {name: ver for name, ver, _off, _dev in _pubspec_lock(text)}
+    text = _read_confined_lock(project.root, rel)
+    return {name: ver for name, ver, _off, _dev in _pubspec_lock(text)} if text else {}
 
 
 # ------------------------------------------------------------------ RubyGems (Ruby / Rails)
@@ -1494,11 +1509,12 @@ def gemfile_locked(project: Project, manifest: str) -> Dict[str, str]:
     from .files import file_signature
 
     folder = manifest.rsplit("/", 1)[0] if "/" in manifest else ""
-    path = project.root / folder / "Gemfile.lock" if folder else project.root / "Gemfile.lock"
+    rel = f"{folder}/Gemfile.lock" if folder else "Gemfile.lock"
+    path = project.root / rel
     try:
         if not file_signature(path):
             return {}
-        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    return {name.lower(): ver for name, ver, _off in _gemfile_lock(text)}
+    text = _read_confined_lock(project.root, rel)
+    return {name.lower(): ver for name, ver, _off in _gemfile_lock(text)} if text else {}

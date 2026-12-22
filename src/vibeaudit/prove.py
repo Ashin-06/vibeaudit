@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .fix import JS_FIX_EXTS, Change, Plan
+from .mcp_probe import printable
 from .rules import RULES
-from .store import _validate_rel_parts, read_json, verify_confined_path
+from .store import _validate_rel_parts, loads_json, read_confined_bytes, verify_confined_path
 
 MARKER = "VIBEAUDIT-REGRESSION"
 RUN_TIMEOUT = 180
@@ -129,7 +130,10 @@ def _test_dir(root: Path, names: Sequence[str]) -> str:
 
 def js_runner(root: Path) -> Optional[Tuple[str, Path]]:
     """("vitest" or "jest", the runner binary in node_modules), when the project declares and installed one."""
-    pkg = read_json(root / "package.json")
+    try:
+        pkg = loads_json(read_confined_bytes(root, Path("package.json"), 5 * 1024 * 1024).decode("utf-8"))
+    except (OSError, PermissionError, ValueError):
+        return None
     if not isinstance(pkg, dict):
         return None
     deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
@@ -192,7 +196,7 @@ def commands(root: Path, plan: Plan) -> List[str]:
 def _run(cmd: List[str], cwd: str) -> Tuple[int, str]:
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "CI": "1"}
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",  # noqa: S603 - fixed argv, consented
+        p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",  # noqa: S603 - fixed argv, consented
                            errors="replace", timeout=RUN_TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         return -1, str(e)
@@ -303,7 +307,7 @@ def consent(cmds: Sequence[str], allow_exec: bool) -> bool:
     """--prove runs a test runner, which can load code the project installed: ask first, as mcp-pin does."""
     print("vibeaudit: --prove runs these test commands on this machine:", file=sys.stderr)
     for cmd in cmds:
-        print(f"  {cmd}", file=sys.stderr)
+        print(f"  {printable(cmd, 1000)}", file=sys.stderr)
     if allow_exec:
         return True
     if not (sys.stdin and sys.stdin.isatty()):

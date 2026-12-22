@@ -10,12 +10,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
 import time
 from pathlib import Path
 from typing import List
 
-from .store import read_bounded_bytes, write_atomic
+from .store import _is_reparse_or_symlink, read_bounded_bytes, write_atomic
 
 PUBLIC_HINTS = re.compile(r"(?i)(?:^|/)(?:login|signin|signup|register|health|healthz|ready|live|ping|metrics|docs|openapi)")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -100,7 +101,14 @@ class FastAPIMiddleware:
             with self._lock:
                 self.log_path.parent.mkdir(parents=True, exist_ok=True)
                 existing: List[str] = []
-                if self.log_path.is_file():
+                try:
+                    st = os.lstat(self.log_path)
+                except FileNotFoundError:
+                    st = None
+                if st is not None:
+                    if _is_reparse_or_symlink(st) or not stat.S_ISREG(st.st_mode):
+                        self.errors += 1
+                        return
                     try:
                         existing = read_bounded_bytes(self.log_path, 10 * 1024 * 1024).decode("utf-8", "replace").splitlines()
                     except ValueError:
@@ -136,19 +144,22 @@ function checkStagingAllowed() {
 
 function vibeauditRuntime(options) {
   checkStagingAllowed();
-  const opts = Object.assign(Object.create(null), { logPath: '.vibeaudit/runtime.jsonl', slowMs: 1500 });
+  const opts = Object.assign(Object.create(null), { logPath: '.vibeaudit/runtime.jsonl', slowMs: 1500, maxEntries: 10000 });
   if (options && typeof options === 'object') {
     if (typeof options.logPath === 'string') opts.logPath = options.logPath;
-    if (typeof options.slowMs === 'number' && options.slowMs > 0) opts.slowMs = options.slowMs;
+    if (typeof options.slowMs === 'number' && Number.isFinite(options.slowMs) && options.slowMs > 0) opts.slowMs = options.slowMs;
+    if (typeof options.maxEntries === 'number' && Number.isInteger(options.maxEntries) && options.maxEntries > 0) opts.maxEntries = options.maxEntries;
   }
+  let written = 0;
   const clean = (s) => String(s || '').replace(/[\\x00-\\x1f\\x7f]/g, ' ').slice(0, 200);
   return function vibeauditObserver(req, res, next) {
     const start = Date.now();
     res.on('finish', function () {
       try {
+        if (written >= opts.maxEntries) return;
         const ms = Date.now() - start;
         const rawRoute = (req.baseUrl || '') + (req.route && req.route.path ? req.route.path : req.path || '/');
-        const route = clean(rawRoute);
+        const route = clean(String(rawRoute).split('?')[0]);
         const hasAuth = Boolean(req.headers && (req.headers.authorization || /session|token|auth|sid/i.test(String(req.headers.cookie || ''))));
         const anomalies = [];
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && res.statusCode >= 200 && res.statusCode < 300 && !hasAuth && !/login|health/i.test(route)) {
@@ -157,6 +168,7 @@ function vibeauditRuntime(options) {
         if (ms > opts.slowMs) anomalies.push('slow_handler');
         const rec = JSON.stringify({ ts: Date.now() / 1000, method: clean(req.method), route, status: res.statusCode, duration_ms: ms, has_auth: hasAuth, anomalies });
         fs.mkdirSync(path.dirname(opts.logPath), { recursive: true });
+        written += 1;
         fs.appendFile(opts.logPath, rec + '\\n', function () {});
       } catch (_err) {
         // fail-open: never break staging requests

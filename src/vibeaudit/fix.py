@@ -30,7 +30,7 @@ from .lexer import js_views, match_close, py_views, split_args, stmt_end
 from .model import SEVERITY_RANK, Finding
 from .pyscan import LC_CTORS, TOKEN_LIMIT_CALLS, dotted, last_name
 from .relscan import REQUESTS_CALL
-from .store import read_confined_bytes, write_atomic_confined
+from .store import read_bounded_bytes, read_confined_bytes, write_atomic_confined
 
 Edit = Tuple[int, int, str]  # replace text[start:end] with the string
 Result = Union[List[Edit], str]  # edits, or the reason no fix was made
@@ -962,7 +962,9 @@ def _decode_editable_bytes(data: bytes) -> Union[Tuple[str, str, bool], str]:
 def read_text(path: Path) -> Union[Tuple[str, str, bool], str]:
     """(text with LF endings, original line ending, had a BOM), or the reason the file cannot be edited safely."""
     try:
-        data = path.read_bytes()
+        data = read_bounded_bytes(path, 20 * 1024 * 1024)
+    except ValueError:
+        return "the file is too large"
     except OSError as e:
         return f"cannot read the file ({e.strerror})"
     return _decode_editable_bytes(data)
@@ -1380,7 +1382,11 @@ def patches(root: Path, skipped: Sequence[Tuple[Finding, str]], provider, max_re
         if provider.requests >= max_requests:
             log(f"LLM patches stopped after {provider.requests} requests (limit {max_requests}).")
             break
-        got = read_text(root / f.file)
+        try:
+            raw_bytes = read_confined_bytes(root.resolve(), Path(f.file), 20 * 1024 * 1024)
+        except (OSError, PermissionError, ValueError):
+            continue
+        got = _decode_editable_bytes(raw_bytes)
         if isinstance(got, str):
             continue
         text = got[0]

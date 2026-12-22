@@ -14,12 +14,13 @@ import json
 import os
 import posixpath
 import re
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .agentmap import ALLOWLISTED, NETWORK, STRING, AgentMap, Tool, _blank, _call_args, _close, _tainted_locals
 from .files import Project, SourceFile
 from .guard import finditer
-from .store import loads_json
+from .store import loads_json, sha256_file, verify_confined_path
 
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, sev="")
 
@@ -86,16 +87,30 @@ def _line_of_key(sf: SourceFile, text: str) -> int:
     return next((i for i, ln in enumerate(sf.lines, 1) if text in ln), 1)
 
 
+def _parse_json_dict(text: str) -> Optional[dict]:
+    try:
+        data = loads_json(text)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _str_args(raw: object) -> List[str]:
+    if not isinstance(raw, list):
+        return []
+    return [str(a) for a in raw if isinstance(a, (str, int)) and not isinstance(a, bool)]
+
+
 def _sha_file(sf: SourceFile) -> Optional[str]:
-    if os.path.isfile(sf.path):
-        try:
-            h = hashlib.sha256()
-            with open(sf.path, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    h.update(chunk)
-            return h.hexdigest()
-        except OSError:
+    try:
+        verify_confined_path(sf.root, Path(sf.rel), must_be_file=True)
+        if os.path.getsize(sf.path) > 50 * 1024 * 1024:
             return None
+        return sha256_file(sf.path)
+    except FileNotFoundError:
+        pass
+    except (OSError, PermissionError, ValueError):
+        return None
     if sf.text is not None:
         return hashlib.sha256(sf.text.encode("utf-8")).hexdigest()
     return None
@@ -112,8 +127,8 @@ def _lockfile_trust_drift(project: Project, add: Add) -> None:
     if not lock_files:
         return
     lock_sf = lock_files[0]
-    data = loads_json(lock_sf.text or "")
-    if not isinstance(data, dict) or not isinstance(data.get("servers"), dict):
+    data = _parse_json_dict(lock_sf.text or "")
+    if data is None or not isinstance(data.get("servers"), dict):
         return
     servers = data["servers"]
     base_dir = posixpath.dirname(lock_sf.rel)
@@ -163,8 +178,8 @@ def _lockfile_trust_drift(project: Project, add: Add) -> None:
     for sf in project.files:
         if not sf.text or not _MCP_CONFIG_RE.search(sf.rel):
             continue
-        cfg = loads_json(sf.text)
-        if not isinstance(cfg, dict):
+        cfg = _parse_json_dict(sf.text)
+        if cfg is None:
             continue
         raw_nested = cfg.get("mcp")
         nested = raw_nested if isinstance(raw_nested, dict) else None
@@ -174,7 +189,7 @@ def _lockfile_trust_drift(project: Project, add: Add) -> None:
         for name, scfg in srv_map.items():
             if not isinstance(scfg, dict) or not isinstance(scfg.get("command"), str) or not scfg["command"].strip():
                 continue
-            args = [str(a) for a in (scfg.get("args") or []) if isinstance(a, (str, int))]
+            args = _str_args(scfg.get("args"))
             argv = [scfg["command"], *args]
             entry = (
                 pinned_by_cfg_name.get((sf.rel, str(name)))

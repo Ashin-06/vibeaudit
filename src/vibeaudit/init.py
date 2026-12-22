@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import __version__
 from .files import Project
 from .scanner import _languages, _stack
-from .store import verify_confined_path, write_atomic
+from .store import read_confined_bytes, verify_confined_path, write_atomic
 
 STARTER_CONFIG = """# vibeaudit configuration (see docs/USAGE.md#configuration)
 fail-on = "high"
@@ -121,9 +121,11 @@ def _write_init_target(
     if dest.exists() and not force:
         reason = "already exists"
         try:
-            if rel == ".pre-commit-config.yaml" and "vibeaudit" in dest.read_text(encoding="utf-8", errors="replace"):
-                reason = "already configures vibeaudit"
-        except OSError:
+            if rel == ".pre-commit-config.yaml":
+                existing = read_confined_bytes(root, Path(rel), 1 * 1024 * 1024).decode("utf-8", errors="replace")
+                if "vibeaudit" in existing:
+                    reason = "already configures vibeaudit"
+        except (OSError, PermissionError, ValueError):
             pass
         return None, {"file": rel, "reason": reason}
     dest.parent.mkdir(parents=True, exist_ok=True)

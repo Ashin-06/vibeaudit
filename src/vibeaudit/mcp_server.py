@@ -296,6 +296,8 @@ def set_roots(roots: Optional[List[Path]]) -> None:
         return
     resolved: List[Path] = []
     for root in roots:
+        if _remote(str(root)):
+            raise ToolError("network, device and NUL paths are not allowed")
         cand = Path(root).expanduser().resolve()
         if not cand.is_dir():
             raise ToolError(f"not a directory: {root}")
@@ -381,7 +383,7 @@ def _allowed_roots() -> List[Path]:
         roots: List[Path] = []
         for item in raw.split(os.pathsep):
             part = item.strip()
-            if not part:
+            if not part or _remote(part):
                 continue
             try:
                 resolved = Path(part).expanduser().resolve()
@@ -1127,7 +1129,7 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
                 }) + "\n")
                 sys.stderr.flush()
             traceback.print_exc(file=sys.stderr)
-            return ok({"content": [{"type": "text", "text": f"internal error: {type(e).__name__}: {e}"}], "isError": True})
+            return ok({"content": [{"type": "text", "text": f"internal error: {type(e).__name__}: {str(e)[:300]}"}], "isError": True})
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 

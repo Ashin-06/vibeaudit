@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -166,6 +167,12 @@ def _safe_ident(raw: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "_", raw).strip("_").lower() or "case"
 
 
+def _clean_comment(raw: str) -> str:
+    cleaned = re.sub(r"[\r\n\x00\u2028\u2029]+", " ", raw)
+    cleaned = "".join(ch for ch in cleaned if ord(ch) >= 32 and ord(ch) != 127)
+    return cleaned.replace('"', "'")[:300]
+
+
 def export_tests(root: Path) -> str:
     """Render `.vibeaudit/feedback.json` verdicts as a standalone ASCII pytest regression file."""
     entries = load(root)
@@ -194,9 +201,9 @@ def export_tests(root: Path) -> str:
         fn_name = base if base not in used_names else f"{base}_{i}"
         used_names.add(fn_name)
         lines.append(f"def {fn_name}():")
-        note = str(e.get("note", "")).replace('"', "'")
+        note = _clean_comment(str(e.get("note", "")))
         if note:
-            lines.append(f'    # {verdict}: {note}')
+            lines.append(f'    # {_clean_comment(verdict)}: {note}')
         if verdict == "confirmed":
             lines.append('    opts = project_options(str(ROOT), offline=True, external="none", feedback=False, include_preview=True)')
             lines.append("    res = scan(str(ROOT), opts)")
@@ -254,9 +261,11 @@ def suggest_auth_helpers(root: Path, config: Optional[str] = None) -> Dict[str, 
 
     new_names = [nm for nm, _c in ranked]
     merged = list(opts.auth_helpers) + [nm for nm in new_names if nm not in existing]
-    toml_path = Path(root) / ".vibeaudit.toml"
-    before = toml_path.read_text(encoding="utf-8") if toml_path.is_file() else ""
-    line_val = "auth-helpers = [" + ", ".join(f'"{x}"' for x in merged) + "]"
+    try:
+        before = read_confined_bytes(Path(root), Path(".vibeaudit.toml"), 1 * 1024 * 1024).decode("utf-8")
+    except (OSError, PermissionError, ValueError):
+        before = ""
+    line_val = "auth-helpers = [" + ", ".join(json.dumps(x) for x in merged) + "]"
     if re.search(r"(?m)^[ \t]*auth-helpers\s*=", before):
         after = re.sub(r"(?m)^[ \t]*auth-helpers\s*=[^\n]*", line_val, before, count=1)
     else:
@@ -300,7 +309,7 @@ def remember(rule: str, line: str, repo: str, note: str = "") -> None:
         return
     data = read_json(memory_path())
     entries = data.get("entries", []) if isinstance(data, dict) else []
-    entries = [e for e in entries if not (e.get("rule") == rule and e.get("shape") == shape)]
+    entries = [e for e in entries if isinstance(e, dict) and not (e.get("rule") == rule and e.get("shape") == shape)]
     entries.append({"rule": rule, "shape": shape, "repo": repo, "note": note[:200], "date": dt.date.today().isoformat()})
     write_json(memory_path(), {"version": 1, "entries": entries[-MEMORY_LIMIT:]})
 

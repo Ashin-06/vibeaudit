@@ -22,10 +22,10 @@ def test_no_note_without_config_or_suppressions(tmp_path):
 def test_action_uses_base_branch_config_on_pull_requests():
     from pathlib import Path
     action = (Path(__file__).resolve().parent.parent / "action.yml").read_text(encoding="utf-8")
-    assert 'git show "$base:.vibeaudit.toml"' in action and "--require-ignore-reason" in action
+    assert '--no-textconv "$base:.vibeaudit.toml"' in action and "--require-ignore-reason" in action
     assert "trust-pr-config" in action
     assert 'default: "true"' in action.split("fail-on-config-drift:")[1].split("args:")[0]
-    assert 'vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" $base_flag' in action
+    assert 'vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" "${base_flag[@]}"' in action
 
 
 def test_mcp_scan_project_exposes_policy_and_supports_no_config(tmp_path):

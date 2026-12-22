@@ -12,6 +12,7 @@ Settings, inline `vibeaudit: ignore` comments, the baseline and feedback apply a
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import re
 import subprocess
@@ -22,7 +23,8 @@ from typing import Dict, List, Optional, Set, Tuple
 from .files import (BINARY_EXTS, LOCKFILES, SKIP_DIRS, SourceFile, _generated, _matches,
                     read_ignore_file)
 from .guard import GUARD
-from .model import SEVERITIES, SUPPRESS, TEST_FILE_RULES, Finding, at_least
+from .model import SEVERITIES, TEST_FILE_RULES, Finding, at_least, parse_suppression_meta
+from .report import printable
 from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, run_git, verify_confined_path
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -120,7 +122,7 @@ def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
     from .rules import RULES
     from .secretscan import SecretScanner
 
-    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore") + ["vibeaudit-report*"]
+    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore", root) + ["vibeaudit-report*"]
     sfs = []
     for rel, (text, _added) in sorted(changes.items()):
         if not _skipped(rel, excludes):
@@ -159,10 +161,22 @@ def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
     return sorted((f for f in out if f.fingerprint not in hidden), key=lambda f: (f.file, f.line, f.rule_id))
 
 
+def _is_expired_date(expires: str) -> bool:
+    try:
+        return dt.date.fromisoformat(expires) < dt.date.today()
+    except ValueError:
+        return True
+
+
 def _suppressed(sf: SourceFile, f: Finding) -> bool:
     for ln in (f.line, f.line - 1):
-        m = SUPPRESS.search(sf.line(ln))
-        if m and (not m.group(1) or f.rule_id.upper() in {x.strip().upper() for x in m.group(1).split(",")}):
+        parsed = parse_suppression_meta(sf.line(ln), (sf.line(ln + 1), sf.line(ln - 1)))
+        if parsed is None:
+            continue
+        rules, _reason, expires = parsed
+        if rules == "*" or (isinstance(rules, (set, frozenset)) and f.rule_id.upper() in rules):
+            if expires is not None and _is_expired_date(expires):
+                return False
             return True
     return False
 
@@ -203,7 +217,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     findings = check(root, changes, cfg)
     fail_on = a.fail_on or str(cfg.get("fail_on", "high"))
     for f in findings:
-        print(f"{f.file}:{f.line}: {f.severity} {f.rule_id} {f.title}: {f.message}")
+        print(f"{printable(f.file)}:{f.line}: {f.severity} {f.rule_id} {printable(f.title)}: {printable(f.message)}")
     # severe preview rules (injection, XSS, committed secrets) still block, as in `vibeaudit scan`
     blocking = [f for f in findings if fail_on != "none" and (not f.preview or f.gates_in_preview) and at_least(f.severity, fail_on)]
     if findings:

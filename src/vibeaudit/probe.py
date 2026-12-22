@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import re
+import socket
 import ssl
 import sys
 import threading
@@ -143,7 +144,18 @@ class Canary:
     def __init__(self):
         hits: List[str] = []
 
+        class _ExclusiveCanaryServer(http.server.ThreadingHTTPServer):
+            allow_reuse_address = False
+            daemon_threads = True
+
+            def server_bind(self):
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+                    self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                super().server_bind()
+
         class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 10.0
+
             def do_GET(self):  # noqa: N802
                 hits.append(self.path)
                 if self.path.endswith("-ssrf-redirect"):  # `vibeaudit verify`: does the app follow a redirect?
@@ -159,12 +171,13 @@ class Canary:
                 pass
 
         self.hits = hits
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = _ExclusiveCanaryServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/{MARKER}-ssrf"
 
     def close(self):
         self.server.shutdown()
+        self.server.server_close()
 
 
 def concrete(path: str) -> str:
@@ -490,6 +503,16 @@ def _named(t) -> Tuple[str, str]:
     return (t or {}).get("kind", ""), (t or {}).get("name", "")
 
 
+def _schema_types(raw_body: str) -> Optional[Tuple[dict, Dict[str, dict]]]:
+    try:
+        schema = loads_json(raw_body)["data"]["__schema"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(schema, dict) or not isinstance(schema.get("types"), list):
+        return None
+    return schema, {t["name"]: t for t in schema["types"] if isinstance(t, dict) and t.get("name") and t.get("fields")}
+
+
 def _graphql(self, canary: Canary) -> None:
     """Find a GraphQL endpoint, read its schema by introspection, and send each query (and each mutation whose name
     is not destructive) once per string argument with the SQL, traversal and SSRF payloads."""
@@ -500,13 +523,14 @@ def _graphql(self, canary: Canary) -> None:
     for gpath in GRAPHQL_PATHS:
         got = self.t.request("POST", gpath, dict(self.auth, **{"Content-Type": "application/json"}),
                              body=_json.dumps({"query": INTROSPECTION}))
-        try:
-            schema = loads_json(got[2])["data"]["__schema"]
-        except (ValueError, KeyError, TypeError):
+        parsed = _schema_types(got[2])
+        if parsed is None:
             continue
-        types = {t["name"]: t for t in schema["types"] if t.get("fields")}
+        schema, types = parsed
         roots = [("query", (schema.get("queryType") or {}).get("name")), ("mutation", (schema.get("mutationType") or {}).get("name"))]
         for op, root in roots:
+            if not isinstance(root, str):
+                continue
             for field in (types.get(root) or {}).get("fields") or []:
                 if op == "mutation" and DESTRUCTIVE.match(field["name"]):
                     continue  # probe never runs destructive operations

@@ -19,13 +19,14 @@ from __future__ import annotations
 import datetime as dt
 import gzip
 import hashlib
+import hmac
 import io
 import json
 import re
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 from .store import cache_dir, loads_json, open_safe_https, read_bounded_bytes, validate_http_url, write_atomic
@@ -285,6 +286,14 @@ def _read_member(z: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
     return data
 
 
+def _verify_member_meta(name: str, data: bytes, meta: Any) -> None:
+    expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+    if not isinstance(expected_sha, str) or not hmac.compare_digest(hashlib.sha256(data).hexdigest(), expected_sha):
+        raise BundleError(f"{name} does not match the SHA-256 in the manifest")
+    if isinstance(meta, dict) and "size" in meta and meta["size"] != len(data):
+        raise BundleError(f"{name} does not match the size in the manifest")
+
+
 def import_bundle(path: Path, log: Callable[[str], None]) -> None:
     """Validate the whole bundle, then install it into the user cache."""
     from . import feed
@@ -307,7 +316,8 @@ def import_bundle(path: Path, log: Callable[[str], None]) -> None:
             raise BundleError(f"the bundle uncompressed size exceeds {MAX_BUNDLE_UNCOMPRESSED} bytes")
         try:
             manifest_info = z.getinfo("manifest.json")
-            manifest = loads_json(_read_member(z, manifest_info, MAX_MANIFEST_BYTES))
+            manifest_bytes = _read_member(z, manifest_info, MAX_MANIFEST_BYTES)
+            manifest = loads_json(manifest_bytes)
         except (KeyError, ValueError, zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError):
             raise BundleError("the bundle has no valid manifest.json") from None
         listed = manifest.get("files") if isinstance(manifest, dict) and manifest.get("format") == FORMAT else None
@@ -318,7 +328,7 @@ def import_bundle(path: Path, log: Callable[[str], None]) -> None:
             raise BundleError("the bundle's files do not match its manifest or are not vibeaudit data: "
                               + ", ".join(sorted((names ^ set(listed)) | (names - allowed))))
         contents: Dict[str, bytes] = {}
-        total_actual = manifest_info.file_size
+        total_actual = len(manifest_bytes)
         for info in infos:
             if info.filename == "manifest.json":
                 continue
@@ -327,9 +337,7 @@ def import_bundle(path: Path, log: Callable[[str], None]) -> None:
             total_actual += len(data)
             if total_actual > MAX_BUNDLE_UNCOMPRESSED:
                 raise BundleError(f"the bundle uncompressed size exceeds {MAX_BUNDLE_UNCOMPRESSED} bytes")
-            meta = listed[info.filename]
-            if not isinstance(meta, dict) or hashlib.sha256(data).hexdigest() != meta.get("sha256"):
-                raise BundleError(f"{info.filename} does not match the SHA-256 in the manifest")
+            _verify_member_meta(info.filename, data, listed[info.filename])
             if info.filename == f"data/{feed.FEED}":
                 try:
                     feed.validate_install(data)  # enforce signature, expiry and anti-rollback checks on import

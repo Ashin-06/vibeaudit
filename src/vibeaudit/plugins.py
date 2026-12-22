@@ -117,7 +117,11 @@ def load(spec: str) -> None:
             raise ImportError(f"cannot load plugin: {spec}")
         module = importlib.util.module_from_spec(module_spec)
         sys.modules[name] = module
-        module_spec.loader.exec_module(module)
+        try:
+            module_spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
     else:
         importlib.import_module(spec)
 

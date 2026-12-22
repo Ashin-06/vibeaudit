@@ -101,7 +101,7 @@ def validate_http_url(url: str, *, allow_local_http: bool = False) -> str:
     if not isinstance(url, str) or not url.strip():
         raise ValueError("URL must be a non-empty string")
     stripped = url.strip()
-    if any(ch in stripped for ch in ("\r", "\n", "\x00")):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
         raise ValueError("URL contains control characters")
     parts = urllib.parse.urlsplit(stripped)
     scheme = parts.scheme.lower()
@@ -162,7 +162,52 @@ _SENSITIVE_REDIRECT_HEADERS = frozenset({
     "cookie",
     "x-api-key",
     "x-goog-api-key",
+    "apikey",
+    "api-key",
+    "x-auth-token",
+    "x-access-token",
+    "x-github-token",
 })
+
+
+def _is_blocked_ip(addr: Any) -> bool:
+    """True for loopback, private, link-local, multicast, reserved, or unspecified IP addresses."""
+    mapped = getattr(addr, "ipv4_mapped", None) or addr
+    return (
+        mapped.is_private
+        or mapped.is_loopback
+        or mapped.is_link_local
+        or mapped.is_multicast
+        or mapped.is_reserved
+        or mapped.is_unspecified
+    )
+
+
+def _is_blocked_redirect_host(host: str) -> bool:
+    """True for loopback, private, link-local, metadata, multicast, reserved, or unspecified redirect targets."""
+    import ipaddress
+    import socket
+
+    h = host.strip().lower().rstrip(".")
+    if not h or h in LOCAL_HOSTS or h.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(h)
+        return _is_blocked_ip(addr)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(h, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    for info in infos:
+        raw_ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            if _is_blocked_ip(ipaddress.ip_address(raw_ip)):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 class SafeHttpsRedirectHandler:
@@ -171,6 +216,7 @@ class SafeHttpsRedirectHandler:
     @staticmethod
     def _build_base(max_redirects: int = 5) -> type:
         import urllib.error
+        import urllib.parse
         import urllib.request
 
         class _Handler(urllib.request.HTTPRedirectHandler):
@@ -183,6 +229,9 @@ class SafeHttpsRedirectHandler:
                     validate_http_url(newurl, allow_local_http=False)
                 except ValueError as exc:
                     raise urllib.error.URLError(f"unsafe redirect destination: {exc}") from None
+                dest_host = (urllib.parse.urlsplit(newurl).hostname or "").lower()
+                if _is_blocked_redirect_host(dest_host):
+                    raise urllib.error.URLError("unsafe redirect destination: private or loopback host")
                 new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
                 if new_req is not None and not same_origin(req.full_url, newurl):
                     new_req.headers = {
@@ -209,8 +258,11 @@ def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any
     for attempt in range(3):
         try:
             with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                if not stat.S_ISREG(st.st_mode):
+                    return None
                 if max_bytes is not None:
-                    if os.fstat(fh.fileno()).st_size > max_bytes:
+                    if st.st_size > max_bytes:
                         return None
                     raw = fh.read(max_bytes + 1)
                     if len(raw) > max_bytes:
@@ -230,7 +282,10 @@ def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any
 def read_bounded_bytes(path: Path, max_bytes: int) -> bytes:
     """Read `path` up to `max_bytes`, failing before allocating if the file size or content exceeds the cap."""
     with open(path, "rb") as fh:
-        if os.fstat(fh.fileno()).st_size > max_bytes:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a regular file")
+        if st.st_size > max_bytes:
             raise ValueError("file exceeds size limit")
         raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
@@ -244,6 +299,8 @@ def sha256_file(path: Path) -> str:
 
     h = hashlib.sha256()
     with open(path, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise OSError("not a regular file")
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
@@ -258,7 +315,9 @@ def write_atomic(path: Path, data: bytes) -> bool:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
             try:
-                os.chmod(tmp, os.stat(path).st_mode)  # mkstemp makes 0600: keep the replaced file's permissions
+                st = os.lstat(path)
+                if not _is_reparse_or_symlink(st) and stat.S_ISREG(st.st_mode):
+                    os.chmod(tmp, stat.S_IMODE(st.st_mode))  # mkstemp makes 0600: keep the replaced file's permissions
             except OSError:
                 pass
             for attempt in range(3):
@@ -296,6 +355,13 @@ def _supports_dir_fd_confinement() -> bool:
     return bool(getattr(os, "O_DIRECTORY", 0) and getattr(os, "O_NOFOLLOW", 0) and {os.open, os.replace, os.unlink} <= sfd)
 
 
+_WIN_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
 def _validate_rel_parts(rel: Path) -> Tuple[str, ...]:
     """Validate that `rel` is a clean relative path without traversal, drive letters, or NUL bytes."""
     raw = str(rel)
@@ -304,6 +370,11 @@ def _validate_rel_parts(rel: Path) -> Tuple[str, ...]:
     parts = rel.parts
     if not parts or any(p in ("", ".", "..") or ":" in p for p in parts):
         raise PermissionError("outside_root")
+    if os.name == "nt":
+        for p in parts:
+            stem = p.split(".", 1)[0].rstrip(" .").upper()
+            if stem in _WIN_RESERVED_NAMES:
+                raise PermissionError("outside_root")
     return parts
 
 
@@ -780,12 +851,18 @@ _GIT_STRIP_ENV = (
     "GIT_TEMPLATE_DIR",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_SYSTEM",
     "GIT_SSH",
     "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
     "GIT_PROXY_COMMAND",
     "GIT_PAGER",
     "PAGER",
     "GIT_CONFIG",
+    "GIT_EDITOR",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
 )
 
 _GIT_HARDEN_CONFIG = (
@@ -793,6 +870,9 @@ _GIT_HARDEN_CONFIG = (
     f"core.hooksPath={os.devnull}",
     "core.sshCommand=false",
     "core.pager=cat",
+    "core.editor=false",
+    "core.askPass=",
+    "core.alternateRefsCommand=",
     "core.symlinks=false",
     "diff.external=",
     "diff.mnemonicPrefix=false",
@@ -801,6 +881,9 @@ _GIT_HARDEN_CONFIG = (
     "filter.lfs.process=",
     "filter.lfs.smudge=",
     "filter.lfs.clean=",
+    "gpg.program=false",
+    "gpg.ssh.program=false",
+    "gpg.x509.program=false",
     *(("core.autocrlf=input",) if os.name == "nt" else ()),
 )
 

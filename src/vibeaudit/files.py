@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
-from .store import loads_json, run_git
+from .store import loads_json, read_confined_bytes, run_git
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "bower_components", "jspm_packages", "vendor",
@@ -332,7 +332,11 @@ class SourceFile:
                     data = self.overlay
                 else:
                     with open(self.path, "rb") as fh:
-                        sig = _stat_signature(os.fstat(fh.fileno()))
+                        fstat = os.fstat(fh.fileno())
+                        if not stat.S_ISREG(fstat.st_mode):
+                            self.skip_reason = "read_error"
+                            return None
+                        sig = _stat_signature(fstat)
                         if sig != self.signature:
                             self.changed = self.signature is not None and sig[:2] != self.signature[:2]
                             # another file than the one discovered: a link put in its place (or in place of one of
@@ -429,10 +433,12 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
-def read_ignore_file(path: Path) -> List[str]:
+def read_ignore_file(path: Path, root: Optional[Path] = None) -> List[str]:
+    base = root if root is not None else path.parent
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+        rel = path.relative_to(base)
+        lines = read_confined_bytes(base, rel, 1 * 1024 * 1024).decode("utf-8", errors="replace").splitlines()
+    except (OSError, ValueError):
         return []
     return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
@@ -448,7 +454,7 @@ def gitignore_covers(root: Path, rel: str) -> bool:
     for depth in range(len(parts)):
         base = "/".join(parts[:depth])
         sub = "/".join(parts[depth:])
-        for pat in read_ignore_file(root / base / ".gitignore" if base else root / ".gitignore"):
+        for pat in read_ignore_file(root / base / ".gitignore" if base else root / ".gitignore", root):
             if pat.startswith("!"):
                 if _matches(sub, [pat[1:]]):
                     ignored = False
@@ -533,7 +539,7 @@ class Project:
     def _discover(self, previous: Optional[Dict[str, "SourceFile"]] = None) -> None:
         disk_ignore = (
             self.ignore_lines if self.ignore_lines is not None
-            else (read_ignore_file(self.root / ".vibeauditignore") if self.ignore_file else [])
+            else (read_ignore_file(self.root / ".vibeauditignore", self.root) if self.ignore_file else [])
         )
         self.excludes = self._base_excludes + disk_ignore + ["vibeaudit-report*"]
         self.tracked, self.untracked, self.binary = set(), set(), set()
@@ -664,10 +670,8 @@ class Project:
             self._by_rel[rel] = sf
         # unsaved content for a file that does not exist yet (an agent about to write it): same rules as above
         for rel in sorted(set(self.overlays) - set(self._by_rel)):
-            parts = rel.split("/")
-            if (self.root / rel).exists() or any(p in SKIP_DIRS for p in parts[:-1]) or self._in_venv(parts) \
-                    or _matches(rel, self.excludes) or os.path.splitext(rel)[1].lower() in BINARY_EXTS:
-                continue  # on disk, but left out by the rules above
+            if self._skip_overlay_rel(rel):
+                continue  # on disk, unsafe path, or left out by the rules above
             overlay = self.overlays[rel]
             sig = ("overlay", len(overlay), hash(overlay))
             sf = previous.get(rel) if previous else None
@@ -676,6 +680,17 @@ class Project:
                 sf.signature, sf.overlay = sig, overlay
             self.files.append(sf)
             self._by_rel[rel] = sf
+
+    def _skip_overlay_rel(self, rel: str) -> bool:
+        parts = rel.split("/")
+        return (
+            not_relative(rel)
+            or (self.root / rel).exists()
+            or any(p in SKIP_DIRS for p in parts[:-1])
+            or self._in_venv(parts)
+            or _matches(rel, self.excludes)
+            or os.path.splitext(rel)[1].lower() in BINARY_EXTS
+        )
 
     def _in_venv(self, parts: List[str]) -> bool:
         """True when a parent folder is a Python virtual environment (it has pyvenv.cfg)."""

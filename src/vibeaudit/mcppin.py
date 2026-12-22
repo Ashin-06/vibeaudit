@@ -26,7 +26,7 @@ from .agentmap import ACTIONS, NETWORK, AgentMap
 from .files import Project
 from .mcp_probe import printable
 from .mcpscan import NEEDS_AUTHZ, VALUE_FLAGS
-from .store import loads_json, read_bounded_bytes
+from .store import _validate_rel_parts, loads_json, read_bounded_bytes, verify_confined_path, write_atomic
 
 LOCK_NAME = "mcp-manifest.lock.json"
 MAX_CONFIG_BYTES = 10 * 1024 * 1024
@@ -55,11 +55,9 @@ HIGH_IMPACT = {"shell", "file write", "payment", "database"}
 
 
 def _sha(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    from .store import sha256_file
+
+    return sha256_file(Path(path))
 
 
 def _local(argv: List[str]) -> Optional[str]:
@@ -85,11 +83,13 @@ def _image(argv: List[str]) -> str:
 
 
 def _image_digest(runtime: str, image: str) -> str:
+    if not image or image.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in image):
+        return ""
     if "@sha256:" in image:
         return image.split("@", 1)[1]
     try:  # the local image ID (a SHA-256 of the image config): it changes whenever the tag points at another image
-        out = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,  # noqa: S603
-                             text=True, timeout=20, check=False)
+        out = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", image],  # noqa: S603
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.strip() if out.returncode == 0 else ""
@@ -240,13 +240,13 @@ def consent(sources: Dict[str, Dict[str, Any]], base: str, origin: str, allow_ex
     import shlex
     import sys
 
-    print(f"vibeaudit: {origin} asks to start these commands on this machine:", file=sys.stderr)
+    print(f"vibeaudit: {printable(origin, 200)} asks to start these commands on this machine:", file=sys.stderr)
     for label, source in sources.items():
         try:
             argv = command(source, base)[0]
         except PinError as e:
             argv = [f"<{e}>"]
-        print(f"  {label}: {shlex.join(argv)}", file=sys.stderr)
+        print(f"  {printable(label, 200)}: {printable(shlex.join(argv), 2000)}", file=sys.stderr)
     if allow_exec:
         return True
     if not (sys.stdin and sys.stdin.isatty()):
@@ -272,7 +272,15 @@ def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
 
 def _resolve(source: Dict[str, Any], base: str) -> Tuple[List[str], Dict[str, str]]:
     if "config" in source:
-        path = os.path.join(base, source["config"])
+        cfg_rel = source["config"]
+        if not isinstance(cfg_rel, str) or not cfg_rel.strip():
+            raise PinError("invalid MCP config path")
+        try:
+            _validate_rel_parts(Path(cfg_rel))
+            confined = verify_confined_path(Path(base), Path(cfg_rel), must_be_file=True)
+        except (PermissionError, OSError, ValueError):
+            raise PinError(f"MCP config path escapes lockfile directory or is a symlink: {cfg_rel}") from None
+        path = str(confined)
         servers = config_servers(path)
         if source.get("server") not in servers:
             raise PinError(f"server `{source.get('server')}` is no longer a stdio server in {path}")
@@ -510,9 +518,9 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
     except PinError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
-    with open(output, "w", encoding="utf-8") as fh:
-        json.dump(lock, fh, indent=2, sort_keys=True)
-        fh.write("\n")
+    if not write_atomic(Path(output), (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode("utf-8")):
+        print(f"vibeaudit: cannot write {output}", file=sys.stderr)
+        return 2
     for label, s in lock["servers"].items():
         print(f"pinned {label}: {len(s['tools'])} tools ({printable(s['server']['name'] or 'unnamed', 80)} {printable(s['server']['version'], 80)})"
               + ("" if s["implementation_inspected"] else "; source not local, capabilities from the definitions only"))

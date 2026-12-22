@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -1550,8 +1549,10 @@ for _rid, _asi in AGENTIC.items():
 def _evidence() -> Dict[str, dict]:
     from importlib import resources
 
+    from .store import loads_json
+
     try:
-        data: Dict[str, dict] = json.loads(resources.files("vibeaudit").joinpath("data", "rule_evidence.json")
+        data: Dict[str, dict] = loads_json(resources.files("vibeaudit").joinpath("data", "rule_evidence.json")
                                            .read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}

@@ -10,12 +10,17 @@ let client;
 function serverOptions() {
   const config = vscode.workspace.getConfiguration("vibeaudit");
   // machine-scoped settings: a cloned repository's .vscode/settings.json cannot change the program run here
-  const command = config.get("serverCommand", "vibeaudit");
-  const args = config.get("serverArgs", ["lsp"]);
+  const rawCommand = config.get("serverCommand", "vibeaudit");
+  const rawArgs = config.get("serverArgs", ["lsp"]);
+  const command = typeof rawCommand === "string" && rawCommand.trim() ? rawCommand : "vibeaudit";
+  const args = Array.isArray(rawArgs) && rawArgs.every((a) => typeof a === "string") ? rawArgs : ["lsp"];
   return { command, args, transport: TransportKind.stdio };
 }
 
 async function start(context) {
+  if (vscode.workspace.isTrusted === false) {
+    return;
+  }
   const languages = [
     "python", "javascript", "javascriptreact", "typescript", "typescriptreact", "vue", "svelte",
     "go", "java", "kotlin", "csharp", "rust", "php", "ruby", "dart", "swift", "elixir",

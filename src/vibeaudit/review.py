@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .model import SEVERITY_RANK, Finding
-from .store import loads_json, open_no_redirect, run_git, same_origin, validate_http_url
+from .store import loads_json, open_no_redirect, read_bounded_bytes, run_git, same_origin, validate_http_url
 
 MARKER = "<!-- vibeaudit:{} -->"
 MARKER_RX = re.compile(r"<!-- vibeaudit:([0-9a-f]{32}) -->\s*$")  # only at the very end of our own comments
@@ -83,7 +83,8 @@ def comment_for(f: Finding, fix_lines: Optional[Tuple[int, int, str]], prefix: s
         body += ["", neutralise(f.why)]
     if fix_lines is not None:
         new = fix_lines[2]
-        fence = "````" if "```" in new else "```"
+        longest = max((len(m.group(0)) for m in re.finditer(r"`{3,}", new)), default=2)
+        fence = "`" * (longest + 1)
         body += ["", "Suggested fix (from `vibeaudit fix`):", "", f"{fence}suggestion", new, fence]
     elif f.fix:
         body += ["", "Fix: " + neutralise(f.fix)]
@@ -226,15 +227,17 @@ def github_context(env: Dict[str, str]) -> Tuple[str, str, int, str]:
     repo = env.get("GITHUB_REPOSITORY", "")
     api = env.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     try:
-        event = loads_json(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        event = loads_json(read_bounded_bytes(Path(env["GITHUB_EVENT_PATH"]), 20 * 1024 * 1024).decode("utf-8"))
         pr = event["pull_request"]
         number, head = int(pr["number"]), str(pr["head"]["sha"])
     except (KeyError, OSError, ValueError, TypeError):
         raise ReviewError("not running for a pull request (GITHUB_EVENT_PATH has no pull_request)") from None
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ReviewError("GITHUB_REPOSITORY or the head commit is missing")
-    if not api.startswith("https://"):
-        raise ReviewError("GITHUB_API_URL must be https")
+    try:
+        api = validate_http_url(api)
+    except ValueError:
+        raise ReviewError("GITHUB_API_URL must be https") from None
     return api, repo, number, head
 
 

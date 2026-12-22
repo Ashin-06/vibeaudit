@@ -87,7 +87,7 @@ def render(res) -> str:
     """Render a CycloneDX 1.6 JSON AI Bill of Materials for the audited project."""
     inv = res.meta.get("ai_inventory")
     if inv is None:
-        inv = collect(Project(Path(res.root)), res.meta.get("stack") or [])
+        inv = collect(Project(Path(res.root), ignore_file=not bool(res.meta.get("no_config"))), res.meta.get("stack") or [])
     components: List[Dict[str, Any]] = []
     for p in inv.get("providers", []):
         components.append({"type": "library", "name": p, "properties": [{"name": "vibeaudit:ai:kind", "value": "sdk"}]})

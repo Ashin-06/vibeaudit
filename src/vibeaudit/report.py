@@ -10,12 +10,14 @@ import secrets
 import sys
 import urllib.parse
 from collections import Counter
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__, compliance, coverage
 from .agentmap import TIER_CAPABILITY, TIER_LABELS
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, evidence_summary, flow_trace
 from .rules import CATEGORIES, RULES, SECURITY_SEVERITY, evidence_state
+from .store import loads_json, write_atomic
 
 # a stable rule that has not yet shown 5 labelled held-out findings at 90%: see STABILITY.md#legacy-evidence
 LEGACY_NOTE = " (rule with legacy evidence: stable before promotion records, being revalidated)"
@@ -679,12 +681,12 @@ def render_sarif(res: Result) -> str:
 def _md(s: str) -> str:
     """Text from the scanned code as inert Markdown: no HTML tags, no links, no table breaks."""
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return re.sub(r"([\\`*_\[\]|])", r"\\\1", s).replace("\n", " ")
+    return re.sub(r"([\\`*_\[\]|])", r"\\\1", s).replace("\r", " ").replace("\n", " ")
 
 
 def _code(s: str) -> str:
     """A file location as an inline code span (where Markdown and HTML are inert) that cannot be closed early."""
-    return "`" + s.replace("`", "'").replace("\n", " ") + "`"
+    return "`" + s.replace("`", "'").replace("\r", " ").replace("\n", " ") + "`"
 
 
 def render_markdown(res: Result) -> str:
@@ -775,7 +777,7 @@ def render_markdown(res: Result) -> str:
             if evidence_summary(f.evidence):
                 out += [f"Flow: {_code(evidence_summary(f.evidence))}", ""]
             if f.snippet:
-                out += ["```", f.snippet.replace("```", "'''"), "```", ""]
+                out += ["```", f.snippet.replace("\r\n", "\n").replace("\r", "\n").replace("```", "'''"), "```", ""]
             out += [
                 f"- **Confidence:** {f.confidence or 'high'}{LEGACY_NOTE if _legacy(f.rule_id) else ''}",
                 f"- **Verification:** {f.verification_status}",
@@ -1014,12 +1016,15 @@ def render_badge(res: Result) -> str:
     lw, vw = 6 * len(label) + 12, 7 * len(value) + 12
     # green is for complete scans: a good grade on part of the code is shown in grey
     color = BADGE_COLORS["N/A"] if partial and res.grade in "AB" else BADGE_COLORS.get(res.grade, "#757575")
+    e_label = html.escape(label, quote=True)
+    e_value = html.escape(value, quote=True)
+    e_color = html.escape(color, quote=True)
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{lw + vw}" height="20" role="img" aria-label="{label}: {value}">'
-        f'<title>{label}: {value}</title>'
-        f'<rect width="{lw}" height="20" fill="#555"/><rect x="{lw}" width="{vw}" height="20" fill="{color}"/>'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{lw + vw}" height="20" role="img" aria-label="{e_label}: {e_value}">'
+        f'<title>{e_label}: {e_value}</title>'
+        f'<rect width="{lw}" height="20" fill="#555"/><rect x="{lw}" width="{vw}" height="20" fill="{e_color}"/>'
         f'<g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">'
-        f'<text x="{lw / 2}" y="14">{label}</text><text x="{lw + vw / 2}" y="14">{value}</text></g></svg>\n'
+        f'<text x="{lw / 2}" y="14">{e_label}</text><text x="{lw + vw / 2}" y="14">{e_value}</text></g></svg>\n'
     )
 
 
@@ -1077,7 +1082,7 @@ def render_junit(res: Result) -> str:
 def render_aibom(res: Result) -> str:
     from . import aibom
 
-    return json.dumps(_utf8(json.loads(aibom.render(res))), indent=2) + "\n"
+    return json.dumps(_utf8(loads_json(aibom.render(res))), indent=2) + "\n"
 
 
 def render_txt(res: Result) -> str:
@@ -1116,14 +1121,13 @@ def write_report(res: Result, fmt: str, path: str) -> None:
         if path == "-":
             sys.stdout.buffer.write(text)
             return
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "wb") as bfh:
-            bfh.write(text)
+        if not write_atomic(Path(path), text):
+            raise OSError(f"cannot write report to {path}")
         return
     if path == "-":
         sys.stdout.write(text)
         return
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     # errors="replace": file names that are not valid UTF-8 must not abort the report.
-    with open(path, "w", encoding="utf-8", errors="replace", newline="\n") as fh:
-        fh.write(text)
+    data = text.replace("\r\n", "\n").encode("utf-8", errors="replace")
+    if not write_atomic(Path(path), data):
+        raise OSError(f"cannot write report to {path}")

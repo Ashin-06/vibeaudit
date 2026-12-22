@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import config, plugins
 from .model import SEVERITIES
 from .rules import CATEGORIES, RULES
+from .store import verify_confined_path
 
 
 def run_rule(rule: str, sample: str) -> Dict[str, Any]:
@@ -87,9 +88,18 @@ def validate(root: Path, explicit: Optional[str], plugin_specs: Sequence[str], p
             if name not in RULES and name not in CATEGORIES and ":" not in name:
                 errors.append(f"{path}: `disable` names an unknown rule or category: {name}")
         if cfg.get("baseline") and path:
-            base = Path(path).parent / str(cfg["baseline"])
-            if read_baseline(str(base)) is None:
-                errors.append(f"{path}: the baseline {base} is missing or not a JSON report")
+            base_dir = Path(path).parent
+            rel_base = Path(str(cfg["baseline"]))
+            try:
+                verify_confined_path(base_dir, rel_base, must_be_file=True)
+            except FileNotFoundError:
+                errors.append(f"{path}: the baseline {base_dir / rel_base} is missing or not a JSON report")
+            except (PermissionError, OSError):
+                errors.append(f"{path}: the baseline {rel_base} is a symlink or outside the project directory")
+            else:
+                base = base_dir / rel_base
+                if read_baseline(str(base)) is None:
+                    errors.append(f"{path}: the baseline {base} is missing or not a JSON report")
     except config.ConfigError as e:
         errors.append(str(e))
     try:

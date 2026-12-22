@@ -37,7 +37,7 @@ _FALLBACK_MODELS = {
 def default_models() -> Dict[str, str]:
     try:
         raw = resources.files("vibeaudit").joinpath("data", "llm_models.json").read_text(encoding="utf-8")
-        loaded = json.loads(raw)
+        loaded = loads_json(raw)
         if isinstance(loaded, dict):
             return {k: str(loaded.get(k) or v) for k, v in _FALLBACK_MODELS.items()}
     except (OSError, ValueError):
@@ -100,10 +100,20 @@ def _post(url: str, headers: Dict[str, str], body: dict) -> dict:
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise LLMError(f"HTTP {e.code} redirect from provider blocked to protect credentials") from None
-        detail = e.read().decode("utf-8", "replace")[:300]
+        detail = e.read(4096).decode("utf-8", "replace")[:300]
         raise LLMError(f"HTTP {e.code} from provider: {detail}") from None
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise LLMError(f"request failed: {e}") from None
+
+
+def _validate_model_id(name: str, model: str) -> str:
+    if not isinstance(model, str) or not model or ".." in model or any(
+        ord(ch) <= 32 or ord(ch) == 127 or ch in "?#" for ch in model
+    ):
+        raise LLMError(f"invalid model id {model!r}")
+    if name == "gemini" and ("/" in model or "\\" in model or ":" in model):
+        raise LLMError(f"invalid Gemini model id {model!r}")
+    return model
 
 
 class Provider:
@@ -113,7 +123,7 @@ class Provider:
         self.name = name
         # keys come from the environment only: never from a .env in the scanned project, which an attacker controls
         self.key = api_key or next((os.environ[e] for e in PROVIDERS[name]["env"] if os.environ.get(e)), None)
-        self.model = model or os.environ.get("VIBEAUDIT_LLM_MODEL") or PROVIDERS[name]["model"]
+        self.model = _validate_model_id(name, str(model or os.environ.get("VIBEAUDIT_LLM_MODEL") or PROVIDERS[name]["model"]))
         default_base = OPENROUTER_BASE_URL if name == "openrouter" else "https://api.openai.com/v1"
         env_base = os.environ.get("OPENAI_BASE_URL") if name == "openai" else None
         self.base_url = (base_url or env_base or default_base).rstrip("/")
@@ -133,7 +143,7 @@ class Provider:
             try:
                 parts = data["candidates"][0]["content"]["parts"]
                 return "".join(p.get("text", "") for p in parts if not p.get("thought"))
-            except (KeyError, IndexError, TypeError):
+            except (KeyError, IndexError, TypeError, AttributeError):
                 raise LLMError("unexpected Gemini response") from None
         if self.name == "anthropic":
             data = _post("https://api.anthropic.com/v1/messages",
@@ -142,7 +152,7 @@ class Provider:
                           "messages": [{"role": "user", "content": prompt}]})
             try:
                 return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
-            except (KeyError, TypeError):
+            except (KeyError, TypeError, AttributeError):
                 raise LLMError("unexpected Anthropic response") from None
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         data = _post(self.base_url + "/chat/completions", headers,
@@ -150,7 +160,7 @@ class Provider:
                       "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]})
         try:
             return data["choices"][0]["message"]["content"] or ""
-        except (KeyError, IndexError, TypeError):
+        except (KeyError, IndexError, TypeError, AttributeError):
             raise LLMError("unexpected OpenAI-compatible response") from None
 
 

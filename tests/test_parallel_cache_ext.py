@@ -87,7 +87,7 @@ def test_parallel_worker_exception_falls_back_sequentially_without_partial_leak(
             self._fn = fn
             self._args = args
 
-        def result(self):
+        def result(self, timeout=None):
             if self._task_name == fail_task:
                 raise exc_cls(exc_msg)
             return self._fn(*self._args)

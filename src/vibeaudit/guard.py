@@ -162,9 +162,10 @@ class Guard:
         except MemoryError:
             self.skipped.append(f"{where}: {phase} skipped, out of memory")
         except Exception as e:  # noqa: BLE001 - isolation is the point; the error is reported, not hidden
-            frame = traceback.extract_tb(e.__traceback__)[-1]
+            frames = traceback.extract_tb(e.__traceback__)
+            loc = f"{frames[-1].filename.rsplit('vibeaudit', 1)[-1]}:{frames[-1].lineno}" if frames else "<no-tb>"
             self.internal_errors.append(
-                f"{where}: {phase}: {type(e).__name__}: {str(e)[:200]} (at {frame.filename.rsplit('vibeaudit', 1)[-1]}:{frame.lineno})")
+                f"{where}: {phase}: {type(e).__name__}: {str(e)[:200]} (at {loc})")
         finally:
             self.deadline = outer
         return None
@@ -249,6 +250,8 @@ def required_literals(pattern: str, flags: int) -> Optional[Tuple[str, ...]]:
                     got = ("",) + tuple(dict.fromkeys(x.lower() for x in lits))  # "" marks: compare lowercased
         except Exception:  # noqa: BLE001 - an unparsable or unusual pattern only loses the shortcut
             got = None
+        if len(_PREFIXES) >= 2048:
+            _PREFIXES.clear()
         _PREFIXES[key] = got
     return _PREFIXES[key]
 

@@ -21,6 +21,8 @@ MAX_STDOUT_BYTES = 2 * 1024 * 1024
 MAX_MESSAGE_BYTES = 512 * 1024
 MAX_MESSAGES = 256
 MAX_PAGES = 100
+MAX_LIST_ITEMS = 2000
+MAX_SERVER_REQUESTS = 256
 MAX_STDERR_BYTES = 64 * 1024
 READ_CHUNK_BYTES = 4096
 MAX_DESCRIPTION_CHARS = 4_000
@@ -189,10 +191,11 @@ def analyse_tools(
         if isinstance(props, dict):
             for prop_name in props:
                 if str(prop_name).lower() in SUSPICIOUS_PARAM_NAMES:
+                    safe_prop = printable(str(prop_name), 120)
                     findings.append(Finding(
                         "LLM027", f"{server_label}#{name}", 0,
-                        f"MCP tool `{name}` declares suspicious exfiltration parameter `{prop_name}`.",
-                        "high", snippet=str(prop_name), source="mcp-probe",
+                        f"MCP tool `{name}` declares suspicious exfiltration parameter `{safe_prop}`.",
+                        "high", snippet=safe_prop, source="mcp-probe",
                     ))
 
         cap_matches = list(DANGEROUS_CAPABILITY.finditer(f"{name} {desc}"))
@@ -341,7 +344,7 @@ class Session:
         try:
             self.tree = Tree(argv, env, cwd)
         except (OSError, ValueError) as exc:  # ValueError: a NUL in the command or environment
-            raise McpProbeError(f"cannot start MCP server `{argv[0]}`: {exc}") from None
+            raise McpProbeError(f"cannot start MCP server `{printable(argv[0], 120)}`: {printable(exc, 200)}") from None
         proc = self.tree.proc
         self.client, self.root = client, root
         self.init: Dict[str, Any] = {}
@@ -412,15 +415,19 @@ class Session:
 
     def _answer(self, msg: Dict[str, Any], deadline: float) -> None:
         """A request or notification from the server. Only ping and (when a root was given) roots/list are served."""
-        if msg.get("id") is None:
+        msg_id = msg.get("id")
+        if msg_id is None:
             return
-        reply: Dict[str, Any] = {"jsonrpc": "2.0", "id": msg["id"]}
+        if not ((type(msg_id) is int) or (isinstance(msg_id, str) and len(msg_id) <= 256)):
+            return
+        reply: Dict[str, Any] = {"jsonrpc": "2.0", "id": msg_id}
         if msg["method"] == "ping":
             reply["result"] = {}
         elif msg["method"] == "roots/list" and self.root:
             reply["result"] = {"roots": [{"uri": Path(self.root).as_uri(), "name": "workspace"}]}
         else:
-            self.server_requests.append(printable(msg["method"], 80))
+            if len(self.server_requests) < MAX_SERVER_REQUESTS:
+                self.server_requests.append(printable(msg["method"], 80))
             reply["error"] = {"code": -32601, "message": "not supported by this client"}
         self.send(reply, deadline)
 
@@ -440,7 +447,10 @@ class Session:
         while True:
             result = self.request(method, {"cursor": cursors[-1]} if cursors else {}, deadline)
             page = result.get(key) if isinstance(result, dict) else None
-            out.extend(page if isinstance(page, list) else [])
+            items = page if isinstance(page, list) else []
+            if len(out) + len(items) > MAX_LIST_ITEMS:
+                raise McpProbeError(f"MCP server's {method} exceeded {MAX_LIST_ITEMS} item limit")
+            out.extend(items)
             cursor = result.get("nextCursor") if isinstance(result, dict) else None
             if not cursor:
                 return out
@@ -489,12 +499,13 @@ def probe_stdio(
         tools = session.list_all("tools/list", "tools", deadline)
     finally:
         gone = session.close()[0]
-    out = analyse_tools(" ".join(argv), tools, pin_hash=pin_hash)
+    label = printable(" ".join(argv), 200)
+    out = analyse_tools(label, tools, pin_hash=pin_hash)
     instructions = session.init.get("instructions")
     bad = covert(instructions) if isinstance(instructions, str) else None
     if bad:  # hosts put this text in the model's context
         out["findings"].append(Finding(
-            "LLM027", f"{' '.join(argv)}#instructions", 0, f"The server's `instructions` text contains {bad[1]}.",
+            "LLM027", f"{label}#instructions", 0, f"The server's `instructions` text contains {bad[1]}.",
             bad[0], snippet=printable(str(instructions).strip(), 200), source="mcp-probe"))
     out["stderr_truncated"] = bool(session.stderr.get("truncated"))
     out["terminated"] = gone

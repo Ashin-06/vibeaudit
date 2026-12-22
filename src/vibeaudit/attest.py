@@ -37,6 +37,7 @@ TIMEOUT = 120
 MAX_REPORT_BYTES = 50 * 1024 * 1024
 MAX_ATTESTATION_BYTES = 20 * 1024 * 1024
 MAX_SIG_BYTES = 1 * 1024 * 1024
+MAX_SIGNATURES = 16
 
 
 class AttestError(Exception):
@@ -52,6 +53,23 @@ def _safe_file_arg(value: str, label: str) -> str:
     if any(ch in value for ch in ("\r", "\n", "\x00")):
         raise AttestError(f"invalid {label}: {value!r}")
     return str(Path(value).resolve())
+
+
+def _strip_remote_creds(raw: str) -> str:
+    import urllib.parse
+
+    remote = raw.strip()
+    if "://" in remote:
+        try:
+            parts = urllib.parse.urlsplit(remote)
+        except ValueError:
+            return re.sub(r"(//)[^/]*@", r"\1", remote)
+        if parts.hostname:
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            netloc = f"{host}:{parts.port}" if parts.port is not None else host
+            return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+        return re.sub(r"(//)[^/]*@", r"\1", remote)
+    return re.sub(r"^[\w.-]+@([^:/]+):", r"https://\1/", remote)
 
 
 def _decode_ssh_sig(sig_obj: dict) -> bytes:
@@ -118,11 +136,11 @@ def statement(report_path: Path, repo: Path, fail_on: str = "high") -> dict:
     dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
     gating = [f for f in report["findings"] if isinstance(f, dict) and f.get("gates", True)
               and f.get("severity") in SEVERITIES and (fail_on != "none" and at_least(f["severity"], fail_on))]
-    remote = re.sub(r"(//)[^/@]*@", r"\1", _git(repo, "remote", "get-url", "origin"))  # never record credentials
-    remote = re.sub(r"^[\w.-]+@([^:/]+):", r"https://\1/", remote)
+    remote = _strip_remote_creds(_git(repo, "remote", "get-url", "origin"))  # never record credentials
     name = f"git+{remote}" if remote else f"git+{repo.resolve().name}"
     policy = {"fail_on": fail_on, "gates": "findings with gates=true (production context; preview rules only when severe)"}
     meta: dict = report["meta"] if isinstance(report.get("meta"), dict) else {}
+    summary_obj: dict = report["summary"] if isinstance(report.get("summary"), dict) else {}
     return {
         "_type": STATEMENT_TYPE,
         "subject": [{"name": name, "digest": {"gitCommit": commit}},
@@ -138,7 +156,7 @@ def statement(report_path: Path, repo: Path, fail_on: str = "high") -> dict:
                 json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}},
             "dataBundle": data_bundle(),
             "verificationResult": "FAILED" if gating else "PASSED",
-            "scan": {"counts": (report.get("summary") or {}).get("counts", {}), "gating_findings": len(gating),
+            "scan": {"counts": summary_obj.get("counts", {}), "gating_findings": len(gating),
                      "files_scanned": meta.get("files_scanned"), "offline": bool(meta.get("offline")),
                      "partial": bool(meta.get("internal_errors") or meta.get("skipped"))},
         },
@@ -150,6 +168,8 @@ def _run(cmd: List[str], data: Optional[bytes] = None) -> subprocess.CompletedPr
     if not shutil.which(cmd[0]):
         raise AttestError(f"`{cmd[0]}` is not installed")
     try:
+        if data is None:
+            return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)  # noqa: S603 - ssh-keygen/cosign, argv list
         return subprocess.run(cmd, input=data, capture_output=True, timeout=TIMEOUT, check=False)  # noqa: S603 - ssh-keygen/cosign, argv list
     except (OSError, subprocess.SubprocessError) as e:
         raise AttestError(f"`{cmd[0]}` failed: {e}") from None
@@ -160,6 +180,8 @@ def _validate_sig_list(raw_sigs: object) -> List[dict]:
         return []
     if not isinstance(raw_sigs, list) or not all(isinstance(s, dict) for s in raw_sigs):
         raise AttestError("malformed signatures list")
+    if len(raw_sigs) > MAX_SIGNATURES:
+        raise AttestError(f"too many signatures ({len(raw_sigs)} > {MAX_SIGNATURES})")
     return list(raw_sigs)
 
 
@@ -175,7 +197,7 @@ def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
             sig = Path(str(blob) + ".sig")
             if out.returncode or not sig.is_file():
                 raise AttestError("ssh-keygen could not sign: " + out.stderr.decode("utf-8", "replace").strip())
-            return {"keyid": f"ssh:{_ssh_fingerprint(safe_key)}", "sig": base64.b64encode(sig.read_bytes()).decode()}
+            return {"keyid": f"ssh:{_ssh_fingerprint(safe_key)}", "sig": base64.b64encode(read_bounded_bytes(sig, MAX_SIG_BYTES)).decode()}
         if method == "sigstore":
             bundle = Path(tmp) / "bundle.json"
             cosign_key = _safe_file_arg(key, "--key") if key else None
@@ -184,8 +206,11 @@ def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
             if out.returncode or not bundle.is_file():
                 raise AttestError("cosign could not sign: " + out.stderr.decode("utf-8", "replace").strip())
             doc = loads_json(read_bounded_bytes(bundle, MAX_ATTESTATION_BYTES).decode("utf-8"))
-            sig = doc.get("base64Signature") or (doc.get("messageSignature") or {}).get("signature", "")
-            return {"keyid": "sigstore" if not key else "cosign-key", "sig": sig, "sigstoreBundle": doc}
+            if not isinstance(doc, dict):
+                raise AttestError("cosign produced a malformed bundle")
+            msg_sig = doc.get("messageSignature")
+            sig_val = doc.get("base64Signature") or (msg_sig.get("signature", "") if isinstance(msg_sig, dict) else "")
+            return {"keyid": "sigstore" if not key else "cosign-key", "sig": sig_val, "sigstoreBundle": doc}
     raise AttestError(f"unknown signing method {method!r} (use ssh or sigstore)")
 
 
@@ -203,6 +228,32 @@ def envelope(stmt: dict, sign: Optional[str] = None, key: Optional[str] = None) 
 
 
 # ------------------------------------------------------------------ verification
+def _sigstore_bundle(sig_obj: dict) -> dict:
+    raw = sig_obj.get("sigstoreBundle")
+    if raw is not None and not isinstance(raw, dict):
+        raise AttestError("malformed sigstoreBundle")
+    return raw or {}
+
+
+def _verify_sigstore(s: dict, blob: Path, tmp: str, cert_identity: Optional[str], cert_issuer: Optional[str],
+                     key: Optional[str]) -> str:
+    kid = str(s.get("keyid", ""))
+    bundle = Path(tmp) / "bundle.json"
+    bundle.write_text(json.dumps(_sigstore_bundle(s)), encoding="utf-8")
+    if kid == "cosign-key":
+        if not key:
+            raise AttestError("a cosign key signature needs --key PUBLIC_KEY")
+        extra = ["--key", _safe_file_arg(key, "--key")]
+    else:
+        if not (cert_identity and cert_issuer):
+            raise AttestError("a sigstore signature needs --cert-identity and --cert-oidc-issuer")
+        extra = ["--certificate-identity", cert_identity, "--certificate-oidc-issuer", cert_issuer]
+    out = _run(["cosign", "verify-blob", "--bundle", str(bundle), *extra, str(blob)])
+    if out.returncode:
+        raise AttestError("sigstore signature check failed: " + out.stderr.decode("utf-8", "replace").strip())
+    return f"sigstore signature ({cert_identity or key})"
+
+
 def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[str] = None,
            cert_identity: Optional[str] = None, cert_issuer: Optional[str] = None, key: Optional[str] = None,
            allow_unsigned: bool = False) -> Tuple[dict, List[str]]:
@@ -218,7 +269,8 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
         raise AttestError("the payload is not base64-encoded JSON") from None
     if not isinstance(stmt, dict) or stmt.get("_type") != STATEMENT_TYPE or stmt.get("predicateType") != PREDICATE_TYPE:
         raise AttestError("the payload is not a vibeaudit scan statement")
-    if stmt.get("predicate", {}).get("verificationResult") not in ("PASSED", "FAILED"):
+    pred = stmt.get("predicate")
+    if not isinstance(pred, dict) or pred.get("verificationResult") not in ("PASSED", "FAILED"):
         raise AttestError("the statement has no verificationResult")
     _reject_cli_arg(identity, "--identity")
     _reject_cli_arg(cert_identity, "--cert-identity")
@@ -246,20 +298,7 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
                     raise AttestError("SSH signature check failed: " + out.stderr.decode("utf-8", "replace").strip())
                 checked.append(f"SSH signature by {identity} ({kid[4:] or 'key'})")
             elif kid in ("sigstore", "cosign-key"):
-                bundle = Path(tmp) / "bundle.json"
-                bundle.write_text(json.dumps(s.get("sigstoreBundle") or {}), encoding="utf-8")
-                if kid == "cosign-key":
-                    if not key:
-                        raise AttestError("a cosign key signature needs --key PUBLIC_KEY")
-                    extra = ["--key", _safe_file_arg(key, "--key")]
-                else:
-                    if not (cert_identity and cert_issuer):
-                        raise AttestError("a sigstore signature needs --cert-identity and --cert-oidc-issuer")
-                    extra = ["--certificate-identity", cert_identity, "--certificate-oidc-issuer", cert_issuer]
-                out = _run(["cosign", "verify-blob", "--bundle", str(bundle), *extra, str(blob)])
-                if out.returncode:
-                    raise AttestError("sigstore signature check failed: " + out.stderr.decode("utf-8", "replace").strip())
-                checked.append(f"sigstore signature ({cert_identity or key})")
+                checked.append(_verify_sigstore(s, blob, tmp, cert_identity, cert_issuer, key))
             else:
                 raise AttestError(f"unknown signature keyid {kid!r}")
     return stmt, checked

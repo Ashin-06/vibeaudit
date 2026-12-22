@@ -10,9 +10,12 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Optional, Set
 
+from .files import not_relative
 from .store import run_git
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+MAX_HUNK_LINES = 200_000
+MAX_FILE_LINES = 500_000
 
 # rel path -> changed line numbers in the new version, or None for "every line" (a new untracked file)
 Changes = Dict[str, Optional[Set[int]]]
@@ -50,7 +53,7 @@ def parse_diff(text: str) -> Changes:
             path = line[4:].strip()
             if path.startswith('"') and path.endswith('"'):  # git quotes paths with quotes or backslashes
                 path = path[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-            current = None if path == "/dev/null" else path
+            current = None if (path == "/dev/null" or not_relative(path)) else path
             if current is not None:
                 changes.setdefault(current, set())
             continue
@@ -58,9 +61,11 @@ def parse_diff(text: str) -> Changes:
         if m and current is not None:
             start = int(m.group(1))
             count = int(m.group(2)) if m.group(2) is not None else 1
+            count = min(count, MAX_HUNK_LINES)
             lines = changes[current]
-            if lines is not None:
-                lines.update(range(start, start + count))
+            if lines is not None and len(lines) < MAX_FILE_LINES:
+                room = MAX_FILE_LINES - len(lines)
+                lines.update(range(start, start + min(count, room)))
     return changes
 
 
@@ -70,14 +75,14 @@ def changed(root: Path, staged: bool = False, base: Optional[str] = None) -> Cha
     common = ["--relative", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--diff-filter=ACMR"]
     if staged:
         return parse_diff(_git(root, "diff", "--cached", *common))
-    if not base or base.startswith("-"):
+    if not base or base.startswith("-") or any(ch in base for ch in ("\x00", "\r", "\n")):
         # the revision can come from an MCP client; `--output=FILE` would make git write files
         raise DiffError(f"not a git revision: {base!r}")
     try:
         point = _git(root, "merge-base", base, "HEAD").strip()
     except DiffError:
         point = base  # no common history (or base is a plain commit): compare directly
-    changes = parse_diff(_git(root, "diff", *common, point))
+    changes = parse_diff(_git(root, "diff", *common, point, "--"))
     for rel in _git(root, "ls-files", "--others", "--exclude-standard").splitlines():
         if rel.strip():
             changes[rel.strip()] = None  # a new file that is not committed yet: every line is new

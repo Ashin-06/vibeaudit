@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shlex
 import sys
@@ -15,9 +16,45 @@ from . import __version__, compliance
 from .config import ConfigError
 from .config import load as load_config
 from .model import SEVERITIES, at_least
-from .report import EXTENSIONS, RENDERERS, Result, render_text, write_report
+from .report import EXTENSIONS, RENDERERS, Result, printable, render_text, write_report
 from .rules import CATEGORIES, RULES, confidence, known_limitations
-from .store import loads_json, read_bounded_bytes
+from .store import loads_json, read_bounded_bytes, read_confined_bytes, verify_confined_path, write_atomic
+
+
+def _md_cell(s: object) -> str:
+    return printable(str(s)).replace("|", "\\|").replace("`", "'")
+
+
+def _parse_positive_float(raw: Any, flag: str) -> Optional[float]:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        print(f"vibeaudit: {flag} must be a positive number of seconds", file=sys.stderr)
+        return None
+    val = float(raw)
+    if not math.isfinite(val) or val <= 0:
+        print(f"vibeaudit: {flag} must be a positive number of seconds", file=sys.stderr)
+        return None
+    return val
+
+
+def _write_output(path: str, content: str | bytes) -> None:
+    data = content if isinstance(content, bytes) else content.replace("\r\n", "\n").encode("utf-8")
+    if not write_atomic(Path(path), data):
+        raise OSError(f"cannot write {path}")
+
+
+def _write_regress_file(out_dir: str, name: str, text: str) -> Path:
+    from .files import not_relative
+
+    if not_relative(name):
+        raise ValueError(f"unsafe regression test path: {name!r}")
+    root = Path(out_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    verify_confined_path(root, Path(name), must_be_file=False)
+    dest = root / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not write_atomic(dest, text.encode("utf-8")):
+        raise OSError(f"cannot write regression test {name!r} inside {out_dir!r}")
+    return dest
 
 
 def _reconfigure_streams() -> None:
@@ -601,7 +638,7 @@ def cmd_feedback(a: argparse.Namespace) -> int:
         if a.output == "-":
             write_raw(code)
         else:
-            Path(a.output).write_bytes(code.encode("utf-8"))
+            _write_output(a.output, code)
             print(f"vibeaudit: wrote feedback tests to {a.output}", file=sys.stderr)
         return 0
     if a.verdict == "suggest-helpers":
@@ -619,8 +656,8 @@ def cmd_feedback(a: argparse.Namespace) -> int:
         entries = feedback.load(root)
         noisy = feedback.noisy_rules(root)
         for e in entries:
-            note = f"  ({e.get('note')})" if e.get("note") else ""
-            print(f"{e['verdict']:15} {e.get('rule', '?'):8} {e.get('file', '?')}:{e.get('line', '?')}{note}")
+            note = f"  ({printable(str(e.get('note')))})" if e.get("note") else ""
+            print(f"{printable(str(e['verdict'])):15} {printable(str(e.get('rule', '?'))):8} {printable(str(e.get('file', '?')))}:{e.get('line', '?')}{note}")
         for rule, counts in feedback.summary(root).items():
             demoted = f"  [demoted to preview: {noisy[rule][2]:.0%} FP]" if rule in noisy else ""
             print(f"{rule}: {counts['false-positive']} false positive, {counts['confirmed']} confirmed{demoted}")
@@ -683,10 +720,9 @@ def cmd_explain(a: argparse.Namespace) -> int:
         return 1
     out = []
     for f in chosen[:10]:
-        sf_path = Path(res.root) / f.file
         try:
-            text = sf_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-        except OSError:
+            text = read_confined_bytes(Path(res.root), Path(f.file), 5 * 1024 * 1024).decode("utf-8", errors="replace").replace("\r\n", "\n")
+        except (OSError, PermissionError, ValueError):
             text = ""
         out.append(explain.explain(f, text))
     if a.format == "json":
@@ -754,13 +790,14 @@ def cmd_regress(a: argparse.Namespace) -> int:
         return 1
     for name, text in files.items():
         if a.out:
-            os.makedirs(a.out, exist_ok=True)
-            dest = os.path.join(a.out, name)
-            with open(dest, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
-            print(f"wrote {dest}")
+            try:
+                dest = _write_regress_file(a.out, name, text)
+            except (OSError, PermissionError, ValueError) as e:
+                print(f"vibeaudit: {printable(str(e))}", file=sys.stderr)
+                return 2
+            print(f"wrote {printable(str(dest))}")
         else:
-            print(f"# ---- {name}\n{text}")
+            print(f"# ---- {printable(name)}\n{text}")
     return 0
 
 
@@ -777,11 +814,11 @@ def cmd_attest(a: argparse.Namespace) -> int:
             if a.commit and not commit.startswith(a.commit):
                 raise attest.AttestError(f"the attestation covers commit {commit}, not {a.commit}")
             for line in checked:
-                print(f"verified: {line}")
-            print(f"{pred['verificationResult']}: {pred.get('resourceUri', '')} scanned by vibeaudit "
-                  f"{pred.get('verifier', {}).get('version', {}).get('vibeaudit', '?')} with fail_on="
-                  f"{pred.get('policy', {}).get('content', {}).get('fail_on', '?')} "
-                  f"(data bundle {str(pred.get('dataBundle', {}).get('sha256', ''))[:16]}...)")
+                print(f"verified: {printable(line)}")
+            print(f"{printable(pred['verificationResult'])}: {printable(str(pred.get('resourceUri', '')))} scanned by vibeaudit "
+                  f"{printable(str(pred.get('verifier', {}).get('version', {}).get('vibeaudit', '?')))} with fail_on="
+                  f"{printable(str(pred.get('policy', {}).get('content', {}).get('fail_on', '?')))} "
+                  f"(data bundle {printable(str(pred.get('dataBundle', {}).get('sha256', ''))[:16])}...)")
             return 1 if a.require_pass and pred["verificationResult"] != "PASSED" else 0
         stmt = attest.statement(Path(a.report), Path(a.repo), a.fail_on)
         sign = a.sign or os.environ.get("VIBEAUDIT_ATTEST_SIGN") or None
@@ -793,7 +830,7 @@ def cmd_attest(a: argparse.Namespace) -> int:
     if a.output == "-":
         sys.stdout.write(text)
     else:
-        Path(a.output).write_text(text, encoding="utf-8")
+        _write_output(a.output, text)
     result = stmt["predicate"]["verificationResult"]
     print(f"vibeaudit: wrote {a.output if a.output != '-' else 'attestation'}: {result} at "
           f"{stmt['predicate']['commit']['sha'][:12]}" + ("" if env["signatures"] else
@@ -913,8 +950,7 @@ def _probe_supabase(a: argparse.Namespace) -> int:
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         report.write_report(out, a.format, a.output)
     return 1 if any(f.severity in ("critical", "high") for f in found) else 0
@@ -959,7 +995,7 @@ def cmd_agents(a: argparse.Namespace) -> int:
     if a.output == "-":
         sys.stdout.write(text)
     else:
-        Path(a.output).write_text(text, encoding="utf-8", newline="\n")
+        _write_output(a.output, text)
     return 1 if bad else 0
 
 
@@ -1012,13 +1048,12 @@ def cmd_probe(a: argparse.Namespace) -> int:
             lines = [
                 f"vibeaudit probe (mcp): {info['tools_count']} tools, {len(found)} findings, manifest_hash {info['manifest_hash']}"
             ]
-            lines += [f"  [{f.severity.upper()}] {f.rule_id} {f.file} - {f.message}" for f in found]
+            lines += [f"  [{f.severity.upper()}] {f.rule_id} {printable(f.file)} - {printable(f.message)}" for f in found]
             text = "\n".join(lines) + "\n"
             if a.output == "-":
                 sys.stdout.write(text)
             else:
-                with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(text)
+                _write_output(a.output, text)
         else:
             report.write_report(out, a.format, a.output)
         return 1 if found else 0
@@ -1048,7 +1083,7 @@ def cmd_probe(a: argparse.Namespace) -> int:
     try:
         from .files import Project
 
-        project = Project(Path(a.path))
+        project = Project(Path(a.path), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
         routes = res.routes + probe.plain_php_routes(project, res.routes) + probe.openapi_routes(project, res.routes)
         prober = probe.Prober(target, routes, auth, auth2, probe.system_prompts(project))
         found = prober.run()
@@ -1083,13 +1118,12 @@ def cmd_probe(a: argparse.Namespace) -> int:
             lines.append(f"  WARNING: {target.tls_warning}")
         if prober.auth_failed:
             lines.append("  WARNING: authentication did not take effect; signed-in checks did not run as signed in")
-        lines += [f"  {f.rule_id} {f.file}:{f.line}  {f.confirmed}" for f in shown]
+        lines += [f"  {f.rule_id} {printable(f.file)}:{f.line}  {printable(str(f.confirmed))}" for f in shown]
         text = "\n".join(lines) + "\n"
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         report.write_report(out, a.format, a.output)
     return 1 if shown else 0
@@ -1136,8 +1170,7 @@ def cmd_verify(a: argparse.Namespace) -> int:
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         write_report(out, a.format, a.output)
     return 1 if counts["dynamically_confirmed"] else 0
@@ -1183,18 +1216,18 @@ def cmd_routes(a: argparse.Namespace) -> int:
         print("| Method | Path | Auth | Rate limit | Validation | Owner check | Writes | AI call | Location | Anomalies |\n"
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for r in rows:
-            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {cell(r, 'auth')} | {cell(r, 'rate_limit')} | "
-                  f"{cell(r, 'validation')} | {cell(r, 'owner_check')} | {'yes' if r['writes_data'] else 'no'} | "
-                  f"{'yes' if r['calls_llm'] else 'no'} | {r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
+            print(f"| {'/'.join(r['methods'])} | `{_md_cell(r['path'])}` | {_md_cell(cell(r, 'auth'))} | {_md_cell(cell(r, 'rate_limit'))} | "
+                  f"{_md_cell(cell(r, 'validation'))} | {_md_cell(cell(r, 'owner_check'))} | {'yes' if r['writes_data'] else 'no'} | "
+                  f"{'yes' if r['calls_llm'] else 'no'} | {_md_cell(r['file'])}:{r['line']} | {_md_cell('; '.join(r['anomalies']) or '')} |")
         return code
     width = max([len(r["path"]) for r in rows] + [4])
     print(f"{'METHOD':10} {'PATH':{width}}  {'AUTH':11}  {'LIMIT':11}  {'VALID':11}  {'OWNER':11}  WRITES  AI   LOCATION")
     for r in rows:
-        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):11}  "
+        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {printable(r['path']):{width}}  {auth(r):11}  "
               f"{r['rate_limit']:11}  {r['validation']:11}  {r['owner_check']:11}  {'yes' if r['writes_data'] else 'no':6}  "
-              f"{'yes' if r['calls_llm'] else 'no':3}  {r['file']}:{r['line']}")
+              f"{'yes' if r['calls_llm'] else 'no':3}  {printable(r['file'])}:{r['line']}")
         for an in r["anomalies"]:
-            print(f"    ! {an}")
+            print(f"    ! {printable(an)}")
     print(f"\n{len(rows)} routes; {flagged} with anomalies (marked !).")
     return code
 
@@ -1223,7 +1256,7 @@ def cmd_map(a: argparse.Namespace) -> int:
         view = mapview.View(doc)
         text = view.overview(a.budget) if found is None else view.render(found, a.budget)
     if a.output:
-        Path(a.output).write_text(text, encoding="utf-8")
+        _write_output(a.output, text)
     else:
         sys.stdout.write(text)
     return 0 if found is None or found["status"] in ("found", "no_path") else 1
@@ -1251,7 +1284,7 @@ def cmd_impact(a: argparse.Namespace) -> int:
         return 2
     text = impact.to_json(rep) if a.format == "json" else impact.to_markdown(rep)
     if a.output:
-        Path(a.output).write_text(text + chr(10), encoding="utf-8")
+        _write_output(a.output, text + chr(10))
     else:
         print(text)
     return 1 if a.fail_on_weakened and impact.weakened(rep) else 0
@@ -1277,10 +1310,10 @@ def cmd_claims(a: argparse.Namespace) -> int:
         print(json.dumps([fd.as_dict() for fd in found], indent=2))
     else:
         for fd in found:
-            print(f"{fd.status.upper():<13} {fd.claim:<18} {fd.file}:{fd.line}  {fd.text}")
+            print(f"{fd.status.upper():<13} {fd.claim:<18} {printable(fd.file)}:{fd.line}  {printable(fd.text)}")
             for label, items in (("test", fd.tests), ("code", fd.code), ("contradicted by", fd.contradictions)):
                 for x in items or []:
-                    print(f"{'':<14}{label}: {x}")
+                    print(f"{'':<14}{label}: {printable(str(x))}")
         counts = {s: sum(fd.status == s for fd in found) for s in ("supported", "unsupported", "contradicted")}
         print(f"vibeaudit: {len(found)} claims: " + ", ".join(f"{n} {s}" for s, n in counts.items()), file=sys.stderr)
     bad = {"contradicted"} | ({"unsupported"} if a.fail_on == "unsupported" else set())
@@ -1325,7 +1358,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
             sys.stdout.write(text)
             return True
         try:
-            Path(a.report).write_text(text, encoding="utf-8")
+            _write_output(a.report, text)
         except OSError as e:
             print(f"vibeaudit: cannot write the report: {e}", file=sys.stderr)
             return False
@@ -1425,7 +1458,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
         text, n = fix.patches(Path(a.path), plan.skipped, provider, max(0, a.llm_max_requests),
                               lambda m: print(f"vibeaudit: {m}", file=sys.stderr))
         if n:
-            Path(a.patch).write_bytes(text.encode("utf-8"))
+            _write_output(a.patch, text)
             print(f"vibeaudit: wrote {n} model-generated patches to {a.patch}; review it, then `git apply {a.patch}`",
                   file=sys.stderr)
         else:
@@ -1516,7 +1549,7 @@ def cmd_policy(a: argparse.Namespace) -> int:
         rules = policy.load(Path(a.policy) if a.policy else (target if target.is_dir() else Path(".")) / policy.FILE)
         if target.is_dir():
             over = {"min_severity": "info", **({"offline": True} if a.offline else {})}
-            report = json.loads(render_json(scan(str(target), project_options(str(target), a.config, **over))))
+            report = loads_json(render_json(scan(str(target), project_options(str(target), a.config, **over))))
         else:
             report = loads_json(read_bounded_bytes(target, 50 * 1024 * 1024).decode("utf-8"))
         broken = policy.check(rules or {}, report if isinstance(report, dict) else {})
@@ -1601,10 +1634,12 @@ def _build_scan_options(
     scan_timeout_raw = pick(a.scan_timeout, "scan_timeout", None)
     scan_timeout: Optional[float] = None
     if scan_timeout_raw is not None:
-        if isinstance(scan_timeout_raw, bool) or not isinstance(scan_timeout_raw, (int, float)) or float(scan_timeout_raw) <= 0:
-            print("vibeaudit: --scan-timeout must be a positive number of seconds", file=sys.stderr)
+        scan_timeout = _parse_positive_float(scan_timeout_raw, "--scan-timeout")
+        if scan_timeout is None:
             return None
-        scan_timeout = float(scan_timeout_raw)
+    file_timeout = _parse_positive_float(pick(a.file_timeout, "file_timeout", 30.0), "--file-timeout")
+    if file_timeout is None:
+        return None
     jobs_raw = pick(a.jobs, "jobs", 0)
     if isinstance(jobs_raw, bool) or not isinstance(jobs_raw, int) or jobs_raw < 0:
         print("vibeaudit: --jobs must be a non-negative integer", file=sys.stderr)
@@ -1621,7 +1656,7 @@ def _build_scan_options(
         max_file_bytes=pick(a.max_file_size, "max_file_size", 1_000_000), llm=pick(a.llm, "llm", None),
         llm_model=pick(a.llm_model, "llm_model", None), llm_review=a.llm_review,
         llm_max_requests=max(0, pick(a.llm_max_requests, "llm_max_requests", 10)),
-        file_timeout=max(0.1, float(pick(a.file_timeout, "file_timeout", 30.0))), scan_timeout=scan_timeout,
+        file_timeout=max(0.1, file_timeout), scan_timeout=scan_timeout,
         auth_helpers=list(cfg.get("auth_helpers", [])), sanitizers=list(cfg.get("sanitizers", [])),
         public_paths=list(cfg.get("public_paths", [])), changes=changes, log=log,
         feedback=not a.no_config and not a.no_feedback and not bool(a.base),

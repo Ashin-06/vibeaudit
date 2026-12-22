@@ -22,7 +22,8 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from . import __version__, lockfiles
 from . import deps as D
 from .files import Project, _git
-from .store import loads_json
+from .report import printable
+from .store import loads_json, read_bounded_bytes, write_atomic
 
 PURL_TYPE = {"PyPI": "pypi", "npm": "npm", "Go": "golang", "Maven": "maven", "crates.io": "cargo", "NuGet": "nuget",
              "Packagist": "composer", "Pub": "pub", "RubyGems": "gem"}
@@ -406,7 +407,7 @@ def key_of(p: str) -> str:
 def load(path: str) -> Dict[str, Any]:
     """{packages: {key: {versions, licences}}, vulns: {(id, package)} or None} of a CycloneDX or SPDX JSON file, ours or
     another tool's. Raises ValueError for anything else."""
-    data = loads_json(Path(path).read_text(encoding="utf-8-sig"))
+    data = loads_json(read_bounded_bytes(Path(path), 50 * 1024 * 1024).decode("utf-8-sig"))
     d, lst, s = lockfiles._d, lockfiles._l, lockfiles._s
     packages: Dict[str, Dict[str, Set[str]]] = {}
     vulns: Optional[Set[Tuple[str, str]]] = None
@@ -472,14 +473,14 @@ GATES = {"added": "added", "removed": "removed", "changed": "changed", "licence"
 
 def diff_text(d: Dict[str, Any]) -> str:
     def vs(v: List[str]) -> str:
-        return ", ".join(v) or "none"
+        return ", ".join(printable(str(x)) for x in v) or "none"
 
-    lines = [f"+ {r['package']} {vs(r['versions'])}" for r in d["added"]]
-    lines += [f"- {r['package']} {vs(r['versions'])}" for r in d["removed"]]
-    lines += [f"~ {r['package']} {vs(r['old'])} -> {vs(r['new'])}" for r in d["changed"]]
-    lines += [f"licence: {r['package']} {vs(r['old'])} -> {vs(r['new'])}" for r in d["licences"]]
-    lines += [f"new vulnerability: {r['id']} in {r['package']}" for r in d["new_vulnerabilities"]]
-    lines += [f"no longer present: {r['id']} in {r['package']}" for r in d["fixed_vulnerabilities"]]
+    lines = [f"+ {printable(str(r['package']))} {vs(r['versions'])}" for r in d["added"]]
+    lines += [f"- {printable(str(r['package']))} {vs(r['versions'])}" for r in d["removed"]]
+    lines += [f"~ {printable(str(r['package']))} {vs(r['old'])} -> {vs(r['new'])}" for r in d["changed"]]
+    lines += [f"licence: {printable(str(r['package']))} {vs(r['old'])} -> {vs(r['new'])}" for r in d["licences"]]
+    lines += [f"new vulnerability: {printable(str(r['id']))} in {printable(str(r['package']))}" for r in d["new_vulnerabilities"]]
+    lines += [f"no longer present: {printable(str(r['id']))} in {printable(str(r['package']))}" for r in d["fixed_vulnerabilities"]]
     lines.append(f"{len(d['added'])} added, {len(d['removed'])} removed, {len(d['changed'])} changed, {len(d['licences'])} licence changes, " + (
         f"{len(d['new_vulnerabilities'])} new vulnerabilities." if d["vulnerabilities_compared"] else
         "vulnerabilities not compared (both files need them: `vibeaudit sbom --osv`)."))
@@ -497,8 +498,8 @@ def open_project(path: str, config: Optional[str], excludes: List[str]) -> Proje
 def write(out: str, body: str) -> None:
     if out == "-":
         sys.stdout.write(body)
-    else:
-        Path(out).write_bytes(body.encode("utf-8"))  # the same bytes on every OS
+    elif not write_atomic(Path(out), body.encode("utf-8")):  # the same bytes on every OS
+        raise OSError(f"cannot write {out}")
 
 
 def cli(a: Any) -> int:

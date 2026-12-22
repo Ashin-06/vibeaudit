@@ -8,13 +8,24 @@ disable rules or exclude paths. Use `--no-config` when the repository itself is 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import tomllib  # noqa: F401 - exposed for tests and callers
 
 from .model import SEVERITIES
-from .store import _validate_rel_parts, loads_toml, verify_confined_path
+from .store import (
+    MAX_JSON_FILE_BYTES,
+    _validate_rel_parts,
+    loads_toml,
+    read_bounded_bytes,
+    read_confined_bytes,
+    verify_confined_path,
+)
+
+MAX_CONFIG_BYTES = 1 * 1024 * 1024
+MAX_DRIFT_FILE_BYTES = 5 * 1024 * 1024
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "vibe-web": {"fail_on": "high", "min_severity": "low", "disable": []},
@@ -53,7 +64,7 @@ def _check(key: str, value: object, where: str) -> object:
         "string": isinstance(value, str),
         "boolean": isinstance(value, bool),
         "integer": isinstance(value, int) and not isinstance(value, bool) and value >= 0,
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0,
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0,
         "severity": value in SEVERITIES,
         "severity or none": value in SEVERITIES[:4] + ["none"],
         "score model": value in ("diminishing-v2", "linear-v1"),
@@ -91,8 +102,11 @@ def load(root: Path, explicit: Optional[str] = None) -> Tuple[Dict[str, Any], Op
         if not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
+            if explicit:
+                text = read_bounded_bytes(path, MAX_CONFIG_BYTES).decode("utf-8")
+            else:
+                text = read_confined_bytes(root, Path(path.name), MAX_CONFIG_BYTES).decode("utf-8")
+        except (OSError, PermissionError, ValueError, UnicodeDecodeError) as e:
             if path.name == "pyproject.toml" and not explicit:
                 continue
             raise ConfigError(f"{path}: cannot read TOML: {e}") from None
@@ -179,11 +193,15 @@ def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> D
     def ignore_lines(text: Optional[str]) -> set:
         return {ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
 
-    cur = root / ".vibeauditignore"
-    now = ignore_lines(cur.read_text(encoding="utf-8", errors="replace") if cur.is_file() else None)
+    def _read_opt(rel_path: Path, cap: int) -> Optional[str]:
+        try:
+            return read_confined_bytes(root, rel_path, cap).decode("utf-8", errors="replace")
+        except (OSError, PermissionError, ValueError):
+            return None
+
+    now = ignore_lines(_read_opt(Path(".vibeauditignore"), MAX_CONFIG_BYTES))
     settings += [{"setting": ".vibeauditignore", "added": p} for p in sorted(now - ignore_lines(_show(root, rev, ".vibeauditignore")))]
-    fb = root / ".vibeaudit" / "feedback.json"  # false-positive verdicts hide findings too
-    fb_now = fb.read_text(encoding="utf-8", errors="replace") if fb.is_file() else None
+    fb_now = _read_opt(Path(".vibeaudit") / "feedback.json", MAX_JSON_FILE_BYTES)  # false-positive verdicts hide findings too
     if fb_now is not None and fb_now.split() != (_show(root, rev, ".vibeaudit/feedback.json") or "").split():
         settings.append({"setting": ".vibeaudit/feedback.json", "added": "changed verdicts"})
 
@@ -193,13 +211,12 @@ def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> D
     except DiffError as e:
         raise ConfigError(f"--base {rev}: cannot compute changes: {e}") from None
     for rel, lines in sorted(changes.items()):
-        path = root / rel
-        if rel.lower().endswith(NOT_CODE) or not path.is_file():
+        if rel.lower().endswith(NOT_CODE):
             continue
         try:
-            text = path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            continue  # binary
+            text = read_confined_bytes(root, Path(rel), MAX_DRIFT_FILE_BYTES).decode("utf-8").splitlines()
+        except (OSError, PermissionError, ValueError, UnicodeDecodeError):
+            continue  # binary, symlink, oversized, or missing
         for n in sorted(lines) if lines is not None else range(1, len(text) + 1):
             if 0 < n <= len(text) and parse_suppression_meta(text[n - 1]) is not None:
                 suppressions.append({"file": rel, "line": n, "text": text[n - 1].strip()[:200]})

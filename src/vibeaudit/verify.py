@@ -21,6 +21,7 @@ Safety boundaries (docs/USAGE.md "vibeaudit verify"):
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -91,6 +92,25 @@ class Skip(Exception):
         self.missing = missing
 
 
+def _has_ctl(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def _check_header(k: str, v: str, source: str) -> Tuple[str, str]:
+    name, val = k.strip(), v.strip()
+    if not name or _has_ctl(name) or any(ch.isspace() for ch in name) or ":" in name:
+        raise ExploitError(f"{source} contains an invalid header name {k!r}")
+    if _has_ctl(val):
+        raise ExploitError(f"{source} contains control characters in header {name!r}")
+    return name, val
+
+
+def _single_line_ascii(text: object, limit: int = 120) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text))
+    cleaned = cleaned.encode("ascii", "replace").decode("ascii")
+    return re.sub(r" +", " ", cleaned).strip()[:limit]
+
+
 def load_users(path: Optional[str] = None) -> Dict[str, Dict[str, str]]:
     """Headers for the synthetic test users: user1 (owner), user2 (another user in the same tenant), other_tenant and
     admin. A JSON file {"user1": {"Header": "value"}, ...}, else VIBEAUDIT_USER1 / VIBEAUDIT_USER2 /
@@ -104,23 +124,33 @@ def load_users(path: Optional[str] = None) -> Dict[str, Dict[str, str]]:
         if not all(isinstance(u, dict) and all(isinstance(v, str) for v in u.values()) for u in users.values()):
             raise ExploitError('the users file must look like {"user1": {"Header": "value"}, "user2": {...}, '
                                '"other_tenant": {...}, "admin": {...}}')
-        return {k: dict(v) for k, v in users.items()}
+        out_file: Dict[str, Dict[str, str]] = {}
+        for user_key, hdrs in users.items():
+            out_file[user_key] = dict(_check_header(str(k), v, f"users file {user_key}") for k, v in hdrs.items())
+        return out_file
     out: Dict[str, Dict[str, str]] = {}
     for key, name in USER_KEYS.items():
-        hdrs: Dict[str, str] = {}
+        hdrs_env: Dict[str, str] = {}
         for line in os.environ.get(name, "").splitlines():
             if line.strip():
                 if ":" not in line:
                     raise ExploitError(f"{name} takes 'Header: value' lines, e.g. 'Authorization: Bearer test-user-1'")
                 k, v = line.split(":", 1)
-                hdrs[k.strip()] = v.strip()
-        out[key] = hdrs
+                hk, hv = _check_header(k, v, name)
+                hdrs_env[hk] = hv
+        out[key] = hdrs_env
     return out
 
 
 def make_target(url: str, allow_host: str = "", allow_writes: bool = False, rate: float = 5.0,
                 max_requests: int = 400) -> Target:
     """A Target for local hosts, or for the one host --allow-host names; read-only methods unless --allow-writes."""
+    if _has_ctl(allow_host):
+        raise ExploitError("allow_host contains control characters")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(float(rate)) or float(rate) <= 0:
+        raise ExploitError("rate must be a positive finite number")
+    if isinstance(max_requests, bool) or not isinstance(max_requests, int) or max_requests < 1:
+        raise ExploitError("max_requests must be a positive integer")
     try:
         validate_localhost(url)
         own = False
@@ -129,7 +159,7 @@ def make_target(url: str, allow_host: str = "", allow_writes: bool = False, rate
         if not allow_host or allow_host.lower() != name.lower():
             raise ExploitError(f"{e}. To test a staging app you own, pass --allow-host {name or 'HOST'}") from None
         own = True
-    t = Target(url, own, rate, max_requests)
+    t = Target(url, own, float(rate), max_requests)
     t.methods = READ_ONLY + (WRITES if allow_writes else ())
     return t
 
@@ -175,7 +205,8 @@ class Verifier:
         self.user1, self.user2 = user1 or {}, user2 or {}
         self.admin, self.other_tenant = admin or {}, other_tenant or {}
         self.burst = max(2, min(MAX_BURST, burst))
-        self.sustained_gap = max(0.0, min(2.0, sustained_gap))
+        gap = float(sustained_gap) if not isinstance(sustained_gap, bool) and isinstance(sustained_gap, (int, float)) and math.isfinite(float(sustained_gap)) else 1.0
+        self.sustained_gap = max(0.0, min(2.0, gap))
         self.local = not target.own
         self.secrets = [v for u in (self.user1, self.user2, self.admin, self.other_tenant) for v in u.values()]
         self.log: List[dict] = []
@@ -209,8 +240,9 @@ class Verifier:
     def run(self, findings: List[Finding]) -> Dict[str, int]:
         counts = {NOT_TESTED: 0, CONFIRMED: 0, REFUTED: 0, INCONCLUSIVE: 0}
         self.canary = Canary()
-        self.canary_file = self._canary_file() if self.local else None
+        self.canary_file = None
         try:
+            self.canary_file = self._canary_file() if self.local else None
             for f in findings:
                 f.verification = self.verify(f)
                 counts[f.verification["status"]] += 1
@@ -506,26 +538,35 @@ def docker_isolation_command(image: str, port: int, cmd: Optional[List[str]] = N
 def reproducible_test_case(finding: Finding, verification: Dict[str, object]) -> str:
     """Generate a self-contained plain-ASCII pytest regression test from redacted dynamic verification evidence."""
     safe_name = re.sub(r"[^a-z0-9_]+", "_", f"{finding.rule_id}_{finding.file}_{finding.line}".lower()).strip("_")
-    check = str(verification.get("check") or CHECKS.get(finding.rule_id) or "probe")
-    method = str(verification.get("method") or "GET").upper()
-    path = str(verification.get("path") or "/")
-    detail = str(verification.get("detail") or verification.get("summary") or "reproduced")
-    target = str(verification.get("target") or "http://127.0.0.1:8000")
-    safe_detail = detail.encode("ascii", "replace").decode("ascii")
+    check = _single_line_ascii(verification.get("check") or CHECKS.get(finding.rule_id) or "probe", 40)
+    raw_method = str(verification.get("method") or "GET").upper()
+    method = raw_method if re.fullmatch(r"[A-Z]{2,16}", raw_method) else "GET"
+    path = re.sub(r"[\x00-\x1f\x7f]+", "", str(verification.get("path") or "/"))
+    safe_rule = _single_line_ascii(finding.rule_id, 32)
+    safe_file = _single_line_ascii(finding.file, 160)
+    safe_detail = _single_line_ascii(verification.get("detail") or verification.get("summary") or "reproduced", 120)
+    target = re.sub(r"[\x00-\x1f\x7f]+", "", str(verification.get("target") or "http://127.0.0.1:8000"))
+    safe_path = path if path.startswith("/") else "/" + path
     return "\n".join([
         "import os",
         "import urllib.parse",
         "import urllib.request",
         "",
         "",
+        "class _NoRedirect(urllib.request.HTTPRedirectHandler):",
+        "    def redirect_request(self, req, fp, code, msg, headers, newurl):",
+        "        return None",
+        "",
+        "",
         f"def test_reproduce_{safe_name}():",
-        f"    # Rule {finding.rule_id} ({finding.file}:{finding.line}) [{check}]: {safe_detail[:120]}",
+        f"    # Rule {safe_rule} ({safe_file}:{int(finding.line)}) [{check}]: {safe_detail}",
         f"    base = os.environ.get('VIBEAUDIT_TARGET_URL', {json.dumps(target)})",
         "    parsed = urllib.parse.urlsplit(base)",
         "    assert parsed.scheme in ('http', 'https') and parsed.hostname in ('127.0.0.1', 'localhost', '::1')",
-        f"    url = base.rstrip('/') + {json.dumps(path if path.startswith('/') else '/' + path)}",
+        f"    url = base.rstrip('/') + {json.dumps(safe_path)}",
         f"    req = urllib.request.Request(url, method={json.dumps(method)})",
-        "    with urllib.request.urlopen(req, timeout=5) as resp:",
+        "    opener = urllib.request.build_opener(_NoRedirect())",
+        "    with opener.open(req, timeout=5) as resp:",
         "        assert resp.status < 400",
         "",
     ])

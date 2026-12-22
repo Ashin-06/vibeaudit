@@ -41,6 +41,7 @@ from .lexer import js_views, py_views
 
 PARALLEL_MIN_FILES = 64
 MAX_WORKERS = 4
+DEFAULT_WAVE_TIMEOUT = 600.0
 # task, findings, routes, skipped steps, internal errors, generated bundles, changed files, disk dependencies
 TaskResult = Tuple[str, List[Finding], List[Route], List[str], List[str], List[str], List[str], Dict[tuple, Any]]
 WAVE1_TASKS = ("js", "py_jvm", "other_langs", "secrets")
@@ -124,6 +125,7 @@ def _run_wave_task(
             int(worker_opts["max_file_bytes"]),
             prediscovered=worker_opts.get("prediscovered"),
             ignore_file=bool(worker_opts.get("ignore_file", True)),
+            ignore_lines=worker_opts.get("ignore_lines"),
         )
         files.DISK = project.disk
         GUARD.scale_to(len(project.files))
@@ -190,6 +192,7 @@ def run_parallel(
     worker_opts: Dict[str, Any] = {
         "excludes": list(opts.excludes),
         "ignore_file": not opts.no_config,
+        "ignore_lines": list(opts.ignore_lines) if getattr(opts, "ignore_lines", None) is not None else None,
         "max_file_bytes": int(opts.max_file_bytes),
         "file_timeout": float(opts.file_timeout),
         "auth_helpers": list(opts.auth_helpers),
@@ -198,6 +201,8 @@ def run_parallel(
         "cache": bool(opts.cache and store.ENABLED),
         "prediscovered": _export_discovered(project),
     }
+    scan_timeout = getattr(opts, "scan_timeout", None)
+    wave_timeout = max(60.0, float(scan_timeout)) if scan_timeout is not None else DEFAULT_WAVE_TIMEOUT
     root_str = str(project.root)
     workers = min(max(1, jobs), MAX_WORKERS)
     raw: List[Finding] = []
@@ -214,7 +219,7 @@ def run_parallel(
         results: Dict[str, TaskResult] = {}
         for name, fut in futs.items():
             try:
-                results[name] = fut.result()
+                results[name] = fut.result(timeout=wave_timeout)
             except Exception as exc:
                 for pending in futs.values():
                     pending.cancel()
@@ -238,7 +243,7 @@ def run_parallel(
                     ok=False,
                     fallback_reason="worker_error",
                     failed_task=task_name,
-                    error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {exc}); fell back to sequential execution",
+                    error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {str(exc)[:300]}); fell back to sequential execution",
                 )
             for name in WAVE1_TASKS:
                 _t, w_raw, w_routes, w_skip, w_err, w_gen, w_changed, w_disk = wave1_results[name]
@@ -261,7 +266,7 @@ def run_parallel(
                     ok=False,
                     fallback_reason="worker_error",
                     failed_task=task_name,
-                    error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {exc}); fell back to sequential execution",
+                    error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {str(exc)[:300]}); fell back to sequential execution",
                 )
             for name in WAVE2_TASKS:
                 _t, w_raw, _w_routes, w_skip, w_err, _w_gen, w_changed, w_disk = wave2_results[name]
@@ -274,7 +279,7 @@ def run_parallel(
         return ParallelOutcome(
             ok=False,
             fallback_reason="pool_error",
-            error=f"parallel worker pool failed ({type(exc).__name__}: {exc}); fell back to sequential execution",
+            error=f"parallel worker pool failed ({type(exc).__name__}: {str(exc)[:300]}); fell back to sequential execution",
         )
     if changed:
         # each worker reads the files itself, so some may have seen the old text and some the new one; one process

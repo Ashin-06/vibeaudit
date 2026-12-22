@@ -19,7 +19,6 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
-import json
 import re
 import sys
 from importlib import resources
@@ -83,7 +82,7 @@ def verify(message: bytes, signature: bytes, key: dict) -> bool:
 # ------------------------------------------------------------------ the feed file
 def public_key() -> Optional[dict]:
     try:
-        key = json.loads(resources.files("vibeaudit").joinpath("data", "feed_key.json").read_text(encoding="utf-8"))
+        key = loads_json(resources.files("vibeaudit").joinpath("data", "feed_key.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None  # a build made before the key was set up: only the shipped data is used
     return key if isinstance(key, dict) and isinstance(key.get("n"), str) and isinstance(key.get("e"), int) else None
@@ -109,6 +108,10 @@ def open_feed(raw: bytes, key: Optional[dict] = None) -> dict:
         if doc["format"] != FORMAT or not isinstance(doc["version"], int) or isinstance(doc["version"], bool) or doc["version"] < 0:
             raise FeedError(f"unknown feed format {doc['format']!r}")
         _when(doc["expires"])
+        if "created" in doc:
+            if not isinstance(doc["created"], str):
+                raise FeedError("created must be an ISO timestamp string")
+            _when(doc["created"])
         check_data(doc["data"])
     except (ValueError, KeyError, TypeError) as e:
         raise FeedError(f"the feed's contents are not valid ({e})") from None
@@ -177,7 +180,7 @@ def _warn(msg: str) -> None:
 
 
 def shipped() -> dict:
-    return json.loads(resources.files("vibeaudit").joinpath("data", "threat_data.json").read_text(encoding="utf-8"))
+    return loads_json(resources.files("vibeaudit").joinpath("data", "threat_data.json").read_text(encoding="utf-8"))
 
 
 def cached() -> Optional[dict]:

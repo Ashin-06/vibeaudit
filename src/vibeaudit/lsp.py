@@ -31,8 +31,14 @@ MAX_MESSAGE = 32 * 1024 * 1024  # bytes in one JSON-RPC message
 MAX_HEADER = 8192
 MAX_OPEN_DOCS = 500
 MAX_TOTAL_DOC_BYTES = 64 * 1024 * 1024
+MAX_INBOX_SIZE = 256
 DEBOUNCE = 0.25  # seconds without edits before a re-scan
 SEVERITY = {"critical": 1, "high": 1, "medium": 2, "low": 3, "info": 4}  # Error, Warning, Information, Hint
+
+
+def _is_remote_path(text: str) -> bool:
+    """True for UNC, device, //host, or NUL paths that could trigger remote auth or invalid resolution."""
+    return "\x00" in text or text.replace("\\", "/").startswith("//")
 
 
 class ProtocolError(Exception):
@@ -92,6 +98,7 @@ class Server:
         self.root: Optional[Path] = None
         self.watcher: Any = None
         self.docs: Dict[str, str] = {}  # rel -> buffer text of open documents
+        self._doc_bytes: Dict[str, int] = {}  # rel -> UTF-8 byte length of open buffer
         self.uris: Dict[str, str] = {}  # rel -> the URI the client used
         self.published: Dict[str, List[dict]] = {}
         self.findings: Dict[str, list] = {}  # rel -> findings of the last scan
@@ -106,13 +113,16 @@ class Server:
 
     def rel_of(self, uri: Any) -> Optional[str]:
         """The workspace-relative path of a file: URI inside the root, else None (never a path outside it)."""
-        if self.root is None or not isinstance(uri, str) or not uri.startswith("file:"):
+        if self.root is None or not isinstance(uri, str) or "\x00" in uri or not uri.startswith("file:"):
             return None
         parsed = urllib.parse.urlparse(uri)
         if parsed.netloc not in ("", "localhost"):
             return None  # UNC and remote hosts are not workspace files
         try:
-            path = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
+            raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+            if _is_remote_path(raw_path):
+                return None
+            path = Path(raw_path).resolve()
             rel = path.relative_to(self.root)
         except (ValueError, OSError):
             return None
@@ -318,19 +328,34 @@ class Server:
             out.append("\n".join(md))
         return out
 
-    def initialize(self, params: dict) -> dict:
-        from .watch import Watcher, main_options
-
+    def _safe_init_root(self, params: dict) -> Optional[Path]:
         folders = params.get("workspaceFolders")
         uri = (folders[0].get("uri") if isinstance(folders, list) and folders and isinstance(folders[0], dict)
                else params.get("rootUri"))
-        path = None
+        raw_path: Optional[str] = None
         if isinstance(uri, str) and uri.startswith("file:"):
-            path = Path(urllib.request.url2pathname(urllib.parse.unquote(urllib.parse.urlparse(uri).path)))
+            if "\x00" in uri:
+                return None
+            parsed = urllib.parse.urlparse(uri)
+            if parsed.netloc not in ("", "localhost"):
+                return None
+            raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
         elif isinstance(params.get("rootPath"), str):
-            path = Path(params["rootPath"])
-        if path is not None and path.is_dir():
-            self.root = path.resolve()
+            raw_path = params["rootPath"]
+        if not raw_path or _is_remote_path(raw_path):
+            return None
+        try:
+            path = Path(raw_path)
+            return path.resolve() if path.is_dir() else None
+        except (OSError, ValueError):
+            return None
+
+    def initialize(self, params: dict) -> dict:
+        from .watch import Watcher, main_options
+
+        resolved_root = self._safe_init_root(params)
+        if resolved_root is not None:
+            self.root = resolved_root
             try:
                 options = functools.partial(main_options, str(self.root), None, [], None)
                 self.watcher = Watcher(str(self.root), options(), options)
@@ -344,17 +369,22 @@ class Server:
                 "serverInfo": {"name": "vibeaudit", "version": __version__}}
 
     def _store_doc(self, rel: str, text: str) -> bool:
-        if len(text) > MAX_MESSAGE or len(text.encode("utf-8", "ignore")) > MAX_MESSAGE:
+        if len(text) > MAX_MESSAGE:
+            self.log(f"ignored oversized buffer update for {rel}")
+            return False
+        size_bytes = len(text.encode("utf-8", "ignore"))
+        if size_bytes > MAX_MESSAGE:
             self.log(f"ignored oversized buffer update for {rel}")
             return False
         if rel not in self.docs and len(self.docs) >= MAX_OPEN_DOCS:
             self.log(f"ignored buffer for {rel}: too many open documents ({MAX_OPEN_DOCS})")
             return False
-        used = sum(len(v) for k, v in self.docs.items() if k != rel)
-        if used + len(text) > MAX_TOTAL_DOC_BYTES:
+        used = sum(v for k, v in self._doc_bytes.items() if k != rel)
+        if used + size_bytes > MAX_TOTAL_DOC_BYTES:
             self.log(f"ignored buffer for {rel}: total open document buffer limit reached")
             return False
         self.docs[rel] = text
+        self._doc_bytes[rel] = size_bytes
         return True
 
     def document(self, method: str, params: dict) -> None:
@@ -374,6 +404,7 @@ class Server:
                 self._store_doc(rel, changes[-1]["text"])  # full sync: the last change is the whole document
         elif method == "textDocument/didClose":
             self.docs.pop(rel, None)
+            self._doc_bytes.pop(rel, None)
         self.dirty = True
         return None
 
@@ -392,7 +423,7 @@ def text_edits(before: str, after: str) -> List[dict]:
 
 def serve(stdin: IO[bytes], stdout: IO[bytes], log: Callable[[str], None] = lambda s: None) -> int:
     server = Server(stdout, log)
-    inbox: "queue.Queue[Optional[dict]]" = queue.Queue()
+    inbox: "queue.Queue[Optional[dict]]" = queue.Queue(maxsize=MAX_INBOX_SIZE)
 
     def reader() -> None:
         while True:
