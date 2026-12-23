@@ -261,7 +261,7 @@ def export(path: Path, osv: List[str], log: Callable[[str], None], fetch: Option
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
         for name, b in members.items():
             z.writestr(name, b)
-    if not write_atomic(path, buf.getvalue()):
+    if not write_atomic(path, buf.getvalue(), respect_umask=True):
         raise BundleError(f"cannot write {path}")
     log(f"wrote {path} ({len(buf.getvalue())} bytes, {len(members)} files)")
 

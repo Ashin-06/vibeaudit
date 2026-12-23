@@ -176,6 +176,17 @@ def _run_wave_task(
         store.ENABLED = previous_cache
 
 
+def _non_file_main_on_spawn() -> bool:
+    """True when running under spawn start method without a real `__main__.__file__`."""
+    import multiprocessing
+
+    main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+    start_method = multiprocessing.get_start_method(allow_none=True) or (
+        "spawn" if sys.platform in ("win32", "darwin") else "fork"
+    )
+    return start_method == "spawn" and main_file in (None, "<stdin>", "<string>")
+
+
 def run_parallel(
     project: Project,
     opts: Any,
@@ -186,8 +197,7 @@ def run_parallel(
     When worker execution or pool creation fails, discards any partial parallel results and returns
     `ParallelOutcome(ok=False, ...)` with diagnostics so callers fall back cleanly to sequential mode.
     """
-    main_file = getattr(sys.modules.get("__main__"), "__file__", None)
-    if main_file in (None, "<stdin>", "<string>"):
+    if _non_file_main_on_spawn():
         return ParallelOutcome(ok=False, fallback_reason="non_file_main")
     worker_opts: Dict[str, Any] = {
         "excludes": list(opts.excludes),

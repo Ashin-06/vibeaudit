@@ -306,7 +306,40 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def write_atomic(path: Path, data: bytes) -> bool:
+_UMASK_LOCK = threading.Lock()
+
+
+def _umask_file_mode() -> int:
+    """Return default regular-file mode adjusted for the current process umask."""
+    if os.name == "nt":
+        return 0o644
+    with _UMASK_LOCK:
+        um = os.umask(0o022)
+        os.umask(um)
+    return 0o666 & ~um
+
+
+def _apply_atomic_mode(tmp: str, path: Path, respect_umask: bool) -> None:
+    """Preserve an existing regular file's mode, or apply umask mode for new user-facing outputs."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if respect_umask and os.name != "nt":
+            try:
+                os.chmod(tmp, _umask_file_mode())
+            except OSError:
+                pass
+        return
+    except OSError:
+        return
+    if not _is_reparse_or_symlink(st) and stat.S_ISREG(st.st_mode):
+        try:
+            os.chmod(tmp, stat.S_IMODE(st.st_mode))  # mkstemp makes 0600: keep the replaced file's permissions
+        except OSError:
+            pass
+
+
+def write_atomic(path: Path, data: bytes, *, respect_umask: bool = False) -> bool:
     """Write via a temporary file and rename, so readers never see half a file. False if it failed."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,12 +347,7 @@ def write_atomic(path: Path, data: bytes) -> bool:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            try:
-                st = os.lstat(path)
-                if not _is_reparse_or_symlink(st) and stat.S_ISREG(st.st_mode):
-                    os.chmod(tmp, stat.S_IMODE(st.st_mode))  # mkstemp makes 0600: keep the replaced file's permissions
-            except OSError:
-                pass
+            _apply_atomic_mode(tmp, path, respect_umask)
             for attempt in range(3):
                 try:
                     os.replace(tmp, path)
@@ -350,9 +378,10 @@ def _is_reparse_or_symlink(st: os.stat_result) -> bool:
 
 
 def _supports_dir_fd_confinement() -> bool:
-    """True on POSIX platforms where O_DIRECTORY, O_NOFOLLOW, openat, replace, and unlink support dir_fd."""
+    """True on POSIX platforms where O_DIRECTORY, O_NOFOLLOW, openat, renameat, and unlinkat support dir_fd."""
     sfd: Any = getattr(os, "supports_dir_fd", set())
-    return bool(getattr(os, "O_DIRECTORY", 0) and getattr(os, "O_NOFOLLOW", 0) and {os.open, os.replace, os.unlink} <= sfd)
+    has_rename = os.replace in sfd or os.rename in sfd
+    return bool(getattr(os, "O_DIRECTORY", 0) and getattr(os, "O_NOFOLLOW", 0) and has_rename and {os.open, os.unlink} <= sfd)
 
 
 _WIN_RESERVED_NAMES = frozenset({
@@ -362,15 +391,16 @@ _WIN_RESERVED_NAMES = frozenset({
 })
 
 
-def _validate_rel_parts(rel: Path) -> Tuple[str, ...]:
+def _validate_rel_parts(rel: Path, *, windows: Optional[bool] = None) -> Tuple[str, ...]:
     """Validate that `rel` is a clean relative path without traversal, drive letters, or NUL bytes."""
+    is_win = (os.name == "nt") if windows is None else windows
     raw = str(rel)
-    if not raw or "\x00" in raw or rel.is_absolute() or (os.name == "nt" and ":" in raw):
+    if not raw or "\x00" in raw or rel.is_absolute() or (is_win and ":" in raw):
         raise PermissionError("outside_root")
     parts = rel.parts
     if not parts or any(p in ("", ".", "..") or ":" in p for p in parts):
         raise PermissionError("outside_root")
-    if os.name == "nt":
+    if is_win:
         for p in parts:
             stem = p.split(".", 1)[0].rstrip(" .").upper()
             if stem in _WIN_RESERVED_NAMES:

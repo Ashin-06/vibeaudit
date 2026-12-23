@@ -1121,7 +1121,7 @@ def write_report(res: Result, fmt: str, path: str) -> None:
         if path == "-":
             sys.stdout.buffer.write(text)
             return
-        if not write_atomic(Path(path), text):
+        if not write_atomic(Path(path), text, respect_umask=True):
             raise OSError(f"cannot write report to {path}")
         return
     if path == "-":
@@ -1129,5 +1129,5 @@ def write_report(res: Result, fmt: str, path: str) -> None:
         return
     # errors="replace": file names that are not valid UTF-8 must not abort the report.
     data = text.replace("\r\n", "\n").encode("utf-8", errors="replace")
-    if not write_atomic(Path(path), data):
+    if not write_atomic(Path(path), data, respect_umask=True):
         raise OSError(f"cannot write report to {path}")

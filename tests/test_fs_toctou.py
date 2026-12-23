@@ -192,7 +192,10 @@ def test_fix_apply_and_rollback_block_parent_swap_race(tmp_path, monkeypatch):
     # Now restore clean `pkg`, apply normally, then swap parent before rollback_detailed.
     if not store._supports_dir_fd_confinement():
         try:
-            os.rmdir(sub)
+            if sub.is_symlink():
+                os.unlink(sub)
+            else:
+                os.rmdir(sub)
         except OSError:
             pass
         (ws / "pkg_moved").rename(sub)

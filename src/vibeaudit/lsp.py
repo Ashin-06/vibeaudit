@@ -336,10 +336,13 @@ class Server:
         if isinstance(uri, str) and uri.startswith("file:"):
             if "\x00" in uri:
                 return None
-            parsed = urllib.parse.urlparse(uri)
-            if parsed.netloc not in ("", "localhost"):
+            try:
+                parsed = urllib.parse.urlparse(uri)
+                if parsed.netloc not in ("", "localhost"):
+                    return None
+                raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+            except (OSError, ValueError):
                 return None
-            raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
         elif isinstance(params.get("rootPath"), str):
             raw_path = params["rootPath"]
         if not raw_path or _is_remote_path(raw_path):

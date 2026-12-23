@@ -154,3 +154,57 @@ def test_aibom_render_honors_no_config(tmp_path, monkeypatch):
     out = aibom.render(res)
     assert seen["ignore_file"] is False
     assert "CycloneDX" in out
+
+
+def test_ci_fix_regressions_umask_validate_lsp_and_coverage(tmp_path, monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    from pathlib import Path
+
+    from vibeaudit import coverage, lsp, store
+
+    # 1. write_atomic default stays private on POSIX, respect_umask applies umask mode
+    calls: list[int] = []
+    if os.name == "nt":
+        monkeypatch.setattr(store.os, "name", "posix")
+        monkeypatch.setattr(store.os, "umask", lambda _m: 0o022, raising=False)
+        monkeypatch.setattr(store.os, "chmod", lambda _p, mode: calls.append(mode))
+        p_priv = tmp_path / "priv.bin"
+        assert store.write_atomic(p_priv, b"secret") is True
+        assert calls == []
+        p_pub = tmp_path / "pub.json"
+        assert store.write_atomic(p_pub, b"{}", respect_umask=True) is True
+        assert calls == [0o644]
+        monkeypatch.undo()
+    else:
+        old_um = os.umask(0o022)
+        try:
+            p_priv = tmp_path / "priv.bin"
+            assert store.write_atomic(p_priv, b"secret") is True
+            assert stat.S_IMODE(os.lstat(p_priv).st_mode) == 0o600
+            p_pub = tmp_path / "pub.json"
+            assert store.write_atomic(p_pub, b"{}", respect_umask=True) is True
+            assert stat.S_IMODE(os.lstat(p_pub).st_mode) == 0o644
+        finally:
+            os.umask(old_um)
+
+    # 2. _validate_rel_parts(..., windows=True) does not require mutating os.name
+    for reserved in ("CON", "NUL", "COM1.txt", "lpt9.json", "aux .py"):
+        with pytest.raises(PermissionError, match="outside_root"):
+            store._validate_rel_parts(Path(reserved), windows=True)
+
+    # 3. lsp._safe_init_root handles URLError from Python 3.14 url2pathname cleanly
+    srv = lsp.Server(io.BytesIO())
+
+    def raise_urlerror(_p):
+        raise urllib.error.URLError("file:// scheme is supported only on localhost")
+
+    monkeypatch.setattr(urllib.request, "url2pathname", raise_urlerror)
+    assert srv._safe_init_root({"rootUri": "file:///tmp/workspace"}) is None
+
+    # 4. coverage._history_status_label returns static allowlisted labels
+    for status in ("truncated_commits", "truncated_size", "timeout", "git_error", "not_git", "complete"):
+        assert coverage._history_status_label(status) == status
+    assert coverage._history_status_label("password=leaked-value") == "unknown"
+    assert coverage._history_status_label(None) == "unknown"

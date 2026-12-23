@@ -298,7 +298,7 @@ def write_tests(root: Path, proofs: Sequence[Proof]) -> List[str]:
         path = root / p.test_file
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            if write_atomic(path, p.test_text.encode("utf-8")):
+            if write_atomic(path, p.test_text.encode("utf-8"), respect_umask=True):
                 written.append(p.test_file)
     return written
 

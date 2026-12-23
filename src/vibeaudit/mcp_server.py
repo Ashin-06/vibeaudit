@@ -504,7 +504,7 @@ def _check_confined_file(path: Path, *, must_exist: bool = True) -> Path:
     except PermissionError as e:
         reason = str(e) or "symlink_or_parent_race_rejected"
         record_audit_event("denied_workspace_access", str(path), reason)
-        raise ToolError("path is outside allowed roots or is a symlink") from None
+        raise ToolError("path is outside allowed roots or is a symlink (set VIBEAUDIT_MCP_ROOTS or pass --root)") from None
     except (OSError, RuntimeError, ValueError) as e:
         record_audit_event("denied_workspace_access", str(path), f"invalid_path:{type(e).__name__}")
         raise ToolError(f"invalid path: {e}") from None
@@ -521,7 +521,7 @@ def _read_confined_text(path: Path, max_bytes: int) -> str:
     except PermissionError as e:
         reason = str(e) or "symlink_or_parent_race_rejected"
         record_audit_event("denied_workspace_access", str(path), reason)
-        raise ToolError("path is outside allowed roots or is a symlink") from None
+        raise ToolError("path is outside allowed roots or is a symlink (set VIBEAUDIT_MCP_ROOTS or pass --root)") from None
     except ValueError as e:
         if str(e) == "file_too_large":
             raise ToolError(f"the migration is larger than {max_bytes} bytes") from None

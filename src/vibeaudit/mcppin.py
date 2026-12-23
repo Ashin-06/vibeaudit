@@ -518,7 +518,7 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
     except PinError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
-    if not write_atomic(Path(output), (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode("utf-8")):
+    if not write_atomic(Path(output), (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode("utf-8"), respect_umask=True):
         print(f"vibeaudit: cannot write {output}", file=sys.stderr)
         return 2
     for label, s in lock["servers"].items():

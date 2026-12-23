@@ -498,7 +498,7 @@ def open_project(path: str, config: Optional[str], excludes: List[str]) -> Proje
 def write(out: str, body: str) -> None:
     if out == "-":
         sys.stdout.write(body)
-    elif not write_atomic(Path(out), body.encode("utf-8")):  # the same bytes on every OS
+    elif not write_atomic(Path(out), body.encode("utf-8"), respect_umask=True):  # the same bytes on every OS
         raise OSError(f"cannot write {out}")
 
 

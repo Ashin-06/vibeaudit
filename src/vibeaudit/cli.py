@@ -38,7 +38,7 @@ def _parse_positive_float(raw: Any, flag: str) -> Optional[float]:
 
 def _write_output(path: str, content: str | bytes) -> None:
     data = content if isinstance(content, bytes) else content.replace("\r\n", "\n").encode("utf-8")
-    if not write_atomic(Path(path), data):
+    if not write_atomic(Path(path), data, respect_umask=True):
         raise OSError(f"cannot write {path}")
 
 
@@ -52,7 +52,7 @@ def _write_regress_file(out_dir: str, name: str, text: str) -> Path:
     verify_confined_path(root, Path(name), must_be_file=False)
     dest = root / name
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if not write_atomic(dest, text.encode("utf-8")):
+    if not write_atomic(dest, text.encode("utf-8"), respect_umask=True):
         raise OSError(f"cannot write regression test {name!r} inside {out_dir!r}")
     return dest
 

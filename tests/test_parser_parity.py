@@ -1,8 +1,15 @@
 """Parser parity tests: compare tree-sitter vs VIBEAUDIT_PARSER=regex and verify mode/warning reporting."""
 import json
 
+import pytest
+
 from vibeaudit import parse, report
 from vibeaudit.scanner import Options, scan
+
+needs_ts = pytest.mark.skipif(
+    any(parse.parser(lang) is None for lang in ("go", "rust", "java", "js", "ts", "tsx")),
+    reason="tree-sitter grammars (vibeaudit[parse]) are not installed",
+)
 
 
 def _scan_with_mode(tmp_path, files, parser_env: str, monkeypatch):
@@ -27,6 +34,48 @@ def _scan_with_mode(tmp_path, files, parser_env: str, monkeypatch):
         parse.parser.cache_clear()
 
 
+def test_regex_fallback_warnings_in_reports(tmp_path, monkeypatch):
+    files = {
+        "app.ts": (
+            'import { exec } from "node:child_process";\n'
+            "export function handler(req: { query: { cmd: string } }): void {\n"
+            "  exec(`echo ${req.query.cmd}`);\n"
+            "}\n"
+        ),
+        "main.go": (
+            "package main\n"
+            'import ("net/http"; "os/exec")\n'
+            "func h(w http.ResponseWriter, r *http.Request) {\n"
+            '    cmd := r.URL.Query().Get("c")\n'
+            '    exec.Command("sh", "-c", cmd).Run()\n'
+            "}\n"
+        ),
+    }
+    rx_res = _scan_with_mode(tmp_path / "rx", files, "regex", monkeypatch)
+    assert rx_res.meta["parser_modes"]["ts"] == "regex"
+    assert rx_res.meta["parser_modes"]["go"] == "regex"
+    warn_langs = {w["language"] for w in rx_res.meta["parser_warnings"]}
+    assert {"go", "ts", "js", "tsx"} <= warn_langs
+
+    txt = report.render_text(rx_res, False)
+    assert "Parsers:" in txt and "regex fallback" in txt.lower()
+    md = report.render_markdown(rx_res)
+    assert "Parser mode notice (regex fallback)" in md
+    html_out = report.render_html(rx_res)
+    assert "Parser Mode Notice (Regex Fallback)" in html_out
+    sarif = json.loads(report.render_sarif(rx_res))
+    run_obj = sarif["runs"][0]
+    assert run_obj["properties"]["parser_modes"]["go"] == "regex"
+    assert run_obj["properties"]["parser_warnings"]
+    assert any(
+        n.get("descriptor", {}).get("id") == "vibeaudit.parserFallback"
+        for n in run_obj["invocations"][0]["toolExecutionNotifications"]
+    )
+    js_doc = json.loads(report.render_json(rx_res))
+    assert js_doc["meta"]["parser_warnings"]
+
+
+@needs_ts
 def test_parser_modes_and_warnings_in_reports(tmp_path, monkeypatch):
     files = {
         "app.ts": (
@@ -73,6 +122,7 @@ def test_parser_modes_and_warnings_in_reports(tmp_path, monkeypatch):
     assert js_doc["meta"]["parser_warnings"]
 
 
+@needs_ts
 def test_go_rust_java_js_ts_tsx_parity(tmp_path, monkeypatch):
     # Include idiomatic sinks plus multi-line/generic declarations across Go, Rust, Java, JS, TS, TSX.
     fixtures = {
@@ -167,6 +217,7 @@ def test_go_rust_java_js_ts_tsx_parity(tmp_path, monkeypatch):
     assert tsx_funcs is not None and any(f[0] == "PreviewCard" for f in tsx_funcs)
 
 
+@needs_ts
 def test_cross_language_taint_routes_and_python_invariance_parity(tmp_path, monkeypatch):
     """Verify equivalent taint detection (BE001/BE002/BE006), route discovery, and Python AST invariance across modes."""
     fixtures = {

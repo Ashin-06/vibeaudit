@@ -993,6 +993,6 @@ def cli(a: Any) -> int:
     text = json.dumps(report, indent=2) + "\n" if a.format == "json" else render(report)
     if a.output == "-":
         sys.stdout.write(text)
-    elif not write_atomic(Path(a.output), text.replace("\r\n", "\n").encode("utf-8")):
+    elif not write_atomic(Path(a.output), text.replace("\r\n", "\n").encode("utf-8"), respect_umask=True):
         raise OSError(f"cannot write {a.output}")
     return 1 if any(r["status"] == CONFIRMED and r["severity"] != "info" for r in report["results"]) else 0

@@ -84,10 +84,9 @@ def test_store_url_controls_private_redirects_reserved_names_and_git_hardening(m
     assert not (hdrs & {"authorization", "apikey", "api-key", "x-auth-token", "x-access-token", "x-github-token"})
     assert "user-agent" in hdrs
 
-    monkeypatch.setattr(store.os, "name", "nt")
     for reserved in ("CON", "NUL", "COM1.txt", "lpt9.json", "aux .py"):
         with pytest.raises(PermissionError, match="outside_root"):
-            store._validate_rel_parts(Path(reserved))
+            store._validate_rel_parts(Path(reserved), windows=True)
 
     assert "GIT_EDITOR" in store._GIT_STRIP_ENV
     assert "GIT_SEQUENCE_EDITOR" in store._GIT_STRIP_ENV

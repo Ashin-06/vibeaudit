@@ -61,27 +61,29 @@ function main() {
   }
   const venv = cacheDir();
   const bin = path.join(venv, win ? "Scripts" : "bin");
+  const pip = path.join(bin, win ? "python.exe" : "python");
   const exe = path.join(bin, win ? "vibeaudit.exe" : "vibeaudit");
-  if (!fs.existsSync(exe)) {
+  const ready = path.join(venv, ".ready");
+  if (!fs.existsSync(ready) || !fs.existsSync(exe)) {
     const parent = path.dirname(venv);
     fs.mkdirSync(parent, win ? { recursive: true } : { recursive: true, mode: 0o700 });
-    const tmp = `${venv}.tmp.${process.pid}.${Date.now()}`;
-    const tmpBin = path.join(tmp, win ? "Scripts" : "bin");
-    const tmpPip = path.join(tmpBin, win ? "python.exe" : "python");
     console.error(`vibeaudit: setting up ${SPEC} in ${venv} (once)`);
+    let ok = false;
     try {
-      if (run(py[0], [...py.slice(1), "-m", "venv", tmp]) !== 0) return 2;
-      if (run(tmpPip, ["-m", "pip", "install", "--quiet", "--no-input", "--disable-pip-version-check", SPEC]) !== 0) return 2;
-      try {
-        fs.renameSync(tmp, venv);
-      } catch (err) {
-        if (!fs.existsSync(exe) && (!err || !["EEXIST", "ENOTEMPTY", "EPERM"].includes(err.code))) throw err;
-      }
+      fs.rmSync(venv, { recursive: true, force: true });
+      if (run(py[0], [...py.slice(1), "-m", "venv", venv]) !== 0) return 2;
+      if (run(pip, ["-m", "pip", "install", "--quiet", "--no-input", "--disable-pip-version-check", SPEC]) !== 0) return 2;
+      const readyTmp = `${ready}.tmp.${process.pid}`;
+      fs.writeFileSync(readyTmp, `${VERSION}\n`, "utf8");
+      fs.renameSync(readyTmp, ready);
+      ok = true;
     } finally {
-      try {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      } catch (_err) {
-        // best-effort cleanup
+      if (!ok) {
+        try {
+          fs.rmSync(venv, { recursive: true, force: true });
+        } catch (_err) {
+          // best-effort cleanup
+        }
       }
     }
   }

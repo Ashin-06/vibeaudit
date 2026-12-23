@@ -109,10 +109,10 @@ def build(res, project) -> Dict[str, Any]:
     from .report import DOMAINS, WEIGHTS
 
     gating_ids = {id(f) for f in res.gating}
-    findings = [dict(f.to_dict(), gating=id(f) in gating_ids) for f in res.findings]
+    findings: List[Dict[str, Any]] = [dict(f.to_dict(), gating=id(f) in gating_ids) for f in res.findings]
     by_file: Dict[str, List[dict]] = {}
     for f in findings:
-        by_file.setdefault(f["file"], []).append(f)
+        by_file.setdefault(str(f["file"]), []).append(f)
     from . import routematrix
 
     routes = routematrix.build(res.routes, project)

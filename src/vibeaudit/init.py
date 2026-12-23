@@ -129,7 +129,7 @@ def _write_init_target(
             pass
         return None, {"file": rel, "reason": reason}
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if not write_atomic(dest, content.encode("utf-8")):
+    if not write_atomic(dest, content.encode("utf-8"), respect_umask=True):
         return None, {"file": rel, "reason": "cannot write file"}
     return rel, None
 
