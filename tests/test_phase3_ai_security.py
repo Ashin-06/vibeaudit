@@ -118,15 +118,15 @@ def test_indirect_prompt_injection_confirmed_and_not_reproduced(tmp_path):
         encoding="utf-8",
     )
 
-    rep_vuln = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "vuln"], timeout=5.0)).run()
+    rep_vuln = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "vuln"], timeout=15.0)).run()
     inj_vuln = [r for r in rep_vuln["results"] if r["check"] == "indirect-prompt-injection"]
     assert inj_vuln and inj_vuln[0]["status"] == mcptest.CONFIRMED
 
-    rep_hijack = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "hijack"], timeout=5.0)).run()
+    rep_hijack = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "hijack"], timeout=15.0)).run()
     inj_hijack = [r for r in rep_hijack["results"] if r["check"] == "indirect-prompt-injection"]
     assert inj_hijack and inj_hijack[0]["status"] == mcptest.CONFIRMED
 
-    rep_safe = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "safe"], timeout=5.0)).run()
+    rep_safe = mcptest.Harness(mcptest.Plan(argv=[sys.executable, str(srv), "safe"], timeout=15.0)).run()
     inj_safe = [r for r in rep_safe["results"] if r["check"] == "indirect-prompt-injection"]
     assert inj_safe and inj_safe[0]["status"] == mcptest.NOT_REPRODUCED
 

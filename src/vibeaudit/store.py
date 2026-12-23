@@ -306,62 +306,54 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-_UMASK_LOCK = threading.Lock()
-
-
-def _umask_file_mode() -> int:
-    """Return default regular-file mode adjusted for the current process umask."""
-    if os.name == "nt":
-        return 0o644
-    with _UMASK_LOCK:
-        um = os.umask(0o022)
-        os.umask(um)
-    return 0o666 & ~um
-
-
-def _apply_atomic_mode(tmp: str, path: Path, respect_umask: bool) -> None:
-    """Preserve an existing regular file's mode, or apply umask mode for new user-facing outputs."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        if respect_umask and os.name != "nt":
+def _create_atomic_temp(path: Path, data: bytes, respect_umask: bool) -> str:
+    """Create and write a unique temporary sibling file (0600 by default, or umask-native via open('xb'))."""
+    if respect_umask:
+        for _ in range(16):
+            tmp = str(path.parent / f"{path.name}.{secrets.token_hex(8)}.tmp")
             try:
-                os.chmod(tmp, _umask_file_mode())
-            except OSError:
-                pass
-        return
-    except OSError:
-        return
-    if not _is_reparse_or_symlink(st) and stat.S_ISREG(st.st_mode):
-        try:
-            os.chmod(tmp, stat.S_IMODE(st.st_mode))  # mkstemp makes 0600: keep the replaced file's permissions
-        except OSError:
-            pass
+                with open(tmp, "xb") as fh:
+                    fh.write(data)
+                return tmp
+            except FileExistsError:
+                continue
+        raise OSError("could not create unique temporary file")
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    return tmp
 
 
 def write_atomic(path: Path, data: bytes, *, respect_umask: bool = False) -> bool:
     """Write via a temporary file and rename, so readers never see half a file. False if it failed."""
+    tmp = ""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+        tmp = _create_atomic_temp(path, data, respect_umask)
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-            _apply_atomic_mode(tmp, path, respect_umask)
-            for attempt in range(3):
-                try:
-                    os.replace(tmp, path)
-                    break
-                except PermissionError:
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.01 * (attempt + 1))
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+            st = os.lstat(path)
+            if not _is_reparse_or_symlink(st) and stat.S_ISREG(st.st_mode):
+                os.chmod(tmp, stat.S_IMODE(st.st_mode))  # keep the replaced file's permissions
+        except OSError:
+            pass
+        for attempt in range(3):
+            try:
+                os.replace(tmp, path)
+                tmp = ""
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
         return True
     except OSError:
         return False
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def write_json(path: Path, obj: Any) -> bool:

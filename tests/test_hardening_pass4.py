@@ -164,28 +164,24 @@ def test_ci_fix_regressions_umask_validate_lsp_and_coverage(tmp_path, monkeypatc
 
     from vibeaudit import coverage, lsp, store
 
-    # 1. write_atomic default stays private on POSIX, respect_umask applies umask mode
-    calls: list[int] = []
+    # 1. write_atomic default stays private on POSIX, respect_umask uses native umask, existing mode is preserved
+    p_priv = tmp_path / "priv.bin"
+    p_pub = tmp_path / "pub.json"
     if os.name == "nt":
-        monkeypatch.setattr(store.os, "name", "posix")
-        monkeypatch.setattr(store.os, "umask", lambda _m: 0o022, raising=False)
-        monkeypatch.setattr(store.os, "chmod", lambda _p, mode: calls.append(mode))
-        p_priv = tmp_path / "priv.bin"
         assert store.write_atomic(p_priv, b"secret") is True
-        assert calls == []
-        p_pub = tmp_path / "pub.json"
+        assert p_priv.read_bytes() == b"secret"
         assert store.write_atomic(p_pub, b"{}", respect_umask=True) is True
-        assert calls == [0o644]
-        monkeypatch.undo()
+        assert p_pub.read_bytes() == b"{}"
     else:
         old_um = os.umask(0o022)
         try:
-            p_priv = tmp_path / "priv.bin"
             assert store.write_atomic(p_priv, b"secret") is True
             assert stat.S_IMODE(os.lstat(p_priv).st_mode) == 0o600
-            p_pub = tmp_path / "pub.json"
             assert store.write_atomic(p_pub, b"{}", respect_umask=True) is True
             assert stat.S_IMODE(os.lstat(p_pub).st_mode) == 0o644
+            # Overwriting an existing 0600 file preserves its 0600 mode even with respect_umask=True
+            assert store.write_atomic(p_priv, b"updated", respect_umask=True) is True
+            assert stat.S_IMODE(os.lstat(p_priv).st_mode) == 0o600
         finally:
             os.umask(old_um)
 
