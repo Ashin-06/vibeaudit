@@ -433,7 +433,8 @@ class DataScanner:
         for node in walk(tree):
             if isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
                 if any(
-                    h.type is None or any(k in ast.unparse(h.type) for k in ("KeyError", "Exception", "LookupError"))
+                    not (h.body and isinstance(h.body[-1], ast.Raise))
+                    and (h.type is None or any(k in ast.unparse(h.type) for k in ("KeyError", "Exception", "LookupError")))
                     for h in node.handlers  # type: ignore[attr-defined]
                 ):
                     record_block(node.body, set(), set(), allow_all=True)  # type: ignore[attr-defined]

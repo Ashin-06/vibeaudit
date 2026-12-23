@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `56,585` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `56,603` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -54,7 +54,7 @@ flowchart TD
 | --- | --- | --- |
 | `__init__.py` | 45 | vibeaudit: security and quality audit for AI-generated and LLM-powered applications. |
 | `__main__.py` | 5 | Internal helper module. |
-| `accessscan.py` | 188 | Access-control checks added in 0.8.7: AUTH015-AUTH017 and FE008 (all preview). |
+| `accessscan.py` | 203 | Access-control checks added in 0.8.7: AUTH015-AUTH017 and FE008 (all preview). |
 | `agentmap.py` | 1,581 | Agent chain analysis: what each agent tool can do, what it trusts, and whether untrusted content can drive it. |
 | `agentreport.py` | 444 | `vibeaudit agents --security` and `--simulate TOOL`: one view of what the project's agents may do and how they could be turned, built fro.... |
 | `agentscan.py` | 217 | AI agent and LLM checks: LLM016-LLM018, LLM025, LLM027, LLM028 (all preview). |
@@ -80,7 +80,7 @@ flowchart TD
 | `cssinks.py` | 172 | C# data flow: request data from ASP.NET Core action and endpoint parameters (and Request.Query / Form / Headers) followed through local a.... |
 | `ctlscan.py` | 287 | Security controls that only look real, and security tests that only look like tests (all preview). |
 | `dartscan.py` | 116 | Flutter and Dart checks (preview): TLS bypass (BE013), raw SQLite interpolation (BE001), secrets/tokens stored in SharedPreferences (FE00.... |
-| `datascan.py` | 570 | Data and database checks: N+1 queries, over-fetched records, destructive migrations, money stored as floats, world-readable private table.... |
+| `datascan.py` | 571 | Data and database checks: N+1 queries, over-fetched records, destructive migrations, money stored as floats, world-readable private table.... |
 | `deps.py` | 1,520 | Dependency checks: hallucinated packages (registry lookups), typosquats, new packages and known CVEs (OSV). |
 | `docexport.py` | 93 | Word (.docx) and PDF versions of the text report, written with the standard library only. |
 | `doctor.py` | 138 | Environment and readiness diagnostics for `vibeaudit doctor` and the MCP `doctor` tool. |
@@ -101,7 +101,7 @@ flowchart TD
 | `iacscan.py` | 269 | Infrastructure as code: Kubernetes manifests, Terraform (AWS, GCP, Azure) and CloudFormation (CFG012-CFG016, CFG020). |
 | `impact.py` | 415 | PR security impact: what a change did to the application's security boundaries. |
 | `init.py` | 180 | `vibeaudit init`: create starter configuration, pre-commit hook and CI workflow in one step. |
-| `jsscan.py` | 3,071 | JavaScript / TypeScript (and Vue, Svelte, HTML) analysis. |
+| `jsscan.py` | 3,073 | JavaScript / TypeScript (and Vue, Svelte, HTML) analysis. |
 | `jvm.py` | 527 | Java and Kotlin: a lexer, Spring and JAX-RS (Quarkus) route discovery, and the security configuration that decides which routes need a login. |
 | `jvmconfig.py` | 79 | Java and Kotlin configuration checks (preview): JAVA002-JAVA004. |
 | `jvmsinks.py` | 231 | Java and Kotlin data flow: request data from Spring and JAX-RS handler parameters (and HttpServletRequest), followed through local assign.... |

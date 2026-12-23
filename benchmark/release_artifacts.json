@@ -292,8 +292,8 @@
     },
     {
       "path": "benchmark/precision_by_language.json",
-      "sha256": "833a074d55c9c7561b75213a5d9ff73b7bbe5e0d8d7f1f747ce96c8ee7463646",
-      "bytes": 53544
+      "sha256": "6415d79ea68df7a803bc830d7d205e5285de9bb5eb32c86a17784998988e2af2",
+      "bytes": 53541
     },
     {
       "path": "benchmark/agents/cases.json",
@@ -312,8 +312,8 @@
     },
     {
       "path": "docs/PRECISION_DASHBOARD.md",
-      "sha256": "4c2997ac4265ad0888b4c34abb32eaa65ca57cee0993dd4553d5f199e8cf7dc0",
-      "bytes": 6182
+      "sha256": "cd42b276c702c05c09c34e5e37e404d61a0a3c20705c6e1f2c67960d258aff29",
+      "bytes": 6180
     },
     {
       "path": "docs/VERIFY_COVERAGE.md",
@@ -322,7 +322,7 @@
     },
     {
       "path": "docs/PROJECT_OVERVIEW.md",
-      "sha256": "7cae5a7711ee96b6bb93ad93fe920748bdf255bcebb96491f3c655e085d7bf0d",
+      "sha256": "b92a8f2610626e3d1c7018a5cf9eef5ea4decd19b1a467072c5158eb42f477d8",
       "bytes": 21658
     }
   ]

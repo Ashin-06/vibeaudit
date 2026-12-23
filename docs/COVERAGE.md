@@ -19,8 +19,8 @@ Evidence: a labelled true positive on the benchmark corpus in a file of that lan
 | JSON | 8 | 2 | 5 | 15 |
 | PHP | 6 | 4 | 3 | 13 |
 | Vue | 7 | 3 | 3 | 13 |
+| Ruby | 6 | 3 | 3 | 12 |
 | Go | 5 | 2 | 4 | 11 |
-| Ruby | 5 | 3 | 3 | 11 |
 | C# | 5 | 2 | 3 | 10 |
 | Java | 5 | 3 | 2 | 10 |
 | YAML | 4 | 2 | 4 | 10 |

@@ -204,3 +204,61 @@ def test_ci_fix_regressions_umask_validate_lsp_and_coverage(tmp_path, monkeypatc
         assert coverage._history_status_label(status) == status
     assert coverage._history_status_label("password=leaked-value") == "unknown"
     assert coverage._history_status_label(None) == "unknown"
+
+
+def test_benchmark_scanner_fixes_auth017_data007_and_be005(tmp_path):
+    from vibeaudit import accessscan
+    from vibeaudit.files import Project
+    from vibeaudit.model import Route
+    from vibeaudit.scanner import Options, scan
+
+    # 1. AUTH017 skips content-moderation /stories/:id/flag, still flags /feature-flags and /admin/flags
+    p_auth = tmp_path / "auth"
+    p_auth.mkdir()
+    (p_auth / "app.py").write_text("is_admin = True\n", encoding="utf-8")
+    proj = Project(p_auth)
+    proj.preload()
+    routes = [
+        Route("app.py", 1, "/stories/:story_id/flag", ["POST"], "def flag(): pass", "rails", "rb", has_auth=True),
+        Route("app.py", 2, "/feature-flags/toggle", ["POST"], "def toggle(): pass", "rails", "rb", has_auth=True),
+        Route("app.py", 3, "/admin/flags", ["POST"], "def flags(): pass", "rails", "rb", has_auth=True),
+    ]
+    hits: list[tuple[str, int, str]] = []
+    accessscan.run(proj, routes, lambda f, line, rid, _msg: hits.append((rid, line, f)))
+    assert [(r, ln) for r, ln, _ in hits] == [("AUTH017", 2), ("AUTH017", 3)]
+
+    # 2. DATA007 still flags missing required env vars when try/except re-raises
+    p_env = tmp_path / "env"
+    p_env.mkdir()
+    (p_env / ".env.example").write_text("OTHER=1\n", encoding="utf-8")
+    (p_env / "app.py").write_text(
+        "import os\n"
+        "try:\n"
+        "    h = os.environ['REQUIRED_DB_HOST']\n"
+        "except Exception:\n"
+        "    raise\n",
+        encoding="utf-8",
+    )
+    res_env = scan(str(p_env), Options(offline=True, external="none", cache=False, include_preview=True, min_severity="low"))
+    assert any(f.rule_id == "DATA007" and "REQUIRED_DB_HOST" in f.message for f in res_env.findings)
+
+    # 3. BE005 does not fire when a browser client passes a URL into a shared API helper
+    p_js = tmp_path / "js"
+    (p_js / "api").mkdir(parents=True)
+    (p_js / "client").mkdir(parents=True)
+    (p_js / "api" / "comment.ts").write_text(
+        "export const getComment = (serverURL: string, path: string) => fetch(`${serverURL}/comment?path=${path}`);\n",
+        encoding="utf-8",
+    )
+    (p_js / "client" / "widget.tsx").write_text(
+        "'use client';\n"
+        "import { getComment } from '../api/comment';\n"
+        "export function Widget() {\n"
+        "  const url = window.location.search;\n"
+        "  getComment(url, '/');\n"
+        "  return null;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    res_js = scan(str(p_js), Options(offline=True, external="none", cache=False, include_preview=True, min_severity="low"))
+    assert not any(f.rule_id == "BE005" for f in res_js.findings)

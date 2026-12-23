@@ -1752,6 +1752,8 @@ class JsScanner:
                     continue
                 GUARD.tick()
                 for callee_fs, a, b, param, kinds, safe in self._tainted_calls(fs, by_rel):
+                    if fs.sf.is_client and callee_fs is not fs and not callee_fs.sf.is_client:
+                        continue  # browser client inputs must not taint shared/server modules as SSRF/server taint
                     key = (param, (a, b))
                     if kinds <= callee_fs.base_taint.get(param, {}).get((a, b), set()):
                         safe = set()  # the callee reads request data itself

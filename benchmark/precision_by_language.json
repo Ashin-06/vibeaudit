@@ -2183,35 +2183,26 @@
     "Rust Web/CLI": {
       "tuned": {
         "all": {
-          "tp": 267,
-          "fp": 26,
-          "n": 293,
-          "precision": 0.9113,
+          "tp": 81,
+          "fp": 4,
+          "n": 85,
+          "precision": 0.9529,
           "ci_95": [
-            0.8732,
-            0.9387
+            0.8852,
+            0.9816
           ]
         },
         "stable": {
-          "tp": 126,
-          "fp": 9,
-          "n": 135,
-          "precision": 0.9333,
+          "tp": 70,
+          "fp": 3,
+          "n": 73,
+          "precision": 0.9589,
           "ci_95": [
-            0.8782,
-            0.9645
+            0.886,
+            0.9859
           ]
         },
-        "noisy_rules": [
-          {
-            "rule": "QA003",
-            "status": "preview",
-            "tp": 0,
-            "fp": 10,
-            "n": 10,
-            "precision": 0.0
-          }
-        ]
+        "noisy_rules": []
       },
       "heldout": {
         "all": {
@@ -2616,26 +2607,35 @@
     "Express/Node": {
       "tuned": {
         "all": {
-          "tp": 20,
-          "fp": 2,
-          "n": 22,
-          "precision": 0.9091,
+          "tp": 206,
+          "fp": 24,
+          "n": 230,
+          "precision": 0.8957,
           "ci_95": [
-            0.7218,
-            0.9747
+            0.8494,
+            0.9289
           ]
         },
         "stable": {
-          "tp": 13,
-          "fp": 1,
-          "n": 14,
-          "precision": 0.9286,
+          "tp": 69,
+          "fp": 7,
+          "n": 76,
+          "precision": 0.9079,
           "ci_95": [
-            0.6853,
-            0.9873
+            0.8219,
+            0.9547
           ]
         },
-        "noisy_rules": []
+        "noisy_rules": [
+          {
+            "rule": "QA003",
+            "status": "preview",
+            "tp": 0,
+            "fp": 10,
+            "n": 10,
+            "precision": 0.0
+          }
+        ]
       },
       "heldout": {
         "all": {
