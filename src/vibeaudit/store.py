@@ -307,16 +307,35 @@ def sha256_file(path: Path) -> str:
 
 
 def _create_atomic_temp(path: Path, data: bytes, respect_umask: bool) -> str:
-    """Create and write a unique temporary sibling file (0600 by default, or umask-native via open('xb'))."""
+    """Create and write a unique temporary sibling file (0600 by default, or umask-native when requested)."""
     if respect_umask:
+        import uuid
+
         for _ in range(16):
-            tmp = str(path.parent / f"{path.name}.{secrets.token_hex(8)}.tmp")
+            tmp = str(path.parent / f"{path.name}.{uuid.uuid4().hex[:16]}.tmp")
             try:
-                with open(tmp, "xb") as fh:
-                    fh.write(data)
-                return tmp
+                with open(tmp, "xb") as raw_fh:
+                    dup_fd = os.dup(raw_fh.fileno())
             except FileExistsError:
                 continue
+            except BaseException:
+                if os.path.exists(tmp):
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                raise
+            try:
+                with os.fdopen(dup_fd, "wb") as fh:
+                    fh.write(data)
+            except BaseException:
+                if os.path.exists(tmp):
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                raise
+            return tmp
         raise OSError("could not create unique temporary file")
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     with os.fdopen(fd, "wb") as fh:

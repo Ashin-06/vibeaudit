@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `56,566` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `56,585` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -156,7 +156,7 @@ flowchart TD
 | `slopscan.py` | 253 | AI-slop checks added in 0.8.4: QA009-QA011 (all preview). |
 | `stdlib.py` | 26 | Names of standard-library modules (Python) and built-in modules (Node), to tell them apart from packages. |
 | `storagescan.py` | 212 | Data, storage and container checks added in 0.8.3: DATA011-DATA013 and CFG017 (all preview). |
-| `store.py` | 997 | Small persistent stores: the per-user cache (registry and OSV answers, LLM verdicts, refreshed data files) and the per-project feedback file. |
+| `store.py` | 1,016 | Small persistent stores: the per-user cache (registry and OSV answers, LLM verdicts, refreshed data files) and the per-project feedback file. |
 | `studio.py` | 311 | `vibeaudit studio`: a local web UI for one project (standard library only, no external assets). |
 | `supaprobe.py` | 142 | `vibeaudit probe --supabase`: is the data actually exposed? With the public anon key a browser ships, try read-only requests (GET, limit=.... |
 | `supplychain.py` | 429 | Supply-chain checks over lockfiles, package manager settings, install scripts and workflow pins (all experimental). |
