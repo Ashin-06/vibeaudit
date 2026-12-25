@@ -347,7 +347,7 @@ def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int
     if close < 0 or not re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]):
         return False
     if re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
-            and re.match(r"\s*\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 80]):
+            and re.match(r"[^;{]{0,60}\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 100]):
         return True
     ln_start = body_c.rfind("\n", 0, m.start()) + 1
     ln_end = body_c.find("\n", close)
@@ -355,6 +355,38 @@ def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int
     after = body_c[close + 1:close + 160]
     return bool(re.search(r"\b(?:strpos|str_starts_with)\s*\(", line_txt)
                 and re.search(r"\breturn\b|\babort\s*\(|\bthrow\b", after))
+
+
+_UPLOADED_FILE_RHS_RE = re.compile(r"\s*(?:\$request\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
+_UNSAFE_UPLOAD_META_RE = re.compile(r"(?i)getClientOriginal(?:Name|Extension|MimeType)")
+_BLADE_PHP_BLK_RE = re.compile(r"(?is)@php\b([\s\S]*?)@endphp")
+_BLADE_ASSIGN_RE = re.compile(r"(\$\w+)\s*=\s*([^;\n]+);")
+_BLADE_STATIC_STR_RE = re.compile(r"""^\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*$""")
+_BLADE_STATIC_TERN_RE = re.compile(r"""^[^?;]+\?\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*:\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*$""")
+
+
+def _is_uploaded_temp_file(body_b: str, m: re.Match, arg: str, live: Set[str], assigned: Dict[str, List[str]]) -> bool:
+    if not re.match(r"\s*(?:file_get_contents|fopen|copy)\s*\(", body_b[m.start():m.end()]):
+        return False
+    if _UNSAFE_UPLOAD_META_RE.search(arg):
+        return False
+    vars_in_arg = [v for v in re.findall(r"\$\w+", arg) if v in live]
+    if not vars_in_arg:
+        return False
+    return all(
+        assigned.get(v) and all(_UPLOADED_FILE_RHS_RE.match(rhs) for rhs in assigned[v])
+        for v in vars_in_arg
+    )
+
+
+def _blade_static_vars(text: str) -> Set[str]:
+    seen: Dict[str, bool] = {}
+    for blk in _BLADE_PHP_BLK_RE.finditer(text):
+        for am in _BLADE_ASSIGN_RE.finditer(blk.group(1)):
+            var, rhs = am.group(1), am.group(2).strip()
+            is_static = bool(_BLADE_STATIC_STR_RE.match(rhs) or _BLADE_STATIC_TERN_RE.match(rhs))
+            seen[var] = seen.get(var, True) and is_static
+    return {k for k, v in seen.items() if v}
 
 
 def _is_non_html_echo(body_c: str, arg: str) -> bool:
@@ -1142,6 +1174,8 @@ class PhpScanner:
                 return False
             if _is_confinement_file_check(body_c, body_b, m, close, arg):
                 return False
+            if not self.src.search(arg) and _is_uploaded_temp_file(body_b, m, arg, live, assigned):
+                return False
             if _mentions(arg, live) and not self.src.search(arg) \
                     and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
                 return False
@@ -1207,9 +1241,10 @@ class PhpScanner:
             if self.funcs:
                 self._index_safe_methods()
         text = sf.text or ""
+        static_vars = _blade_static_vars(text) if "@php" in text else set()
         for m in finditer(BLADE_RAW, text):
             value = m.group(1).strip()
-            if not value.startswith("$") or BLADE_SAFE.search(value):
+            if not value.startswith("$") or value in static_vars or BLADE_SAFE.search(value):
                 continue
             call = re.search(r"(?:->|::)\s*(\w+)\s*\([^()]*\)\s*$", value)
             if call and call.group(1).lower() in self.safe_methods:

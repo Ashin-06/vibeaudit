@@ -78,7 +78,7 @@ OWNERSHIP_EVIDENCE = re.compile(
     r"|\.user\s*[?!]?\s*\.\s*(?:id|_id|sub)\b|session\s*\.\s*user|auth\s*\.\s*uid|\buid\b|\btenant|\borg_?id\b"
     r"|\baccount_?id\b|\bsub\b"
     # Java and Kotlin: user.getId(), principal.getName(), jwtPayload.getUserId(), userService.currentUser(), canWriteArticle(user, a)
-    r"|\b(?:user|principal|currentUser|authentication)\s*\.\s*get(?:Id|Name|Username)\s*\(|\.\s*(?:getUserId|currentUser)\s*\(|\bcan(?:Write|Edit|Delete|Modify|Update|Access)\w{0,30}\s*\("
+    r"|\b(?:user|principal|currentUser|authentication)\s*\.\s*get(?:Id|Name|Username)\s*\(|\.\s*(?:getUserId|currentUser|getApi[Kk]ey)\s*\(|\bcan(?:Write|Edit|Delete|Modify|Update|Access)\w{0,30}\s*\("
     r"|\bis_?owner\w{0,20}\s*\("
     # PHP: BookStack's findVisibleByIdOrFail() / deleteForCurrentUser() scope the record to what the caller may see
     r"|\bfind_?visible\w*\s*\(|for_?current_?user\w*\s*\(|for_?user\s*\(\s*(?:\$?(?:current_?)?user\b|auth\s*\()"
@@ -92,7 +92,7 @@ OWNERSHIP_EVIDENCE = re.compile(
     # `@message.author_user_id == @user.id`, `@story.is_editable_by_user?(@user)`
     r"|\b\w{1,40}_user_id\s*[!=]=|\b\w{0,40}(?:editable|deletable|owned|accessible|viewable|modifiable)_by\w{0,20}\?"
     # Rails filters that stop a caller who may not change the record: `before_action :ensure_editable`
-    r"|\bensure_(?:editable|current_user|owner\w{0,20}|can_\w{1,40}|access\w{0,20})\b|\.\s*editable\?)"
+    r"|\bensure_(?:editable|current_user|owner\w{0,20}|can_\w{1,40}|access\w{0,20})\b|\bbefore_action\s+:authorize_\w+|\.\s*editable\?)"
 )
 # a reset that needs a signed, emailed token, or a route that takes no credential: nothing to guess or rate-limit
 TOKEN_RESET = re.compile(r"(?i)verify\w*token\w*\s*\(|[<{:]token\b")

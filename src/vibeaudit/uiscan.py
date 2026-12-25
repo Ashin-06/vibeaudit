@@ -326,7 +326,7 @@ class UiScanner:
             return False  # file inputs are almost always hidden behind a labelled button
         if re.search(r"""\btabIndex\s*=\s*\{\s*-1\s*\}|\baria-hidden\b|\shidden(?:\s|=|/|>)""", attrs):
             return False
-        if re.search(r"\b(?:aria-label|aria-labelledby|id|title|label)\s*=", battrs):
+        if re.search(r"\b(?:aria-label|aria-labelledby|id|title|label)\s*=", battrs) or re.search(r"""\bv-bind\s*=\s*["']\$attrs["']""", attrs):
             return False
         before = bare[max(0, at - 600):at]
         opened, closed = before.rfind("<label"), before.rfind("</label")

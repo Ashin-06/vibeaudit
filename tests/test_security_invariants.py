@@ -70,6 +70,24 @@ def test_no_raw_json_or_toml_loads_outside_store():
     assert violations == []
 
 
+def test_no_subprocess_run_without_timeout():
+    bounded_calls = frozenset({
+        "subprocess.run",
+        "subprocess.call",
+        "subprocess.check_output",
+        "subprocess.check_call",
+    })
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = _full_call_name(node.func)
+                if name in bounded_calls and not any(k.arg == "timeout" for k in node.keywords):
+                    violations.append(f"{path.name}:{node.lineno}: `{name}` without explicit timeout=")
+    assert violations == []
+
+
 def test_no_shell_true_or_unsafe_xml_or_unverified_ssl():
     unsafe_xml = frozenset({
         "ET.parse", "ET.fromstring",

@@ -120,8 +120,88 @@ KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join
 _CONFIRM_CATCH_RE = re.compile(r"(?i)\b(?:ElMessageBox|MessageBox|Modal|Dialog)?\s*\.?\s*\$?confirm\s*\(")
 _STORAGE_CATCH_RE = re.compile(r"\b(?:localStorage|sessionStorage)\s*\.\s*(?:getItem|setItem)\b")
 _DEV_TOOL_CATCH_DIR_RE = re.compile(r"(?:^|/)\.(?:dev|screenshotter)/")
-_VHTML_STATIC_I18N_RE = re.compile(r"""^\s*(?:\$t|t|i18n\.t|__)\s*\(\s*(['"])(?:\\.|(?!\1)[^\\])*\1\s*\)\s*$""")
+_VHTML_STATIC_I18N_RE = re.compile(
+    r"""^\s*(?:\$t|t|i18n\.t|__)\s*\(\s*(['"])(?:\\.|(?!\1)[^\\])*\1(?:\s*,\s*\{[^{}]{0,240}\})?\s*\)\s*$"""
+)
 _VUE_SCRIPT_SAN_TPL = r"\b(?:const|let|var)\s+{name}\s*=\s*(?:computed\s*\([^;\n]{{0,160}}\b(?:DOMPurify\s*\.\s*sanitize|sanitizeHtml|escapeHtml)\b|DOMPurify\s*\.\s*sanitize\b)"
+_HTML_SAN_CALL_RE = re.compile(r"\b(?:escapeHtml|escHtml|DOMPurify\s*\.\s*sanitize|sanitizeHtml)\s*\(")
+_DOM_INNERHTML_COPY_RE = re.compile(
+    r"""^\s*[A-Za-z_$][\w$.]*\s*\.\s*innerHTML(?:\s*\.\s*replace\s*\(\s*/(?:\\.|[^/\\])+/[gimsuy]*\s*,\s*(['"])(?:\\.|(?!\1)[^\\])*\1\s*\))?\s*$"""
+)
+_IGNORE_CATCH_PARAM_RE = re.compile(r"^catch\s*\(\s*_?ignored?\s*\)")
+_CLEANUP_CATCH_RE = re.compile(
+    r"\.\s*(?:removeEntry|unlink|setAppBadge|clearAppBadge)\s*\(|__TAURI_INTERNALS__\s*\.\s*invoke\s*\("
+)
+_NON_TRIVIAL_JSON_TRY_RE = re.compile(r"\b(?:fetch|axios|await|prisma|query|save|write|unlink)\b|\b(?:db|fs)\s*\.")
+
+
+def _is_static_ternary(expr: str) -> bool:
+    parts = expr.split("?", 1)
+    if len(parts) != 2:
+        return False
+    branches = parts[1].split(":")
+    if len(branches) != 2:
+        return False
+    return is_static_string(branches[0].strip()) and is_static_string(branches[1].strip())
+
+
+def _is_dom_innerhtml_copy(expr: str) -> bool:
+    return bool(_DOM_INNERHTML_COPY_RE.match(expr))
+
+
+def _is_sanitized_html_builder(ident: str, prefix: str) -> bool:
+    esc = re.escape(ident)
+    assigns = re.findall(rf"(?<![\w$.]){esc}\s*\+?=\s*([^;\n]+(?:;\s*|$)?)", prefix)
+    if not assigns:
+        return False
+    has_san = False
+    for rhs in assigns:
+        rhs_s = rhs.strip().rstrip(";").strip()
+        if is_static_string(rhs_s):
+            continue
+        if _HTML_SAN_CALL_RE.search(rhs_s):
+            has_san = True
+            continue
+        return False
+    return has_san
+
+
+def _in_catch_block(code: str, pos: int) -> bool:
+    lo = max(0, pos - 600)
+    depth = 0
+    i = pos - 1
+    while i >= lo:
+        ch = code[i]
+        if ch == "}":
+            depth += 1
+        elif ch == "{":
+            if depth == 0:
+                head = code[max(lo, i - 60):i].rstrip()
+                return bool(re.search(r"\bcatch(?:\s*\([^()]*\))?\s*$", head))
+            depth -= 1
+        i -= 1
+    return False
+
+
+def _effective_http_url_arg(code: str, bare: str, call_head: str, a_code: str, a_bare: str, pos: int) -> Tuple[str, str]:
+    if re.match(r"axios\s*\($", call_head):
+        url_expr = _axios_config_url(code, a_code, pos)
+        if url_expr is not None:
+            return url_expr, url_expr
+    return a_code, a_bare
+
+
+def _axios_config_url(code: str, a_code: str, pos: int) -> Optional[str]:
+    obj = a_code
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", a_code):
+        decls = re.findall(rf"\b(?:const|let|var)\s+{re.escape(a_code)}\s*=\s*(\{{[^{{}}]{{1,600}}\}})", code[:pos])
+        if not decls:
+            return None
+        obj = decls[-1]
+    if not obj.lstrip().startswith("{"):
+        return None
+    um = re.search(r"\burl\s*:\s*([^,}\n]+)", obj)
+    return um.group(1).strip() if um else None
 
 
 _STATIC_ASSIGN_TPL = (
@@ -164,7 +244,7 @@ def _is_static_or_i18n_ident(ident: str, prefix: str) -> bool:
 
 def _is_safe_html_expr(fs: FileState, code: str, off: int, expr_code: str, where: str, has_taint: bool) -> bool:
     if where == "v-html":
-        if _VHTML_STATIC_I18N_RE.match(expr_code):
+        if not has_taint and _VHTML_STATIC_I18N_RE.match(expr_code):
             return True
     elif where not in _RAW_HTML_STATIC_SINKS or has_taint:
         return False
@@ -175,9 +255,11 @@ def _is_safe_html_expr(fs: FileState, code: str, off: int, expr_code: str, where
         if any("html" in ctxs for ctxs in fs.sanitized.get(ident, {}).values()):
             return True
         return bool(re.search(_VUE_SCRIPT_SAN_TPL.format(name=re.escape(ident)), code))
+    if _is_static_ternary(ident) or _is_dom_innerhtml_copy(ident):
+        return True
     prefix = code[:off]
     if re.fullmatch(r"[A-Za-z_$][\w$]*", ident):
-        return _is_static_or_i18n_ident(ident, prefix)
+        return _is_static_or_i18n_ident(ident, prefix) or _is_sanitized_html_builder(ident, prefix)
     if "+" in ident:
         stripped = _STR_LIT_STRIP_RE.sub("", ident)
         parts = [p.strip() for p in stripped.split("+") if p.strip()]
@@ -196,15 +278,29 @@ def _html_all_sanitized(fs: FileState, off: int, expr_code: str, expr_bare: str)
     return not re.sub(r"[\s`$'\"+;(){}\[\]]+", "", rem)
 
 
+def _is_small_json_parse_try(try_seg: str) -> bool:
+    return (
+        len(try_seg) <= 240
+        and "JSON.parse(" in try_seg
+        and not _NON_TRIVIAL_JSON_TRY_RE.search(try_seg)
+    )
+
+
 def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
     if _DEV_TOOL_CATCH_DIR_RE.search(rel):
         return True
     tok = m.group(0).lstrip()
+    if _IGNORE_CATCH_PARAM_RE.match(tok):
+        return True
     if tok.startswith("."):
-        return bool(_CONFIRM_CATCH_RE.search(_chain_prefix(code, m.start())))
+        prefix = _chain_prefix(code, m.start())
+        if _CONFIRM_CATCH_RE.search(prefix) or _CLEANUP_CATCH_RE.search(prefix):
+            return True
+        return _in_catch_block(code, m.start())
     before = code[max(0, m.start() - 300):m.start()]
     if tok.startswith("catch") and "try" in before:
-        return bool(_STORAGE_CATCH_RE.search(before[before.rfind("try"):]))
+        try_seg = before[before.rfind("try"):]
+        return bool(_STORAGE_CATCH_RE.search(try_seg)) or _is_small_json_parse_try(try_seg)
     return False
 
 
@@ -2753,7 +2849,9 @@ class JsScanner:
             arg = first_arg(bare, m.end() - 1)
             if not arg:
                 continue
-            a_code = code[arg[0]:arg[1]].strip()
+            a_code, a_bare = _effective_http_url_arg(
+                code, bare, bare[m.start():m.end()], code[arg[0]:arg[1]].strip(), bare[arg[0]:arg[1]], m.start()
+            )
             if re.match(r"""['"`](?:https?://[^'"`$/]+/|/(?!/))""", a_code) or self._server_origin(fs, a_code, m.start()):
                 continue
             if re.fullmatch(r"[\w$]+", a_code):
@@ -2761,7 +2859,7 @@ class JsScanner:
                 if assigns and (re.match(r"""['"`]https?://[^'"`$/]+/|[\w$.]+\.urls\.(?:get|cancel|stream)\s*$""", assigns[-1].strip())
                                 or self._server_origin(fs, assigns[-1].strip(), m.start())):
                     continue
-            k = fs.kinds(a_code, bare[arg[0]:arg[1]], m.start(), sink="url")
+            k = fs.kinds(a_code, a_bare, m.start(), sink="url")
             if k & {"user", "llm"}:
                 self._report_sink(fs, "BE005", m.start(), k, "an outbound HTTP request URL", "high")
         fs_import = re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", code)

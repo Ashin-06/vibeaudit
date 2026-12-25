@@ -115,7 +115,8 @@ class RustScanner:
         self.handlers: Set[Tuple[str, int]] = set()  # (file, fn start) of handler functions
         self.fn_prefix: Dict[str, str] = {}  # function name -> prefix it is nested or scoped under
         self.extractors: Dict[str, str] = {}  # type -> body of its FromRequest(Parts) impl
-        self.auth_extractors: Set[str] = set()  # those that reject unauthenticated requests
+        self.auth_extractors: Set[str] = set()
+        self.safe_path_helpers: Set[str] = set()  # those that reject unauthenticated requests
         self.follower = Follower(rust_params)  # cross-function taint
         self.depth: int = 0
         self.via: Optional[str] = None  # while a followed call is checked: how deep, and the call it came through
@@ -140,6 +141,7 @@ class RustScanner:
         for sf in self.files:
             GUARD.run(sf.rel, "Rust lexing", self._load, sf)
         self._auth_extractors()
+        self._safe_path_helpers()
         for sf in self.files:
             GUARD.run(sf.rel, "Rust prefixes", self._prefixes, sf)
         for sf in self.files:
@@ -209,6 +211,34 @@ class RustScanner:
                 break
             known |= more
         self.auth_extractors = known
+
+    _SAFE_PATH_HELPER_BODY = re.compile(
+        r"""contains\s*\(\s*(?:'/'|"/"|"\.\."|'\\')|Component\s*::\s*ParentDir|\.starts_with\s*\("""
+        r"""|\bInvalidInput\b[\s\S]{0,120}file_name\s*\(|\bfile_name\s*\([\s\S]{0,120}\bInvalidInput\b"""
+    )
+
+    def _safe_path_helpers(self) -> None:
+        safe: Set[str] = set()
+        for name, lst in self.funcs.items():
+            for f, _a, _po, pc, b in lst:
+                body = f.cache["rust_views"].code[pc:b]
+                if self._SAFE_PATH_HELPER_BODY.search(body):
+                    safe.add(name)
+                    break
+        for _ in range(2):
+            grew = False
+            for name, lst in self.funcs.items():
+                if name in safe:
+                    continue
+                for f, _a, _po, pc, b in lst:
+                    body = f.cache["rust_views"].code[pc:b]
+                    if any(re.search(r"\b" + re.escape(h) + r"\s*\(", body) for h in safe):
+                        safe.add(name)
+                        grew = True
+                        break
+            if not grew:
+                break
+        self.safe_path_helpers = safe
 
     def _helper_auth(self, sf: SourceFile, body: str) -> str:
         """A function of the same file that the handler calls first checks the caller (SCIM's `change()` calls
@@ -394,6 +424,14 @@ class RustScanner:
                 tainted = _extracted(code[po + 1:pc]) if (sf.rel, a) in self.handlers else set()
                 self._function(sf, code, bare, a, pc, b, tainted)
 
+    def _filter_path_assigned(self, assigned: Dict[str, str]) -> Dict[str, str]:
+        if not self.safe_path_helpers:
+            return assigned
+        return {
+            n: rhs for n, rhs in assigned.items()
+            if not any(re.search(r"\b" + re.escape(h) + r"\s*\(", rhs) for h in self.safe_path_helpers)
+        }
+
     def _function(self, sf: SourceFile, code: str, bare: str, a: int, pc: int, b: int, tainted: Set[str]) -> None:
         body_c, body_b = code[pc:b], bare[pc:b]
         assigned: Dict[str, str] = {}
@@ -407,7 +445,7 @@ class RustScanner:
         assigned = {n: rhs for n, rhs in assigned.items() if not CONST_IF.match(rhs)}
         # a name checked for path separators with an early return cannot climb out of its folder
         guarded = {g.group(1) for g in finditer(PATH_GUARD, body_c)}
-        path_tainted = _spread(tainted - guarded, assigned)
+        path_tainted = _spread(tainted - guarded, self._filter_path_assigned(assigned))
         tainted = _spread(tainted, assigned)
         for rx, rule, what, sev in SINKS:
             for m in finditer(rx, body_b):
