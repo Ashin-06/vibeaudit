@@ -534,3 +534,48 @@ def test_ci_regression_js_param_shadowing_and_py_break_rebind(tmp_path_factory):
         "    return redirect(nxt)\n",
     )
     assert not any(r == "BE008" for _, r in safe_rebind)
+
+
+def test_va01_be008_weak_redirect_fallback_preserves_taint(tmp_path_factory):
+    # Bypassable startswith('/') fallback (//evil.com) must remain flagged as BE008.
+    startswith_fallback = _py_rules(
+        tmp_path_factory.mktemp("py_redir_startswith"),
+        "from flask import Flask, request, redirect, url_for\n"
+        "app = Flask(__name__)\n"
+        "@app.route('/login')\n"
+        "def login():\n"
+        "    next_u = request.args.get('next')\n"
+        "    if next_u is None or not next_u.startswith('/'):\n"
+        "        next_u = url_for('index')\n"
+        "    return redirect(next_u)\n",
+    )
+    assert any(r == "BE008" for _, r in startswith_fallback)
+
+    # Bypassable urlsplit().netloc != '' fallback (/\evil.com) must remain flagged as BE008.
+    netloc_fallback = _py_rules(
+        tmp_path_factory.mktemp("py_redir_netloc"),
+        "from urllib.parse import urlsplit\n"
+        "from flask import Flask, request, redirect, url_for\n"
+        "app = Flask(__name__)\n"
+        "@app.route('/login')\n"
+        "def login():\n"
+        "    next_u = request.args.get('next')\n"
+        "    if not next_u or urlsplit(next_u).netloc != '':\n"
+        "        next_u = url_for('index')\n"
+        "    return redirect(next_u)\n",
+    )
+    assert any(r == "BE008" for _, r in netloc_fallback)
+
+    # Vetted is_safe_url() fallback must stay quiet.
+    vetted_fallback = _py_rules(
+        tmp_path_factory.mktemp("py_redir_vetted"),
+        "from flask import Flask, request, redirect, url_for\n"
+        "app = Flask(__name__)\n"
+        "@app.route('/login')\n"
+        "def login():\n"
+        "    next_u = request.args.get('next')\n"
+        "    if not next_u or not is_safe_url(next_u):\n"
+        "        next_u = url_for('index')\n"
+        "    return redirect(next_u)\n",
+    )
+    assert not any(r == "BE008" for _, r in vetted_fallback)

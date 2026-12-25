@@ -35,6 +35,14 @@
    "reason": "The password login has no rate limit."
   },
   {
+   "rule": "BE008",
+   "file": "app/auth/routes.py",
+   "line": 29,
+   "fingerprint": "2ac3db4289d00222c3351ada1fea0f22",
+   "verdict": "tp",
+   "reason": "urlsplit(next_page).netloc != '' misses backslash-prefixed targets like /\\evil.com (empty netloc in urlsplit, normalized to //evil.com by browsers) and non-http schemes."
+  },
+  {
    "rule": "AUTH010",
    "file": "app/auth/routes.py",
    "line": 56,
