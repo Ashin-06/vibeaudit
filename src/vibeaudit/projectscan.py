@@ -742,6 +742,19 @@ class ProjectScanner:
                                                 "condition), so any signed-in user can reach anyone's.")
         return idor
 
+    _PURE_REDIRECT_DB_RE = re.compile(
+        r"(?i)(?:\b(?:select|find\w*|where|all|query|fetch\w*)\s*\(|\bDB::|::(?:find|where|all|get|first)\s*\()"
+    )
+
+    @classmethod
+    def _is_pure_redirect_route(cls, r: Route, writes: bool) -> bool:
+        return (
+            not writes
+            and r.methods == ["GET"]
+            and bool(re.search(r"\bredirect\s*\(", r.body))
+            and not cls._PURE_REDIRECT_DB_RE.search(r.body)
+        )
+
     def route_checks(self) -> None:
         rate_limited = self.any_code(H.RATE_LIMIT_EVIDENCE)
         roles = self.any_code(H.ANY_ROLE)  # no roles anywhere: every signed-in user is the admin
@@ -773,7 +786,7 @@ class ProjectScanner:
                 # an API key or login check on the route (alerta's @permission('write:webhooks')) replaces a signature
                 if not H.WEBHOOK_VERIFY.search(r.body) and not r.has_auth:
                     self.add(r.file, r.line, "AUTH004", f"Webhook {path} does not verify the sender's signature.")
-            elif is_admin and not H.ADMIN_ROLE_EVIDENCE.search(r.body) and (roles or not r.has_auth):
+            elif is_admin and not H.ADMIN_ROLE_EVIDENCE.search(r.body) and (roles or not r.has_auth) and not self._is_pure_redirect_route(r, writes):
                 msg = "has no authentication or role check" if not r.has_auth else "checks login but not the admin role"
                 self.add(r.file, r.line, "AUTH002", f"{'/'.join(r.methods)} {path} {msg}.")
             elif (mutating and not r.has_auth and not public and not r.framework.endswith("-unsecured")  # JAVA001/CSHARP001

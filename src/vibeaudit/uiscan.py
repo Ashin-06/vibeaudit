@@ -38,7 +38,9 @@ SWALLOW_ONLY = re.compile(r"""\bonClick\s*=\s*\{\s*\(?\s*(\w+)\s*\)?\s*=>\s*\{?\
 # a full-screen overlay behind a modal or drawer that closes it on click: the dialog has its own close control
 BACKDROP = re.compile(r"\binset-0\b|\b(?:fixed|absolute)\b[^\"'`]{0,300}?\bh-full\s+w-full\b"
                       r"|\bh-full\s+w-full\b[^\"'`]{0,300}?\b(?:fixed|absolute)\b")  # bounded: linear on long class lists
-CLOSE_HANDLER = re.compile(r"(?i)\bonClick\s*=\s*\{\s*(?:\(\s*\w*\s*\)\s*=>\s*\{?\s*)?(?:set\w*\(\s*(?:false|null)\s*\)|\w*(?:close|toggle|dismiss|hide)\w*)")
+CLOSE_HANDLER = re.compile(
+    r"(?i)\bonClick\s*=\s*\{\s*(?:\(\s*\w*\s*\)\s*=>\s*\{?\s*)?(?:[\w$.]+\.)?(?:set\w*\(\s*(?:false|null)\s*\)|\w*(?:close|toggle|dismiss|hide)\w*)"
+)
 CONFIRMATION = re.compile(r"(?i)\bconfirm\s*\(|AlertDialog|Dialog|Modal|Popconfirm|useConfirm|Confirm\w*|\bundo\b|DropdownMenu|ContextMenu")
 INDEX_KEY = re.compile(r"\.map\(\s*\(\s*\w+\s*,\s*(\w+)\s*\)\s*=>")
 CLOCK_IN_JSX = re.compile(r"<[A-Za-z][^<>]{0,300}>[^<>{}]{0,200}\{[^{}]{0,200}\b(Math\.random\(\)|Date\.now\(\)|new Date\(\)\.(?:toLocale\w*|get(?!FullYear)\w+)\(|crypto\.randomUUID\(\)|window\.inner(?:Width|Height)\b)")
@@ -106,6 +108,35 @@ def _exempt_focus_element(code: str, lo: int, hi: int, start: int, end: int) -> 
     return last_fw >= 0 and not _CLOSE_WRAPPER_RE.search(parent_ctx[last_fw:])
 
 
+_SFC_CLOSE_CLICK = re.compile(
+    r"""(?i)(?:@click|v-on:click|on:click)(?:\.[\w.]+)?\s*=\s*["'][^"']*(?:=\s*false|close|dismiss|hide)"""
+)
+_SLOT_WRAPPER_BODY = re.compile(r"^\s*<slot\b[^<>]*(?:/>|>\s*</slot>)\s*$", re.I)
+
+
+def _is_jsx_backdrop(attrs: str, battrs: str) -> bool:
+    return bool(BACKDROP.search(attrs) and (CLOSE_HANDLER.search(attrs) or re.search(r"\baria-hidden\b", battrs)))
+
+
+def _is_sfc_unaccessible_click(text: str, m: re.Match, name: str, attrs: str) -> bool:
+    if name not in NON_INTERACTIVE or not SFC_CLICK.search(attrs) or SFC_KEYBOARD.search(attrs):
+        return False
+    if re.search(r"(?:@click|v-on:click|on:click)\.(?:self|stop)\b", attrs):
+        return False
+    return not _is_sfc_backdrop_or_slot_wrapper(text, m, name, attrs)
+
+
+def _is_sfc_backdrop_or_slot_wrapper(text: str, m: re.Match, name: str, attrs: str) -> bool:
+    if BACKDROP.search(attrs) and _SFC_CLOSE_CLICK.search(attrs):
+        return True
+    if attrs.rstrip().endswith("/>"):
+        return False
+    close_tag = text.find(f"</{name}>", m.end(), m.end() + 400)
+    if close_tag < 0:
+        return False
+    return bool(_SLOT_WRAPPER_BODY.match(text[m.end():close_tag]))
+
+
 def _has_companion_focus_visible(text: str, selector: str, end_pos: int) -> bool:
     after = text[end_pos:end_pos + 700]
     if ":focus-visible" not in after:
@@ -143,12 +174,15 @@ class UiScanner:
                                 m = IMG_IN_CLASS.search(sel.strip()[-200:])
                                 if m:
                                     self._img_parents.add(m.group(1))
-        if not self._img_parents:
-            return False
         tags = list(OPEN_TAG.finditer(text, max(0, start - 1500), start))
         if not tags:
             return False
-        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", tags[-1].group(0))
+        parent = tags[-1].group(0)
+        if re.match(r"(?i)<foreignObject\b", parent) or SIZED.search(parent):
+            return True
+        if not self._img_parents:
+            return False
+        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", parent)
         return bool(cls and self._img_parents.intersection(cls.group(1).split()))
 
     def run(self) -> None:
@@ -186,7 +220,7 @@ class UiScanner:
             if name == "img" and not SIZED.search(attrs) and not self.parent_sized(code, m.start()):
                 self.add(sf, "UI014", line, "<img> has no width and height, so the page jumps when the image loads.")
             if (name in NON_INTERACTIVE and re.search(r"\bonClick\s*=", battrs) and not SWALLOW_ONLY.search(attrs)
-                    and not (BACKDROP.search(attrs) and CLOSE_HANDLER.search(attrs))
+                    and not _is_jsx_backdrop(attrs, battrs)
                     and not re.search(r"\brole\s*=|\bonKey(?:Down|Up|Press)\s*=", battrs)):
                 self.add(sf, "UI002", line, f"<{name} onClick> cannot be reached or used with the keyboard.")
             if name in ("input", "select", "textarea") and self._unlabeled(attrs, battrs, bare, m.start()):
@@ -256,8 +290,9 @@ class UiScanner:
             head = text[max(0, m.start() - 500):m.start()]
             selector = head[max(head.rfind("}"), head.rfind("{"), head.rfind(";")) + 1:]
             if ":focus" not in selector or ":focus:not(:focus-visible)" in selector \
+                    or ":active" in selector \
                     or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
-                continue  # not a focus rule, preserves keyboard focus-visible, or text field with caret
+                continue  # not a focus rule, preserves keyboard focus-visible, active press only, or text field with caret
             if re.search(r"(?i)(?:^|[\s,>+~])(?:h[1-6]|dialog|main|section|article|body)\s*:focus"
                          r"|\b(?:modal|drawer|dialog|popup|overlay|panel)\b[^,{]{0,60}:focus"
                          r"|\[(?:role=['\"]?dialog|tabindex=['\"]?-1)|\.no-outline\b", selector):
@@ -331,8 +366,7 @@ class UiScanner:
         for m in finditer(SFC_TAG, text):
             name, attrs = m.group(1), m.group(0)
             line = sf.line_at(m.start())
-            if name in NON_INTERACTIVE and SFC_CLICK.search(attrs) and not SFC_KEYBOARD.search(attrs) \
-                    and not re.search(r"(?:@click|v-on:click|on:click)\.(?:self|stop)\b", attrs):  # backdrop or swallow
+            if _is_sfc_unaccessible_click(text, m, name, attrs):  # backdrop or slot wrapper
                 self.add(sf, "UI002", line, f"<{name}> with a click handler cannot be reached or used with the keyboard.")
             if name in ("input", "select", "textarea") and self._unlabeled(attrs, attrs, text, m.start()):
                 self.add(sf, "UI003", line, f"<{name}> has no label, aria-label or id that a <label> could point to.")

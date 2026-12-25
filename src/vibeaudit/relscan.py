@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import Callable, List
+from typing import Callable, List, Set
 
+from . import heuristics as H
 from .files import Project, SourceFile, py_tree, walk
 from .guard import GUARD, finditer
 from .model import Finding, Route
@@ -120,12 +121,31 @@ class ReliabilityScanner:
         return any(f.rel.rsplit("/", 1)[-1] in names for f in self.p.files)
 
     # ------------------------------------------------------------ project
+    @staticmethod
+    def _is_webhook_management_route(r: Route, mgmt_files: Set[str]) -> bool:
+        methods = {m.upper() for m in r.methods}
+        if methods and methods <= {"PUT", "PATCH", "DELETE"}:
+            return True
+        if re.search(r"(?i)webhooks?/(?:\{[^}]+\}|:\w+)", r.path):
+            return True
+        if r.file in mgmt_files and not H.WEBHOOK_VERIFY.search(r.body) and not re.search(r"(?i)event\.type|construct_?event", r.body):
+            return True
+        return False
+
     def _webhooks(self) -> None:
+        mgmt_files = {
+            rt.file for rt in self.routes
+            if re.search(r"(?i)webhooks?/(?:\{[^}]+\}|:\w+)", rt.path)
+            and ({m.upper() for m in rt.methods} & {"PUT", "PATCH", "DELETE"})
+        }
         for r in self.routes:
-            if re.search(r"(?i)webhook", r.path) and WRITE.search(r.body) and not IDEMPOTENCY.search(r.body):
-                sf = self.p.get(r.file)
-                if sf is not None:
-                    self.add(sf, "REL003", r.line, f"Webhook {r.path} writes data without checking whether the event was already processed.")
+            if not (re.search(r"(?i)webhook", r.path) and WRITE.search(r.body) and not IDEMPOTENCY.search(r.body)):
+                continue
+            if self._is_webhook_management_route(r, mgmt_files):
+                continue
+            sf = self.p.get(r.file)
+            if sf is not None:
+                self.add(sf, "REL003", r.line, f"Webhook {r.path} writes data without checking whether the event was already processed.")
 
     def _health(self) -> None:
         # development containers and test setups are not deployments

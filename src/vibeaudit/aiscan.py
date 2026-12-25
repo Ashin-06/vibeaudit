@@ -242,6 +242,17 @@ class AiScanner:
                         spans.append((start, end))
         return spans
 
+    @staticmethod
+    def _is_retired_model_rejection(sf: SourceFile, line_no: int) -> bool:
+        lines = sf.lines
+        if not (1 <= line_no <= len(lines)):
+            return False
+        cur = lines[line_no - 1]
+        if not re.search(r"===?|(?<![\w$])in(?![\w$])", cur):
+            return False
+        window = "\n".join(lines[line_no - 1:min(len(lines), line_no + 2)])
+        return bool(re.search(r"(?i)\b(?:raise|throw)\b|\b400\b|not\s+supported|unsupported|deprecated", window))
+
     def _file(self, sf: SourceFile) -> None:
         v = sf.cache.get("views")
         code = v.code if v is not None else (sf.text or "")
@@ -249,9 +260,12 @@ class AiScanner:
         for m in finditer(retired_models(), code):
             if doc_spans and any(a <= m.start() < b for a, b in doc_spans):
                 continue  # model names cited in docstrings are documentation, not hardcoded API calls
+            line_no = sf.line_at(m.start())
+            if self._is_retired_model_rejection(sf, line_no):
+                continue
             if m.group(1) not in self.retired_seen:  # model lists repeat ids across files; once per project is enough
                 self.retired_seen.add(m.group(1))
-                self.add(sf, "LLM012", sf.line_at(m.start()), _retired_message(m.group(1)))
+                self.add(sf, "LLM012", line_no, _retired_message(m.group(1)))
         if RAG_FILE.search(code):
             for m in finditer(SYSTEM_MSG, code):
                 end = MSG_END.search(code, m.end(), m.end() + 600)

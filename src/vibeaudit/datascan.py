@@ -297,9 +297,12 @@ class DataScanner:
             args = code[m.end():close]
             if re.search(r"\bselect\s*:|\bomit\s*:|\.select\s*\(|\battributes\s*:|\bprojection\b|['\"]-\w", args + code[close:close + 60]):
                 continue
-            ret = re.search(r"(?:res\s*\.\s*(?:json|send)|(?:Next)?Response\s*\.\s*json|return)\s*\(?\s*\{?\s*(?:\w+\s*:\s*)?" + re.escape(name) + r"\s*[}),;]",
-                            code[close:close + 3000])
-            if ret:
+            tail = code[close:close + 3000]
+            pat_name = re.escape(name) + r"\s*[}),;]"
+            http_ret = re.search(r"(?:res\s*\.\s*(?:json|send)|(?:Next)?Response\s*\.\s*json)\s*\(?\s*\{?\s*(?:\w+\s*:\s*)?" + pat_name, tail)
+            bare_ret = re.search(r"\breturn\s+\(?\s*\{?\s*(?:\w+\s*:\s*)?" + pat_name, tail)
+            auth_helper = bool(re.search(r"\bpassport\b|\bdone\s*\(\s*null\s*,", code) and not re.search(r"^\s*['\"]use server['\"]", code[:600], re.M))
+            if http_ret or (bare_ret and not auth_helper):
                 self.add(sf, "DATA002", sf.line_at(m.start()),
                          f"The whole `{model}` record (including password hashes or tokens) is returned without selecting fields.")
         for m in finditer(r"\bnew\s+PrismaClient\s*\(", bare):
@@ -334,8 +337,11 @@ class DataScanner:
         migration = bool(re.search(r"(?i)(?:^|/)(?:migrations?|migrate|db/migrate|alembic|versions)(?:/|$)", sf.rel))
         for m in finditer(r"(?i)\b(drop\s+table|drop\s+column|truncate(?:\s+table)?|alter\s+column\s+\S+\s+(?:set\s+data\s+)?type)\b", clean):
             statement = clean[m.start():m.start() + 2000].split(";", 1)[0]  # bounded window: linear per file
-            if m.group(1).lower().startswith("alter") and re.search(r"(?i)\busing\b", statement):
-                continue  # ALTER COLUMN ... TYPE uuid USING id::uuid converts the values in place
+            if m.group(1).lower().startswith("alter") and (
+                re.search(r"(?i)\busing\b", statement)
+                or re.search(r"(?i)\btype\s+(?:varchar|character\s+varying|text)\b", statement)
+            ):
+                continue  # USING converts in place; widening to a string type does not drop data
             if migration and not re.search(r"(?i)\bdown\b|rollback|revert", sf.rel):
                 self.add(sf, "DATA003", sf.line_at(m.start()), f"Migration runs `{m.group(1).upper()}`, which destroys data irreversibly.")
         for m in finditer(r"(?i)\b(" + MONEY + r")\b\s+(float4?|float8|real|double\s+precision|double)\b", clean):
@@ -394,8 +400,7 @@ class DataScanner:
             v = sf.cache.get("views")
             code = v.code if v is not None else (sf.text or "")
             bare = v.bare if v is not None else code
-            reads = [(m, next(g for g in m.groups() if g)) for m in finditer(pattern, code)]
-            reads = [(m, name) for m, name in reads if not self._in_plain_string(bare, m.start(), sf.kind == "py")]
+            reads = self._collect_env_reads(pattern, code, bare, sf.kind == "py")
             # one guarded read makes the variable optional in this file: `process.env.X ? { url: process.env.X } : {}`
             present = set(re.findall(r"""['"]([A-Z][A-Z0-9_]+)['"]\s+in\s+os\.environ\b""", code)) if reads else set()
             py_guarded_lines = self._py_guarded_env_lines(sf) if (reads and sf.kind == "py") else set()
@@ -416,6 +421,17 @@ class DataScanner:
                 seen.add(name)
                 self.add(sf, "DATA007", sf.line_at(m.start()),
                          f"`{name}` is read from the environment but is not in {names[folder]}.")
+
+    @classmethod
+    def _collect_env_reads(cls, pattern: re.Pattern, code: str, bare: str, is_py: bool) -> List[tuple]:
+        out: List[tuple] = []
+        for m in finditer(pattern, code):
+            if cls._in_plain_string(bare, m.start(), is_py):
+                continue
+            if re.match(r"\s*\]\s*=(?!=)", code[m.end():m.end() + 12]):
+                continue
+            out.append((m, next(g for g in m.groups() if g)))
+        return out
 
     @classmethod
     def _guarded_env(cls, code: str, m: "re.Match[str]", name: str, present: Set[str]) -> bool:

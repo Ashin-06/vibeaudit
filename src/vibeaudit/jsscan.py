@@ -77,10 +77,11 @@ UNIVERSAL_SANITIZER = re.compile(
     re.I,
 )
 NOSQL_SANITIZER = re.compile(
-    r"\b(?:String\s*\("
+    r"\b(?:String\s*\(|Buffer\s*\.\s*from\s*\("
     r"|z(?:\s*\.\s*coerce)?\s*\.\s*string\s*\([^()\n]{0,60}\)" + _ZOD_REFINE + r"\s*\.\s*(?:safe)?[pP]arse\s*\()",
     re.I,
 )
+_REQ_PARAMS_RE = re.compile(r"\b(?:req|request)\s*\.\s*params\s*\.\s*[\w$]+\b")
 SINK_SANITIZERS: Dict[str, re.Pattern] = {
     "html": re.compile(
         r"\b(?:DOMPurify(?:\s*\.\s*sanitize)?|purify|sanitize(?!Sql|Shell|Cmd|Path|File|Url|Cypher|Query)\w*"
@@ -259,6 +260,8 @@ def _strip_sanitizer_calls(code: str, bare: str, sink: str,
     if sink == "nosql":
         c, b = _blank_calls(c, b, NOSQL_SANITIZER, ignore)
         c, b = _blank_eq(c), _blank_eq(b)
+        blank = lambda m: "".join("\n" if ch == "\n" else " " for ch in m.group(0))  # noqa: E731
+        c, b = _REQ_PARAMS_RE.sub(blank, c), _REQ_PARAMS_RE.sub(blank, b)
     return c, b
 
 
@@ -773,6 +776,54 @@ def _taint_array_cb(fs: FileState, cb_info: Tuple[List[str], int, int], match_te
 def _llm_call_re(names: frozenset) -> "re.Pattern[str]":
     """A call to any of `names`: one pattern, compiled once, instead of one per name on every route."""
     return re.compile(r"(?<![\w$])(?:" + "|".join(map(re.escape, sorted(names))) + r")\s*\(")
+
+
+_ENV_REF_BEFORE_RE = re.compile(
+    r"(?:process|import\.meta|Deno)\.env(?:\.\s*|\[\s*['\"`]?)$|\benv\.\s*$|\bcreateClient\s*\([^;\n]{0,200}$",
+    re.I,
+)
+_LOCALHOST_CMP_BEFORE_RE = re.compile(r"(?:\.(?:startsWith|includes|endsWith)\s*\(|[!=]==?)\s*$")
+_NEW_URL_BASE_BEFORE_RE = re.compile(r"\bnew\s+URL\s*\([^;\n,]{1,120},\s*$")
+_BASE_CONST_LINE_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*BASE[\w$]*)\s*=")
+_LOC_HOSTNAME_RE = re.compile(r"\blocation\s*\.\s*hostname\b")
+
+
+def _is_service_role_code_ref(code: str, bare: str, m: re.Match) -> bool:
+    """True when a service-role identifier is a code reference rather than plain JSX copy."""
+    if m.group(0) == "serviceRoleKey":
+        return True
+    lo = max(0, m.start() - 120)
+    before = code[lo:m.start()]
+    if _ENV_REF_BEFORE_RE.search(before):
+        return True
+    last_gt = before.rfind(">")
+    last_lt = before.rfind("<")
+    if last_gt > last_lt and before[max(0, last_gt - 1):last_gt] != "=":
+        between = bare[lo + last_gt + 1:m.start()]
+        if between.count("{") == between.count("}") and not re.search(r"['\"`]", before[last_gt + 1:]):
+            after = code[m.end():m.end() + 120]
+            if re.match(r"[^;\n{}]*<", after):
+                return False
+    return True
+
+
+def _is_non_request_localhost(code: str, m: re.Match, line: str) -> bool:
+    """True when a localhost URL literal is used only for comparison, URL parsing base, or local host guard."""
+    lo = max(0, m.start() - 160)
+    before = code[lo:m.start()]
+    if _LOCALHOST_CMP_BEFORE_RE.search(before) or _NEW_URL_BASE_BEFORE_RE.search(before):
+        return True
+    stmt_start = max(code.rfind(";", lo, m.start()) + 1, lo)
+    if _LOC_HOSTNAME_RE.search(code[stmt_start:m.start()]):
+        return True
+    cm = _BASE_CONST_LINE_RE.search(line)
+    if cm:
+        var = re.escape(cm.group(1))
+        if re.search(rf"\bnew\s+URL\s*\([^;\n,]{{1,120}},\s*{var}\s*\)", code) and not re.search(
+            rf"\b(?:fetch|axios(?:\.\w+)?|got(?:\.\w+)?)\s*\(\s*{var}\b", code
+        ):
+            return True
+    return False
 
 
 def _is_anonymous_random_fallback(code: str, bare: str, pos: int) -> bool:
@@ -2645,7 +2696,7 @@ class JsScanner:
                     continue
                 clean_code, clean_bare = _strip_sanitizer_calls(raw_code, raw_bare, "nosql", fs.noop_calls)
                 direct = bool(re.fullmatch(r"\s*(?:req|request)\s*\.\s*(?:body|query)(?:\s*\.\s*[\w$]+)?\s*", clean_code) or re.search(
-                    r":\s*(?:req|request)\s*\.\s*(?:body|query|params)\s*\.\s*[\w$]+\s*(?=[,}])", clean_code))
+                    r":\s*(?:req|request)\s*\.\s*(?:body|query)\s*\.\s*[\w$]+\s*(?=[,}])", clean_code))
                 if not direct and clean_code.strip().startswith("{"):
                     for name, kinds in fs.taint_at(m.start()).items():
                         if "user" in kinds and "nosql" not in fs.sanitized_at(name, m.start()) and not fs.visible(fs.whole_body.get(name), m.start()) and re.search(
@@ -3033,32 +3084,38 @@ class JsScanner:
         if any(H.USERISH_NAME.match(i) for i in idents):
             self.add(fs, "LLM001", off, "A user-supplied value appears to be interpolated into the system prompt.", "medium")
 
+    def _check_client_misc(self, fs: FileState, code: str, bare: str, sf: SourceFile) -> None:
+        for m in finditer(r"\b(?:local|session)Storage\s*\.\s*(?:getItem|setItem)\s*\(\s*['\"`](?:is_?admin|admin|role|user_?role|roles|permissions?|is_?premium|is_?pro|plan|tier|credits|subscription|is_?paid|access_?level|is_?verified)['\"`]", code, re.I):
+            self.add(fs, "FE003", m.start(), "Authorization state is read from or written to browser storage.")
+        for m in finditer(r"\blocalStorage\s*\.\s*setItem\s*\(\s*['\"`](?:[^'\"`]*(?:token|jwt|bearer|session_?id|credential)[^'\"`]*|(?:[^'\"`]*[._-])?(?:auth|session))['\"`]", code, re.I):
+            if re.search(r"(?i)credential_?(?:id|public_?key)\b", m.group(0)):
+                continue  # a WebAuthn credential id or public key is not a secret
+            self.add(fs, "FE005", m.start(), "Auth token stored in localStorage.")
+        for m in finditer(r"""['"`]https?://(?:localhost|127\.0\.0\.1)(?::\d+)?[/'"`]""", code):
+            line = sf.line(sf.line_at(m.start()))
+            if PLACEHOLDER_OPEN.search(code, max(0, m.start() - 220), m.start() + 1):  # the match opens the quote
+                continue  # an example in an input: placeholder="http://localhost:9117/..."
+            if re.search(r"typeof\s+window\s*===?\s*['\"]undefined['\"]", line):
+                continue
+            if _is_non_request_localhost(code, m, line):
+                continue
+            if not re.search(r"process\.env|import\.meta\.env|NODE_ENV|\bdev\b|__DEV__|isDev|development", line, re.I):
+                self.add(fs, "FE007", m.start(), "Hardcoded localhost URL in frontend code.")
+        for m in finditer(r"\b(?:SUPABASE_)?SERVICE_ROLE(?:_KEY)?\b|\bserviceRoleKey\b", code):
+            if not _is_service_role_code_ref(code, bare, m):
+                continue
+            self.add(fs, "SEC009", m.start(), "Supabase service_role key referenced in browser code.")
+            break
+
     # ----------------------------------------------------------------- misc
     def check_misc(self, fs: FileState) -> None:
         code, bare, sf = fs.v.code, fs.v.bare, fs.sf
         rel = sf.rel
         if sf.is_client:
-            for m in finditer(r"\b(?:local|session)Storage\s*\.\s*(?:getItem|setItem)\s*\(\s*['\"`](?:is_?admin|admin|role|user_?role|roles|permissions?|is_?premium|is_?pro|plan|tier|credits|subscription|is_?paid|access_?level|is_?verified)['\"`]", code, re.I):
-                self.add(fs, "FE003", m.start(), "Authorization state is read from or written to browser storage.")
-            for m in finditer(r"\blocalStorage\s*\.\s*setItem\s*\(\s*['\"`](?:[^'\"`]*(?:token|jwt|bearer|session_?id|credential)[^'\"`]*|(?:[^'\"`]*[._-])?(?:auth|session))['\"`]", code, re.I):
-                if re.search(r"(?i)credential_?(?:id|public_?key)\b", m.group(0)):
-                    continue  # a WebAuthn credential id or public key is not a secret
-                self.add(fs, "FE005", m.start(), "Auth token stored in localStorage.")
-            for m in finditer(r"""['"`]https?://(?:localhost|127\.0\.0\.1)(?::\d+)?[/'"`]""", code):
-                line = sf.line(sf.line_at(m.start()))
-                if PLACEHOLDER_OPEN.search(code, max(0, m.start() - 220), m.start() + 1):  # the match opens the quote
-                    continue  # an example in an input: placeholder="http://localhost:9117/..."
-                # the server-render fallback beside window.location.origin, never used in the browser
-                if re.search(r"typeof\s+window\s*===?\s*['\"]undefined['\"]", line):
-                    continue
-                if not re.search(r"process\.env|import\.meta\.env|NODE_ENV|\bdev\b|__DEV__|isDev|development", line, re.I):
-                    self.add(fs, "FE007", m.start(), "Hardcoded localhost URL in frontend code.")
-            for m in finditer(r"\b(?:SUPABASE_)?SERVICE_ROLE(?:_KEY)?\b|\bserviceRoleKey\b", code):
-                self.add(fs, "SEC009", m.start(), "Supabase service_role key referenced in browser code.")
-                break
+            self._check_client_misc(fs, code, bare, sf)
         for m in finditer(r"addEventListener\s*\(\s*['\"]message['\"]\s*,", code):
             before = code[max(0, m.start() - 40):m.start()]
-            if re.search(r"(?i)(?:worker\w*|self|port\d*|socket\w*|ws\w*|web_?socket\w*|server|client|conn\w*|channel|event_?source|sse)\s*(?:\.\s*current)?\s*\.\s*$", before) or (
+            if re.search(r"(?i)(?:worker\w*|self|port\d*|socket\w*|ws\w*|web_?socket\w*|server|client|conn\w*|channel|event_?source|sse)\s*(?:\.\s*current)?\s*\??\.\s*$", before) or (
                     re.search(r"(?i)(?:^|/)(?:workers?|websockets?)/|(?:worker|websocket|ws)\.[cm]?[jt]s$", sf.rel) and not re.search(r"\bwindow\s*\.\s*$", before)):
                 continue  # Web Worker / WebSocket / server-socket channels have no foreign browser origin to check
             close = match_close(bare, bare.find("(", m.start()))

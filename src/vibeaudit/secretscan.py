@@ -148,6 +148,23 @@ def test_vector(sf: SourceFile, text: str, off: int) -> bool:
 _BARE_PUBLIC_CONFIG = re.compile(r"(?:^|/)(?:svelte|astro)\.config\.[cm]?[jt]s$")
 E2E_CONFIG_RE = re.compile(r"(?i)(?:^|/)(?:cypress|playwright|wdio)\.config\.[cm]?[jt]s$")
 OPENAPI_SPEC_RE = re.compile(r"(?i)(?:^|/)(?:openapi|swagger)[\w.-]*\.(?:json|ya?ml)$")
+_SERVER_JS_RE = re.compile(
+    r"(?i)(?:^|/)(?:api[-_]?server|server)\.[cm]?js$"
+    r"|\brequire\s*\(\s*['\"](?:express|fastify|koa|http|https)['\"]\s*\)"
+    r"|\bfrom\s+['\"](?:express|fastify|koa|node:http|node:https)['\"]"
+)
+
+
+def _is_server_only_code(sf: SourceFile, text: str) -> bool:
+    if sf.kind == "py":
+        return True
+    if sf.kind != "js":
+        return False
+    if re.search(r"^\s*['\"]use client['\"]", text[:600], re.M):
+        return False
+    if re.search(r"^\s*['\"]use server['\"]", text[:600], re.M):
+        return True
+    return bool(_SERVER_JS_RE.search(sf.rel) or _SERVER_JS_RE.search(text))
 
 
 def _is_ignored_password_value(name: str, val: str) -> bool:
@@ -171,6 +188,10 @@ class SecretScanner:
         self.emit = emit
         # a bare PUBLIC_ prefix reaches the browser only in SvelteKit and Astro; compute once per scan (not O(N^2))
         self.bare_public = any(_BARE_PUBLIC_CONFIG.search(f.rel) for f in project.files)
+        self._client_public_env_names: set[str] = set()
+        for f in project.files:
+            if f.kind in ("js", "html") and f.raw_text and not _is_server_only_code(f, f.raw_text):
+                self._client_public_env_names.update(PUBLIC_ENV.findall(f.raw_text))
 
     def add(self, sf: SourceFile, rule: str, off: int, msg: str, secret: str = "", sev: str = "") -> None:
         line = sf.line_at(off)
@@ -193,7 +214,12 @@ class SecretScanner:
             # JWTs, passwords in database URLs); the heuristic ones would be noise in generated code
             bundle = sf.text is None or sf.rel.endswith(".min.js")
             # Files containing SECRET_KEY in Python may inspect cross-file production_overrides(); run directly.
-            cacheable = use_cache and not (sf.kind == "py" and "SECRET_KEY" in text)
+            # Server-side files with PUBLIC_ENV may inspect cross-file client references; run directly.
+            cacheable = (
+                use_cache
+                and not (sf.kind == "py" and "SECRET_KEY" in text)
+                and not (sf.kind in ("py", "js") and _is_server_only_code(sf, text) and PUBLIC_ENV.search(text))
+            )
             if cacheable:
                 key = scancache.secret_file_key(sf, text, bundle, self.bare_public)
                 cached_items = cache.get(key)
@@ -265,19 +291,27 @@ class SecretScanner:
             if once(m.start()):
                 self.add(sf, "SEC005", m.start(), f"Connection string for {host} includes a password.", pw)
 
+    def _skip_public_env(self, sf: SourceFile, var_name: str, text: str, end_pos: int) -> bool:
+        if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|MEASUREMENT|_PK_|PK_LIVE|PK_TEST", var_name):
+            return True
+        if var_name.startswith("PUBLIC_") and not self.bare_public:
+            return True
+        if sf.kind == "workflow" and "_TEST_" in var_name:
+            return True
+        if sf.kind in ("py", "js") and _is_server_only_code(sf, text) and var_name not in self._client_public_env_names:
+            return True
+        return bool(re.match(r"""[ \t]*=[ \t]*(?:null|""|''|)[ \t]*(?:#[^\n]*)?(?:\n|$)""", text[end_pos:end_pos + 200]))
+
     def _scan_public_and_signing(self, sf: SourceFile, text: str, code: str, once: Any) -> None:
         public_lines: set = set()
         for m in finditer(PUBLIC_ENV, text):
-            if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|MEASUREMENT|_PK_|PK_LIVE|PK_TEST", m.group(0)):
-                continue
-            if m.group(0).startswith("PUBLIC_") and not self.bare_public:
-                continue
-            if re.match(r"""[ \t]*=[ \t]*(?:null|""|''|)[ \t]*(?:#[^\n]*)?(?:\n|$)""", text[m.end():m.end() + 200]):
+            var_name = m.group(0)
+            if self._skip_public_env(sf, var_name, text, m.end()):
                 continue
             line = sf.line_at(m.start())
             if line not in public_lines:
                 public_lines.add(line)
-                self.add(sf, "SEC008", m.start(), f"{m.group(0)} is a public (browser-exposed) variable but holds a secret.")
+                self.add(sf, "SEC008", m.start(), f"{var_name} is a public (browser-exposed) variable but holds a secret.")
         views = sf.cache.get("views")
         bare = getattr(views, "bare", None) if sf.kind in ("py", "js", "html") else None
         for rx in SIGNING_LITERAL:

@@ -524,6 +524,17 @@ def _commonpath_guarded(d: ast.AST, loc: Dict[str, ast.AST], mod: Dict[str, ast.
     return set()
 
 
+def _parent_eq_guarded(d: ast.AST, loc: Dict[str, ast.AST], mod: Dict[str, ast.AST]) -> Set[str]:
+    """Recognise canonical `candidate.parent != base` (or `base != candidate.parent`) with both paths resolved."""
+    if not (isinstance(d, ast.Compare) and len(d.ops) == 1 and isinstance(d.ops[0], ast.NotEq) and len(d.comparators) == 1):
+        return set()
+    for left, right in ((d.left, d.comparators[0]), (d.comparators[0], d.left)):
+        if (isinstance(left, ast.Attribute) and left.attr == "parent" and isinstance(left.value, ast.Name)
+                and _is_resolved_path(left.value, loc, mod) and _is_resolved_path(right, loc, mod)):
+            return {left.value.id}
+    return set()
+
+
 def _path_guarded(test: ast.AST, assigned: Optional[Dict[str, ast.AST]] = None,
                   mod_assigned: Optional[Dict[str, ast.AST]] = None) -> Set[str]:
     """Names a traversal guard verifies with canonical path containment (`not resolved.is_relative_to(base)`
@@ -551,6 +562,7 @@ def _path_guarded(test: ast.AST, assigned: Optional[Dict[str, ast.AST]] = None,
                     contained.add(name)
         else:
             contained |= _commonpath_guarded(d, loc, mod)
+            contained |= _parent_eq_guarded(d, loc, mod)
     return contained
 
 
@@ -2562,7 +2574,8 @@ class PyScanner:
             if (isinstance(kw_ver := kws.get("verify"), ast.Constant) and kw_ver.value is False) or re.search(r"verify_signature['\"]\s*:\s*False", opts) or re.search(r"(?i)['\"]none['\"]", algs):
                 self.add("BE016", call, "JWT decoded without verifying the signature.")
         elif d.startswith("hashlib.") and name in ("md5", "sha1", "sha256", "sha512", "sha224", "sha384", "new") and arg0 is not None:
-            if re.search(r"(?i)pass|pwd", ast.unparse(arg0)):
+            arg0_clean = ast.unparse(arg0).replace("surrogatepass", "")
+            if re.search(r"(?i)(?:passw(?:ord|d)?|\bpwd\b|\bpass\b|_pass\b|pass_)", arg0_clean):
                 self.add("BE014", call, f"Password hashed with {name}; use bcrypt/argon2.")
         elif name == "run" and is_attr and isinstance(kw_dbg := kws.get("debug"), ast.Constant) and kw_dbg.value is True and root_name(call.func) not in ("subprocess", "asyncio", "uvicorn"):
             self.add("BE011", call, "App started with debug=True.")
@@ -2815,9 +2828,34 @@ class PyScanner:
                                    reachable="model", evidence=self._evidence("llm", te, "LLM019", call))
                 return
 
+    @staticmethod
+    def _is_interactive_loop(node: ast.While) -> bool:
+        prompt_calls = {"input", "Prompt.ask", "click.prompt", "typer.prompt", "getpass.getpass", "stdin.readline"}
+        for n in ast.walk(node):
+            if isinstance(n, ast.Call):
+                cal = dotted(n.func)
+                if cal in prompt_calls or cal.endswith((".Prompt.ask", ".stdin.readline")):
+                    return True
+        return False
+
+    @staticmethod
+    def _env_guarded_assigns(tree: ast.Module) -> Set[int]:
+        guarded: Set[int] = set()
+        for node in walk(tree):
+            if isinstance(node, ast.If):
+                test_src = ast.unparse(node.test)
+                if "os.environ" in test_src or "os.getenv" in test_src:
+                    for sub in node.body:
+                        for inner in ast.walk(sub):
+                            if isinstance(inner, ast.Assign):
+                                guarded.add(id(inner))
+        return guarded
+
     def check_loop(self, node: ast.While) -> None:
         forever = isinstance(node.test, ast.Constant) and node.test.value is True
         if not forever and not AGENT_LOOP_TEST.search(ast.unparse(node.test)):
+            return
+        if forever and self._is_interactive_loop(node):
             return
         calls = any(isinstance(n, ast.Call) and is_llm_call(n, self.llm_funcs) for n in ast.walk(node))
         if not calls:
@@ -2832,8 +2870,18 @@ class PyScanner:
         else:
             self.add("LLM020", node, "Agent loop calls the model until it stops asking for tools, with no step limit.")
 
+    @staticmethod
+    def _is_debug_assign(node: ast.Assign, tgt: str, val: ast.AST, env_guarded: Set[int]) -> bool:
+        return (
+            id(node) not in env_guarded
+            and bool(re.search(r"(?:^|\.)(?:debug|DEBUG)$|\[['\"]DEBUG['\"]\]", tgt))
+            and isinstance(val, ast.Constant)
+            and val.value is True
+        )
+
     def check_module_text(self, tree: ast.Module) -> None:
         sf = self.sf
+        env_guarded = self._env_guarded_assigns(tree)
         for node in walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 for d in node.decorator_list:
@@ -2847,7 +2895,7 @@ class PyScanner:
                 val = node.value
                 if re.search(r"(?:^|\.|\[['\"])WTF_CSRF_ENABLED", tgt) and isinstance(val, ast.Constant) and val.value is False:
                     self.add("AUTH009", node, "Flask-WTF CSRF protection disabled.")
-                if re.search(r"(?:^|\.)(?:debug|DEBUG)$|\[['\"]DEBUG['\"]\]", tgt) and isinstance(val, ast.Constant) and val.value is True:
+                if self._is_debug_assign(node, tgt, val, env_guarded):
                     if re.search(r"(?:^|/)settings(?:/(?!dev|local|test)[^/]*)?\.py$|(?:^|/)(?:app|main|config|wsgi|server)\.py$", sf.rel) \
                             and not production_overrides(self.p, sf.rel, "DEBUG"):
                         self.add("BE011", node, "DEBUG is hard-coded to True.")

@@ -194,6 +194,7 @@ class QualityScanner:
         self.dynamic_version = False
         self.generated_py_files: Set[str] = set()
         self.ts_excludes: List[str] = []
+        self.ts_exact_aliases: Dict[str, Set[str]] = {}
         self.generated_js_files: Set[str] = set()
         self.generated_js_basenames: Set[str] = set()
         self.reported_py: Set[str] = set()
@@ -374,6 +375,8 @@ class QualityScanner:
             return
         if NOT_DEPLOYED.search(sf.rel):
             return  # examples and docs are not deployed with the project's dependencies
+        if top in ("setuptools", "distutils") and sf.rel.rsplit("/", 1)[-1] == "setup.py":
+            return  # setup.py imports the build tool itself
         if self.py_manifest and top not in reported and not self._py_declared(top):
             reported.add(top)
             self.add(sf, "QA007", node.lineno, f"`{top}` is imported but not declared in the project's Python dependencies.")  # type: ignore[attr-defined]
@@ -551,9 +554,12 @@ class QualityScanner:
             base = "" if base == "." else base
             aliases: List[Tuple[str, str]] = []
             for key, targets in (opts.get("paths") or {}).items() if isinstance(opts.get("paths"), dict) else []:
-                if isinstance(targets, list) and targets and isinstance(targets[0], str) and key.endswith("*") and targets[0].endswith("*"):
-                    tgt = posixpath.normpath(posixpath.join(base or ".", targets[0][:-1]))
-                    aliases.append((key[:-1], "" if tgt == "." else tgt + "/"))
+                if isinstance(targets, list) and targets and isinstance(targets[0], str):
+                    if key.endswith("*") and targets[0].endswith("*"):
+                        tgt = posixpath.normpath(posixpath.join(base or ".", targets[0][:-1]))
+                        aliases.append((key[:-1], "" if tgt == "." else tgt + "/"))
+                    elif "*" not in key and "*" not in targets[0]:
+                        self.ts_exact_aliases.setdefault(folder, set()).add(key)
             previous = out.get(folder)
             if previous is None or name.startswith("tsconfig.json"):
                 out[folder] = (sorted(aliases, key=lambda p: -len(p[0])), base if "baseUrl" in opts else None)
@@ -600,11 +606,21 @@ class QualityScanner:
             return None, True
         return None, False
 
+    def _is_exact_ts_alias(self, rel: str, spec: str) -> bool:
+        parts = rel.split("/")[:-1]
+        while True:
+            key = "/".join(parts)
+            if spec in self.ts_exact_aliases.get(key, ()):
+                return True
+            if not parts:
+                return False
+            parts.pop()
+
     def _javascript(self, sf: SourceFile) -> None:
         v = sf.cache.get("views")
         code = v.code if v is not None else (sf.text or "")
         rel = sf.rel
-        if rel.endswith(".d.ts"):
+        if rel.endswith(".d.ts") or sf.is_vendored:
             return
         # @ts-nocheck counts only before the first statement (after any header comments); report its own line
         generated = re.search(r"\.gen(?:erated)?\.|(?:^|/)(?:generated|__generated__)/", rel) or re.search(
@@ -662,7 +678,7 @@ class QualityScanner:
                 elif target and m.group(2) and not m.group(1):
                     self._check_js_names_if_included(sf, line, spec, target, m.group(2), bool(generated))
                 continue
-            if declared is None or spec.startswith(("#", "$", "virtual:", "~")):
+            if declared is None or spec.startswith(("#", "$", "virtual:", "~")) or self._is_exact_ts_alias(rel, spec) or self._ts_excluded(rel):
                 continue
             pkg = "/".join(spec.split("/")[:2]) if spec.startswith("@") else spec.split("/")[0]
             if pkg in NODE_BUILTINS or pkg.startswith("node:") or pkg in declared or pkg in published or m.group(1) or NOT_DEPLOYED.search(rel):
