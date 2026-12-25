@@ -226,10 +226,10 @@ def test_data002_passport_helper_vs_http_response(tmp_path: Path) -> None:
     assert ("api.ts", 2, "DATA002") in hits
 
 
-def test_data003_alter_column_string_widening_vs_narrowing(tmp_path: Path) -> None:
+def test_data003_alter_column_using_vs_non_using(tmp_path: Path) -> None:
     (tmp_path / "migrations").mkdir()
     (tmp_path / "migrations" / "001_up.sql").write_text(
-        "ALTER TABLE tasks ALTER COLUMN type TYPE VARCHAR(100);\n"
+        "ALTER TABLE tasks ALTER COLUMN id TYPE UUID USING id::uuid;\n"
         "ALTER TABLE tasks ALTER COLUMN count TYPE INT;\n",
         encoding="utf-8",
     )
@@ -335,28 +335,40 @@ def test_ui014_sized_parent_and_foreign_object_vs_unsized(tmp_path: Path) -> Non
     )
     (tmp_path / "heart.html").write_text(
         "<svg><foreignObject><img alt='' src='heart.svg' /></foreignObject></svg>\n"
-        "<div><img alt='x' src='big.png' /></div>\n",
+        "<div><img alt='x' src='big.png' /></div>\n"
+        "<td width='256px'><img src='a.png' alt='a' /></td>\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "Hero.tsx").write_text(
+        "export function Hero({ styles }: any) {\n"
+        "  return <div className={styles.hero}><img src='b.png' alt='b' /></div>;\n"
+        "}\n",
         encoding="utf-8",
     )
     hits = _scan_rules(tmp_path, "UI014")
     vue_lines = [ln for f, ln, _ in hits if f == "Banner.vue"]
     html_lines = [ln for f, ln, _ in hits if f == "heart.html"]
+    hero_lines = [ln for f, ln, _ in hits if f == "Hero.tsx"]
     assert 2 not in vue_lines
     assert 3 in vue_lines
     assert 1 not in html_lines
     assert 2 in html_lines
+    assert 3 in html_lines
+    assert 2 in hero_lines
 
 
 def test_ui016_css_active_focus_rule_vs_unreplaced_focus(tmp_path: Path) -> None:
     (tmp_path / "base.css").write_text(
         ".btn:where(:focus-visible):active { outline: 0; }\n"
-        ".link:focus { outline: none; }\n",
+        ".link:focus { outline: none; }\n"
+        ".tab:focus, .tab:active { outline: none; }\n",
         encoding="utf-8",
     )
     hits = _scan_rules(tmp_path, "UI016")
     lines = [line for _, line, _ in hits]
     assert 1 not in lines
     assert 2 in lines
+    assert 3 in lines
 
 
 def test_qa007_setup_py_and_exact_ts_alias_and_excluded(tmp_path: Path) -> None:

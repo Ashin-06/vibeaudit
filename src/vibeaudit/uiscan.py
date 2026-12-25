@@ -137,6 +137,21 @@ def _is_sfc_backdrop_or_slot_wrapper(text: str, m: re.Match, name: str, attrs: s
     return bool(_SLOT_WRAPPER_BODY.match(text[m.end():close_tag]))
 
 
+_FOCUS_ACTIVE_ONLY_RE = re.compile(
+    r":(?:where\([^)]*:focus(?:-visible)?[^)]*\):active|focus(?:-visible)?:active|active:focus(?:-visible)?)"
+)
+
+
+def _is_active_or_non_keyboard_focus(selector: str) -> bool:
+    focus_parts = [part for part in selector.split(",") if ":focus" in part]
+    if not focus_parts:
+        return True
+    return all(
+        ":focus:not(:focus-visible)" in part or bool(_FOCUS_ACTIVE_ONLY_RE.search(part))
+        for part in focus_parts
+    )
+
+
 def _has_companion_focus_visible(text: str, selector: str, end_pos: int) -> bool:
     after = text[end_pos:end_pos + 700]
     if ":focus-visible" not in after:
@@ -178,7 +193,9 @@ class UiScanner:
         if not tags:
             return False
         parent = tags[-1].group(0)
-        if re.match(r"(?i)<foreignObject\b", parent) or SIZED.search(parent):
+        if re.match(r"(?i)<foreignObject\b", parent) or (
+            not re.match(r"(?i)<img\b", parent) and bool(re.search(r"\bsize-(?:\d|\[)", parent))
+        ):
             return True
         if not self._img_parents:
             return False
@@ -289,8 +306,7 @@ class UiScanner:
             # the selector is what stands between the previous block or declaration and this brace
             head = text[max(0, m.start() - 500):m.start()]
             selector = head[max(head.rfind("}"), head.rfind("{"), head.rfind(";")) + 1:]
-            if ":focus" not in selector or ":focus:not(:focus-visible)" in selector \
-                    or ":active" in selector \
+            if _is_active_or_non_keyboard_focus(selector) \
                     or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
                 continue  # not a focus rule, preserves keyboard focus-visible, active press only, or text field with caret
             if re.search(r"(?i)(?:^|[\s,>+~])(?:h[1-6]|dialog|main|section|article|body)\s*:focus"
