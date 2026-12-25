@@ -175,6 +175,12 @@ def test_datascan_and_polyscan_skip_retry_batch_and_seed_loops(tmp_path: Path) -
         "<?php\nforeach ($rows as $r) { User::create($r); }\n",
         encoding="utf-8",
     )
+    (tmp_path / "sync.php").write_text(
+        "<?php\n"
+        "foreach ($chunks as $chunk) { DB::table('items')->insert($chunk); }\n"
+        "foreach ($chunk as $row) { $row->save(); }\n",
+        encoding="utf-8",
+    )
     (tmp_path / "worker.go").write_text(
         "package worker\n"
         "func retrySave(db *DB, items []int) {\n"
@@ -202,6 +208,8 @@ def test_datascan_and_polyscan_skip_retry_batch_and_seed_loops(tmp_path: Path) -
     assert ("service.py", 18, "DATA001") in hits
     assert not any(f == "service.py" and line in (3, 8, 13) for f, line, _ in hits)
     assert not any(f.endswith("Seed.php") for f, _, _ in hits)
+    assert ("sync.php", 3, "DATA001") in hits
+    assert not any(f == "sync.php" and line == 2 for f, line, _ in hits)
     assert ("worker.go", 7, "DATA001") in hits
     assert not any(f == "worker.go" and line == 4 for f, line, _ in hits)
     assert ("repo.ts", 6, "DATA001") in hits

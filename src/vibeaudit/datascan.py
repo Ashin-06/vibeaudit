@@ -62,7 +62,7 @@ PLATFORM_ENV = re.compile(
 )
 SEED_OR_CMD_PATH = re.compile(r"(?i)(?:^|/)(?:fixtures?|seeds?|factories|management/commands|console/commands|migrations?|demos?|samples?)(?:/|$)")
 RETRY_TARGET_RE = re.compile(r"(?i)^(?:attempt|retry|retries|_retry|_attempt)$")
-BATCH_NAME_RE = re.compile(r"(?i)^(?:chunks?|batches?)$")
+BATCH_NAME_RE = re.compile(r"(?i)^(?:chunks|batches)$")
 JS_NON_N1_LOOP_RE = re.compile(r"(?i)\b(?:attempt|retry|retries|maxRetries|maxAttempts|chunks?|batches?)\b")
 
 

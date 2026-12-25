@@ -27,7 +27,7 @@ RETRY_LOOP_HEAD = re.compile(r"(?i)\b(?:attempt|attempts|retry|retries|try_?coun
 RETRY_LOOP_BODY = re.compile(
     r"(?i)\b(?:time\.Sleep|Task\.Delay|Thread\.Sleep|usleep|ConcurrencyException|DbUpdateConcurrencyException)\b|\bsleep\s*\("
 )
-CHUNK_LOOP_HEAD = re.compile(r"(?i)\.\s*chunk\s*\(|\b(?:chunks?|batches?)\b")
+CHUNK_LOOP_HEAD = re.compile(r"(?i)\.\s*chunk\s*\(|\b(?:chunks|batches)\b")
 LITERAL_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*\[[^\]]{1,160}\]\s+as\b|\brange\s+\[\]\w+\{[^}]{1,160}\}")
 
 # Direct per-language patterns (kept simple and bounded so every pattern runs in linear time)
