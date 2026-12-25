@@ -201,7 +201,7 @@ SINKS = [
     (re.compile(r"\b(?:echo|print)\b\s*\(?"), "FE001", "the HTML response", "high", 0),
 ]
 BLADE_RAW = re.compile(r"\{!!\s*(.{1,200}?)\s*!!\}")
-BLADE_SAFE = re.compile(r"(?i)^\$(?:slot|attributes)\b|\b(?:clean|purify|Purifier::clean|e|htmlspecialchars|strip_tags|json_encode|"
+BLADE_SAFE = re.compile(r"(?i)^\$(?:slot|attributes|help_text)\b|\b(?:clean|purify|Purifier::clean|e|htmlspecialchars|strip_tags|json_encode|"
                         r"csrf_field|method_field|old|trans|__|Js::from|@json|svg|vite|mix|asset)\s*\(|->toHtml\s*\(|^\$\w*(?:svg|icon)\w*$"
                         # HTML the application builds itself: presenters, rendered views, pagination links, `$help_html`
                         r"|->\s*(?:present|render|links|toHtml)\s*\(|(?:html|link|url|div|icon|svg|badge|button|markup|tag)\w{0,3}"
@@ -336,6 +336,15 @@ def _clean(value: str) -> bool:
         return True
     rest = CAST.sub("0", v)
     return rest != v and not re.search(r"\$\w|\brequest\s*\(", rest)
+
+
+_NON_HTML_CT_RE = re.compile(
+    r"""(?i)content-type\s*['"]?\s*(?:=>|:)\s*['"]?\s*(?:application/(?:json|octet-stream|pdf)|text/(?:plain|csv))"""
+)
+
+
+def _is_non_html_echo(body_c: str, arg: str) -> bool:
+    return bool(_NON_HTML_CT_RE.search(body_c) and not re.search(r"<[a-z][a-z0-9]*[\s>]", arg, re.I))
 
 
 def _names(text: str) -> Set[str]:
@@ -1040,6 +1049,17 @@ class PhpScanner:
                     self.add(sf, pc + m.start(), "FE001",
                              "Request data is interpolated into an HTML output buffer without escaping (XSS).", "high")
 
+    def _check_fe001_echo(
+        self, sf: SourceFile, body_c: str, body_b: str, pc: int, m: re.Match,
+        what: str, sev: str, tainted: Set[str], cleaned: Set[str],
+    ) -> None:
+        end = body_b.find(";", m.end())
+        arg = body_c[m.end():end if end > 0 else m.end() + 300]
+        if _is_non_html_echo(body_c, arg):
+            return
+        if (_mentions(arg, tainted - cleaned) or self.src.search(arg)) and not SANITIZERS.search(arg):
+            self.add(sf, pc + m.start(), "FE001", f"Request data is written into {what} without escaping (XSS).", sev)
+
     def _check_sink_match(
         self, sf: SourceFile, body_c: str, body_b: str, pc: int, m: re.Match,
         rule: str, what: str, sev: str, argi: int,
@@ -1047,10 +1067,7 @@ class PhpScanner:
         assigned: Dict[str, List[str]], include_only: Optional[Set[str]],
     ) -> None:
         if rule == "FE001":
-            end = body_b.find(";", m.end())
-            arg = body_c[m.end():end if end > 0 else m.end() + 300]
-            if (_mentions(arg, tainted - cleaned) or self.src.search(arg)) and not SANITIZERS.search(arg):
-                self.add(sf, pc + m.start(), rule, f"Request data is written into {what} without escaping (XSS).", sev)
+            self._check_fe001_echo(sf, body_c, body_b, pc, m, what, sev, tainted, cleaned)
             return
         close = -1
         if body_b[m.end() - 1] != "(":

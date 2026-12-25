@@ -119,6 +119,48 @@ KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join
 _CONFIRM_CATCH_RE = re.compile(r"(?i)\b(?:ElMessageBox|MessageBox|Modal|Dialog)?\s*\.?\s*\$?confirm\s*\(")
 _STORAGE_CATCH_RE = re.compile(r"\b(?:localStorage|sessionStorage)\s*\.\s*(?:getItem|setItem)\b")
 _DEV_TOOL_CATCH_DIR_RE = re.compile(r"(?:^|/)\.(?:dev|screenshotter)/")
+_VHTML_STATIC_I18N_RE = re.compile(r"""^\s*(?:\$t|t|i18n\.t|__)\s*\(\s*(['"])(?:\\.|(?!\1)[^\\])*\1\s*\)\s*$""")
+_VUE_SCRIPT_SAN_TPL = r"\b(?:const|let|var)\s+{name}\s*=\s*(?:computed\s*\([^;\n]{{0,160}}\b(?:DOMPurify\s*\.\s*sanitize|sanitizeHtml|escapeHtml)\b|DOMPurify\s*\.\s*sanitize\b)"
+
+
+_STATIC_ASSIGN_TPL = (
+    r"\b(?:const|let|var)\s+{name}\s*=\s*"
+    r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`$]*`)\s*(?:;|$)"""
+)
+_ANY_ASSIGN_TPL = r"\b(?:const|let|var)\s+{name}\s*="
+
+
+def _is_safe_html_expr(fs: FileState, code: str, off: int, expr_code: str, where: str, has_taint: bool) -> bool:
+    if where == "v-html":
+        if _VHTML_STATIC_I18N_RE.match(expr_code):
+            return True
+    elif where != "dangerouslySetInnerHTML" or has_taint:
+        return False
+    ident = expr_code.strip()
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", ident):
+        return False
+    if where == "v-html":
+        if not fs.sf.rel.endswith(".vue"):
+            return False
+        if any("html" in ctxs for ctxs in fs.sanitized.get(ident, {}).values()):
+            return True
+        return bool(re.search(_VUE_SCRIPT_SAN_TPL.format(name=re.escape(ident)), code))
+    prefix = code[:off]
+    esc = re.escape(ident)
+    total = len(re.findall(_ANY_ASSIGN_TPL.format(name=esc), prefix))
+    static_cnt = len(re.findall(_STATIC_ASSIGN_TPL.format(name=esc), prefix, re.M))
+    return total > 0 and total == static_cnt
+
+
+def _html_all_sanitized(fs: FileState, off: int, expr_code: str, expr_bare: str) -> bool:
+    if _has_real_sanitizer(expr_code, expr_bare, "html", fs.noop_calls) or H.CUSTOM.is_sanitizer(expr_code):
+        return True
+    _sc, stripped_b = _strip_sanitizer_calls(expr_code, expr_bare, "html", fs.noop_calls)
+    rem = stripped_b
+    for n, ctxs in fs.sanitized.items():
+        if fs.visible(ctxs, off) and "html" in fs.sanitized_at(n, off):
+            rem = ident_re(n).sub("", rem)
+    return not re.sub(r"[\s`$'\"+;(){}\[\]]+", "", rem)
 
 
 def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
@@ -2723,6 +2765,8 @@ class JsScanner:
         return c is not None and not fs.kinds(c.group(1), c.group(1), at)
 
     def check_html_sinks(self, fs: FileState) -> None:
+        if fs.sf.is_vendored:
+            return
         code, bare = fs.v.code, fs.v.bare
         ai_hooks = bool(re.search(r"\buse(?:Chat|Completion|Assistant)\s*\(", bare))
 
@@ -2730,19 +2774,13 @@ class JsScanner:
             if off in fs.handled or is_static_string(expr_code):
                 return
             k = fs.kinds(expr_code, expr_bare, off, sink="html")
+            if _is_safe_html_expr(fs, code, off, expr_code, where, bool(k)):
+                return
             # in the browser, model output arrives through the AI SDK hooks: useChat's message.content, useCompletion's completion
             if ai_hooks and re.search(r"\b(?:message|msg|m)\s*\.\s*(?:content|text)\b|\bcompletion\b", expr_code):
                 k = set(k) | {"llm"}
-            if not k:
-                if _has_real_sanitizer(expr_code, expr_bare, "html", fs.noop_calls) or H.CUSTOM.is_sanitizer(expr_code):
-                    return
-                _sc, stripped_b = _strip_sanitizer_calls(expr_code, expr_bare, "html", fs.noop_calls)
-                rem = stripped_b
-                for n, ctxs in fs.sanitized.items():
-                    if fs.visible(ctxs, off) and "html" in fs.sanitized_at(n, off):
-                        rem = ident_re(n).sub("", rem)
-                if not re.sub(r"[\s`$'\"+;(){}\[\]]+", "", rem):
-                    return
+            if not k and _html_all_sanitized(fs, off, expr_code, expr_bare):
+                return
             fs.handled.add(off)
             if "llm" in k:
                 self.add(fs, "LLM002", off, f"Model output is rendered as raw HTML ({where}); prompt injection becomes XSS.", "high",
