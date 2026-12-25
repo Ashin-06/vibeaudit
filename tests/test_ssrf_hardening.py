@@ -99,6 +99,8 @@ def test_pinned_https_handler_resolves_once_and_pins_ip_with_sni(monkeypatch):
 
     class FakeSSLContext:
         post_handshake_auth = None
+        verify_mode = ssl.CERT_REQUIRED
+        check_hostname = True
 
         def set_alpn_protocols(self, _protocols):
             pass
