@@ -20,14 +20,14 @@ Emit = Callable[[Finding], None]
 POLY_EXTS = (".go", ".java", ".kt", ".cs", ".cshtml", ".rs", ".php")
 POLY_TEST_RE = re.compile(r"_test\.go$|(?:Test|Tests|Spec)\.(?:java|kt|cs|php)$|(^|/)(?:src/test|tests?)/", re.I)
 POLY_SEED_OR_CMD = re.compile(
-    r"(?i)(?:^|/)(?:console/commands|management/commands|migrations?|seeds?|seeders?|fixtures?|factories)(?:/|$)"
+    r"(?i)(?:^|/)(?:management/commands|migrations?|seeds?|seeders?|fixtures?|factories)(?:/|$)"
     r"|(?:^|/)(?:setup|seed)[\w-]*\.(?:php|cs|go|rs|java|kt)$"
 )
 RETRY_LOOP_HEAD = re.compile(r"(?i)\b(?:attempt|attempts|retry|retries|try_?count|max_?retries|max_?attempts)\b")
 RETRY_LOOP_BODY = re.compile(
     r"(?i)\b(?:time\.Sleep|Task\.Delay|Thread\.Sleep|usleep|ConcurrencyException|DbUpdateConcurrencyException)\b|\bsleep\s*\("
 )
-CHUNK_LOOP_HEAD = re.compile(r"(?i)\barray_chunk\s*\(|\.\s*chunk\s*\(|\b(?:chunks?|batches?)\b")
+CHUNK_LOOP_HEAD = re.compile(r"(?i)\.\s*chunk\s*\(|\b(?:chunks?|batches?)\b")
 LITERAL_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*\[[^\]]{1,160}\]\s+as\b|\brange\s+\[\]\w+\{[^}]{1,160}\}")
 
 # Direct per-language patterns (kept simple and bounded so every pattern runs in linear time)

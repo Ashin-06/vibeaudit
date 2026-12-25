@@ -117,7 +117,7 @@ KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join
 
 
 _CONFIRM_CATCH_RE = re.compile(r"(?i)\b(?:ElMessageBox|MessageBox|Modal|Dialog)?\s*\.?\s*\$?confirm\s*\(")
-_STORAGE_CATCH_RE = re.compile(r"\b(?:localStorage|sessionStorage)\b")
+_STORAGE_CATCH_RE = re.compile(r"\b(?:localStorage|sessionStorage)\s*\.\s*(?:getItem|setItem)\b")
 _DEV_TOOL_CATCH_DIR_RE = re.compile(r"(?:^|/)\.(?:dev|screenshotter)/")
 
 

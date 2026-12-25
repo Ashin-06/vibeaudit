@@ -88,7 +88,9 @@ def tag_end(bare: str, start: int) -> int:
 
 
 _CLOSE_WRAPPER_RE = re.compile(r"</(?:div|section|li|tr|td|label|form|fieldset|article)\b")
-_PROG_FOCUS_RE = re.compile(r"""\btabIndex\s*=\s*(?:\{\s*-1\s*\}|["']-1["'])|\baria-activedescendant\b""")
+_PROG_FOCUS_RE = re.compile(r"\baria-activedescendant\b")
+_LANDMARK_PROG_TAG_RE = re.compile(r"^<(?:main|h[1-6]|article|section)\b")
+_NEG_TABINDEX_RE = re.compile(r"""\btabIndex\s*=\s*(?:\{\s*-1\s*\}|["']-1["'])""")
 
 
 def _exempt_focus_element(code: str, lo: int, hi: int, start: int, end: int) -> bool:
@@ -96,11 +98,26 @@ def _exempt_focus_element(code: str, lo: int, hi: int, start: int, end: int) -> 
     elem_start = elem_start if elem_start >= 0 else lo
     tag_close = code.find(">", end, hi)
     tag_close = tag_close if tag_close >= 0 else end
-    if _PROG_FOCUS_RE.search(code[elem_start:tag_close]):
+    elem = code[elem_start:tag_close]
+    if _PROG_FOCUS_RE.search(elem) or (_LANDMARK_PROG_TAG_RE.match(elem) and _NEG_TABINDEX_RE.search(elem)):
         return True
     parent_ctx = code[max(lo, elem_start - 300):elem_start]
     last_fw = parent_ctx.rfind("focus-within:")
     return last_fw >= 0 and not _CLOSE_WRAPPER_RE.search(parent_ctx[last_fw:])
+
+
+def _has_companion_focus_visible(text: str, selector: str, end_pos: int) -> bool:
+    after = text[end_pos:end_pos + 700]
+    if ":focus-visible" not in after:
+        return False
+    base = re.sub(r":focus\b.*$", "", selector.strip().split(",")[-1].strip()).strip()
+    if not base:
+        return False
+    fv_re = re.compile(
+        re.escape(base)
+        + r":focus-visible[^{]{0,60}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)"
+    )
+    return bool(fv_re.search(after))
 
 
 class UiScanner:
@@ -245,10 +262,7 @@ class UiScanner:
             body = m.group(1)
             if re.search(r"\boutline\s*:\s*(?:none|0)\b", body) and "@apply" not in body and not re.search(
                     r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color)\s*:", body):
-                after = text[m.end():m.end() + 700]
-                if ":focus-visible" in after and re.search(
-                        r":focus-visible[^{]{0,120}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)",
-                        after):
+                if _has_companion_focus_visible(text, selector, m.end()):
                     continue
                 self.add(sf, "UI016", sf.line_at(m.start()), "The focus outline is removed and no other focus style replaces it.")
 

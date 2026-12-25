@@ -170,8 +170,8 @@ def test_datascan_and_polyscan_skip_retry_batch_and_seed_loops(tmp_path: Path) -
         "        db.execute('SELECT * FROM orders WHERE user_id = ?', (u.id,))\n",
         encoding="utf-8",
     )
-    (tmp_path / "console" / "commands").mkdir(parents=True)
-    (tmp_path / "console" / "commands" / "Seed.php").write_text(
+    (tmp_path / "seeds").mkdir(parents=True)
+    (tmp_path / "seeds" / "Seed.php").write_text(
         "<?php\nforeach ($rows as $r) { User::create($r); }\n",
         encoding="utf-8",
     )
@@ -227,7 +227,8 @@ def test_uiscan_ui016_companion_focus_visible_and_widget_patterns(tmp_path: Path
         ".good-btn:focus { outline: none; }\n"
         ".good-btn:focus-visible { outline: 2px solid blue; }\n"
         ".no-outline:focus { outline: none; }\n"
-        ".bad-btn:focus { outline: none; }\n",
+        ".bad-btn:focus { outline: none; }\n"
+        ".other-btn:focus-visible { outline: 2px solid green; }\n",
         encoding="utf-8",
     )
     (tmp_path / "theme.css").write_text(
@@ -254,6 +255,7 @@ def test_jsscan_qa003_dialog_confirm_storage_and_dev_tools(tmp_path: Path) -> No
         "export async function handlers() {\n"
         "  ElMessageBox.confirm('Delete?').catch(() => {});\n"
         "  try { localStorage.setItem('k', 'v'); } catch {}\n"
+        "  try { localStorage.removeItem('k'); } catch (e) {}\n"
         "  try { await navigator.clipboard.writeText('hi'); } catch {}\n"
         "  fetch('/api/save').catch(() => {});\n"
         "}\n",
@@ -264,3 +266,4 @@ def test_jsscan_qa003_dialog_confirm_storage_and_dev_tools(tmp_path: Path) -> No
     assert not any(f == "app.ts" and line in (2, 3) for f, line, _ in hits)
     assert ("app.ts", 4, "QA003") in hits
     assert ("app.ts", 5, "QA003") in hits
+    assert ("app.ts", 6, "QA003") in hits

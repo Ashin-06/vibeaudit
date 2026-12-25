@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `58,114` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `58,128` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -163,7 +163,7 @@ flowchart TD
 | `swiftscan.py` | 205 | Swift, iOS and Vapor checks (preview): Vapor routes (AUTH001-003), SQL interpolation (BE001), shell command injection (BE002), TLS verifi.... |
 | `tracing.py` | 135 | Flow traces for data-flow findings whose scanner records no propagation steps (the regex engines: JS/TS, Go, PHP and the rest). |
 | `trustscan.py` | 628 | Trust-boundary and security-state logic flaws that pattern rules miss (all experimental). |
-| `uiscan.py` | 461 | UI, UX and accessibility checks for React/Next components and HTML pages: missing alt text and labels, mouse-only click targets, dead con.... |
+| `uiscan.py` | 475 | UI, UX and accessibility checks for React/Next components and HTML pages: missing alt text and labels, mouse-only click targets, dead con.... |
 | `updater.py` | 241 | Data files that age (popular-package lists, retired model ids, the threat feed) and `vibeaudit update`, which refreshes them from the vib.... |
 | `verify.py` | 630 | `vibeaudit verify`: check static findings against a running app you own, one targeted probe per finding. |
 | `voicescan.py` | 311 | Voice-AI security flaws: speaker verification, voice enrollment, consent recordings, voice inference (all experimental). |
