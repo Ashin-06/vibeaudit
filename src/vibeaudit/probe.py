@@ -30,6 +30,54 @@ MAX_BODY = 65536
 MARKER = "vb4ud1t"
 XSS_PAYLOAD = f"<{MARKER}>\"'"
 REDIRECT_CANARY = "https://vibeaudit-canary.invalid/x"
+CORS_CANARY_ORIGIN = "https://evil.vibeaudit-canary.invalid"
+
+
+def _effective_port(parsed: urllib.parse.SplitResult) -> Optional[int]:
+    try:
+        if parsed.port is not None:
+            return parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    return 443 if scheme == "https" else 80 if scheme == "http" else None
+
+
+def _origin_allows_canary(acao: str, acac: str, canary_origin: str = CORS_CANARY_ORIGIN) -> bool:
+    """True only when ACAO exactly matches `canary_origin` (scheme, hostname, port) or `*` with credentials."""
+    raw = acao.strip()
+    if not raw:
+        return False
+    if raw == "*" and acac.strip().lower() == "true":
+        return True
+    if raw == "*":
+        return False
+    got = urllib.parse.urlsplit(raw)
+    want = urllib.parse.urlsplit(canary_origin)
+    if got.username or got.password or got.path or got.query or got.fragment:
+        return False
+    got_port, want_port = _effective_port(got), _effective_port(want)
+    if got_port is None or want_port is None:
+        return False
+    return (
+        got.scheme.lower() == want.scheme.lower()
+        and (got.hostname or "").lower().rstrip(".") == (want.hostname or "").lower().rstrip(".")
+        and got_port == want_port
+    )
+
+
+def _redirects_to_canary(status: int, location: str, canary_host: str = "vibeaudit-canary.invalid") -> bool:
+    """True only when a 3xx Location header targets the exact `canary_host` hostname."""
+    if not (300 <= status < 400):
+        return False
+    loc = location.strip()
+    if not loc or "\r" in loc or "\n" in loc:
+        return False
+    parsed = urllib.parse.urlsplit(loc)
+    if parsed.scheme.lower() not in ("http", "https", ""):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return host == canary_host.lower().rstrip(".")
 TRAVERSAL = ("../../../../../../etc/passwd", "..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd", "..\\..\\..\\..\\..\\windows\\win.ini")
 TRAVERSAL_PROOF = re.compile(r"root:[x*]?:0:0:|\[fonts\]|\[extensions\]")
 SLEEP_PAYLOADS = ("1' AND SLEEP(3)-- -", "1' AND 1=(SELECT 1 FROM PG_SLEEP(3))-- -", "1);SELECT PG_SLEEP(3)-- -",
@@ -239,11 +287,11 @@ class Prober:
 
     # ---------------------------------------------------------------- site
     def site(self) -> None:
-        status, hdrs, text, _ = self.t.request("GET", "/", {"Origin": "https://evil.vibeaudit-canary.invalid"})
+        status, hdrs, text, _ = self.t.request("GET", "/", {"Origin": CORS_CANARY_ORIGIN})
         if not status:
             raise ExploitError("the target does not answer; is the app running?")
         acao, acac = hdrs.get("access-control-allow-origin", ""), hdrs.get("access-control-allow-credentials", "")
-        if "vibeaudit-canary.invalid" in acao or (acao == "*" and acac.lower() == "true"):
+        if _origin_allows_canary(acao, acac):
             self.add("BE012", None, f"CORS allows origin {acao!r} (credentials: {acac or 'no'}).", f"Access-Control-Allow-Origin: {acao}")
         self.errors(None, text)
         missing = [name for name, ok in (
@@ -386,7 +434,7 @@ class Prober:
                 self.add("BE005", r, f"the server fetched a URL given in {name} (local canary).", canary.url)
         if REDIRECTISH.match(name) or URLISH.search(name):
             got = with_(REDIRECT_CANARY)
-            if got and 300 <= got[0] < 400 and urllib.parse.urlsplit(got[1].get("location", "")).hostname == "vibeaudit-canary.invalid":
+            if got and _redirects_to_canary(got[0], got[1].get("location", "")):
                 self.add("BE008", r, f"{name} redirects to another site.", got[1].get("location", ""))
 
     def idor(self, r: Route) -> None:

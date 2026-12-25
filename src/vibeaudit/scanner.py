@@ -675,6 +675,54 @@ def read_baseline(path: str) -> "Optional[tuple[Set[str], Optional[int]]]":
     return fingerprints, (score if isinstance(score, int) and not isinstance(score, bool) else None)
 
 
+_CWE_FAMILIES: Tuple[frozenset, ...] = (
+    frozenset({"CWE-89", "CWE-564"}),
+    frozenset({"CWE-79", "CWE-80", "CWE-83"}),
+    frozenset({"CWE-77", "CWE-78"}),
+    frozenset({"CWE-22", "CWE-23", "CWE-36", "CWE-73"}),
+    frozenset({"CWE-918"}),
+    frozenset({"CWE-502"}),
+    frozenset({"CWE-327", "CWE-328", "CWE-330", "CWE-338"}),
+    frozenset({"CWE-798", "CWE-259", "CWE-321"}),
+    frozenset({"CWE-639", "CWE-862", "CWE-863"}),
+)
+_HEURISTIC_LOW_CONF = frozenset({"QA006", "SEC003", "SEC006", "DATA007", "UI016"})
+
+
+def _cwe_key(raw: str) -> str:
+    m = re.search(r"CWE-\d+", (raw or "").upper())
+    return m.group(0) if m else ""
+
+
+def _same_vuln_class(ext: Finding, builtin: Finding) -> bool:
+    if ext.rule_id and ext.rule_id == builtin.rule_id:
+        return True
+    ec, bc = _cwe_key(ext.cwe), _cwe_key(builtin.cwe)
+    if ec and bc:
+        if ec == bc:
+            return True
+        return any(ec in fam and bc in fam for fam in _CWE_FAMILIES)
+    if ec:
+        return False
+    # External tool gave no CWE: treat as duplicate only when its text names the same primitive/keyword as the built-in.
+    ext_words = set(re.findall(r"[a-z]{3,}", f"{ext.title} {ext.message}".lower()))
+    bi_words = set(re.findall(r"[a-z]{3,}", f"{builtin.title} {builtin.message} {builtin.snippet}".lower()))
+    if ext_words and (ext_words & bi_words):
+        return True
+    return bool(ext.category and ext.category == builtin.category and ext.title and ext.title.lower() == builtin.title.lower())
+
+
+def _calibrate_confidence(f: Finding) -> None:
+    if f.rule_id == "BE003" and ("executed from a dynamic string" in f.message or "evaluated from a dynamic string" in f.message):
+        f.confidence = "low"
+    elif f.rule_id in _HEURISTIC_LOW_CONF and not f.evidence and f.confidence == "high":
+        f.confidence = "low"
+    elif f.preview and not f.evidence and f.confidence == "high":
+        f.confidence = "medium"
+    elif f.preview and not f.gates_in_preview and f.confidence == "high":
+        f.confidence = "medium"
+
+
 def finalize(project: Project, raw: List[Finding], opts: Options, already: bool = False,
              suppression_log: Optional[List[Dict[str, object]]] = None,
              missing_reason_log: Optional[List[Dict[str, object]]] = None,
@@ -682,7 +730,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
     out: List[Finding] = []
     occurrences: dict = {}
     seen = set()
-    builtin_locs = set()
+    builtin_at_loc: Dict[Tuple[str, int], List[Finding]] = {}
     baseline: Set[str] = set()
     if opts.baseline:
         got = read_baseline(opts.baseline)
@@ -732,10 +780,7 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
                 f.reachable = "model"
             elif "Request data" in f.message or f.rule_id in ("AUTH001", "AUTH002", "AUTH003", "AUTH009", "AUTH010", "FE001"):
                 f.reachable = "external"
-        if f.rule_id == "BE003" and ("executed from a dynamic string" in f.message or "evaluated from a dynamic string" in f.message):
-            f.confidence = "low"
-        elif f.preview and not f.gates_in_preview and f.confidence == "high":
-            f.confidence = "medium"
+        _calibrate_confidence(f)
         if not at_least(f.severity, opts.min_severity) or suppressed(
                 project, f, require_reason=opts.require_ignore_reason,
                 log_list=suppression_log, missing_reason=missing_reason_log,
@@ -745,11 +790,12 @@ def finalize(project: Project, raw: List[Finding], opts: Options, already: bool 
         if key in seen:
             continue
         loc = (f.file, f.line)
-        if f.source not in ("vibeaudit", "llm-review", "plugin") and loc in builtin_locs:
+        if f.source not in ("vibeaudit", "llm-review", "plugin") and any(
+                _same_vuln_class(f, bi) for bi in builtin_at_loc.get(loc, ())):
             continue
         seen.add(key)
         if f.source == "vibeaudit":
-            builtin_locs.add(loc)
+            builtin_at_loc.setdefault(loc, []).append(f)
         if not f.fingerprint:
             f.compute_fingerprint()
             # the same rule on two identical lines of one file (two `return True` stubs) must not share a

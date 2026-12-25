@@ -370,6 +370,26 @@ def _safe_js_shell_pattern(pattern: str) -> bool:
     bad = ("a;b", "a&b", "a|b", "a`b", "a$b", "a$(b)", "a b", "a\nb", "a>b", "a<b", "a'b", 'a"b', "a\\b")
     return not any(rx.fullmatch(b) for b in bad)
 
+def _block_spans(bare: str) -> List[Tuple[int, int]]:
+    """Return balanced `{ ... }` block spans in `bare` in O(n) time."""
+    spans: List[Tuple[int, int]] = []
+    stack: List[int] = []
+    for i, ch in enumerate(bare):
+        if ch == "{":
+            stack.append(i)
+        elif ch == "}" and stack:
+            spans.append((stack.pop(), i + 1))
+    return spans
+
+
+def _tightest_span(spans: List[Tuple[int, int]], at: int) -> Optional[Tuple[int, int]]:
+    best: Optional[Tuple[int, int]] = None
+    for a, b in spans:
+        if a <= at < b and (best is None or (b - a) < (best[1] - best[0])):
+            best = (a, b)
+    return best
+
+
 class FileState:
     def __init__(self, sf: SourceFile, views: Views):
         self.sf = sf
@@ -377,6 +397,8 @@ class FileState:
         # Taint is scoped: a name tainted inside one function is not tainted in another function of the
         # same file. Scopes are function spans; (0, 10 ** 12) is top-level code, visible everywhere.
         self.scopes: List[Tuple[int, int]] = []
+        self.block_scopes: List[Tuple[int, int]] = _block_spans(views.bare)
+        self.decl_scopes: Dict[str, List[Tuple[int, int, str, int]]] = {}
         self.taint: Dict[str, Dict[Tuple[int, int], Set[str]]] = {}
         self.sanitized: Dict[str, Dict[Tuple[int, int], Set[str]]] = {}
         self.whole_body: Dict[str, Set[Tuple[int, int]]] = {}
@@ -413,9 +435,37 @@ class FileState:
     def visible(spans, at: Optional[int]) -> bool:
         return bool(spans) and (at is None or any(a <= at < b for a, b in spans))
 
+    def binding_scope_of(self, name: str, at: int, decl_kind: str = "") -> Tuple[int, int]:
+        """Resolve lexical binding scope for `name` at offset `at`."""
+        if decl_kind in ("let", "const"):
+            scope = _tightest_span(self.block_scopes, at) or self.scope_of(at)
+            self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
+            return scope
+        if decl_kind == "var":
+            scope = self.scope_of(at)
+            self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
+            return scope
+        decls = [(a, b) for a, b, _k, _p in self.decl_scopes.get(name, ()) if a <= at < b]
+        return _tightest_span(decls, at) or self.scope_of(at)
+
+    def _active_decl_scope(self, name: str, at: int) -> Optional[Tuple[int, int]]:
+        decls = [
+            (a, b)
+            for a, b, kind, pos in self.decl_scopes.get(name, ())
+            if a <= at < b and (kind == "var" or pos <= at)
+        ]
+        return _tightest_span(decls, at)
+
     def taint_at(self, at: Optional[int]) -> Dict[str, Set[str]]:
         out: Dict[str, Set[str]] = {}
         for name, by_scope in self.taint.items():
+            if at is not None and name in self.decl_scopes:
+                inner = self._active_decl_scope(name, at)
+                if inner is not None:
+                    kinds = by_scope.get(inner)
+                    if kinds:
+                        out[name] = set(kinds)
+                    continue
             for (a, b), kinds in by_scope.items():
                 if at is None or a <= at < b:
                     out[name] = out.get(name, set()) | kinds
@@ -429,6 +479,10 @@ class FileState:
         return True
 
     def sanitized_at(self, name: str, at: Optional[int]) -> Set[str]:
+        if at is not None and name in self.decl_scopes:
+            inner = self._active_decl_scope(name, at)
+            if inner is not None:
+                return set(self.sanitized.get(name, {}).get(inner, ()))
         out: Set[str] = set()
         for (a, b), ctxs in self.sanitized.get(name, {}).items():
             if at is None or a <= at < b:
@@ -537,11 +591,13 @@ def _decl_names(target: str, depth: int = 0) -> List[str]:
     return [target]
 
 
-def _scan_decls(bare: str) -> List[Tuple[List[str], int, int, bool]]:
+def _scan_decls(bare: str) -> List[Tuple[List[str], int, int, bool, str, int]]:
     """Find const/let/var declarations including nested destructuring bindings and `for (const ... of ...)`."""
-    out: List[Tuple[List[str], int, int, bool]] = []
-    decl_kw = re.compile(r"\b(?:const|let|var)\s+")
+    out: List[Tuple[List[str], int, int, bool, str, int]] = []
+    decl_kw = re.compile(r"\b(const|let|var)\s+")
     for m in finditer(decl_kw, bare):
+        kind = m.group(1)
+        decl_pos = m.start()
         pos = m.end()
         if pos >= len(bare):
             continue
@@ -565,14 +621,14 @@ def _scan_decls(bare: str) -> List[Tuple[List[str], int, int, bool]]:
         if eq_m:
             rhs_start = after + eq_m.end()
             rhs_end = stmt_end(bare, rhs_start)
-            out.append((_decl_names(target), rhs_start, rhs_end, is_plain))
+            out.append((_decl_names(target), rhs_start, rhs_end, is_plain, kind, decl_pos))
             continue
         of_m = re.match(r"\s*(?::[^;\n]+?)?\bof\s+", tail)
         if of_m:
             rhs_start = after + of_m.end()
             rhs_end = bare.find(")", rhs_start)
             if rhs_end > rhs_start:
-                out.append((_decl_names(target), rhs_start, rhs_end, False))
+                out.append((_decl_names(target), rhs_start, rhs_end, False, kind, decl_pos))
     return out
 
 
@@ -1663,16 +1719,31 @@ class JsScanner:
             return False
         return bool(_llm_call_re(frozenset(self.llm_funcs)).search(code))
 
+    @staticmethod
+    def _build_scoped_assigns(fs: FileState, bare: str) -> List[tuple]:
+        decls = _scan_decls(bare)
+        scoped: List[tuple] = []
+        # Register declarations first using the keyword position so object-literal RHS braces never shrink the scope.
+        for names, a, b, plain, kind, decl_pos in decls:
+            if names:
+                scope = fs.binding_scope_of(names[0], decl_pos, kind)
+                for n in names[1:]:
+                    fs.binding_scope_of(n, decl_pos, kind)
+            else:
+                scope = fs.scope_of(decl_pos)
+            scoped.append((names, a, b, plain, scope))
+        for m in finditer(ASSIGN, bare):
+            end = stmt_end(bare, m.end())
+            name = m.group(1)
+            scoped.append(([name], m.end(), end, True, fs.binding_scope_of(name, m.start())))
+        return scoped
+
     def compute_taint(self, fs: FileState) -> None:
         if fs.tainted:
             return
         fs.tainted = True
         code, bare = fs.v.code, fs.v.bare
-        assigns = _scan_decls(bare)
-        for m in finditer(ASSIGN, bare):
-            end = stmt_end(bare, m.end())
-            assigns.append(([m.group(1)], m.end(), end, True))
-        scoped = [(names, a, b, plain, fs.scope_of(a)) for names, a, b, plain in assigns]
+        scoped = self._build_scoped_assigns(fs, bare)
         for names, a, b, plain, scope in scoped:
             rhs = code[a:b]
             if plain and len(names) == 1:
@@ -1843,13 +1914,13 @@ class JsScanner:
                 continue
             close_p = match_close(bare, code.find("(", m.start()))
             if vname and close_p > 0 and re.match(r"\s*\{?\s*(?:return|throw)\b", code[close_p + 1:close_p + 80]):
-                fs.sanitized.setdefault(vname, {}).setdefault(fs.scope_of(m.start()), set()).add("shell")
+                fs.sanitized.setdefault(vname, {}).setdefault(fs.binding_scope_of(vname, m.start()), set()).add("shell")
         # `const p = path.resolve(base, name); if (!p.startsWith(base + path.sep)) return ...`: contained under base
         # the guard counts for the whole function, not only for uses after it (a known simplification)
         for m in finditer(PATH_PREFIX_GUARD, code):
             rhs = fs.decl_rhs.get(m.group(1), "")
             if re.search(r"\b(?:path\s*\.\s*resolve|realpath(?:Sync)?)\s*\(", rhs):
-                fs.sanitized.setdefault(m.group(1), {}).setdefault(fs.scope_of(m.start()), set()).add("path")
+                fs.sanitized.setdefault(m.group(1), {}).setdefault(fs.binding_scope_of(m.group(1), m.start()), set()).add("path")
         # `const rel = path.relative(base, p); if (rel.startsWith('..') || path.isAbsolute(rel)) return/throw`
         for m in finditer(PATH_RELATIVE_DEF, code):
             rel_var, target_var = m.group(1), m.group(2)
@@ -1860,7 +1931,7 @@ class JsScanner:
                 close_p = match_close(bare, open_p)
                 if close_p > open_p and re.search(r"\b%s\s*\.\s*startsWith\s*\(\s*['\"]\.\.['\"]\s*\)" % re.escape(rel_var), code[open_p:close_p]) \
                         and re.match(r"\s*\{?\s*(?:return|throw)\b", code[close_p + 1:close_p + 60]):
-                    fs.sanitized.setdefault(target_var, {}).setdefault(fs.scope_of(m.start()), set()).add("path")
+                    fs.sanitized.setdefault(target_var, {}).setdefault(fs.binding_scope_of(target_var, m.start()), set()).add("path")
 
     # ------------------------------------------------- cross-function taint
     def follow_calls(self) -> None:

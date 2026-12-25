@@ -276,6 +276,17 @@ _SESSION_ROOTS: Optional[List[Path]] = None
 _CLIENT_SUPPORTS_ROOTS: bool = False
 _NEXT_SERVER_REQ_ID: int = 1
 _UNTRUSTED_MODE: bool = False
+_ALLOW_CLIENT_ROOTS: bool = False
+
+
+def set_allow_client_roots(enabled: bool) -> None:
+    """Allow client-supplied MCP workspace roots outside the server working directory (opt-in only)."""
+    global _ALLOW_CLIENT_ROOTS
+    _ALLOW_CLIENT_ROOTS = bool(enabled)
+
+
+def _client_roots_allowed() -> bool:
+    return _ALLOW_CLIENT_ROOTS or os.environ.get("VIBEAUDIT_MCP_ALLOW_CLIENT_ROOTS", "").strip().lower() in ("1", "true", "yes")
 
 
 def set_untrusted(enabled: bool) -> None:
@@ -310,12 +321,13 @@ def set_roots(roots: Optional[List[Path]]) -> None:
 
 def reset_session() -> None:
     """Clear explicit and session-derived workspace roots (for clean test isolation and server teardown)."""
-    global _EXPLICIT_ROOTS, _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS, _NEXT_SERVER_REQ_ID, _UNTRUSTED_MODE
+    global _EXPLICIT_ROOTS, _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS, _NEXT_SERVER_REQ_ID, _UNTRUSTED_MODE, _ALLOW_CLIENT_ROOTS
     _EXPLICIT_ROOTS = None
     _SESSION_ROOTS = None
     _CLIENT_SUPPORTS_ROOTS = False
     _NEXT_SERVER_REQ_ID = 1
     _UNTRUSTED_MODE = False
+    _ALLOW_CLIENT_ROOTS = False
 
 
 def _remote(text: str) -> bool:
@@ -373,8 +385,8 @@ def _allowed_roots() -> List[Path]:
     """Fail-closed allowlist of confined workspace roots.
 
     Precedence: explicit server `--root` / `set_roots()` > `VIBEAUDIT_MCP_ROOTS` env var >
-    client-provided roots (via `roots/list` or legacy `initialize` fields) > current working directory.
-    Never returns an unrestricted (`None`) boundary.
+    client-provided roots (only when `--allow-client-roots` / `VIBEAUDIT_MCP_ALLOW_CLIENT_ROOTS=1`) >
+    server working directory. Never returns an unrestricted (`None`) boundary.
     """
     if _EXPLICIT_ROOTS is not None:
         return list(_EXPLICIT_ROOTS)
@@ -394,7 +406,7 @@ def _allowed_roots() -> List[Path]:
         if not roots:
             raise ToolError("VIBEAUDIT_MCP_ROOTS contains no valid directory paths")
         return roots
-    if _SESSION_ROOTS:
+    if _client_roots_allowed() and _SESSION_ROOTS:
         return list(_SESSION_ROOTS)
     try:
         cwd = Path.cwd().resolve()
@@ -1050,6 +1062,15 @@ HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
 }
 
 
+def _maybe_adopt_init_roots(params: Dict[str, Any]) -> None:
+    global _SESSION_ROOTS
+    if not _client_roots_allowed():
+        return
+    init_roots = _extract_init_roots(params)
+    if init_roots:
+        _SESSION_ROOTS = init_roots
+
+
 def handle(msg: Any) -> Optional[Dict[str, Any]]:
     """Process one JSON-RPC message; return the response, or None for notifications."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -1067,12 +1088,10 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     if method == "initialize":
-        global _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS
+        global _CLIENT_SUPPORTS_ROOTS
         caps = params.get("capabilities")
         _CLIENT_SUPPORTS_ROOTS = isinstance(caps, dict) and isinstance(caps.get("roots"), dict)
-        init_roots = _extract_init_roots(params)
-        if init_roots:
-            _SESSION_ROOTS = init_roots
+        _maybe_adopt_init_roots(params)
         wanted = params.get("protocolVersion")
         return ok({
             "protocolVersion": wanted if wanted in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0],
@@ -1188,9 +1207,9 @@ def _too_large(stdout: IO[str]) -> None:
 
 
 def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
-    """Query workspace roots via standard MCP server-to-client `roots/list` when client supports it."""
+    """Query workspace roots via standard MCP server-to-client `roots/list` when client roots are opted in."""
     global _SESSION_ROOTS, _NEXT_SERVER_REQ_ID
-    if _EXPLICIT_ROOTS is not None or os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip():
+    if not _client_roots_allowed() or _EXPLICIT_ROOTS is not None or os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip():
         return
     req_id = f"vibeaudit-roots-{_NEXT_SERVER_REQ_ID}"
     _NEXT_SERVER_REQ_ID += 1
@@ -1228,12 +1247,15 @@ def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
         _dispatch_line(text, stdout)
 
 
-def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None, untrusted: bool = False) -> int:
+def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None,
+          untrusted: bool = False, allow_client_roots: bool = False) -> int:
     try:
         if roots is not None:
             set_roots(roots)
         if untrusted:
             set_untrusted(True)
+        if allow_client_roots:
+            set_allow_client_roots(True)
         while True:
             raw_line = _read_message(stdin)
             if not raw_line:
@@ -1245,17 +1267,18 @@ def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None
             if not line:
                 continue
             notif = _dispatch_line(line, stdout)
-            if notif in ("notifications/initialized", "notifications/roots/list_changed") and _CLIENT_SUPPORTS_ROOTS:
+            if (notif in ("notifications/initialized", "notifications/roots/list_changed")
+                    and _CLIENT_SUPPORTS_ROOTS and _client_roots_allowed()):
                 _request_client_roots(stdin, stdout)
         return 0
     finally:
         reset_session()
 
 
-def main(roots: Optional[List[str]] = None, *, untrusted: bool = False) -> int:
+def main(roots: Optional[List[str]] = None, *, untrusted: bool = False, allow_client_roots: bool = False) -> int:
     os.environ.setdefault("NO_COLOR", "1")
     explicit = [Path(r) for r in roots] if roots else None
     for stream in (sys.stdin, sys.stdout):  # MCP is UTF-8 whatever the locale says, and one bad byte is not the end
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    return serve(sys.stdin, sys.stdout, roots=explicit, untrusted=untrusted)
+    return serve(sys.stdin, sys.stdout, roots=explicit, untrusted=untrusted, allow_client_roots=allow_client_roots)

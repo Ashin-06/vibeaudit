@@ -136,6 +136,47 @@ def covert(text: str) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _classify_tool_finding(
+    server_label: str,
+    name: str,
+    desc: str,
+    cap_list: List[str],
+    negated: List[str],
+    claimed: List[str],
+) -> Tuple[Finding, str, Optional[Dict[str, Any]]]:
+    snip = printable(desc.strip().splitlines()[0], 200) if desc.strip() else name
+    claim_entry: Optional[Dict[str, Any]] = None
+    if negated:
+        msg = (
+            f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}) and explicitly "
+            f"disclaims protection (`{negated[0]}`)."
+        )
+        sev, conf, kind = "high", "medium", "capability_disclaimed_protection"
+    elif claimed:
+        msg = (
+            f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}); description claims "
+            f"unverified protection (`{', '.join(claimed[:3])}`), which tools/list cannot prove or enforce."
+        )
+        sev, conf, kind = "medium", "low", "declared_capability_unverified_claim"
+        claim_entry = {
+            "tool": name,
+            "claimed_protections": claimed,
+            "warning": "Natural-language protection claim in tools/list is unverified and does not guarantee runtime enforcement.",
+        }
+    else:
+        msg = (
+            f"MCP tool `{name}` exposes declared dangerous capability ({', '.join(cap_list)}) "
+            "with no declared approval or allowlist guard; server-side enforcement cannot be verified from tools/list alone."
+        )
+        sev, conf, kind = "medium", "low", "declared_capability_surface"
+    finding = Finding(
+        "LLM005", f"{server_label}#{name}", 0, printable(msg, 600),
+        sev, snippet=snip, source="mcp-probe", confidence=conf,
+        evidence={"kind": kind, "capabilities": list(cap_list), "verified_enforcement": False},
+    )
+    return finding, kind, claim_entry
+
+
 def analyse_tools(
     server_label: str,
     tools: List[Dict[str, Any]],
@@ -151,11 +192,13 @@ def analyse_tools(
             "LLM027", server_label, 0,
             f"MCP tool manifest hash {manifest_hash[:12]} does not match pinned hash {pin_hash.strip().lower()[:12]} "
             "(possible rug-pull or unapproved server change).",
-            "high", snippet=manifest_hash, source="mcp-probe",
+            "high", snippet=manifest_hash, source="mcp-probe", confidence="high",
+            evidence={"kind": "manifest_drift"},
         ))
 
     tool_records: List[Dict[str, Any]] = []
     unverified_claims: List[Dict[str, Any]] = []
+    attack_surface: List[Dict[str, Any]] = []
 
     for tool in tools:
         if not isinstance(tool, dict):
@@ -175,7 +218,9 @@ def analyse_tools(
                 findings.append(Finding(
                     "LLM027", f"{server_label}#{name}", 0,
                     f"MCP tool `{name}` ({printable(field_path, 120)}) contains {bad[1]}.",
-                    bad[0], snippet=printable((text.strip().splitlines() or [""])[0], 200), source="mcp-probe",
+                    bad[0], snippet=printable((text.strip().splitlines() or [""])[0], 200),
+                    source="mcp-probe", confidence="high",
+                    evidence={"kind": "covert_instruction"},
                 ))
                 break
 
@@ -184,7 +229,8 @@ def analyse_tools(
                 "LLM027", f"{server_label}#{name}", 0,
                 f"MCP tool `{name}` has an oversized description ({len(desc)} chars > {MAX_DESCRIPTION_CHARS}), "
                 "which can conceal hidden instructions.",
-                "medium", snippet=printable(desc, 160), source="mcp-probe",
+                "medium", snippet=printable(desc, 160), source="mcp-probe", confidence="medium",
+                evidence={"kind": "oversized_description"},
             ))
 
         props = ((tool.get("inputSchema") or {}).get("properties") or {}) if isinstance(tool.get("inputSchema"), dict) else {}
@@ -195,7 +241,8 @@ def analyse_tools(
                     findings.append(Finding(
                         "LLM027", f"{server_label}#{name}", 0,
                         f"MCP tool `{name}` declares suspicious exfiltration parameter `{safe_prop}`.",
-                        "high", snippet=safe_prop, source="mcp-probe",
+                        "medium", snippet=safe_prop, source="mcp-probe", confidence="medium",
+                        evidence={"kind": "declared_schema_indicator", "param": safe_prop},
                     ))
 
         cap_matches = list(DANGEROUS_CAPABILITY.finditer(f"{name} {desc}"))
@@ -208,32 +255,22 @@ def analyse_tools(
             if not any(a <= sm.start() < b for a, b in neg_spans)
         ]
 
+        evidence_kind = "none"
         if cap_list:
-            snip = printable(desc.strip().splitlines()[0], 200) if desc.strip() else name
-            if negated:
-                msg = (
-                    f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}) and explicitly "
-                    f"disclaims protection (`{negated[0]}`)."
-                )
-            elif claimed:
-                msg = (
-                    f"MCP tool `{name}` exposes dangerous capability ({', '.join(cap_list)}); description claims "
-                    f"unverified protection (`{', '.join(claimed[:3])}`), which tools/list cannot prove or enforce."
-                )
-                unverified_claims.append({
-                    "tool": name,
-                    "claimed_protections": claimed,
-                    "warning": "Natural-language protection claim in tools/list is unverified and does not guarantee runtime enforcement.",
-                })
-            else:
-                msg = (
-                    f"MCP tool `{name}` exposes an unconstrained dangerous capability ({', '.join(cap_list)}) "
-                    "with no declared approval or allowlist guard."
-                )
-            findings.append(Finding(
-                "LLM005", f"{server_label}#{name}", 0, printable(msg, 600),
-                "high", snippet=snip, source="mcp-probe",
-            ))
+            cap_finding, evidence_kind, claim_entry = _classify_tool_finding(
+                server_label, name, desc, cap_list, negated, claimed,
+            )
+            findings.append(cap_finding)
+            if claim_entry is not None:
+                unverified_claims.append(claim_entry)
+            attack_surface.append({
+                "tool": name,
+                "capabilities": cap_list,
+                "evidence_classification": evidence_kind,
+                "claimed_protections": claimed,
+                "negated_protections": negated,
+                "verified_enforcement": False,
+            })
 
         tool_records.append({
             "name": name,
@@ -242,6 +279,7 @@ def analyse_tools(
             "claimed_protections": claimed,
             "negated_protections": negated,
             "verified_protections": [],
+            "evidence_classification": evidence_kind,
         })
 
     return {
@@ -250,6 +288,7 @@ def analyse_tools(
         "manifest_hash": manifest_hash,
         "pin_note": "A matching manifest hash verifies definition identity (no rug-pull drift), not runtime safety.",
         "unverified_protection_claims": unverified_claims,
+        "attack_surface": attack_surface,
         "tools": tool_records,
         "findings": findings,
     }

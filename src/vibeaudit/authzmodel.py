@@ -263,6 +263,62 @@ def _request_names(h: Handler, ids: List[str]) -> Set[str]:
     return names - NOT_IDS
 
 
+MAX_CALLEE_DEPTH = 6
+
+
+def _has_trusted_principal(expr: str, untrusted_vars: Set[str]) -> bool:
+    """True when `expr` references a verified principal/identity rather than request-controlled input."""
+    if REQUEST.search(expr):
+        return False
+    if IDENTITY.search(expr):
+        return True
+    vs = _vars(expr)
+    if vs and vs <= untrusted_vars:
+        return False
+    return bool(re.search(r"(?i)\b(?:owner|caller|tenant)(?:_?id)?\b", expr)) and not (vs & untrusted_vars)
+
+
+def _query_scope(cond: str, used: Set[str]) -> Optional[str]:
+    """Classify query owner/tenant scoping after stripping predicates driven by request-supplied ids."""
+    rest = cond
+    if used:
+        used_alt = "|".join(map(re.escape, sorted(used)))
+        # Remove `owner_id=<req_var>` / `user_id: <req_var>` pairs whose RHS is request-controlled.
+        rest = re.sub(
+            rf"(?i)\b\w{{0,20}}(?:user|owner|author|creator|tenant|org|workspace|team)\w{{0,10}}\s*(?:==|=|:)\s*(?:{used_alt})\b",
+            "",
+            rest,
+        )
+        rest = re.sub(rf"(?<![\w$.])(?:{used_alt})\b", "", rest)
+    if IDENTITY.search(rest) or OWNER_PAIR.search(rest) or GUARD_CALL.search(rest):
+        return "owner"
+    if TENANT_KEY.search(rest):
+        return "tenant"
+    return None
+
+
+def _is_trusted_post_check(line: str, var: str, req: Set[str]) -> bool:
+    v = re.escape(var)
+    if re.search(GUARD_CALL.pattern + rf"[^)]*\b{v}\b", line):
+        return True
+    if re.search(rf"\b{v}\s*\??\.\s*\w+\s*\([^)]*\b(?:request\.user|req\.user|user|current_user|currentUser)\b", line):
+        return True
+    if re.search(rf"\b\w+\s*\((?=[^)]*\b{v}\b)(?=[^)]*\b(?:request|req|user|current_user|ctx)\b)", line):
+        return True
+    if re.search(rf"\b{v}\s*\??(?:\.|\[|->)\s*['\"]?{OWN_FIELD.pattern}", line, re.I):
+        # Comparing `obj.owner_id == req_user_id` is NOT an ownership check unless a trusted identity is present.
+        if IDENTITY.search(line):
+            return True
+        rhs_match = COMPARE.search(line)
+        if rhs_match:
+            other_side = line[rhs_match.end():] if var in line[:rhs_match.start()] else line[:rhs_match.start()]
+            other_ids = set(re.findall(r"(?<![\w$.])(?<!->)[A-Za-z_$][\w$]*(?![\w$])", other_side))
+            if REQUEST.search(other_side) or (other_ids & req):
+                return False
+        return True
+    return False
+
+
 def _analyse(h: Handler, ids: List[str]) -> None:
     # comment lines are blanked (a commented-out query is not an access); line numbers stay
     h.lines = [(n, "" if re.match(r"\s*(?:#|//|/?\*)", t) else t) for n, t in h.lines]
@@ -310,9 +366,7 @@ def _analyse(h: Handler, ids: List[str]) -> None:
             op = "delete" if DELETE_OP.search(op_text) else "write" if WRITE_OP.search(op_text) else "read"
             if op == "read" and not BY_ID.search(cond):
                 continue  # a read by slug or name is usually a public page
-            rest = re.sub(r"(?<![\w$.])(?:" + "|".join(map(re.escape, sorted(used))) + r")\b", "", cond) if used else cond
-            # any condition on the caller scopes the query (`owner=request.user`, `project__in=request.user.projects`)
-            scope = "owner" if IDENTITY.search(rest) or OWNER_PAIR.search(rest) or GUARD_CALL.search(rest) else "tenant" if TENANT_KEY.search(rest) else None
+            scope = _query_scope(cond, used)
             seen.add(line_of(m.start()))
             h.accesses.append(Access(_norm(name), name, op, line_of(m.start()), " ".join(stmt.split())[:160], var,
                                      used or {"request"}, scope))
@@ -331,14 +385,7 @@ def _analyse(h: Handler, ids: List[str]) -> None:
             elif a.op == "read" and re.search(rf"\b{v}\s*\.\s*(?:save|update\w*|set|assign)\s*\(|\b{v}\s*\.\s*\w+\s*=[^=]"
                                               rf"|Model\s*\(\s*&?{v}\s*\)\s*\.\s*Update|\.Save\s*\(\s*&?{v}\b", t):
                 a.op = "write"
-            if not a.checked_line and re.search(rf"\b{v}\b", t) and (
-                    # its owner field read (`link?.user`, `obj.owner_id`): compared with the caller here or later
-                    re.search(rf"\b{v}\s*\??(?:\.|\[|->)\s*['\"]?{OWN_FIELD.pattern}", t, re.I)
-                    or re.search(GUARD_CALL.pattern + rf"[^)]*\b{v}\b", t)
-                    # a method of the record that takes the caller: `post.assert_is_visible_to(request.user)`
-                    or re.search(rf"\b{v}\s*\??\.\s*\w+\s*\([^)]*\b(?:request\.user|req\.user|user|current_user|currentUser)\b", t)
-                    # handed to a project helper together with the caller, which may check it: not claimed missing
-                    or re.search(rf"\b\w+\s*\((?=[^)]*\b{v}\b)(?=[^)]*\b(?:request|req|user|current_user|ctx)\b)", t)):
+            if not a.checked_line and re.search(rf"\b{v}\b", t) and _is_trusted_post_check(t, a.var, req):
                 a.checked_line = n
                 h.checks.append((n, a.var, " ".join(t.split())[:160]))
     # access checks that take a request id: `check_access(user, project_id)`
@@ -509,14 +556,15 @@ def _helper_index(project: Project) -> Dict[Tuple[str, str], List[Tuple[str, Lis
 
 
 def _project_callees(h: Handler, helpers: Dict[Tuple[str, str], List[Tuple[str, List[str], List[Tuple[int, str]]]]],
-                     ids: List[str], depth: int = 0) -> None:
+                     ids: List[str], depth: int = 0, visited: Optional[Set[Tuple[str, int]]] = None) -> None:
     """Link controller -> service -> repo calls so ORM accesses in helpers land on `h`."""
     lg = _lang_group(h.file)
-    if depth >= 2 or not lg:
+    if depth >= MAX_CALLEE_DEPTH or not lg:
         return
+    if visited is None:
+        visited = {(h.file, h.line)}
     req = _request_names(h, ids)
     req |= {i for i in ids if i}
-    seen_calls: Set[Tuple[str, int]] = set()
     call_rx = re.compile(r"(?:\b[A-Za-z_$][\w$]*\s*\.\s*)?\b([A-Za-z_$][\w$]{2,50})\s*\(([^()\n]{0,200})\)")
     for _n, line_txt in list(h.lines):
         for cm in call_rx.finditer(line_txt):
@@ -528,11 +576,12 @@ def _project_callees(h: Handler, helpers: Dict[Tuple[str, str], List[Tuple[str, 
             passed_tainted = [a for a in args if (_vars(a) & req) or REQUEST.search(a)]
             if not passed_tainted:
                 continue
-            caller_has_identity = any(IDENTITY.search(a) or re.search(r"(?i)\b(?:user|owner|caller|tenant)(?:_?id)?\b", a) for a in args)
+            caller_has_identity = any(_has_trusted_principal(a, req) for a in args)
             for cfile, cparams, clines in cands[:2]:
-                if (cfile, clines[0][0]) in seen_calls or (cfile == h.file and clines[0][0] == h.line):
+                target_key = (cfile, clines[0][0])
+                if target_key in visited:
                     continue
-                seen_calls.add((cfile, clines[0][0]))
+                visited.add(target_key)
                 param_ids: List[str] = []
                 for idx_a, aval in enumerate(args):
                     if idx_a < len(cparams) and ((_vars(aval) & req) or REQUEST.search(aval)):
@@ -541,8 +590,8 @@ def _project_callees(h: Handler, helpers: Dict[Tuple[str, str], List[Tuple[str, 
                     continue
                 sub_h = Handler(cfile, clines[0][0], cname, list(h.methods), h.path, h.framework, h.has_auth, list(clines), route=h.route)
                 _analyse(sub_h, param_ids)
-                if not sub_h.accesses and depth + 1 < 2:
-                    _project_callees(sub_h, helpers, param_ids, depth + 1)
+                if not sub_h.accesses and depth + 1 < MAX_CALLEE_DEPTH:
+                    _project_callees(sub_h, helpers, param_ids, depth + 1, visited)
                 for a in sub_h.accesses:
                     a.file = a.file or cfile
                     if caller_has_identity and any(re.search(r"(?i)\b(?:user|owner|caller|tenant)(?:_?id)?\b", p) for p in cparams):

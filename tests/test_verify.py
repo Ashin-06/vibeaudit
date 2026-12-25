@@ -72,8 +72,11 @@ def note(nid):
 
 @app.route("/admin/stats")
 def stats():
-    if not request.headers.get("Authorization"):
+    who = request.headers.get("Authorization")
+    if not who:
         abort(401)
+    if who == "Bearer test-admin":
+        return "revenue: 12345"
     abort(403)
 
 @app.route("/file")
@@ -165,7 +168,8 @@ def test_flask_vulnerable_app_is_confirmed_with_redacted_evidence(flask_app):
 def test_flask_safe_app_is_refuted(flask_app):
     url, tmp_path = flask_app
     findings, routes = _findings(tmp_path, *CASES)
-    Verifier(make_target(url, allow_writes=True), routes, *USERS, **FAST).run(findings)
+    Verifier(make_target(url, allow_writes=True), routes, *USERS,
+             admin={"Authorization": "Bearer test-admin"}, **FAST).run(findings)
     got = {f.rule_id: f.verification for f in findings}
     assert all(v["status"] == REFUTED for v in got.values()), {k: (v["status"], v["reason"]) for k, v in got.items()}
     assert not any(f.confirmed for f in findings)
@@ -173,7 +177,7 @@ def test_flask_safe_app_is_refuted(flask_app):
     assert all(p["score"] == 0 for p in graph["paths"])  # refuted steps add nothing to a path's rank
     assert all(v["conditions"] and v["scope"].startswith("refuted only for the conditions tested") for v in got.values())
     assert "not tested: other tenant" in got["AUTH003"]["reason"]
-    assert "admin context was not tested" in got["AUTH002"]["reason"]
+    assert "an admin is served" in got["AUTH002"]["reason"]
 
 
 @pytest.mark.parametrize("flask_app", [VULNERABLE], indirect=True)
@@ -242,7 +246,8 @@ def download(path: str = ""):
     try:
         port = server.servers[0].sockets[0].getsockname()[1]
         findings, routes = _findings(tmp_path, ("AUTH001", "/items"), ("AUTH001", "/me"), ("BE006", "/download"))
-        Verifier(make_target(f"http://127.0.0.1:{port}", allow_writes=True), routes).run(findings)
+        Verifier(make_target(f"http://127.0.0.1:{port}", allow_writes=True), routes,
+                 user1={"Authorization": "Bearer test-user-1"}).run(findings)
         assert [f.verification["status"] for f in findings] == [CONFIRMED, REFUTED, INCONCLUSIVE], \
             [f.verification["reason"] for f in findings]
     finally:

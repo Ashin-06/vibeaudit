@@ -787,6 +787,99 @@ class Ctx:
         self.origin: Dict[str, int] = {}  # line where a name last took on tainted data
         self.steps: Dict[str, Tuple[Step, ...]] = {}  # name -> the assignments its tainted value went through
 
+    def clone(self) -> "Ctx":
+        copy = Ctx(self.kind, set(self.params))
+        copy.env = {k: dict(v) for k, v in self.env.items()}
+        copy.sanitized = {k: set(v) for k, v in self.sanitized.items()}
+        copy.assigned = dict(self.assigned)
+        copy.http_clients = set(self.http_clients)
+        copy.except_names = set(self.except_names)
+        copy.try_depth = self.try_depth
+        copy.depth = self.depth
+        copy.cli = self.cli
+        copy.kwarg_name = self.kwarg_name
+        copy.origin = dict(self.origin)
+        copy.steps = dict(self.steps)
+        return copy
+
+    def copy_from(self, other: "Ctx") -> None:
+        self.env = {k: dict(v) for k, v in other.env.items()}
+        self.sanitized = {k: set(v) for k, v in other.sanitized.items()}
+        self.assigned = dict(other.assigned)
+        self.http_clients = set(other.http_clients)
+        self.except_names = set(other.except_names)
+        self.origin = dict(other.origin)
+        self.steps = dict(other.steps)
+
+
+def _is_exit_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        fn = last_name(stmt.value.func)
+        if fn in ("abort", "exit") or dotted(stmt.value.func) in ("sys.exit", "os._exit"):
+            return True
+    if isinstance(stmt, ast.If) and stmt.body and stmt.orelse:
+        return _block_exits(stmt.body) and _block_exits(stmt.orelse)
+    return False
+
+
+def _block_exits(stmts: List[ast.stmt]) -> bool:
+    return bool(stmts) and _is_exit_stmt(stmts[-1])
+
+
+def _merge_branch_ctxs(dst: Ctx, branches: List[Tuple[Ctx, bool]]) -> None:
+    live = [b for b, ex in branches if not ex]
+    if not live:
+        return
+    if len(live) == 1:
+        dst.copy_from(live[0])
+        return
+    merged_env: Dict[str, Taint] = {}
+    merged_san: Dict[str, Set[str]] = {}
+    merged_assigned: Dict[str, ast.AST] = dict(dst.assigned)
+    merged_origin: Dict[str, int] = dict(dst.origin)
+    merged_steps: Dict[str, Tuple[Step, ...]] = dict(dst.steps)
+    merged_clients: Set[str] = set()
+    merged_except: Set[str] = set()
+    all_keys: Set[str] = set()
+    for b in live:
+        all_keys.update(b.env.keys())
+        merged_clients.update(b.http_clients)
+        merged_except.update(b.except_names)
+        for k, expr in b.assigned.items():
+            if k not in merged_assigned or (b.env.get(k) and not dst.env.get(k)):
+                merged_assigned[k] = expr
+    for k in sorted(all_keys):
+        tainted_branches = [b for b in live if b.env.get(k)]
+        if not tainted_branches:
+            continue
+        merged_env[k] = merge(*(b.env[k] for b in tainted_branches))
+        common = set(tainted_branches[0].sanitized.get(k, set()))
+        for b in tainted_branches[1:]:
+            common &= b.sanitized.get(k, set())
+        if common:
+            merged_san[k] = common
+        first_b = tainted_branches[0]
+        if k in first_b.origin:
+            merged_origin[k] = first_b.origin[k]
+        if k in first_b.steps:
+            merged_steps[k] = first_b.steps[k]
+    dst.env = merged_env
+    dst.sanitized = merged_san
+    dst.assigned = merged_assigned
+    dst.http_clients = merged_clients
+    dst.except_names = merged_except
+    dst.origin = merged_origin
+    dst.steps = merged_steps
+
+
+def _is_wildcard_case(case: object) -> bool:
+    if getattr(case, "guard", None) is not None:
+        return False
+    pat = getattr(case, "pattern", None)
+    return type(pat).__name__ == "MatchAs" and getattr(pat, "pattern", None) is None
+
 
 class PyScanner:
     def __init__(self, project: Project, emit: Emit):
@@ -1837,51 +1930,10 @@ class PyScanner:
                             ctx.sanitized[base] = combined_sc
                         else:
                             ctx.sanitized.pop(base, None)
-            elif isinstance(st, (ast.For, ast.AsyncFor)):
-                it_t = self.taint(st.iter, ctx)
-                self.assign(st.target, it_t, ctx, safe_ctxs=self._safe_contexts(st.iter, it_t, ctx))
-                if isinstance(st.target, ast.Name) and root_name(st.iter) in ctx.origin:
-                    ctx.origin[st.target.id] = ctx.origin[root_name(st.iter)]
-                    ctx.steps[st.target.id] = _join_steps(self._steps_of(st.iter, ctx),
-                                                          ((self.sf.rel, st.lineno, f"iterated as {st.target.id}"),))
-                self.walk_block(st.body, ctx)
-                self.walk_block(st.orelse, ctx)
-            elif isinstance(st, ast.While):
-                self.walk_block(st.body, ctx)
-                self.walk_block(st.orelse, ctx)
+            elif isinstance(st, (ast.For, ast.AsyncFor, ast.While)):
+                self._walk_loop(st, ctx)
             elif isinstance(st, ast.If):
-                checked = self._allowlisted(st.test)
-                safe_pos, safe_neg = _redirect_guard(st.test)
-                vetted = [g for g in safe_pos if "redirect" not in ctx.sanitized.get(g, set())]
-                for gname in vetted:  # if is_safe_url(next): return redirect(next)
-                    ctx.sanitized.setdefault(gname, set()).add("redirect")
-                mod_a = self.mod_assigned.get(self.sf.rel, {}) if self.sf else {}
-                body_exits = bool(st.body) and (
-                    isinstance(st.body[-1], (ast.Raise, ast.Return))
-                    or (isinstance(st.body[-1], ast.Expr) and last_name(getattr(st.body[-1].value, "func", st.body[-1])) == "abort")
-                )
-                shell_neg = _shell_guarded(st.test, ctx.assigned, mod_a)
-                if checked and not isinstance(st.test.ops[0], ast.NotIn):  # type: ignore[attr-defined]
-                    saved = {n: ctx.env.pop(n) for n in checked if n in ctx.env}
-                    self.walk_block(st.body, ctx)
-                    ctx.env.update(saved)
-                else:
-                    self.walk_block(st.body, ctx)
-                for gname in vetted:
-                    ctx.sanitized.get(gname, set()).discard("redirect")
-                self.walk_block(st.orelse, ctx)
-                if checked and isinstance(st.test.ops[0], ast.NotIn) and st.body and isinstance(st.body[-1], (ast.Raise, ast.Return)):  # type: ignore[attr-defined]
-                    for cname in checked:
-                        ctx.env.pop(cname, None)  # rejected unless it is in the allow-list
-                for gname in safe_neg:  # if not is_safe_url(next): next = "/"  (or return / abort)
-                    if st.body and (isinstance(st.body[-1], (ast.Raise, ast.Return)) or _rebinds(st.body, gname)
-                                    or (isinstance(st.body[-1], ast.Expr) and last_name(getattr(st.body[-1].value, "func", st.body[-1])) == "abort")):
-                        ctx.sanitized.setdefault(gname, set()).add("redirect")
-                if body_exits:
-                    for pname in _path_guarded(st.test, ctx.assigned, mod_a):
-                        ctx.sanitized.setdefault(pname, set()).add("path")  # path guard prevents traversal only
-                    for sname in shell_neg:
-                        ctx.sanitized.setdefault(sname, set()).add("shell")
+                self._walk_if(st, ctx)
             elif isinstance(st, (ast.With, ast.AsyncWith)):
                 for item in st.items:
                     if item.optional_vars is not None:
@@ -1932,10 +1984,73 @@ class PyScanner:
                                                   ((self.sf.rel, st.lineno, f"added to {name}"),))
                     ctx.sanitized.pop(name, None)
             elif type(st).__name__ == "Match":
-                for case in st.cases:  # type: ignore[attr-defined]
-                    self.walk_block(case.body, ctx)
+                self._walk_match(st, ctx)
             elif isinstance(st, ast.Return) and ctx.kind == "route" and st.value is not None:
                 self.check_error_leak(st, ctx)
+
+    def _walk_loop(self, st: ast.AST, ctx: Ctx) -> None:
+        if isinstance(st, (ast.For, ast.AsyncFor)):
+            it_t = self.taint(st.iter, ctx)
+            self.assign(st.target, it_t, ctx, safe_ctxs=self._safe_contexts(st.iter, it_t, ctx))
+            if isinstance(st.target, ast.Name) and root_name(st.iter) in ctx.origin:
+                ctx.origin[st.target.id] = ctx.origin[root_name(st.iter)]
+                ctx.steps[st.target.id] = _join_steps(self._steps_of(st.iter, ctx),
+                                                      ((self.sf.rel, st.lineno, f"iterated as {st.target.id}"),))
+        pre_env = {k: dict(v) for k, v in ctx.env.items()}
+        pre_san = {k: set(v) for k, v in ctx.sanitized.items()}
+        body_ctx = ctx.clone()
+        self.walk_block(st.body, body_ctx)  # type: ignore[attr-defined]
+        merged_ctx = ctx.clone()
+        _merge_branch_ctxs(merged_ctx, [(ctx.clone(), False), (body_ctx, _block_exits(st.body))])  # type: ignore[attr-defined]
+        # Second pass when the loop body introduced taint or dropped a sanitizer (loop-carried taint).
+        if merged_ctx.env != pre_env or merged_ctx.sanitized != pre_san:
+            pass2_ctx = merged_ctx.clone()
+            self.walk_block(st.body, pass2_ctx)  # type: ignore[attr-defined]
+            _merge_branch_ctxs(merged_ctx, [(merged_ctx.clone(), False), (pass2_ctx, _block_exits(st.body))])  # type: ignore[attr-defined]
+        ctx.copy_from(merged_ctx)
+        self.walk_block(st.orelse, ctx)  # type: ignore[attr-defined]
+
+    def _walk_if(self, st: ast.If, ctx: Ctx) -> None:
+        checked = self._allowlisted(st.test)
+        safe_pos, safe_neg = _redirect_guard(st.test)
+        mod_a = self.mod_assigned.get(self.sf.rel, {}) if self.sf else {}
+        true_exits = _block_exits(st.body)
+        false_exits = _block_exits(st.orelse)
+        true_ctx = ctx.clone()
+        false_ctx = ctx.clone()
+        for gname in safe_pos:
+            true_ctx.sanitized.setdefault(gname, set()).add("redirect")
+        if checked and not isinstance(st.test.ops[0], ast.NotIn):  # type: ignore[attr-defined]
+            for cname in checked:
+                true_ctx.env.pop(cname, None)
+        self.walk_block(st.body, true_ctx)
+        if checked and isinstance(st.test.ops[0], ast.NotIn) and true_exits:  # type: ignore[attr-defined]
+            for cname in checked:
+                false_ctx.env.pop(cname, None)
+        for gname in safe_neg:
+            if true_exits or _rebinds(st.body, gname):
+                false_ctx.sanitized.setdefault(gname, set()).add("redirect")
+        if true_exits:
+            for pname in _path_guarded(st.test, ctx.assigned, mod_a):
+                false_ctx.sanitized.setdefault(pname, set()).add("path")
+            for sname in _shell_guarded(st.test, ctx.assigned, mod_a):
+                false_ctx.sanitized.setdefault(sname, set()).add("shell")
+        self.walk_block(st.orelse, false_ctx)
+        _merge_branch_ctxs(ctx, [(true_ctx, true_exits), (false_ctx, false_exits)])
+
+    def _walk_match(self, st: ast.AST, ctx: Ctx) -> None:
+        cases = getattr(st, "cases", ())
+        branches: List[Tuple[Ctx, bool]] = []
+        exhaustive = False
+        for case in cases:
+            if _is_wildcard_case(case):
+                exhaustive = True
+            case_ctx = ctx.clone()
+            self.walk_block(case.body, case_ctx)
+            branches.append((case_ctx, _block_exits(case.body)))
+        if not exhaustive:
+            branches.append((ctx.clone(), False))
+        _merge_branch_ctxs(ctx, branches)
 
     # -------------------------------------------------------------- sinks
     def _emit_finding(self, rule: str, node: ast.AST, msg: str, sev: str = "",
