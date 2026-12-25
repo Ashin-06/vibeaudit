@@ -79,7 +79,7 @@ IDENTITY = re.compile(r"(?i)\b(?:req|request|ctx|context|event|g|locals|c)\s*\.\
                       r"|\buser_?id\s*\(|\bme\b|\bviewer\b")
 ROLE = re.compile(
     r"(?i)\b(?:roles?_required|requires?_?(?:roles?|admin|permissions?|scopes?|perms?|staff|superuser)|has_?(?:roles?"
-    r"|permissions?|perms?|scopes?|any_?role|authority)|permission_required|permission_classes|admin_?(?:required|only)"
+    r"|permissions?|perms?|scopes?|any_?role|authority)|permission_required|permission_classes\s*=\s*\[[^\]]*(?:admin|staff|superuser|role|scope)|admin_?(?:required|only)"
     r"|is_?(?:admin|staff|superuser)|IsAdmin\w*|staff_member_required|superuser_required|check_?(?:roles?|permissions?"
     r"|perms?|scopes?|admin)|ensure_?(?:admin|role|permission)\w*|role checked)\b|@\s*Roles\b|\bscopes\s*=|"
     r"\bauthorize\s*\(\s*['\"]|\brole\s*(?:===?|!==?|\bin\b)|\.roles?\s*(?:===?|!==?|\.\s*includes|\bin\b)"
@@ -109,6 +109,16 @@ PY_DEF = re.compile(r"^([ \t]*)(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(([^)]*)\)",
 DJANGO_VIEWS = re.compile(r"(?:^|/)views?(?:/|\.py$)")
 DJANGO_AUTH = re.compile(r"@\s*(?:\w+\.)?(?:login_required|permission_required|staff_member_required|user_passes_test"
                          r"|api_view|permission_classes)\b|LoginRequiredMixin|PermissionRequiredMixin|IsAuthenticated")
+DJANGO_CBV_CLASS = re.compile(
+    r"^class\s+(\w+)\s*\(([^)]{1,240})\)\s*:", re.M
+)
+DJANGO_CBV_BASE = re.compile(
+    r"\b(?:APIView|GenericAPIView|ViewSet|ModelViewSet|ReadOnlyModelViewSet|Retrieve\w*APIView|Update\w*APIView"
+    r"|Destroy\w*APIView|DetailView|UpdateView|DeleteView|View)\b"
+)
+DJANGO_CBV_METHOD = re.compile(
+    r"^[ \t]+def\s+(get|post|put|patch|delete|get_object|get_queryset)\s*\(\s*self\b([^)]*)\)", re.M
+)
 
 
 @dataclass
@@ -363,8 +373,44 @@ def _route_handlers(project: Project, routes: Iterable[Route], index: _Index) ->
     return out
 
 
+def _django_cbv_handlers(sf: SourceFile, lines: List[str], routed: Set[Tuple[str, int]]) -> List[Handler]:
+    """Django/DRF class-based views (`class ItemView(APIView): def get(self, request, pk): ...`)."""
+    text = sf.text or ""
+    out: List[Handler] = []
+    for cm in DJANGO_CBV_CLASS.finditer(text):
+        bases = cm.group(2)
+        if not DJANGO_CBV_BASE.search(bases):
+            continue
+        cls_line = text.count("\n", 0, cm.start()) + 1
+        end = cls_line
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in (" ", "\t")):
+            end += 1
+        cls_text = "\n".join(lines[cls_line - 1:end])
+        cls_has_auth = bool(DJANGO_AUTH.search(bases) or DJANGO_AUTH.search(cls_text))
+        cls_roles = [(cls_line, " ".join(rm.group(0).split())) for rm in [ROLE.search(bases + "\n" + cls_text)] if rm]
+        method_verb = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE"}
+        for mm in DJANGO_CBV_METHOD.finditer(cls_text):
+            mname = mm.group(1)
+            m_line = cls_line + cls_text.count("\n", 0, mm.start())
+            if (sf.rel, m_line) in routed:
+                continue
+            m_indent = len(mm.group(0)) - len(mm.group(0).lstrip())
+            m_end = m_line
+            while m_end < end and (not lines[m_end].strip() or len(lines[m_end]) - len(lines[m_end].lstrip()) > m_indent):
+                m_end += 1
+            body = [(n, lines[n - 1]) for n in range(m_line, m_end + 1)]
+            params = [p.split(":")[0].split("=")[0].strip() for p in mm.group(2).split(",") if p.strip()]
+            ids = [p for p in params if p not in ("request", "args", "kwargs", "format")]
+            methods = [method_verb[mname]] if mname in method_verb else ["GET"]
+            h = Handler(sf.rel, m_line, f"{cm.group(1)}.{mname}", methods, "", "django", cls_has_auth, body)
+            h.roles.extend(cls_roles)
+            _analyse(h, ids)
+            out.append(h)
+    return out
+
+
 def _django_handlers(project: Project, routed: Set[Tuple[str, int]]) -> List[Handler]:
-    """Django function views: `def view(request, pk)` in a views module; parameters after `request` are URL captures."""
+    """Django function views and class-based views in a views module."""
     out = []
     for sf in project.files:
         if not sf.rel.endswith(".py") or not DJANGO_VIEWS.search(sf.rel) or sf.text is None or "request" not in sf.text:
@@ -390,6 +436,7 @@ def _django_handlers(project: Project, routed: Set[Tuple[str, int]]) -> List[Han
                         "django", bool(DJANGO_AUTH.search(head)), body)
             _analyse(h, params[1:])
             out.append(h)
+        out.extend(_django_cbv_handlers(sf, lines, routed))
     return out
 
 

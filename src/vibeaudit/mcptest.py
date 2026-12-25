@@ -155,7 +155,7 @@ class Playground:
         }
         for path, text in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            write_atomic(path, text.encode("utf-8"))
         (self.root / "tmp").mkdir(exist_ok=True)
         link = self.workspace / "link"
         if not os.path.lexists(link):

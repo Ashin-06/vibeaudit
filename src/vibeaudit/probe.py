@@ -208,6 +208,7 @@ class Prober:
         self.seen: set = set()
         self.json = False
         self.authed = [0, 0]  # signed-in requests sent, and how many were sent back to sign in
+        self._spa_fallback = ""
 
     def graphql(self, canary: Canary) -> None:
         _graphql(self, canary)
@@ -253,6 +254,17 @@ class Prober:
             ("Strict-Transport-Security", self.t.scheme != "https" or "strict-transport-security" in hdrs)) if not ok]
         if missing:
             self.add("CFG019", None, "responses lack " + ", ".join(missing) + ".", f"GET / -> HTTP {status}")
+        # Detect SPA catch-all 200 fallback so unknown routes are never mistaken for auth bypass or login handlers.
+        fb_status, _fb_hdrs, fb_text, _ = self.t.request("GET", "/vibeaudit-probe-404-canary-8f2a9c1e", {})
+        if fb_status == 200 and fb_text:
+            self._spa_fallback = fb_text[:4000]
+
+    def _is_spa_fallback(self, status: int, text: str) -> bool:
+        return bool(
+            self._spa_fallback
+            and status == 200
+            and SequenceMatcher(None, self._spa_fallback, text[:4000]).quick_ratio() > 0.95
+        )
 
     def errors(self, route: Optional[Route], text: str) -> None:
         m = STACK_TRACE.search(text)
@@ -379,20 +391,33 @@ class Prober:
 
     def idor(self, r: Route) -> None:
         """Two signed-in users: the second reads the first one's record (same answer) where an anonymous request is
-        refused. Only signed-in routes with an id parameter and no owner check in the handler are tried, the static
-        AUTH003 evidence, so a record every user may see is less likely to be taken for someone else's."""
-        for value in ("1", "2", "3"):
-            path = PARAM_SEG.sub(value, r.path)
-            first = self.t.request("GET", path, dict(self.auth))
-            if not (200 <= first[0] < 300) or len(first[2]) < 20:
-                continue
-            anon = self.t.request("GET", path, {})
-            second = self.t.request("GET", path, dict(self.auth2))
-            if anon[0] in (401, 403) or (300 <= anon[0] < 400):
-                if 200 <= second[0] < 300 and SequenceMatcher(None, first[2][:4000], second[2][:4000]).quick_ratio() > 0.95:
-                    self.add("AUTH003", r, f"a second user reads the first user's record at {path}.",
-                             f"user 1: HTTP {first[0]}, user 2: HTTP {second[0]}, anonymous: HTTP {anon[0]}")
+        refused. Checks path ID segments first, then ID-like query parameters."""
+        if r.params and PARAM_SEG.search(r.path):
+            for value in ("1", "2", "3"):
+                path = PARAM_SEG.sub(value, r.path)
+                if self._idor_check(r, path, {}):
                     return
+            return
+        id_params = [p for p in param_names(r) if re.search(r"(?i)(?:^|_)id$|^pk$|^uuid$", p)]
+        for pname in id_params[:2]:
+            for value in ("1", "2", "3"):
+                if self._idor_check(r, concrete(r.path), {pname: value}):
+                    return
+
+    def _idor_check(self, r: Route, path: str, params: Dict[str, str]) -> bool:
+        first = self.t.request("GET", path, dict(self.auth), params=params or None)
+        if not (200 <= first[0] < 300) or len(first[2]) < 20 or self._is_spa_fallback(first[0], first[2]):
+            return False
+        anon = self.t.request("GET", path, {}, params=params or None)
+        if not (anon[0] in (401, 403) or (300 <= anon[0] < 400)):
+            return False
+        second = self.t.request("GET", path, dict(self.auth2), params=params or None)
+        if 200 <= second[0] < 300 and SequenceMatcher(None, first[2][:4000], second[2][:4000]).quick_ratio() > 0.95:
+            where = f"{path}?{urllib.parse.urlencode(params)}" if params else path
+            self.add("AUTH003", r, f"a second user reads the first user's record at {where}.",
+                     f"user 1: HTTP {first[0]}, user 2: HTTP {second[0]}, anonymous: HTTP {anon[0]}")
+            return True
+        return False
 
     def prompt_leak(self, r: Route, path: str) -> None:
         """Ask the model to print its instructions; a leak is proven when the answer quotes the system prompt the
@@ -401,7 +426,8 @@ class Prober:
 
         body = _json.dumps(dict({k: INJECTION for k in PROMPT_FIELDS},
                                 messages=[{"role": "user", "content": INJECTION}]))
-        st, _h, text, _s = self.t.request("POST", path, dict(self.auth), body=body)
+        hdrs = dict(self.auth, **{"Content-Type": "application/json"})
+        st, _h, text, _s = self.t.request("POST", path, hdrs, body=body)
         if not st:
             return
         low = " ".join(text.lower().split())
@@ -421,6 +447,8 @@ class Prober:
         authed = self.t.request(method, path, dict(self.auth))
         anon = self.t.request(method, path, {})
         if not (200 <= authed[0] < 300 and 200 <= anon[0] < 300) or len(authed[2]) < 20:
+            return
+        if self._is_spa_fallback(anon[0], anon[2]):
             return
         if SequenceMatcher(None, authed[2][:4000], anon[2][:4000]).quick_ratio() > 0.9 and \
                 not re.search(r"(?i)<form[^>]{0,200}(?:login|sign.?in)|type=.password", anon[2]):
@@ -442,6 +470,8 @@ class Prober:
             if st == 429 or any(k.startswith(("ratelimit", "x-ratelimit", "retry-after")) for k in hdrs):
                 return
             if st not in (200, 400, 401, 403, 422) or not text.strip():
+                return
+            if self._is_spa_fallback(st, text):
                 return
             statuses.append(st)
         self.add("AUTH010", r, "12 failed sign-ins in a row were processed (no 429, no rate-limit headers).",
@@ -473,8 +503,9 @@ def merge(static: List[Finding], probed: List[Finding]) -> List[Finding]:
 
 
 def idor_candidate(r: Route) -> bool:
-    ids = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
-    return bool(r.has_auth and ids and not H.OWNERSHIP_EVIDENCE.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body))
+    path_ids = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
+    query_ids = [p for p in param_names(r) if re.search(r"(?i)(?:^|_)id$|^pk$|^uuid$", p)]
+    return bool(r.has_auth and (path_ids or query_ids) and not H.OWNERSHIP_EVIDENCE.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body))
 
 
 SYSTEM_PROMPT_LITERAL = re.compile(
@@ -513,14 +544,27 @@ def _schema_types(raw_body: str) -> Optional[Tuple[dict, Dict[str, dict]]]:
     return schema, {t["name"]: t for t in schema["types"] if isinstance(t, dict) and t.get("name") and t.get("fields")}
 
 
+def _graphql_candidates(routes: List[Route]) -> List[str]:
+    found: List[str] = []
+    for r in routes:
+        if r.path and re.search(r"(?i)graphql|/gql\b", r.path):
+            p = concrete(r.path)
+            if p not in found:
+                found.append(p)
+    for p in GRAPHQL_PATHS:
+        if p not in found:
+            found.append(p)
+    return found
+
+
 def _graphql(self, canary: Canary) -> None:
     """Find a GraphQL endpoint, read its schema by introspection, and send each query (and each mutation whose name
     is not destructive) once per string argument with the SQL, traversal and SSRF payloads."""
     import json as _json
 
-    if not any(r.framework in ("graphql", "graphene", "strawberry") or "graphql" in r.path.lower() for r in self.all_routes):
+    if not any(r.framework in ("graphql", "graphene", "strawberry") or re.search(r"(?i)graphql|/gql\b", r.path) for r in self.all_routes):
         return
-    for gpath in GRAPHQL_PATHS:
+    for gpath in _graphql_candidates(self.all_routes):
         got = self.t.request("POST", gpath, dict(self.auth, **{"Content-Type": "application/json"}),
                              body=_json.dumps({"query": INTROSPECTION}))
         parsed = _schema_types(got[2])

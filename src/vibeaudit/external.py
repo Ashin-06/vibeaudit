@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .heuristics import mask
 from .model import Finding
-from .store import _is_reparse_or_symlink, loads_json, read_bounded_bytes, read_confined_bytes
+from .store import _is_reparse_or_symlink, loads_json, read_bounded_bytes, read_confined_bytes, write_atomic
 
 
 def _as_dict(v: Any) -> dict:
@@ -269,10 +269,12 @@ def _stage_semgrep_tree(root: Path, dest: Path) -> Optional[str]:
                     return "repository exceeded staging limit"
                 out_dir = dest if rel_dir == "." else dest / rel_dir
                 out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / fname).write_bytes(data)
+                if not write_atomic(out_dir / fname, data):
+                    return "staging failed (write error)"
                 file_count += 1
                 total_bytes += len(data)
-        (dest / ".semgrepignore").write_text("", encoding="utf-8")
+        if not write_atomic(dest / ".semgrepignore", b""):
+            return "staging failed (write error)"
     except OSError as exc:
         return f"staging failed ({exc})"
     return None
@@ -291,9 +293,9 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
             base = ["--report-format", "json", "--report-path", report, "--exit-code", "0", "--no-banner"]
             if no_config:
                 gl_cfg = Path(tmp) / "gitleaks.toml"
-                gl_cfg.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+                write_atomic(gl_cfg, b"[extend]\nuseDefault = true\n")
                 gl_ignore = Path(tmp) / ".gitleaksignore"
-                gl_ignore.write_text("", encoding="utf-8")
+                write_atomic(gl_ignore, b"")
                 extra = ["--config", str(gl_cfg), "--gitleaks-ignore-path", str(gl_ignore), "--ignore-gitleaks-allow"]
             else:
                 extra = []
@@ -315,7 +317,7 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
         if no_config:
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = Path(tmp) / "bandit.yaml"
-                cfg.write_text("skips: []\n", encoding="utf-8")
+                write_atomic(cfg, b"skips: []\n")
                 raw = _invoke_run(["bandit", "-c", str(cfg), "-r", str(root), "-f", "json", "-q", "-x", excl])
         else:
             raw = _invoke_run(["bandit", "-r", str(root), "-f", "json", "-q", "-x", excl])
@@ -358,7 +360,7 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
         if no_config:
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = Path(tmp) / "osv-scanner.toml"
-                cfg.write_text("", encoding="utf-8")
+                write_atomic(cfg, b"")
                 raw = _invoke_run(["osv-scanner", "scan", "source", "-r", "--config", str(cfg), "--format", "json", str(root)])
                 if not raw or not raw.lstrip().startswith("{"):
                     raw = _invoke_run(["osv-scanner", "--config", str(cfg), "--format", "json", "-r", str(root)])

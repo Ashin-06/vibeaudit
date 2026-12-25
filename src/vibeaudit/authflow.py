@@ -752,6 +752,34 @@ JS_MCP_AUTH = re.compile(
     r"|\bx-api-key\b|\bapi_?key\b|\brequireAuth\b|\bauthenticate\b|\bverifyToken\b|\bbasicAuth\b|\boauth\b")
 
 
+PY_MCP_REMOTE_RUN = re.compile(
+    r"\.\s*run\s*\([^)\n]{0,160}['\"](?:sse|streamable-http|http)['\"]"
+    r"|\buvicorn\s*\.\s*run\s*\([^)\n]{0,160}(?:sse_app|streamable_http_app|http_app)\s*\("
+)
+PY_MCP_ANY_AUTH = re.compile(r"\b(?:auth|token_verifier|auth_server_provider)\s*=\s*(?!None\b)\w|\bAuthMiddleware\b|\bBearerAuth\b|\bRequireAuthMiddleware\b")
+PY_MCP_BIND_ALL = re.compile(r"""\bhost\s*=\s*['"]0\.0\.0\.0['"]""")
+
+
+def _py_mcp_auth_optional(project: Project, f: SourceFile, add: Add) -> None:
+    text = f.text or ""
+    m = MCP_SERVER.search(text)
+    if m and m.group(1) != "None":
+        var = m.group(1)
+        if re.search(r"(?m)^\s*" + re.escape(var) + r"\s*(?::\s*[^=\n]{1,60})?=\s*None\b", text) \
+                and any(g.text and ALL_INTERFACES in g.text and not g.is_test for g in project.files):
+            add(f, f.line_at(m.start()), "MCP007",
+                f"The MCP server's `auth` is `{var}`, which stays None unless OAuth is configured, and the server binds to "
+                "0.0.0.0: by default any host on the network can call its tools without credentials.")
+            return
+    if f.context == "production" and ("FastMCP" in text or "mcp.server" in text):
+        rm = PY_MCP_REMOTE_RUN.search(text)
+        if rm and not PY_MCP_ANY_AUTH.search(text) and (
+            PY_MCP_BIND_ALL.search(text) or ALL_INTERFACES in text
+        ):
+            add(f, f.line_at(rm.start()), "MCP007",
+                "This Python HTTP MCP server binds to 0.0.0.0 with no authentication configured: any host on the network can call its tools.")
+
+
 def _mcp_auth_optional(project: Project, add: Add) -> None:
     for f in project.files:
         if f.is_test or f.is_example or not f.text:
@@ -762,19 +790,8 @@ def _mcp_auth_optional(project: Project, add: Add) -> None:
                 add(f, f.line_at(lm.start()), "MCP007",
                     "This HTTP MCP server binds to 0.0.0.0 with no authentication check: any host on the network can call its tools.")
             continue
-        if f.kind != "py":
-            continue
-        m = MCP_SERVER.search(f.text)
-        if not m or m.group(1) == "None":
-            continue
-        var = m.group(1)
-        if not re.search(r"(?m)^\s*" + re.escape(var) + r"\s*(?::\s*[^=\n]{1,60})?=\s*None\b", f.text):
-            continue  # always configured
-        if not any(g.text and ALL_INTERFACES in g.text and not g.is_test for g in project.files):
-            continue
-        add(f, f.line_at(m.start()), "MCP007",
-            f"The MCP server's `auth` is `{var}`, which stays None unless OAuth is configured, and the server binds to "
-            "0.0.0.0: by default any host on the network can call its tools without credentials.")
+        if f.kind == "py":
+            _py_mcp_auth_optional(project, f, add)
 
 
 def run(project: Project, routes: List[Route], add: Add) -> None:

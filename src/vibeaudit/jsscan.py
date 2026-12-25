@@ -225,7 +225,7 @@ CJS_EXPORTS_PROP = re.compile(r"\b(?:module\s*\.\s*)?exports\s*\.\s*([A-Za-z_$][
 REQUIRE = re.compile(r"""\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)""")
 CLASS_DEF = re.compile(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$]*))?(?:\s+implements\s+[^{]{0,200})?\s*\{")
 NEW_ASSIGN = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=;\n]{1,100})?\s*=\s*new\s+([A-Za-z_$][\w$]*)\s*\(")
-ARRAY_CB_CALL = re.compile(r"\.\s*(?:map|forEach|flatMap|filter|some|every|find)\s*\(")
+ARRAY_CB_CALL = re.compile(r"\.\s*(?:map|forEach|flatMap|filter|some|every|find|reduce|reduceRight)\s*\(")
 PROMISE_THEN = re.compile(r"\.\s*then\s*\(")
 NEST_CTRL_DECORATOR = re.compile(r"@Controller\s*\(\s*(['\"`][^'\"`\n]*['\"`])?\s*\)")
 NEST_ROUTE_DECORATOR = re.compile(r"@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:(['\"`])([^'\"`\n]*)\2)?\s*\)")
@@ -450,19 +450,124 @@ class FileState:
         return k
 
 
-def _decl_names(target: str) -> List[str]:
+def _split_top_level(text: str) -> List[str]:
+    """Split `text` on commas outside `{}`, `[]`, and `()`."""
+    parts: List[str] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(text):
+        if ch in "{[(":
+            depth += 1
+        elif ch in "}])":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _strip_top_default(part: str) -> str:
+    """Drop a top-level `= default` initializer from a destructuring entry."""
+    depth = 0
+    for i, ch in enumerate(part):
+        if ch in "{[(":
+            depth += 1
+        elif ch in "}])":
+            depth = max(0, depth - 1)
+        elif ch == "=" and depth == 0:
+            return part[:i].strip()
+    return part.strip()
+
+
+def _split_top_colon(part: str) -> Optional[Tuple[str, str]]:
+    """Split an object-binding entry on its top-level `:`, or return None."""
+    depth = 0
+    for i, ch in enumerate(part):
+        if ch in "{[(":
+            depth += 1
+        elif ch in "}])":
+            depth = max(0, depth - 1)
+        elif ch == ":" and depth == 0:
+            return part[:i].strip(), part[i + 1:].strip()
+    return None
+
+
+def _decl_names(target: str, depth: int = 0) -> List[str]:
     target = target.strip()
-    if target[:1] in "{[":
-        names = []
-        for part in target[1:-1].split(","):
-            part = part.split("=")[0].strip()
-            if ":" in part:
-                part = part.split(":", 1)[1].strip()
+    if depth > 8 or not target:
+        return []
+    if target[:1] in "{[" and target[-1:] in "}]":
+        names: List[str] = []
+        for raw in _split_top_level(target[1:-1]):
+            part = _strip_top_default(raw)
+            if not part:
+                continue
+            if target[0] == "{":
+                pair = _split_top_colon(part)
+                if pair is not None:
+                    rhs = _strip_top_default(pair[1])
+                    if rhs[:1] in "{[":
+                        names.extend(_decl_names(rhs, depth + 1))
+                        continue
+                    part = rhs
+            elif part[:1] in "{[":
+                names.extend(_decl_names(part, depth + 1))
+                continue
             part = part.lstrip(".").strip()
             if re.fullmatch(r"[A-Za-z_$][\w$]*", part):
                 names.append(part)
         return names
     return [target]
+
+
+def _scan_decls(bare: str) -> List[Tuple[List[str], int, int, bool]]:
+    """Find const/let/var declarations including nested destructuring bindings and `for (const ... of ...)`."""
+    out: List[Tuple[List[str], int, int, bool]] = []
+    decl_kw = re.compile(r"\b(?:const|let|var)\s+")
+    for m in finditer(decl_kw, bare):
+        pos = m.end()
+        if pos >= len(bare):
+            continue
+        ch = bare[pos]
+        if ch in "{[":
+            close_i = match_close(bare, pos)
+            if close_i < 0:
+                continue
+            target = bare[pos:close_i + 1]
+            after = close_i + 1
+            is_plain = False
+        else:
+            im = re.match(r"([A-Za-z_$][\w$]*)", bare[pos:])
+            if not im:
+                continue
+            target = im.group(1)
+            after = pos + im.end()
+            is_plain = True
+        tail = bare[after:min(len(bare), after + 120)]
+        eq_m = re.match(r"\s*(?::[^=;\n]+?)?=(?![=>])", tail)
+        if eq_m:
+            rhs_start = after + eq_m.end()
+            rhs_end = stmt_end(bare, rhs_start)
+            out.append((_decl_names(target), rhs_start, rhs_end, is_plain))
+            continue
+        of_m = re.match(r"\s*(?::[^;\n]+?)?\bof\s+", tail)
+        if of_m:
+            rhs_start = after + of_m.end()
+            rhs_end = bare.find(")", rhs_start)
+            if rhs_end > rhs_start:
+                out.append((_decl_names(target), rhs_start, rhs_end, False))
+    return out
+
+
+def _taint_array_cb(fs: FileState, cb_info: Tuple[List[str], int, int], match_text: str, kinds: Set[str]) -> bool:
+    pnames, cb_a, cb_b = cb_info
+    added = False
+    for p in pnames[:2 if "reduce" in match_text else 1]:
+        added |= fs.add_taint(p, (cb_a, cb_b), kinds)
+    return added
 
 
 @lru_cache(maxsize=8)
@@ -1538,10 +1643,7 @@ class JsScanner:
             return
         fs.tainted = True
         code, bare = fs.v.code, fs.v.bare
-        assigns: List[Tuple[List[str], int, int, bool]] = []
-        for m in finditer(DECL, bare):
-            end = stmt_end(bare, m.end())
-            assigns.append((_decl_names(m.group(1)), m.end(), end, m.group(1).strip()[:1] not in "{["))
+        assigns = _scan_decls(bare)
         for m in finditer(ASSIGN, bare):
             end = stmt_end(bare, m.end())
             assigns.append(([m.group(1)], m.end(), end, True))
@@ -1609,9 +1711,7 @@ class JsScanner:
                                  bare.rfind("{", 0, m.start()), -1) + 1
                 kinds = fs.kinds(code[recv_start:m.start()], bare[recv_start:m.start()], m.start())
                 if kinds:
-                    pnames, cb_a, cb_b = cb_info
-                    if pnames:
-                        added |= fs.add_taint(pnames[0], (cb_a, cb_b), kinds)
+                    added |= _taint_array_cb(fs, cb_info, m.group(0), kinds)
             # Promise .then(cb)
             for m in finditer(PROMISE_THEN, bare):
                 close_c = match_close(bare, m.end() - 1)

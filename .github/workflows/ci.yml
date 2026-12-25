@@ -30,6 +30,8 @@ jobs:
         run: mypy src/vibeaudit
       - name: Cyclomatic complexity ratchet
         run: python tools/check_complexity.py --check
+      - name: Security invariants gate
+        run: python -m pytest -q tests/test_security_invariants.py
 
   coverage:
     name: coverage (ubuntu, py3.12)

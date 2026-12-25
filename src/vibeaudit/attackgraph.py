@@ -159,6 +159,35 @@ def _edge(a: str, a_loc: dict, b: str, b_loc: dict, kind: str, why: str, states:
             "confidence": EVIDENCE_CONFIDENCE[kind], "verification": state, "why": why}
 
 
+def _mcp_entry_paths(
+    fs: List[Finding],
+    node,
+    fnode,
+    edges: List[dict],
+    out: Dict[str, List[Tuple[str, dict]]],
+    by_id: Dict[str, Finding],
+    incoming: set,
+    paths: List[dict],
+) -> None:
+    """Create MCP tool/server entry paths for MCP exposure/authz findings not already linked under a route."""
+    mcp_entries = {"MCP003", "MCP004", "MCP005", "MCP007"}
+    already = {step.get("fingerprint") for p in paths for step in p.get("steps", []) if step.get("fingerprint")}
+    for f in fs:
+        if f.rule_id not in mcp_entries or _fid(f) in incoming or (f.fingerprint and f.fingerprint in already):
+            continue
+        if _is_capability_only(f):
+            continue
+        kind = "mcp_server" if f.rule_id == "MCP007" else "mcp_tool"
+        entry = node(f"{kind}:{f.file}:{f.line}", kind=kind, label=f"{f.rule_id} entry in {f.file}", file=f.file, line=f.line)
+        e = _edge(entry, _loc(f.file, f.line), fnode(f), _loc(f.file, f.line), MODEL,
+                  f"MCP entry {f.rule_id} at {f.file}:{f.line}", [_verification(f)])
+        edges.append(e)
+        head = [{"stage": "entry", "title": f"{kind.replace('_', ' ')} ({f.rule_id})", "file": f.file, "line": f.line,
+                 "evidence": f.title or f.rule_id}]
+        _walk([(f, e)], out, by_id, head, f"{kind.replace('_', ' ')} in {f.file}", True, f.rule_id in ("MCP003", "MCP007"),
+              external=(f.rule_id == "MCP007"), paths=paths)
+
+
 def build(findings: List[Finding], routes: List[Route]) -> dict:
     """{"nodes", "edges", "paths", "associations"}: paths are ranked candidates (or verified), each step and edge
     carries its evidence; associations list same-route findings that no evidence links."""
@@ -258,6 +287,8 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         head = [{"stage": "llm_output", "title": "model output or a model-chosen tool argument", "file": file,
                  "line": 0, "evidence": "untrusted for the code that uses it"}]
         _walk(starts, out, by_id, head, f"model output in {file}", True, False, external=False, paths=paths)
+
+    _mcp_entry_paths(fs, node, fnode, edges, out, by_id, incoming, paths)
 
     paths.sort(key=lambda p: (-p["score"], p["title"]))
     for i, p in enumerate(paths[:MAX_PATHS], 1):

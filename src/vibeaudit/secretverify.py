@@ -57,7 +57,7 @@ _NoRedirect = NoRedirectHandler
 
 def _fetch(req: urllib.request.Request) -> Tuple[int, bytes]:
     try:
-        with open_no_redirect(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https hosts only, checked in _request
+        with open_no_redirect(req, timeout=TIMEOUT, allow_private=False) as r:  # noqa: S310 - fixed https hosts only, checked in _request
             return r.status, r.read(65536)
     except urllib.error.HTTPError as e:
         return e.code, e.read(65536) if e.fp else b""

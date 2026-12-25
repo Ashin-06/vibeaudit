@@ -148,11 +148,108 @@ class NoRedirectHandler:  # instantiated only via open_no_redirect / urllib
         return _Handler
 
 
-def open_no_redirect(req: Any, timeout: float = 30.0) -> Any:
-    """Execute `urllib.request.Request` with automatic redirects disabled to prevent credential forwarding."""
+def resolve_safe_ips(host: str, port: int, *, allow_private: bool = False) -> list[str]:
+    """Resolve `host` once and return validated TCP IP strings, rejecting private/loopback targets unless allowed."""
+    import ipaddress
+    import socket
+    import urllib.error
+
+    h = host.strip().lower().rstrip(".")
+    if not h:
+        raise urllib.error.URLError("unsafe destination: empty host")
+    if not allow_private and (h in LOCAL_HOSTS or h.endswith(".localhost")):
+        raise urllib.error.URLError("unsafe destination: loopback host")
+    try:
+        addr = ipaddress.ip_address(h)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        if not allow_private and _is_blocked_ip(addr):
+            raise urllib.error.URLError("unsafe destination: private or loopback IP")
+        return [str(addr)]
+    try:
+        infos = socket.getaddrinfo(h, port, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise urllib.error.URLError(f"cannot resolve host {h}: {exc}") from None
+    if not infos:
+        raise urllib.error.URLError(f"cannot resolve host {h}")
+    ips: list[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        raw_ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            parsed = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if not allow_private and _is_blocked_ip(parsed):
+            raise urllib.error.URLError("unsafe destination: private or loopback IP")
+        if raw_ip not in seen:
+            seen.add(raw_ip)
+            ips.append(raw_ip)
+    if not ips:
+        raise urllib.error.URLError(f"cannot resolve valid IP for host {h}")
+    return ips
+
+
+def _build_pinned_https_handler(allow_private: bool = False) -> Any:
+    """Build an HTTPSHandler that resolves DNS once, checks all IPs, and connects directly to a pinned IP."""
+    import http.client
+    import socket
+    import ssl
     import urllib.request
 
-    opener = urllib.request.build_opener(NoRedirectHandler._build_base()())
+    class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            orig_host = self.host
+            ips = resolve_safe_ips(orig_host, self.port, allow_private=allow_private)
+            last_err: Optional[OSError] = None
+            raw_sock = None
+            for ip in ips:
+                try:
+                    src_addr = getattr(self, "source_address", None)
+                    raw_sock = socket.create_connection((ip, self.port), self.timeout, src_addr)
+                    break
+                except OSError as exc:
+                    last_err = exc
+            if raw_sock is None:
+                raise last_err or OSError(f"cannot connect to {orig_host}:{self.port}")
+            ssl_ctx = getattr(self, "_context", None)
+            ctx = ssl_ctx if ssl_ctx is not None else ssl.create_default_context()
+            try:
+                self.sock = ctx.wrap_socket(raw_sock, server_hostname=orig_host)
+            except Exception:
+                raw_sock.close()
+                raise
+
+    class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req: Any) -> Any:
+            return self.do_open(_PinnedHTTPSConnection, req, context=getattr(self, "_context", None))
+
+    return _PinnedHTTPSHandler()
+
+
+def _build_reject_http_handler() -> Any:
+    """Reject plain http:// requests and redirects inside HTTPS-only openers."""
+    import urllib.error
+    import urllib.request
+
+    class _RejectHTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req: Any) -> Any:
+            raise urllib.error.URLError("unsafe destination: non-https scheme")
+
+    return _RejectHTTPHandler()
+
+
+def open_no_redirect(req: Any, timeout: float = 30.0, *, allow_private: bool = True) -> Any:
+    """Execute `urllib.request.Request` with automatic redirects disabled and optional public-IP DNS pinning."""
+    import urllib.request
+
+    handlers: list[Any] = [NoRedirectHandler._build_base()()]
+    if not allow_private:
+        validate_http_url(req.full_url, allow_local_http=False)
+        handlers.append(_build_reject_http_handler())
+        handlers.append(_build_pinned_https_handler(allow_private=False))
+    opener = urllib.request.build_opener(*handlers)
     return opener.open(req, timeout=timeout)
 
 
@@ -247,10 +344,15 @@ class SafeHttpsRedirectHandler:
 
 
 def open_safe_https(req: Any, timeout: float = 30.0, max_redirects: int = 5) -> Any:
-    """Execute `urllib.request.Request` allowing only bounded HTTPS redirects and stripping cross-origin secrets."""
+    """Execute `urllib.request.Request` allowing only bounded IP-pinned HTTPS redirects without cross-origin secrets."""
     import urllib.request
 
-    opener = urllib.request.build_opener(SafeHttpsRedirectHandler._build_base(max_redirects=max_redirects)())
+    validate_http_url(req.full_url, allow_local_http=False)
+    opener = urllib.request.build_opener(
+        _build_reject_http_handler(),
+        _build_pinned_https_handler(allow_private=False),
+        SafeHttpsRedirectHandler._build_base(max_redirects=max_redirects)(),
+    )
     return opener.open(req, timeout=timeout)
 
 

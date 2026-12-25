@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .model import SEVERITIES, at_least
-from .store import cache_dir, loads_json, read_bounded_bytes, run_git, sha256_file
+from .store import cache_dir, loads_json, read_bounded_bytes, run_git, sha256_file, write_atomic
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -188,7 +188,8 @@ def _validate_sig_list(raw_sigs: object) -> List[dict]:
 def _sign(message: bytes, method: str, key: Optional[str]) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         blob = Path(tmp) / "pae.bin"
-        blob.write_bytes(message)
+        if not write_atomic(blob, message):
+            raise AttestError("cannot write temporary attestation blob")
         if method == "ssh":
             if not key:
                 raise AttestError("--sign ssh needs --key (your SSH private key, or its .pub with an agent)")
@@ -239,7 +240,8 @@ def _verify_sigstore(s: dict, blob: Path, tmp: str, cert_identity: Optional[str]
                      key: Optional[str]) -> str:
     kid = str(s.get("keyid", ""))
     bundle = Path(tmp) / "bundle.json"
-    bundle.write_text(json.dumps(_sigstore_bundle(s)), encoding="utf-8")
+    if not write_atomic(bundle, json.dumps(_sigstore_bundle(s)).encode("utf-8")):
+        raise AttestError("cannot write temporary sigstore bundle")
     if kid == "cosign-key":
         if not key:
             raise AttestError("a cosign key signature needs --key PUBLIC_KEY")
@@ -284,14 +286,16 @@ def verify(env: dict, allowed_signers: Optional[str] = None, identity: Optional[
     checked: List[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         blob = Path(tmp) / "pae.bin"
-        blob.write_bytes(message)
+        if not write_atomic(blob, message):
+            raise AttestError("cannot write temporary attestation blob")
         for s in sigs:
             kid = str(s.get("keyid", ""))
             if kid.startswith("ssh:"):
                 if not (allowed_signers and identity):
                     raise AttestError("an SSH signature needs --allowed-signers FILE and --identity PRINCIPAL")
                 sig = Path(tmp) / "sig"
-                sig.write_bytes(_decode_ssh_sig(s))
+                if not write_atomic(sig, _decode_ssh_sig(s)):
+                    raise AttestError("cannot write temporary SSH signature")
                 out = _run(["ssh-keygen", "-Y", "verify", "-f", _safe_file_arg(allowed_signers, "--allowed-signers"),
                             "-I", identity, "-n", SSH_NAMESPACE, "-s", str(sig)], message)
                 if out.returncode:

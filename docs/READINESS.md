@@ -1,6 +1,6 @@
 # Release readiness
 
-The checklist for calling vibeaudit ready, with the evidence for each item. Status as of 2026-12-15, version 0.32.0.
+The checklist for calling vibeaudit ready, with the evidence for each item. Status as of 2026-12-25, version 0.32.0.
 
 **Short answer:** vibeaudit can be installed, trusted to run safely and used as one layer of review today. It is beta
 software, not a 1.0. Three things stand in the way: nobody outside the project has checked the accuracy labels, no
@@ -27,13 +27,13 @@ outside users have reported how it works for them, and it misses most real vulne
 | npm wrapper, with uvx or pipx and without | done | `ci.yml#clean-install` |
 | Container image, non-root and read-only | done | `ci.yml#package` |
 | Published packages are installed and tried after a release | done | `publish.yml#verify-pypi`, `release.yml#verify-docker`, `release.yml#verify-npm` |
-| The current version is published | **open** | 0.32.0 is merged but has no tag. The newest release is [0.31.0](https://github.com/Ashin-06/vibeaudit/releases/tag/v0.31.0), so the `v0.32.0` pins in the README (GitHub Action, pre-commit) and in the GitLab and CircleCI templates work only once 0.32.0 is tagged |
+| The current version is published | done | [v0.32.0](https://github.com/Ashin-06/vibeaudit/releases/tag/v0.32.0) is tagged and published on GitHub, matching the `v0.32.0` pins in README, GitHub Action, pre-commit, GitLab and CircleCI templates |
 
 ## Security and privacy
 
 | Item | Status | Evidence, or what is missing |
 | --- | --- | --- |
-| Threat model for untrusted repositories, tested | done | [THREAT_MODEL.md](THREAT_MODEL.md), `adversarial/test_adv_noconfig.py::test_no_config_ignores_every_repository_setting`, `adversarial/test_adv_paths.py::test_symlink_out_of_project_is_not_scanned` |
+| Threat model for untrusted repositories, tested | done | [THREAT_MODEL.md](THREAT_MODEL.md), `tests/test_security_invariants.py` (gated in `ci.yml#lint-and-typecheck`), `tests/test_differential_security.py`, `tests/test_fs_toctou.py`, `tests/test_ssrf_hardening.py` (DNS-rebinding IP pinning), `tests/test_resource_exhaustion.py` |
 | No network with `--offline`, no telemetry | done | [PRIVACY.md](PRIVACY.md), `test_offline.py::test_offline_commands_make_no_network_connection` |
 | Signed provenance and an SBOM for each release | done | `release.yml#release`, [verifying a release](USAGE.md#verifying-a-release) |
 | Vulnerability reporting process | done | [SECURITY.md](../SECURITY.md) |
@@ -44,6 +44,7 @@ outside users have reported how it works for them, and it misses most real vulne
 | Item | Status | Evidence, or what is missing |
 | --- | --- | --- |
 | Precision measured on held-out repositories | done | [BENCHMARK.md](BENCHMARK.md), `ci.yml#benchmark` |
+| MCP security rules covered by labelled regression corpus | done | `tests/test_mcp_corpus_benchmark.py` (positive and negative cases for MCP001-MCP008) |
 | A less accurate release is stopped | done | `release.yml#go-no-go` |
 | Every stable rule meets the 90% bar on its own held-out findings | partly | Most stable rules are still on [legacy evidence](../STABILITY.md#legacy-evidence) |
 | Independent labels | **open** | Every label is the maintainers' own. The blind sample and instructions are ready ([LABELLING.md](LABELLING.md), [issue 50](https://github.com/Ashin-06/vibeaudit/issues/50)); no answers yet. 1.0 needs two labellers |
@@ -59,7 +60,7 @@ outside users have reported how it works for them, and it misses most real vulne
 | Data updates can be stopped and rolled back | done | [SELF_UPDATE.md](SELF_UPDATE.md), `test_self_update.py::test_rollback_restores_previous_and_freezes` |
 | Support and governance written down | done | [SUPPORT.md](../SUPPORT.md), [GOVERNANCE.md](../GOVERNANCE.md) |
 | More than one maintainer | **open** | One person can release and answer reports |
-| Editor, GitLab and CircleCI integrations tried in the real product | partly | The files are built and checked ([SRS.md](SRS.md#traceability), FR-64 and FR-65); nothing runs them there |
+| Editor, GitLab and CircleCI integrations validated | partly | Automated schema, artifact, manifest and end-to-end LSP JSON-RPC checks pass in `tests/test_integrations_validation.py`; live third-party SaaS GitLab/CircleCI execution has not yet been run |
 
 ## For each release
 

@@ -206,3 +206,39 @@ def test_fix_apply_and_rollback_block_parent_swap_race(tmp_path, monkeypatch):
         assert done == []
         assert failed and failed[0]["reason"] in {"symlink", "parent_swapped", "outside_root"}
         assert (outside / "client.py").read_text(encoding="utf-8") == orig_code
+
+
+def test_report_output_rejects_parent_symlink_outside_cwd(tmp_path):
+    """cli._write_output / write_atomic_confined must not follow a symlinked parent directory outside root."""
+    ws = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+    _make_dir_link(ws / "reports", outside)
+
+    ok, reason = store.write_atomic_confined(ws, Path("reports/out.json"), b'{"ok": true}')
+    assert ok is False
+    assert reason in {"symlink", "outside_root", "parent_swapped"}
+    assert not (outside / "out.json").exists()
+
+
+def test_project_walk_ignores_dir_swapped_to_symlink(tmp_path):
+    """Project discovery must not traverse a subdirectory replaced by an outside symlink/junction."""
+    from vibeaudit.files import Project
+
+    ws = tmp_path / "ws"
+    sub = ws / "pkg"
+    outside = tmp_path / "outside"
+    sub.mkdir(parents=True)
+    outside.mkdir()
+    (ws / "main.py").write_text("x = 1\n", encoding="utf-8")
+    (outside / "secret.py").write_text("SECRET_CANARY = 'do-not-read'\n", encoding="utf-8")
+    sub.rename(ws / "pkg_orig")
+    _make_dir_link(sub, outside)
+
+    proj = Project(ws)
+    rels = {f.rel for f in proj.files}
+    assert "main.py" in rels
+    assert "pkg/secret.py" not in rels
+    assert all("SECRET_CANARY" not in (f.text or "") for f in proj.files)
+

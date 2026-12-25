@@ -817,8 +817,10 @@ def prioritise(findings: List[Finding], routes: list) -> None:
         before = [r for r in by_file.get(f.file, ()) if getattr(r, "line", 0) <= f.line]
         route = max(before, key=lambda r: r.line) if before else None
         public_route = route is not None and not getattr(route, "has_auth", True)
-        if severe and ((public_route and f.reachable == "external") or f.rule_id in ACCESS_GAPS
-                       or (f.severity == "critical" and f.rule_id.startswith("SEC"))):
+        if f.confirmed and f.severity in ("critical", "high", "medium"):
+            f.priority = "P0"
+        elif severe and ((public_route and f.reachable == "external") or f.rule_id in ACCESS_GAPS
+                         or (f.severity == "critical" and f.rule_id.startswith("SEC"))):
             f.priority = "P0"
         elif severe:
             f.priority = "P1"

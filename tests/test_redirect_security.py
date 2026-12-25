@@ -99,11 +99,22 @@ def test_updater_download_blocks_redirects_and_host_prefix_spoofing(tmp_path, mo
         assert exc.value.code == 302
         assert captured == []
 
-        # 2. Allow local HTTP in validate_http_url for updater._download end-to-end redirect test
+        # 2. Verify updater._download requests allow_private=False, then exercise redirect refusal on localhost
+        seen_allow_private: list[bool] = []
         monkeypatch.setattr(updater, "validate_http_url", lambda u: u)
+        orig_open = store.open_no_redirect
+
+        def _capture_open(r, timeout=30.0, *, allow_private=True):
+            seen_allow_private.append(allow_private)
+            return orig_open(r, timeout=timeout, allow_private=True)
+
+        with pytest.raises(ValueError, match="https"):
+            updater._download(f"http://127.0.0.1:{redir_port}/feed.json")
+        monkeypatch.setattr(updater, "open_no_redirect", _capture_open)
         with pytest.raises(urllib.error.HTTPError) as exc2:
             updater._download(f"http://127.0.0.1:{redir_port}/feed.json")
         assert exc2.value.code == 302
+        assert seen_allow_private == [False]
         assert captured == []
 
         # 3. Strict hostname check: raw.githubusercontent.com.evil.com never gets GITHUB_TOKEN
@@ -119,7 +130,7 @@ def test_updater_download_blocks_redirects_and_host_prefix_spoofing(tmp_path, mo
             def read(self, _n: int = -1) -> bytes:
                 return b"ok"
 
-        def fake_open(r, timeout=30):
+        def fake_open(r, timeout=30, **_kw):
             nonlocal sent_headers
             sent_headers = {k.lower(): v for k, v in r.header_items()}
             return FakeResp()

@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from .fix import JS_FIX_EXTS, Change, Plan
 from .mcp_probe import printable
 from .rules import RULES
-from .store import _validate_rel_parts, loads_json, read_confined_bytes, verify_confined_path
+from .store import _validate_rel_parts, loads_json, read_confined_bytes, verify_confined_path, write_atomic
 
 MARKER = "VIBEAUDIT-REGRESSION"
 RUN_TIMEOUT = 180
@@ -217,22 +217,26 @@ def _prove(root: Path, c: Change, rule: str, test_path: str, test_text: str, run
             return "not-proved", "refused unsafe file path outside temporary directory"
         src.parent.mkdir(parents=True, exist_ok=True)
         test.parent.mkdir(parents=True, exist_ok=True)
-        test.write_text(test_text, encoding="utf-8")
+        if not write_atomic(test, test_text.encode("utf-8")):
+            return "not-proved", "cannot write temporary test file"
         if runner[0] == "pytest":
             ini = Path(tmp, "vibeaudit-pytest.ini")
-            ini.write_text("[pytest]\n", encoding="utf-8")
+            if not write_atomic(ini, b"[pytest]\n"):
+                return "not-proved", "cannot write temporary pytest config"
             cmd = [str(runner[1]), "-m", "pytest", "-q", "-p", "no:cacheprovider", "--noconftest", "-c", str(ini),
                    "--rootdir", tmp, str(test)]
         elif runner[0] == "vitest":
             cmd = [str(runner[1]), "run", "--root", tmp, str(test)]
         else:
             cmd = [str(runner[1]), "--ci", "--watchman=false", "--rootDir", tmp, str(test)]
-        src.write_text(c.before, encoding="utf-8")
+        if not write_atomic(src, c.before.encode("utf-8")):
+            return "not-proved", "cannot write temporary source file"
         rc, out = _run(cmd, tmp)
         if rc == 0 or MARKER not in out:
             why = "passed on the original code" if rc == 0 else f"did not run cleanly on the original code (exit {rc})"
             return "not-proved", f"the test {why}"
-        src.write_text(c.after, encoding="utf-8")
+        if not write_atomic(src, c.after.encode("utf-8")):
+            return "not-proved", "cannot write temporary fixed source file"
         rc, out = _run(cmd, tmp)
         if rc != 0:
             return "not-proved", f"the test still fails on the fixed code (exit {rc})"

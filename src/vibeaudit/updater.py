@@ -95,7 +95,7 @@ def _download(url: str) -> bytes:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token and parts.scheme.lower() == "https" and (parts.hostname or "").lower() == "raw.githubusercontent.com":
         headers["Authorization"] = f"token {token}"  # strict host check + no-redirect below protect token
-    with open_no_redirect(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310 - scheme validated above
+    with open_no_redirect(urllib.request.Request(url, headers=headers), timeout=30, allow_private=False) as resp:  # noqa: S310 - scheme validated above
         data = resp.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("file is too large")
@@ -238,4 +238,4 @@ def update_self(log: Callable[[str], None], run: Optional[Callable[..., int]] = 
     """Upgrade the installed package from the repository with pip."""
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", REPO_URL]
     log("running: " + " ".join(cmd))
-    return (run or (lambda c: subprocess.call(c)))(cmd)  # noqa: S603 - fixed argument list
+    return (run or (lambda c: subprocess.run(c, stdin=subprocess.DEVNULL, timeout=300, check=False).returncode))(cmd)  # noqa: S603 - fixed argument list

@@ -97,14 +97,67 @@ def test_no_shell_true_or_unsafe_xml_or_unverified_ssl():
     assert violations == []
 
 
-def test_no_raw_write_text_or_bytes_in_cli_and_report():
+def test_no_raw_write_text_or_bytes_in_src():
     violations: list[str] = []
-    for fname in ("cli.py", "report.py"):
-        path = SRC_DIR / fname
+    for path in sorted(SRC_DIR.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("write_text", "write_bytes"):
-                violations.append(f"{fname}:{node.lineno}: raw `{node.func.attr}` (use write_atomic / _write_output)")
+                violations.append(f"{path.name}:{node.lineno}: raw `{node.func.attr}` (use write_atomic / write_atomic_confined)")
+    assert violations == []
+
+
+def test_all_subprocess_calls_have_bounded_timeout_and_no_shell_true():
+    timed_calls = frozenset({"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output"})
+    popen_allow = frozenset({"proctree.py", "store.py"})
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _full_call_name(node.func)
+            if name in timed_calls:
+                has_timeout = any(kw.arg == "timeout" for kw in node.keywords)
+                if not has_timeout:
+                    violations.append(f"{path.name}:{node.lineno}: `{name}` missing explicit timeout=")
+            if name == "subprocess.Popen" and path.name not in popen_allow:
+                violations.append(f"{path.name}:{node.lineno}: unexpected `{name}` outside proctree.py/store.py")
+            if name.startswith("subprocess."):
+                for kw in node.keywords:
+                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        violations.append(f"{path.name}:{node.lineno}: forbidden shell=True in `{name}`")
+    assert violations == []
+
+
+def test_all_network_openers_specify_timeout():
+    net_calls = frozenset({
+        "open_safe_https",
+        "open_no_redirect",
+        "http.client.HTTPConnection",
+        "http.client.HTTPSConnection",
+    })
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _full_call_name(node.func)
+            if name in net_calls and not any(kw.arg == "timeout" for kw in node.keywords):
+                violations.append(f"{path.name}:{node.lineno}: `{name}` missing explicit timeout=")
+    assert violations == []
+
+
+def test_no_direct_urllib_build_opener_outside_store():
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        if path.name == "store.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _full_call_name(node.func) == "urllib.request.build_opener":
+                violations.append(f"{path.name}:{node.lineno}: direct urllib.request.build_opener outside store.py")
     assert violations == []
 
 
