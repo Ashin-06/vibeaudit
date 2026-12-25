@@ -812,8 +812,16 @@ class Ctx:
         self.steps = dict(other.steps)
 
 
+def _rebinds_from_request(body: List[ast.stmt], name: str) -> bool:
+    for st in body:
+        if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in st.targets):
+            if re.search(r"\b(?:request|req)\s*\.", ast.unparse(st.value)):
+                return True
+    return False
+
+
 def _is_exit_stmt(stmt: ast.stmt) -> bool:
-    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+    if isinstance(stmt, (ast.Return, ast.Raise)):
         return True
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
         fn = last_name(stmt.value.func)
@@ -2028,8 +2036,12 @@ class PyScanner:
             for cname in checked:
                 false_ctx.env.pop(cname, None)
         for gname in safe_neg:
-            if true_exits or _rebinds(st.body, gname):
+            if true_exits:
                 false_ctx.sanitized.setdefault(gname, set()).add("redirect")
+            elif _rebinds(st.body, gname):
+                false_ctx.sanitized.setdefault(gname, set()).add("redirect")
+                if gname in true_ctx.env and not _rebinds_from_request(st.body, gname):
+                    true_ctx.sanitized.setdefault(gname, set()).add("redirect")
         if true_exits:
             for pname in _path_guarded(st.test, ctx.assigned, mod_a):
                 false_ctx.sanitized.setdefault(pname, set()).add("path")

@@ -9,6 +9,7 @@ default imports and packages are not followed.
 """
 from __future__ import annotations
 
+import bisect
 import os
 import posixpath
 import re
@@ -370,8 +371,8 @@ def _safe_js_shell_pattern(pattern: str) -> bool:
     bad = ("a;b", "a&b", "a|b", "a`b", "a$b", "a$(b)", "a b", "a\nb", "a>b", "a<b", "a'b", 'a"b', "a\\b")
     return not any(rx.fullmatch(b) for b in bad)
 
-def _block_spans(bare: str) -> List[Tuple[int, int]]:
-    """Return balanced `{ ... }` block spans in `bare` in O(n) time."""
+def _build_block_index(bare: str) -> Tuple[List[int], List[int], List[int]]:
+    """Return sorted balanced `{ ... }` block spans as `(starts, ends, prefix_max_ends)` for O(log n) lookup."""
     spans: List[Tuple[int, int]] = []
     stack: List[int] = []
     for i, ch in enumerate(bare):
@@ -379,7 +380,31 @@ def _block_spans(bare: str) -> List[Tuple[int, int]]:
             stack.append(i)
         elif ch == "}" and stack:
             spans.append((stack.pop(), i + 1))
-    return spans
+    spans.sort(key=lambda sp: (sp[0], -sp[1]))
+    starts: List[int] = []
+    ends: List[int] = []
+    max_ends: List[int] = []
+    best_end = -1
+    for a, b in spans:
+        starts.append(a)
+        ends.append(b)
+        if b > best_end:
+            best_end = b
+        max_ends.append(best_end)
+    return starts, ends, max_ends
+
+
+def _tightest_indexed_span(
+    starts: List[int], ends: List[int], max_ends: List[int], at: int
+) -> Optional[Tuple[int, int]]:
+    idx = bisect.bisect_right(starts, at) - 1
+    best: Optional[Tuple[int, int]] = None
+    while idx >= 0 and max_ends[idx] > at:
+        a, b = starts[idx], ends[idx]
+        if a <= at < b and (best is None or (b - a) < (best[1] - best[0])):
+            best = (a, b)
+        idx -= 1
+    return best
 
 
 def _tightest_span(spans: List[Tuple[int, int]], at: int) -> Optional[Tuple[int, int]]:
@@ -397,8 +422,9 @@ class FileState:
         # Taint is scoped: a name tainted inside one function is not tainted in another function of the
         # same file. Scopes are function spans; (0, 10 ** 12) is top-level code, visible everywhere.
         self.scopes: List[Tuple[int, int]] = []
-        self.block_scopes: List[Tuple[int, int]] = _block_spans(views.bare)
+        self._blk_starts, self._blk_ends, self._blk_max_ends = _build_block_index(views.bare)
         self.decl_scopes: Dict[str, List[Tuple[int, int, str, int]]] = {}
+        self._decl_seen: Dict[str, Set[Tuple[int, int]]] = {}
         self.taint: Dict[str, Dict[Tuple[int, int], Set[str]]] = {}
         self.sanitized: Dict[str, Dict[Tuple[int, int], Set[str]]] = {}
         self.whole_body: Dict[str, Set[Tuple[int, int]]] = {}
@@ -438,12 +464,18 @@ class FileState:
     def binding_scope_of(self, name: str, at: int, decl_kind: str = "") -> Tuple[int, int]:
         """Resolve lexical binding scope for `name` at offset `at`."""
         if decl_kind in ("let", "const"):
-            scope = _tightest_span(self.block_scopes, at) or self.scope_of(at)
-            self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
+            scope = _tightest_indexed_span(self._blk_starts, self._blk_ends, self._blk_max_ends, at) or self.scope_of(at)
+            seen = self._decl_seen.setdefault(name, set())
+            if scope not in seen:
+                seen.add(scope)
+                self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
             return scope
         if decl_kind == "var":
             scope = self.scope_of(at)
-            self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
+            seen = self._decl_seen.setdefault(name, set())
+            if scope not in seen:
+                seen.add(scope)
+                self.decl_scopes.setdefault(name, []).append((scope[0], scope[1], decl_kind, at))
             return scope
         decls = [(a, b) for a, b, _k, _p in self.decl_scopes.get(name, ()) if a <= at < b]
         return _tightest_span(decls, at) or self.scope_of(at)
@@ -460,11 +492,13 @@ class FileState:
         out: Dict[str, Set[str]] = {}
         for name, by_scope in self.taint.items():
             if at is not None and name in self.decl_scopes:
-                inner = self._active_decl_scope(name, at)
-                if inner is not None:
-                    kinds = by_scope.get(inner)
-                    if kinds:
-                        out[name] = set(kinds)
+                inner_decl = self._active_decl_scope(name, at)
+                if inner_decl is not None:
+                    inner_taint = _tightest_span(list(by_scope.keys()), at)
+                    if inner_taint is not None and (inner_taint[1] - inner_taint[0]) < (inner_decl[1] - inner_decl[0]):
+                        out[name] = set(by_scope[inner_taint])
+                    elif inner_decl in by_scope:
+                        out[name] = set(by_scope[inner_decl])
                     continue
             for (a, b), kinds in by_scope.items():
                 if at is None or a <= at < b:
@@ -479,12 +513,16 @@ class FileState:
         return True
 
     def sanitized_at(self, name: str, at: Optional[int]) -> Set[str]:
+        by_scope = self.sanitized.get(name, {})
         if at is not None and name in self.decl_scopes:
-            inner = self._active_decl_scope(name, at)
-            if inner is not None:
-                return set(self.sanitized.get(name, {}).get(inner, ()))
+            inner_decl = self._active_decl_scope(name, at)
+            if inner_decl is not None:
+                inner_san = _tightest_span(list(by_scope.keys()), at)
+                if inner_san is not None and (inner_san[1] - inner_san[0]) < (inner_decl[1] - inner_decl[0]):
+                    return set(by_scope[inner_san])
+                return set(by_scope.get(inner_decl, ()))
         out: Set[str] = set()
-        for (a, b), ctxs in self.sanitized.get(name, {}).items():
+        for (a, b), ctxs in by_scope.items():
             if at is None or a <= at < b:
                 out |= ctxs
         return out

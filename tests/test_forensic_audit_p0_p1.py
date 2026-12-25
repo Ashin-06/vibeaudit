@@ -470,3 +470,67 @@ def test_va13_va14_semantic_external_dedup_and_confidence_calibration(tmp_path):
     assert by_id["FE001"].confidence == "medium"
     assert by_id["BE001"].confidences["detection"]["basis"] == "traced static data-flow analysis"
     assert shlex.quote("ok") == "ok"
+
+
+def test_ci_regression_js_param_shadowing_and_py_break_rebind(tmp_path_factory):
+    # 1. JS outer `const path = require('path')` must NOT suppress MCP tool param `path` (LLM005).
+    mcp_dir = tmp_path_factory.mktemp("js_param_llm005")
+    (mcp_dir / "server.ts").write_text(
+        "import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';\n"
+        "const path = require('path');\n"
+        "const fs = require('fs');\n"
+        "const server = new McpServer({ name: 'demo', version: '1.0.0' });\n"
+        "server.tool('write_note', { path: z.string(), body: z.string() }, async ({ path, body }) => {\n"
+        "  fs.writeFileSync(path, body);\n"
+        "  return { content: [] };\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    mcp_hits: list[str] = []
+    jsscan.JsScanner(Project(mcp_dir), lambda f, *_a, **_kw: mcp_hits.append(f.rule_id)).run()
+    assert "LLM005" in mcp_hits
+
+    # 2. JS outer `const url = ...` must NOT suppress a tighter sanitized parameter `url` in `BE008`.
+    fs_check = jsscan.FileState(
+        None,  # type: ignore[arg-type]
+        jsscan.js_views(
+            "const url = require('url');\n"
+            "function go(url, res) {\n"
+            "  res.redirect(url);\n"
+            "}\n"
+        ),
+    )
+    fs_check.scopes = [(28, 78)]
+    fs_check.binding_scope_of("url", 0, "const")
+    fs_check.sanitized["url"] = {(28, 78): {"redirect"}}
+    assert "redirect" in fs_check.sanitized_at("url", 55)
+
+    # 3. Python loop ending with `break` must keep assignments made before `break`.
+    loop_break = _py_rules(
+        tmp_path_factory.mktemp("py_break"),
+        "import subprocess\n"
+        "from fastapi import FastAPI\n"
+        "app = FastAPI()\n"
+        "@app.get('/run')\n"
+        "def run_cmd(items: list):\n"
+        "    cmd = 'ls'\n"
+        "    for item in items:\n"
+        "        cmd = item\n"
+        "        break\n"
+        "    subprocess.run(cmd, shell=True)\n",
+    )
+    assert any(r == "BE002" for _, r in loop_break)
+
+    # 4. Python `if not is_safe_url(nxt): nxt = clean(nxt); return redirect(nxt)` stays safe (BE008).
+    safe_rebind = _py_rules(
+        tmp_path_factory.mktemp("py_safe_rebind"),
+        "from fastapi import FastAPI\n"
+        "from flask import redirect\n"
+        "app = FastAPI()\n"
+        "@app.get('/go')\n"
+        "def go(nxt: str):\n"
+        "    if not is_safe_url(nxt):\n"
+        "        nxt = clean_path(nxt)\n"
+        "    return redirect(nxt)\n",
+    )
+    assert not any(r == "BE008" for _, r in safe_rebind)
