@@ -357,7 +357,7 @@ def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int
                 and re.search(r"\breturn\b|\babort\s*\(|\bthrow\b", after))
 
 
-_UPLOADED_FILE_RHS_RE = re.compile(r"\s*(?:\$request\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
+_UPLOADED_FILE_RHS_RE = re.compile(r"(?:\$request\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
 _UNSAFE_UPLOAD_META_RE = re.compile(r"(?i)getClientOriginal(?:Name|Extension|MimeType)")
 _BLADE_PHP_BLK_RE = re.compile(r"(?is)@php\b([\s\S]*?)@endphp")
 _BLADE_ASSIGN_RE = re.compile(r"(\$\w+)\s*=\s*([^;\n]+);")
@@ -374,7 +374,7 @@ def _is_uploaded_temp_file(body_b: str, m: re.Match, arg: str, live: Set[str], a
     if not vars_in_arg:
         return False
     return all(
-        assigned.get(v) and all(_UPLOADED_FILE_RHS_RE.match(rhs) for rhs in assigned[v])
+        assigned.get(v) and all(_UPLOADED_FILE_RHS_RE.match(rhs.lstrip()) for rhs in assigned[v])
         for v in vars_in_arg
     )
 

@@ -112,7 +112,7 @@ def test_fe001_blade_php_static_vars_vs_dynamic(tmp_path: Path) -> None:
     assert not any(f == "safe.blade.php" for f, _, _ in hits2)
 
 
-def test_qa003_ignore_json_parse_cleanup_vs_real_empty_catch(tmp_path: Path) -> None:
+def test_qa003_ignore_cleanup_vs_real_empty_catch(tmp_path: Path) -> None:
     (tmp_path / "util.js").write_text(
         "export async function run(t, input, directory, archive, api) {\n"
         "  try { input.setSelectionRange(0, 1); } catch (ignore) {}\n"
@@ -127,7 +127,7 @@ def test_qa003_ignore_json_parse_cleanup_vs_real_empty_catch(tmp_path: Path) -> 
     hits = _scan_rules(tmp_path, "QA003")
     lines = [ln for _, ln, _ in hits]
     assert 2 not in lines
-    assert 3 not in lines
+    assert 3 in lines
     assert 4 in lines
     assert 5 not in lines
     assert 6 not in lines

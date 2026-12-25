@@ -132,7 +132,6 @@ _IGNORE_CATCH_PARAM_RE = re.compile(r"^catch\s*\(\s*_?ignored?\s*\)")
 _CLEANUP_CATCH_RE = re.compile(
     r"\.\s*(?:removeEntry|unlink|setAppBadge|clearAppBadge)\s*\(|__TAURI_INTERNALS__\s*\.\s*invoke\s*\("
 )
-_NON_TRIVIAL_JSON_TRY_RE = re.compile(r"\b(?:fetch|axios|await|prisma|query|save|write|unlink)\b|\b(?:db|fs)\s*\.")
 
 
 def _is_static_ternary(expr: str) -> bool:
@@ -278,14 +277,6 @@ def _html_all_sanitized(fs: FileState, off: int, expr_code: str, expr_bare: str)
     return not re.sub(r"[\s`$'\"+;(){}\[\]]+", "", rem)
 
 
-def _is_small_json_parse_try(try_seg: str) -> bool:
-    return (
-        len(try_seg) <= 240
-        and "JSON.parse(" in try_seg
-        and not _NON_TRIVIAL_JSON_TRY_RE.search(try_seg)
-    )
-
-
 def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
     if _DEV_TOOL_CATCH_DIR_RE.search(rel):
         return True
@@ -299,8 +290,7 @@ def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
         return _in_catch_block(code, m.start())
     before = code[max(0, m.start() - 300):m.start()]
     if tok.startswith("catch") and "try" in before:
-        try_seg = before[before.rfind("try"):]
-        return bool(_STORAGE_CATCH_RE.search(try_seg)) or _is_small_json_parse_try(try_seg)
+        return bool(_STORAGE_CATCH_RE.search(before[before.rfind("try"):]))
     return False
 
 
