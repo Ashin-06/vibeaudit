@@ -88,6 +88,11 @@ PRIVATE_MODEL_NAME = re.compile(r"(?i)" + _PRIVATE_MODEL + r"\Z")
 HAS_UPLOAD = re.compile(r"\brequest\s*\.\s*FILES\b")
 FILE_WRITE = re.compile(r"\bopen\s*\([^()\n]{1,200},\s*['\"][wax+]|\.\s*(?:write_bytes|write_text)\s*\(")
 LOGOUT_CONTROLLER = re.compile(r"(?i)\bLogout\w*Controller\b")
+_SCIM_PATH_RE = re.compile(r"(?i)(?:^|/)scim(?:/|$)")
+
+
+def _route_skips_idor(is_admin: bool, path: str) -> bool:
+    return is_admin or bool(_SCIM_PATH_RE.search(path))
 
 
 def strip_params(r: Route) -> str:
@@ -714,6 +719,33 @@ class ProjectScanner:
             if self.parts == "all" or (module in SPLIT_OFF) == (self.parts == "api"):
                 check()
 
+    def _check_param_idor(self, r: Route, path: str, is_admin: bool) -> bool:
+        if _route_skips_idor(is_admin, path):
+            return False
+        id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
+        handler = r.body.split("\n", 1)[-1]
+        if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
+                and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
+            return True
+        return False
+
+    def _check_body_and_obj_idor(self, r: Route, path: str, is_admin: bool, idor: bool) -> bool:
+        if not r.has_auth or _route_skips_idor(is_admin, path):
+            return idor
+        fetched = BODY_ID_FETCH.search(r.body)
+        if (fetched and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
+                and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
+            idor = True
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
+                                                "the request body names, so a user can change another user's record.")
+        obj = unscoped_object(r) if not idor else None
+        if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
+                                                "without checking that it belongs to the caller (no user, owner or tenant "
+                                                "condition), so any signed-in user can reach anyone's.")
+        return idor
+
     def route_checks(self) -> None:
         rate_limited = self.any_code(H.RATE_LIMIT_EVIDENCE)
         roles = self.any_code(H.ANY_ROLE)  # no roles anywhere: every signed-in user is the admin
@@ -753,23 +785,8 @@ class ProjectScanner:
                 what = "has no authentication check" if writes else "calls a paid AI API without an authentication check"
                 self.add(r.file, r.line, "AUTH001", f"{'/'.join(r.methods)} {path} {what}.")
             elif mutating and r.has_auth and r.params and r.methods != ["POST"]:
-                id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
-                handler = r.body.split("\n", 1)[-1]
-                if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
-                        and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
-                    idor = True
-                    self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
-            fetched = BODY_ID_FETCH.search(r.body)
-            if (fetched and r.has_auth and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
-                    and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
-                idor = True
-                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
-                                                    "the request body names, so a user can change another user's record.")
-            obj = unscoped_object(r) if r.has_auth and not idor and not is_admin else None
-            if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
-                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
-                                                    "without checking that it belongs to the caller (no user, owner or tenant "
-                                                    "condition), so any signed-in user can reach anyone's.")
+                idor = self._check_param_idor(r, path, is_admin)
+            idor = self._check_body_and_obj_idor(r, path, is_admin, idor)
             read = READ_BY_ID.search(r.body)
             if (read and not mutating and not r.has_auth and not public and any(m in ("GET", "ALL") for m in r.methods)
                     and ID_FROM_REQUEST.search(r.body)):

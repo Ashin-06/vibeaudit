@@ -343,6 +343,20 @@ _NON_HTML_CT_RE = re.compile(
 )
 
 
+def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int, arg: str) -> bool:
+    if close < 0 or not re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]):
+        return False
+    if re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
+            and re.match(r"\s*\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 80]):
+        return True
+    ln_start = body_c.rfind("\n", 0, m.start()) + 1
+    ln_end = body_c.find("\n", close)
+    line_txt = body_c[ln_start:len(body_c) if ln_end < 0 else ln_end]
+    after = body_c[close + 1:close + 160]
+    return bool(re.search(r"\b(?:strpos|str_starts_with)\s*\(", line_txt)
+                and re.search(r"\breturn\b|\babort\s*\(|\bthrow\b", after))
+
+
 def _is_non_html_echo(body_c: str, arg: str) -> bool:
     return bool(_NON_HTML_CT_RE.search(body_c) and not re.search(r"<[a-z][a-z0-9]*[\s>]", arg, re.I))
 
@@ -1126,9 +1140,7 @@ class PhpScanner:
         if rule == "BE006":
             if re.search(r"\bbasename\s*\(", arg):
                 return False
-            if re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]) \
-                    and re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
-                    and close >= 0 and re.match(r"\s*\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 80]):
+            if _is_confinement_file_check(body_c, body_b, m, close, arg):
                 return False
             if _mentions(arg, live) and not self.src.search(arg) \
                     and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):

@@ -125,31 +125,61 @@ _VUE_SCRIPT_SAN_TPL = r"\b(?:const|let|var)\s+{name}\s*=\s*(?:computed\s*\([^;\n
 
 _STATIC_ASSIGN_TPL = (
     r"\b(?:const|let|var)\s+{name}\s*=\s*"
-    r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`$]*`)\s*(?:;|$)"""
+    r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`$]*`"""
+    r"""|(?:this\.)?(?:translate|\$t|t|i18n\.t|__)\s*\(\s*(['"])(?:\\.|(?!\1)[^\\])*\1\s*\))\s*(?:;|$)"""
 )
 _ANY_ASSIGN_TPL = r"\b(?:const|let|var)\s+{name}\s*="
+_RAW_HTML_STATIC_SINKS = frozenset({"dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"})
+_STR_LIT_STRIP_RE = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`$]*`""", re.S)
+
+
+def _chain_prefix(code: str, dot_pos: int, limit: int = 800) -> str:
+    """Walk backwards from a chained `.catch(` skipping balanced `()`, `{}`, `[]` to include its head call."""
+    lo = max(0, dot_pos - limit)
+    i = dot_pos - 1
+    depth = 0
+    while i >= lo:
+        ch = code[i]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                return code[i + 1:dot_pos]
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            return code[i + 1:dot_pos]
+        i -= 1
+    return code[lo:dot_pos]
+
+
+def _is_static_or_i18n_ident(ident: str, prefix: str) -> bool:
+    esc = re.escape(ident)
+    total = len(re.findall(_ANY_ASSIGN_TPL.format(name=esc), prefix))
+    static_cnt = len(re.findall(_STATIC_ASSIGN_TPL.format(name=esc), prefix, re.M))
+    return total > 0 and total == static_cnt
 
 
 def _is_safe_html_expr(fs: FileState, code: str, off: int, expr_code: str, where: str, has_taint: bool) -> bool:
     if where == "v-html":
         if _VHTML_STATIC_I18N_RE.match(expr_code):
             return True
-    elif where != "dangerouslySetInnerHTML" or has_taint:
+    elif where not in _RAW_HTML_STATIC_SINKS or has_taint:
         return False
     ident = expr_code.strip()
-    if not re.fullmatch(r"[A-Za-z_$][\w$]*", ident):
-        return False
     if where == "v-html":
-        if not fs.sf.rel.endswith(".vue"):
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*", ident) or not fs.sf.rel.endswith(".vue"):
             return False
         if any("html" in ctxs for ctxs in fs.sanitized.get(ident, {}).values()):
             return True
         return bool(re.search(_VUE_SCRIPT_SAN_TPL.format(name=re.escape(ident)), code))
     prefix = code[:off]
-    esc = re.escape(ident)
-    total = len(re.findall(_ANY_ASSIGN_TPL.format(name=esc), prefix))
-    static_cnt = len(re.findall(_STATIC_ASSIGN_TPL.format(name=esc), prefix, re.M))
-    return total > 0 and total == static_cnt
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", ident):
+        return _is_static_or_i18n_ident(ident, prefix)
+    if "+" in ident:
+        stripped = _STR_LIT_STRIP_RE.sub("", ident)
+        parts = [p.strip() for p in stripped.split("+") if p.strip()]
+        return bool(parts) and all(re.fullmatch(r"[A-Za-z_$][\w$]*", p) and _is_static_or_i18n_ident(p, prefix) for p in parts)
+    return False
 
 
 def _html_all_sanitized(fs: FileState, off: int, expr_code: str, expr_bare: str) -> bool:
@@ -166,12 +196,10 @@ def _html_all_sanitized(fs: FileState, off: int, expr_code: str, expr_bare: str)
 def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
     if _DEV_TOOL_CATCH_DIR_RE.search(rel):
         return True
-    before = code[max(0, m.start() - 300):m.start()]
     tok = m.group(0).lstrip()
     if tok.startswith("."):
-        stmt_start = max(before.rfind(";"), before.rfind("{"), before.rfind("}"))
-        stmt = before[stmt_start + 1:] if stmt_start >= 0 else before
-        return bool(_CONFIRM_CATCH_RE.search(stmt))
+        return bool(_CONFIRM_CATCH_RE.search(_chain_prefix(code, m.start())))
+    before = code[max(0, m.start() - 300):m.start()]
     if tok.startswith("catch") and "try" in before:
         return bool(_STORAGE_CATCH_RE.search(before[before.rfind("try"):]))
     return False

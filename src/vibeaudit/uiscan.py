@@ -245,7 +245,10 @@ class UiScanner:
     def _css(self, sf: SourceFile) -> None:
         if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
             return  # vendored stylesheet library
-        if re.search(r"(?i)/\*\*?[^*]{0,200}\b(?:Hope\s*UI|AdminLTE|Bootstrap|Tabler|CoreUI)\b", (sf.text or "")[:800]):
+        if re.search(
+            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Bootstrap|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template)\b",
+            (sf.text or "")[:800],
+        ):
             return  # vendored UI theme stylesheet
         text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sf.text or "")
         for m in finditer(CSS_BLOCK, text):

@@ -29,6 +29,17 @@ RETRY_LOOP_BODY = re.compile(
 )
 CHUNK_LOOP_HEAD = re.compile(r"(?i)\.\s*chunk\s*\(|\b(?:chunks|batches)\b")
 LITERAL_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*\[[^\]]{1,160}\]\s+as\b|\brange\s+\[\]\w+\{[^}]{1,160}\}")
+CLASS_CONST_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*(?:self|static|[A-Z]\w*)\s*::\s*[A-Z][A-Z0-9_]{1,60}\s+as\b")
+WHILE_TRUE_HEAD = re.compile(r"(?i)\bwhile\s*\(\s*true\s*\)")
+BATCH_DRAIN_BODY = re.compile(r"(?i)->\s*(?:limit|take)\s*\([\s\S]{0,400}\bbreak\s*;")
+
+
+def _is_non_n1_poly_loop(header: str, body: str) -> bool:
+    if (RETRY_LOOP_HEAD.search(header) or CHUNK_LOOP_HEAD.search(header)
+            or LITERAL_LOOP_HEAD.search(header) or CLASS_CONST_LOOP_HEAD.search(header)
+            or RETRY_LOOP_BODY.search(body)):
+        return True
+    return bool(WHILE_TRUE_HEAD.search(header) and BATCH_DRAIN_BODY.search(body))
 
 # Direct per-language patterns (kept simple and bounded so every pattern runs in linear time)
 GO_SQLI = re.compile(
@@ -292,10 +303,8 @@ class PolyScanner:
             if brace < 0:
                 continue
             header = code[m.start():brace]
-            if RETRY_LOOP_HEAD.search(header) or CHUNK_LOOP_HEAD.search(header) or LITERAL_LOOP_HEAD.search(header):
-                continue
             body = _brace_block(code, brace, limit=2000)
-            if RETRY_LOOP_BODY.search(body):
+            if _is_non_n1_poly_loop(header, body):
                 continue
             hit = db_rx.search(body)
             if hit:
