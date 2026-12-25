@@ -172,6 +172,29 @@ def _py_tainted(fn: Fn, route: Optional[Route], seeds: Set[str]) -> Set[str]:
     return tainted
 
 
+_TRUSTED_PRINCIPAL = re.compile(
+    r"\b(?:request|self\.request|req|ctx|c|context|res|response|session|g)\s*\.\s*(?:user|auth|session|locals|state|context)\b"
+    r"|\b(?:current_user|currentUser|get_current_user|userFromSession|getServerSession|caller|principal)\b"
+)
+_OWNER_BINDING = re.compile(
+    r"(?i)\b(?:user|owner|created_by|author|creator|tenant|org|workspace|team|account)(?:_?id)?\s*==?\s*"
+    r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)"
+)
+_NON_TAINT_ROOTS = frozenset({"self", "request", "current_user", "session", "g", "caller", "principal"})
+
+
+def _trusted_query_scope(text: str, taint: Set[str]) -> bool:
+    """True when query predicate binds ownership/tenant to a trusted principal (not a tainted request value)."""
+    if PUBLIC_FILTER.search(text) or _TRUSTED_PRINCIPAL.search(text):
+        return True
+    if not (USER_KEY.search(text) or IDENTITY.search(text) or TENANT_KEY.search(text)):
+        return False
+    rhs_vals = _OWNER_BINDING.findall(text)
+    if rhs_vals and all((v.split(".", 1)[0] in taint and v.split(".", 1)[0] not in _NON_TAINT_ROOTS) for v in rhs_vals):
+        return False
+    return True
+
+
 def _guarded_after(idx: _PyIndex, fn: Fn, var: str, line: int, depth: int = 0) -> Tuple[bool, bool]:
     """(an owner/permission check on `var` after `line`, that check is skipped when the owner field is empty)."""
     fail_open = False
@@ -322,7 +345,7 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
         cond_names = set(re.findall(r"\w+", text))
         if not (any(ID_NAME.search(n) for n in cond_names & taint) or PY_SOURCE.search(text)):
             continue
-        if USER_KEY.search(text) or IDENTITY.search(text) or TENANT_KEY.search(text) or PUBLIC_FILTER.search(text):
+        if _trusted_query_scope(text, taint):
             continue
         var = ""  # the variable the record lands in
         for st in _own(fn):

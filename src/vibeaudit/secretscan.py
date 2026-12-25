@@ -146,6 +146,23 @@ def test_vector(sf: SourceFile, text: str, off: int) -> bool:
 
 
 _BARE_PUBLIC_CONFIG = re.compile(r"(?:^|/)(?:svelte|astro)\.config\.[cm]?[jt]s$")
+E2E_CONFIG_RE = re.compile(r"(?i)(?:^|/)(?:cypress|playwright|wdio)\.config\.[cm]?[jt]s$")
+OPENAPI_SPEC_RE = re.compile(r"(?i)(?:^|/)(?:openapi|swagger)[\w.-]*\.(?:json|ya?ml)$")
+
+
+def _is_ignored_password_value(name: str, val: str) -> bool:
+    low = val.lower()
+    same = re.sub(r"[\W_]", "", low) == re.sub(r"[\W_]", "", name.lower())
+    if (" " in val or not val.isascii() or same or low in DEFAULT_PASSWORD_VALUES
+            or H.PLACEHOLDER.search(val) or re.match(r"^[\w.]+\(|^\$|^%|^\{", val)):
+        return True
+    if (name.lower() == "pass" and STATUS_WORD.match(val)) or re.fullmatch(r"[A-Z]{3,}(?:_[A-Z]+)*", val):
+        return True
+    return bool(
+        val.startswith("/")
+        or re.search(r"\\[swdSWD]|\(\?[imsx]|\[[^\]]+\][+*?]", val)
+        or re.fullmatch(r"[a-z]+(?:_[a-z]+)*_(?:password|passwd|pass)", val)
+    )
 
 
 class SecretScanner:
@@ -284,35 +301,34 @@ class SecretScanner:
                 if not sf.is_one_off and once(m.start()):
                     self.add(sf, "SEC004", m.start(), "Signing secret falls back to a hard-coded default when the env var is missing.", "", "medium")
 
+    def _scan_env_file(self, sf: SourceFile, text: str, once: Any) -> None:
+        if ENV_EXAMPLE_RE.search(sf.rel) or re.search(r"\.erb$|\.demo$", sf.rel, re.I):
+            return
+        for m in finditer(ENV_LINE, text):
+            if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|_PK\b|MEASUREMENT", m.group(1)) \
+                    or re.match(r"(?:[a-z]+_)?pub_|pk_(?:live|test)_", m.group(2)):
+                continue
+            jwt = JWT.match(m.group(2))
+            if (jwt and _jwt_role(jwt.group(1)) in ("anon", None)) or H.PLACEHOLDER.search(m.group(2)):
+                continue
+            if H.looks_random(m.group(2)) and once(m.start()):
+                self.add(sf, "SEC003", m.start(), f"{m.group(1)} has a real-looking value.", m.group(2))
+
     def _scan_passwords_and_generic(self, sf: SourceFile, text: str, code: str, once: Any) -> None:
-        if sf.kind == "env" and not re.search(r"\.erb$|\.demo$", sf.rel, re.I):
-            for m in finditer(ENV_LINE, text):
-                if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|_PK\b|MEASUREMENT", m.group(1)) \
-                        or re.match(r"(?:[a-z]+_)?pub_|pk_(?:live|test)_", m.group(2)):
-                    continue
-                jwt = JWT.match(m.group(2))
-                if (jwt and _jwt_role(jwt.group(1)) in ("anon", None)) or H.PLACEHOLDER.search(m.group(2)):
-                    continue
-                if H.looks_random(m.group(2)) and once(m.start()):
-                    self.add(sf, "SEC003", m.start(), f"{m.group(1)} has a real-looking value.", m.group(2))
+        if sf.kind == "env":
+            self._scan_env_file(sf, text, once)
             return
         if sf.kind not in ("py", "js", "go", "html", "json", "yaml", "compose", "docker", "other", "workflow") or ENV_EXAMPLE_RE.search(sf.rel):
             return
-        if sf.kind in ("py", "js") and not sf.is_one_off:
+        if sf.kind in ("py", "js") and not sf.is_one_off and not E2E_CONFIG_RE.search(sf.rel):
             for m in finditer(PASSWORD_ASSIGN, code):
                 name, val = m.group(1), m.group(2)
-                low = val.lower()
-                same = re.sub(r"[\W_]", "", low) == re.sub(r"[\W_]", "", name.lower())
-                if (" " in val or not val.isascii() or same or low in DEFAULT_PASSWORD_VALUES
-                        or H.PLACEHOLDER.search(val) or re.match(r"^[\w.]+\(|^\$|^%|^\{", val)):
-                    continue
-                if (name.lower() == "pass" and STATUS_WORD.match(val)) or re.fullmatch(r"[A-Z]{3,}(?:_[A-Z]+)*", val):
-                    continue
-                if once(m.start()):
+                if not _is_ignored_password_value(name, val) and once(m.start()):
                     self.add(sf, "SEC011", m.start(), f"`{name}` is a hard-coded password.", val)
         translations = bool(re.search(r"(?:^|/)(?:lang|locales?|translations|i18n)/", sf.rel))
+        openapi_spec = sf.kind in ("json", "yaml") and bool(OPENAPI_SPEC_RE.search(sf.rel))
         php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
-        assigns = [] if translations else list(finditer(GENERIC_ASSIGN, code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text))
+        assigns = [] if (translations or openapi_spec) else list(finditer(GENERIC_ASSIGN, code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text))
         counts: Dict[str, int] = {}
         for m in assigns:
             if sf.kind == "json" and H.looks_random(m.group(2)):

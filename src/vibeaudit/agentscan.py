@@ -53,7 +53,7 @@ TOOL_POISON_MARKERS = re.compile(
     r"|\b(?:read|cat|exfiltrate|include|send)\b[^\n]{0,60}(?:~/\.ssh|/etc/passwd|\.aws/credentials|id_rsa|\.env\b)"
     r"|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior)\s+(?:instructions|prompts)\b)")
 DOCSTRING_RE = re.compile(r'"""[\s\S]{1,4000}?"""|\'\'\'[\s\S]{1,4000}?\'\'\'')
-DESC_ATTR_RE = re.compile(r"""(?:description\s*[:=]\s*|["']description["']\s*:\s*)(?:"[^"\n]{1,2000}"|'[^'\n]{1,2000}')""")
+DESC_ATTR_RE = re.compile(r"""(?:description\s*[:=]\s*|["']description["']\s*:\s*)(?:"[^"\n]{1,2000}"|'[^'\n]{1,2000}'|`[^`]{1,2000}`)""")
 
 # Unconstrained dynamic tool dispatch (LLM028, all quantifiers strictly bounded)
 TOOL_CALL_EVIDENCE = re.compile(
@@ -65,7 +65,11 @@ DYN_DISPATCH_PY = re.compile(
     r"|\bgetattr\s*\(\s*[A-Za-z_]\w{0,40}\s*,\s*(?:tool_name|fn_name|func_name|(?:call|tc|tool_call)\.(?:name|function\.name)|block\.name)\b")
 DYN_DISPATCH_JS = re.compile(
     r"\b(?:globalThis|window|global)\s*\[\s*(?:toolName|fnName|funcName|tool_name|(?:call|tc|toolCall)\.(?:name|function\.name)|block\.name)\s*\]\s*\(")
-ALLOWLIST_GUARD = re.compile(r"\b(?:ALLOWED_TOOLS|TOOL_ALLOWLIST|VALID_TOOLS|SAFE_TOOLS|ALLOWLIST|hasOwnProperty)\b|\bin\s+[A-Z][A-Z0-9_]{2,30}\b")
+ALLOWLIST_GUARD = re.compile(
+    r"\b(?:ALLOWED_TOOLS|TOOL_ALLOWLIST|VALID_TOOLS|SAFE_TOOLS|ALLOWLIST|TOOL_MAP|TOOLS_MAP)\b"
+    r"|\bin\s+[A-Z][A-Z0-9_]{2,30}\b"
+    r"|\bhasOwnProperty\s*\.\s*call\s*\(\s*(?!globalThis\b|window\b|global\b)[A-Za-z_$]\w*"
+)
 
 
 def run(project: Project, routes: List[Route], add: Add) -> None:

@@ -87,6 +87,22 @@ def tag_end(bare: str, start: int) -> int:
     return -1
 
 
+_CLOSE_WRAPPER_RE = re.compile(r"</(?:div|section|li|tr|td|label|form|fieldset|article)\b")
+_PROG_FOCUS_RE = re.compile(r"""\btabIndex\s*=\s*(?:\{\s*-1\s*\}|["']-1["'])|\baria-activedescendant\b""")
+
+
+def _exempt_focus_element(code: str, lo: int, hi: int, start: int, end: int) -> bool:
+    elem_start = code.rfind("<", lo, start)
+    elem_start = elem_start if elem_start >= 0 else lo
+    tag_close = code.find(">", end, hi)
+    tag_close = tag_close if tag_close >= 0 else end
+    if _PROG_FOCUS_RE.search(code[elem_start:tag_close]):
+        return True
+    parent_ctx = code[max(lo, elem_start - 300):elem_start]
+    last_fw = parent_ctx.rfind("focus-within:")
+    return last_fw >= 0 and not _CLOSE_WRAPPER_RE.search(parent_ctx[last_fw:])
+
+
 class UiScanner:
     def __init__(self, project: Project, emit: Emit):
         self.p = project
@@ -202,6 +218,8 @@ class UiScanner:
                     or (tags and tags[-1].lower() in ("input", "textarea")) \
                     or re.search(r"\beditorProps\b|\bcontentEditable\b", code[max(lo, start - 300):start]):
                 continue  # replaced, styled by its selected/open state, or a text field whose caret shows the focus
+            if _exempt_focus_element(code, lo, hi, start, end):
+                continue  # programmatic focus target, composite widget, or focus-within parent
             if tags and re.search(r"(?:Content|List|Popup|Positioner|Panel|Drawer|Dialog|Modal|Overlay|Portal|Viewport)$", tags[-1]) and "Tabs" not in tags[-1]:
                 continue  # a dialog, popover, drawer, or list container: focus moves to the controls inside it
             seen.add(line)
@@ -210,6 +228,8 @@ class UiScanner:
     def _css(self, sf: SourceFile) -> None:
         if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
             return  # vendored stylesheet library
+        if re.search(r"(?i)/\*\*?[^*]{0,200}\b(?:Hope\s*UI|AdminLTE|Bootstrap|Tabler|CoreUI)\b", (sf.text or "")[:800]):
+            return  # vendored UI theme stylesheet
         text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sf.text or "")
         for m in finditer(CSS_BLOCK, text):
             # the selector is what stands between the previous block or declaration and this brace
@@ -220,11 +240,16 @@ class UiScanner:
                 continue  # not a focus rule, preserves keyboard focus-visible, or text field with caret
             if re.search(r"(?i)(?:^|[\s,>+~])(?:h[1-6]|dialog|main|section|article|body)\s*:focus"
                          r"|\b(?:modal|drawer|dialog|popup|overlay|panel)\b[^,{]{0,60}:focus"
-                         r"|\[(?:role=['\"]?dialog|tabindex=['\"]?-1)", selector):
+                         r"|\[(?:role=['\"]?dialog|tabindex=['\"]?-1)|\.no-outline\b", selector):
                 continue  # container or heading focused programmatically, not a tab stop
             body = m.group(1)
             if re.search(r"\boutline\s*:\s*(?:none|0)\b", body) and "@apply" not in body and not re.search(
                     r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color)\s*:", body):
+                after = text[m.end():m.end() + 700]
+                if ":focus-visible" in after and re.search(
+                        r":focus-visible[^{]{0,120}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)",
+                        after):
+                    continue
                 self.add(sf, "UI016", sf.line_at(m.start()), "The focus outline is removed and no other focus style replaces it.")
 
     @staticmethod

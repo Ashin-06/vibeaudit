@@ -60,7 +60,50 @@ PLATFORM_ENV = re.compile(
     r"APPDATA|LOCALAPPDATA|NO_COLOR|FORCE_COLOR|EDITOR|PAGER|PYTEST_\w+|JEST_\w+|VITEST_\w+|PLAYWRIGHT_\w+|"
     r"DOCKER_\w+|COMPOSE_\w+)$"
 )
-SEED_OR_CMD_PATH = re.compile(r"(?i)(?:^|/)(?:fixtures?|seeds?|factories|management/commands|demos?|samples?)(?:/|$)")
+SEED_OR_CMD_PATH = re.compile(r"(?i)(?:^|/)(?:fixtures?|seeds?|factories|management/commands|console/commands|migrations?|demos?|samples?)(?:/|$)")
+RETRY_TARGET_RE = re.compile(r"(?i)^(?:attempt|retry|retries|_retry|_attempt)$")
+BATCH_NAME_RE = re.compile(r"(?i)^(?:chunks?|batches?)$")
+JS_NON_N1_LOOP_RE = re.compile(r"(?i)\b(?:attempt|retry|retries|maxRetries|maxAttempts|chunks?|batches?)\b")
+
+
+def _js_loop_body_span(bare: str, m: "re.Match[str]") -> tuple[int, int]:
+    open_paren = bare.find("(", m.start())
+    if m.group(0).startswith(("for", "while")):
+        close = match_close(bare, open_paren)
+        brace = bare.find("{", close)
+        if close < 0 or brace < 0 or bare[close + 1:brace].strip():
+            return (-1, -1)
+        head = bare[open_paren:close + 1]
+        if re.search(r"\bof\s*\[\s*[^\]]*\]", head) or JS_NON_N1_LOOP_RE.search(head):
+            return (-1, -1)
+        return (brace, match_close(bare, brace))
+    prefix = bare[max(0, m.start() - 160):m.start()].rstrip()
+    if prefix.endswith("]"):
+        return (-1, -1)
+    return (open_paren, match_close(bare, open_paren))
+
+
+def _is_py_non_n1_loop(node: ast.AST, small_const_seqs: Set[str], dotted_fn) -> bool:
+    """True when a Python loop iterates a literal/small const seq, chunk/batch, or retry counter."""
+    it = getattr(node, "iter", None)
+    if it is None or isinstance(it, (ast.Tuple, ast.List, ast.Set, ast.Constant)):
+        return True
+    if isinstance(it, ast.Name) and (it.id in small_const_seqs or BATCH_NAME_RE.match(it.id)):
+        return True
+    target = getattr(node, "target", None)
+    if isinstance(target, ast.Name) and RETRY_TARGET_RE.match(target.id):
+        return True
+    if isinstance(it, ast.Call):
+        fn_d = dotted_fn(it.func)
+        if fn_d == "range" and len(it.args) == 3:
+            return True
+        if fn_d.endswith(("batched", "chunked", "chunk", "chunks")):
+            return True
+        if fn_d == "range" and len(it.args) == 1 and isinstance(it.args[0], ast.Constant) \
+                and isinstance(it.args[0].value, int) and it.args[0].value <= 5 \
+                and any(isinstance(s, ast.Try) for s in getattr(node, "body", ())):
+            return True
+    return False
 
 
 # Switches and test toggles: optional by nature, so a missing entry cannot break a deploy.
@@ -163,12 +206,8 @@ class DataScanner:
         seed_or_cmd = bool(SEED_OR_CMD_PATH.search(sf.rel))
         for node in walk(tree):
             GUARD.tick()
-            # range(start, stop, step) walks a list in chunks: one batched query per chunk is the fix, not N+1
-            chunked = isinstance(getattr(node, "iter", None), ast.Call) and dotted(node.iter.func) == "range" and len(node.iter.args) == 3  # type: ignore[attr-defined]
-            small_named_seq = isinstance(getattr(node, "iter", None), ast.Name) and node.iter.id in small_const_seqs  # type: ignore[attr-defined]
             if isinstance(node, (ast.For, ast.AsyncFor)) and not sf.is_one_off and not seed_or_cmd \
-                    and not isinstance(node.iter, (ast.Tuple, ast.List, ast.Set, ast.Constant)) \
-                    and not chunked and not small_named_seq \
+                    and not _is_py_non_n1_loop(node, small_const_seqs, dotted) \
                     and not any(isinstance(n, ast.Call) and dotted(n.func).endswith("sleep") for n in self._walk_body(node.body)):
                 for inner in self._walk_body(node.body):
                     if isinstance(inner, ast.Call):
@@ -238,23 +277,7 @@ class DataScanner:
         for m in finditer(JS_LOOP, bare):
             if sf.is_one_off or seed_or_cmd:
                 continue
-            open_paren = bare.find("(", m.start())
-            if m.group(0).startswith(("for", "while")):
-                close = match_close(bare, open_paren)
-                brace = bare.find("{", close)
-                if close < 0 or brace < 0 or bare[close + 1:brace].strip():
-                    continue
-                if re.search(r"\bof\s*\[\s*[^\]]*\]", bare[open_paren:close + 1]):
-                    continue  # for (const x of ['a', 'b']): small literal list
-                end = match_close(bare, brace)
-                span = (brace, end)
-            else:
-                # ['a', 'b'].forEach(async ...)
-                prefix = bare[max(0, m.start() - 160):m.start()].rstrip()
-                if prefix.endswith("]"):
-                    continue
-                end = match_close(bare, open_paren)
-                span = (open_paren, end)
+            span = _js_loop_body_span(bare, m)
             if span[1] < 0:
                 continue
             if re.search(r"\b(?:setTimeout|sleep)\s*\(", bare[span[0]:span[1]]):

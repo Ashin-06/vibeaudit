@@ -116,6 +116,25 @@ CYPHER_KW = re.compile(r"(?i)\b(?:OPTIONAL\s+)?MATCH\s*\([^)\n]{0,120}\)|\bDETAC
 KQL_KW = re.compile(r"(?i)\|\s*(?:where|project|summarize|take|limit|extend|join|order\s+by|sort\s+by|count)\b")
 
 
+_CONFIRM_CATCH_RE = re.compile(r"(?i)\b(?:ElMessageBox|MessageBox|Modal|Dialog)?\s*\.?\s*\$?confirm\s*\(")
+_STORAGE_CATCH_RE = re.compile(r"\b(?:localStorage|sessionStorage)\b")
+_DEV_TOOL_CATCH_DIR_RE = re.compile(r"(?:^|/)\.(?:dev|screenshotter)/")
+
+
+def _is_benign_empty_catch(rel: str, code: str, m: re.Match) -> bool:
+    if _DEV_TOOL_CATCH_DIR_RE.search(rel):
+        return True
+    before = code[max(0, m.start() - 300):m.start()]
+    tok = m.group(0).lstrip()
+    if tok.startswith("."):
+        stmt_start = max(before.rfind(";"), before.rfind("{"), before.rfind("}"))
+        stmt = before[stmt_start + 1:] if stmt_start >= 0 else before
+        return bool(_CONFIRM_CATCH_RE.search(stmt))
+    if tok.startswith("catch") and "try" in before:
+        return bool(_STORAGE_CATCH_RE.search(before[before.rfind("try"):]))
+    return False
+
+
 def _blank_calls(code: str, bare: str, rx: Optional[re.Pattern],
                  ignore: AbstractSet[str] = frozenset()) -> Tuple[str, str]:
     if rx is None or not code:
@@ -3064,8 +3083,8 @@ class JsScanner:
                     pos = sl + 1
         # swallowed errors
         for m in finditer(r"\bcatch\s*(?:\(\s*[\w$]*\s*(?::\s*\w+)?\s*\))?\s*\{\s*\}|\.\s*catch\s*\(\s*(?:\(\s*[\w$]*\s*\)|[\w$]+)\s*=>\s*\{\s*\}\s*\)", code):
-            if re.search(r"//|/\*", (sf.text or "")[m.start():m.end()]):
-                continue  # an explanatory comment means the empty handler is deliberate
+            if re.search(r"//|/\*", (sf.text or "")[m.start():m.end()]) or _is_benign_empty_catch(fs.sf.rel, code, m):
+                continue  # explanatory comment, dev/screenshot tool, UI confirm cancel, or best-effort storage
             self.add(fs, "QA003", m.start(), "Error is caught and ignored.")
         # secrets printed to logs
         for m in finditer(r"\bconsole\s*\.\s*(?:log|info|debug|warn|error)\s*\(", bare):
