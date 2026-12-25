@@ -26,6 +26,23 @@ from .store import (
 
 MAX_CONFIG_BYTES = 1 * 1024 * 1024
 MAX_DRIFT_FILE_BYTES = 5 * 1024 * 1024
+MAX_CONFIG_FILE_SIZE = 100 * 1024 * 1024
+MAX_CONFIG_JOBS = 64
+MAX_CONFIG_LLM_REQUESTS = 500
+MAX_CONFIG_FILE_TIMEOUT = 300.0
+MAX_CONFIG_SCAN_TIMEOUT = 3600.0
+MAX_CONFIG_LIST_ITEMS = 500
+MAX_CONFIG_STR_LEN = 512
+
+_INT_CAPS: Dict[str, int] = {
+    "max_file_size": MAX_CONFIG_FILE_SIZE,
+    "jobs": MAX_CONFIG_JOBS,
+    "llm_max_requests": MAX_CONFIG_LLM_REQUESTS,
+}
+_NUM_CAPS: Dict[str, float] = {
+    "file_timeout": MAX_CONFIG_FILE_TIMEOUT,
+    "scan_timeout": MAX_CONFIG_SCAN_TIMEOUT,
+}
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "vibe-web": {"fail_on": "high", "min_severity": "low", "disable": []},
@@ -57,6 +74,26 @@ class ConfigError(Exception):
     pass
 
 
+def _has_ctl(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def _check_bounds(key: str, value: object, where: str) -> None:
+    if key in _INT_CAPS and isinstance(value, int) and value > _INT_CAPS[key]:
+        raise ConfigError(f"{where}: `{key}` exceeds maximum {_INT_CAPS[key]}")
+    if key in _NUM_CAPS and isinstance(value, (int, float)) and value > _NUM_CAPS[key]:
+        raise ConfigError(f"{where}: `{key}` exceeds maximum {_NUM_CAPS[key]:g}")
+    if isinstance(value, list):
+        if len(value) > MAX_CONFIG_LIST_ITEMS:
+            raise ConfigError(f"{where}: `{key}` exceeds maximum {MAX_CONFIG_LIST_ITEMS} entries")
+        for item in value:
+            if len(item) > MAX_CONFIG_STR_LEN or _has_ctl(item):
+                raise ConfigError(f"{where}: `{key}` contains an overlong entry or control character")
+    elif key in ("external", "baseline", "llm_model") and isinstance(value, str):
+        if len(value) > MAX_CONFIG_STR_LEN or _has_ctl(value):
+            raise ConfigError(f"{where}: `{key}` is overlong or contains control characters")
+
+
 def _check(key: str, value: object, where: str) -> object:
     kind = KEYS[key]
     ok = {
@@ -72,6 +109,7 @@ def _check(key: str, value: object, where: str) -> object:
     }[kind]
     if not ok:
         raise ConfigError(f"{where}: `{key}` must be a {kind}, got {value!r}")
+    _check_bounds(key, value, where)
     if key == "llm" and value not in ("gemini", "openai", "openrouter", "anthropic"):
         raise ConfigError(f"{where}: `llm` must be gemini, openai, openrouter or anthropic")
     return value

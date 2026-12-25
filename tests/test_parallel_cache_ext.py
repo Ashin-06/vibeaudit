@@ -182,22 +182,28 @@ def test_persistent_scan_cache_telemetry_bounds_invalidation_and_corrupt_recover
     assert oversized.meta["scan_cache"]["reason"] == "oversized"
     monkeypatch.setattr(scancache, "MAX_SNAPSHOT_BYTES", 20 * 1024 * 1024)
 
-    # Corrupt, non-dict, format mismatch, and version mismatch snapshots recover cleanly
+    def _signed(doc: dict) -> str:
+        d = dict(doc)
+        d["integrity"] = scancache._sign_doc(d)
+        return json.dumps(d)
+
+    # Corrupt, non-dict, unsigned, format mismatch, and version mismatch snapshots recover cleanly
     for payload, expected_reason in (
         ("{not valid json!!!", "corrupt"),
         ("[]", "corrupt"),
-        (json.dumps({"format": 999, "version": __version__, "fingerprint": "x", "findings": [], "routes": []}), "format_mismatch"),
-        (json.dumps({"format": scancache.CACHE_FORMAT, "version": "0.0.0-bogus", "fingerprint": "x", "findings": [], "routes": []}), "version_mismatch"),
+        (json.dumps({"format": 999, "version": __version__, "fingerprint": "x", "findings": [], "routes": []}), "tampered"),
+        (_signed({"format": 999, "version": __version__, "fingerprint": "x", "findings": [], "routes": []}), "format_mismatch"),
+        (_signed({"format": scancache.CACHE_FORMAT, "version": "0.0.0-bogus", "fingerprint": "x", "findings": [], "routes": []}), "version_mismatch"),
     ):
         snap_files[0].write_text(payload, encoding="utf-8")
         res = scan(str(proj), Options(offline=True, external="none"))
         assert res.meta["scan_cache"]["hit"] is False
         assert res.meta["scan_cache"]["reason"] == expected_reason
 
-    # Corrupt finding entry triggers corrupt reason and rebuilds snapshot
+    # Corrupt finding entry (even when signed) triggers corrupt reason and rebuilds snapshot
     bad_snap = json.loads(snap_files[0].read_text(encoding="utf-8"))
     bad_snap["findings"] = [{"broken": True}]
-    snap_files[0].write_text(json.dumps(bad_snap), encoding="utf-8")
+    snap_files[0].write_text(_signed(bad_snap), encoding="utf-8")
     rebuilt = scan(str(proj), Options(offline=True, external="none"))
     assert rebuilt.meta["scan_cache"]["hit"] is False
     assert rebuilt.meta["scan_cache"]["reason"] == "corrupt"

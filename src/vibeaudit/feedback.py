@@ -10,9 +10,19 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, read_json, verify_confined_path, write_json
+from .report import printable
+from .store import (
+    MAX_JSON_FILE_BYTES,
+    loads_json,
+    read_confined_bytes,
+    read_json,
+    verify_confined_path,
+    write_atomic_confined,
+    write_json,
+)
 
 FILE = Path(".vibeaudit") / "feedback.json"
+MAX_FEEDBACK_ENTRIES = 10_000
 VERDICTS = ("false-positive", "confirmed", "accepted")  # accepted: a known risk, hidden until "expires"
 DEMOTE_MIN_VERDICTS = 3
 DEMOTE_FP_RATE = 0.30
@@ -29,10 +39,19 @@ _HELPER_SKIP = {
 _HELPER_HINT = re.compile(r"(?i)(?:auth|user|session|token|jwt|verify|check|require|ensure|guard|protect|perm|role|admin|login|tenant|api_?key)")
 
 
-def _ensure_confined_feedback(root: Path) -> Path:
+def _ensure_confined_feedback(root: Path) -> None:
+    verify_confined_path(Path(root), FILE, must_be_file=False)
+
+
+def _save_confined_feedback(root: Path, entries: List[Dict]) -> None:
     root_p = Path(root)
-    verify_confined_path(root_p, FILE, must_be_file=False)
-    return root_p / FILE
+    _ensure_confined_feedback(root_p)
+    (root_p / ".vibeaudit").mkdir(parents=True, exist_ok=True)
+    _ensure_confined_feedback(root_p)
+    data = json.dumps({"version": 1, "entries": entries[-MAX_FEEDBACK_ENTRIES:]}, indent=2).encode("utf-8")
+    ok, reason = write_atomic_confined(root_p, FILE, data)
+    if not ok:
+        raise PermissionError(f"cannot write feedback file safely ({reason})")
 
 
 def load(root: Path) -> List[Dict]:
@@ -42,8 +61,11 @@ def load(root: Path) -> List[Dict]:
     except (OSError, PermissionError, ValueError):
         return []
     entries = data.get("entries") if isinstance(data, dict) else None
-    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("fingerprint"), str)
-            and e.get("verdict") in VERDICTS] if isinstance(entries, list) else []
+    if not isinstance(entries, list):
+        return []
+    out = [e for e in entries if isinstance(e, dict) and isinstance(e.get("fingerprint"), str)
+           and e.get("verdict") in VERDICTS]
+    return out[:MAX_FEEDBACK_ENTRIES]
 
 
 def false_positives(root: Path) -> Set[str]:
@@ -88,15 +110,14 @@ def triage(root: Path, finding: Any, verdict: str, note: str = "", expires: Opti
     entries = [e for e in load(root) if e["fingerprint"] != fp]
     entry: Dict[str, Any] = {"fingerprint": fp, "verdict": verdict}
     if verdict != "reopen":
-        entry.update({"rule": finding.rule_id, "file": finding.file, "line": finding.line, "note": note[:500],
+        entry.update({"rule": finding.rule_id, "file": finding.file, "line": finding.line, "note": printable(note)[:500],
                       "date": dt.date.today().isoformat(), "message": finding.message, "by": reviewer()})
         if verdict == "accepted" and expires:
             entry["expires"] = expires
         entries.append(entry)
         if verdict == "false-positive":
             remember(finding.rule_id, getattr(finding, "snippet", ""), Path(root).resolve().name, note)
-    out_path = _ensure_confined_feedback(root)
-    write_json(out_path, {"version": 1, "entries": entries})
+    _save_confined_feedback(root, entries)
     return entry
 
 
@@ -133,11 +154,10 @@ def record(root: Path, rule: str, file: str, line: int, verdict: str, note: str 
     if match is None:
         return None
     entry = {"fingerprint": match.fingerprint, "rule": match.rule_id, "file": match.file, "line": match.line,
-             "verdict": verdict, "note": note, "date": dt.date.today().isoformat(), "message": match.message,
+             "verdict": verdict, "note": printable(note)[:500], "date": dt.date.today().isoformat(), "message": match.message,
              "by": reviewer()}
     entries = [e for e in load(root) if e["fingerprint"] != match.fingerprint] + [entry]
-    out_path = _ensure_confined_feedback(root)
-    write_json(out_path, {"version": 1, "entries": entries})
+    _save_confined_feedback(root, entries)
     if verdict == "false-positive":
         remember(match.rule_id, match.snippet, Path(root).resolve().name, note)
     return entry

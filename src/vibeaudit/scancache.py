@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -36,6 +37,66 @@ VALID_ROUTE_METHOD = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]{0,19}|\*)$")
 VALID_EVIDENCE_TIERS = frozenset({"data_flow_evidence", "plausible_path", "capability_combination"})
 RULE_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
 _CACHE_LOCK = threading.Lock()
+_CACHE_KEY_NAME = ".cache_key"
+
+
+def _read_existing_mac_key(key_path: Path) -> Optional[bytes]:
+    if store._is_symlink_path(key_path):
+        return None
+    try:
+        raw = store.read_bounded_bytes(key_path, 256).decode("ascii").strip()
+        if len(raw) == 64:
+            return bytes.fromhex(raw)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _cache_mac_key(create: bool = False) -> Optional[bytes]:
+    seal_path = store.cache_dir() / _CACHE_KEY_NAME
+    with _CACHE_LOCK:
+        existing = _read_existing_mac_key(seal_path)
+        if existing is not None or not create or store._is_symlink_path(seal_path):
+            return existing
+        try:
+            seal_path.parent.mkdir(parents=True, exist_ok=True)
+            seal = os.urandom(32)
+            seal_bytes = seal.hex().encode("ascii")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(str(seal_path), flags, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(seal_bytes)
+            return seal
+        except FileExistsError:
+            return _read_existing_mac_key(seal_path)
+        except OSError:
+            return None
+
+
+def _canonical_body_bytes(doc: Dict[str, Any]) -> bytes:
+    body = {k: v for k, v in doc.items() if k != "integrity"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _sign_doc(doc: Dict[str, Any]) -> str:
+    mac_key = _cache_mac_key(create=True)
+    if mac_key is None:
+        return ""
+    return hmac.new(mac_key, _canonical_body_bytes(doc), hashlib.sha256).hexdigest()
+
+
+def _verify_doc(doc: Dict[str, Any]) -> bool:
+    tag = doc.get("integrity")
+    if not isinstance(tag, str) or len(tag) != 64:
+        return False
+    mac_key = _cache_mac_key(create=False)
+    if mac_key is None:
+        return False
+    try:
+        expected = hmac.new(mac_key, _canonical_body_bytes(doc), hashlib.sha256).hexdigest()
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(tag, expected)
 
 
 def _rel(v: Any) -> str:
@@ -309,8 +370,15 @@ def _disk_unchanged(project: Project, items: Any) -> bool:
     for item in items:
         kind, rel, *rest, value = item
         if kind not in ("disk", "file", "copied_env") or not isinstance(rel, str) or "\0" in rel \
-                or rel.startswith(("/", "\\")) or PureWindowsPath(rel).drive:
+                or not_relative(rel) or rel.startswith(("/", "\\")) or PureWindowsPath(rel).drive:
             raise ValueError("cached disk fact is not about a path relative to the root")
+        if rel != ".":
+            try:
+                store.verify_confined_path(project.root, Path(rel), must_be_file=False)
+            except (OSError, PermissionError):
+                raise ValueError("cached disk fact escapes project root") from None
+        elif kind == "file":
+            raise ValueError("cached file fact cannot reference root directory")
         path = Path(os.path.normpath(project.root / rel))
         if (_file_digest(path) if kind == "file" else VALUES[kind](project, str(path), *rest)) != value:
             return False
@@ -334,6 +402,10 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
     t0 = time.perf_counter()
     path = _snapshot_path(project.root)
     with _CACHE_LOCK:
+        if store._is_symlink_path(path):
+            info["reason"] = "symlink"
+            info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return None, info
         try:
             st_size = path.stat().st_size
         except OSError:
@@ -344,9 +416,13 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
             info["reason"] = "oversized"
             info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
             return None, info
-        doc = store.read_json(path, max_bytes=MAX_SNAPSHOT_BYTES)
+        doc = store.read_json(path, max_bytes=MAX_SNAPSHOT_BYTES, reject_symlink=True)
     if not isinstance(doc, dict):
         info["reason"] = "corrupt"
+        info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return None, info
+    if not _verify_doc(doc):
+        info["reason"] = "tampered"
         info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         return None, info
     if doc.get("format") != CACHE_FORMAT:
@@ -407,6 +483,9 @@ def save_snapshot_info(project: Project, fingerprint: str, findings: List[Findin
         "findings": [_finding_to_cache(f) for f in findings],
         "routes": [_route_to_cache(r) for r in routes],
     }
+    doc["integrity"] = _sign_doc(doc)
+    if not doc["integrity"]:
+        return out
     payload = json.dumps(doc, indent=1, sort_keys=True).encode("utf-8")
     if len(payload) > MAX_SNAPSHOT_BYTES:
         out["write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -438,8 +517,10 @@ def secret_file_key(sf: SourceFile, text: str, bundle: bool, bare_public: bool) 
 def load_secret_cache() -> Dict[str, List[Dict[str, Any]]]:
     if not store.ENABLED:
         return {}
-    doc = store.read_json(_secret_cache_path(), max_bytes=MAX_SECRET_CACHE_BYTES)
+    doc = store.read_json(_secret_cache_path(), max_bytes=MAX_SECRET_CACHE_BYTES, reject_symlink=True)
     if not isinstance(doc, dict) or doc.get("format") != CACHE_FORMAT or not isinstance(doc.get("entries"), dict):
+        return {}
+    if not _verify_doc(doc):
         return {}
     out: Dict[str, List[Dict[str, Any]]] = {}
     for k, v in doc["entries"].items():
@@ -456,4 +537,7 @@ def save_secret_cache(entries: Dict[str, List[Dict[str, Any]]]) -> None:
     if len(entries) > MAX_SECRET_CACHE_ENTRIES:
         keys = list(entries.keys())[-MAX_SECRET_CACHE_ENTRIES:]
         entries = {k: entries[k] for k in keys}
-    store.write_json(_secret_cache_path(), {"format": CACHE_FORMAT, "entries": entries})
+    doc: Dict[str, Any] = {"format": CACHE_FORMAT, "entries": entries}
+    doc["integrity"] = _sign_doc(doc)
+    if doc["integrity"]:
+        store.write_json(_secret_cache_path(), doc)

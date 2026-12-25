@@ -161,6 +161,22 @@ def test_no_direct_urllib_build_opener_outside_store():
     assert violations == []
 
 
+def test_no_unbounded_zero_arg_read_in_src():
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "read"
+                and not node.args
+                and not node.keywords
+            ):
+                violations.append(f"{path.name}:{node.lineno}: unbounded zero-arg .read()")
+    assert violations == []
+
+
 def test_sha256_file_streams_multichunk(tmp_path):
     payload = os.urandom(150_000)
     target = tmp_path / "blob.bin"

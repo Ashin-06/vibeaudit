@@ -39,8 +39,11 @@ class ReviewError(Exception):
 
 
 def neutralise(text: str) -> str:
-    """Untrusted text for a comment: no @mentions (they notify people) and no HTML comments (our marker)."""
-    return text.replace("<!--", "&lt;!--").replace("@", "@<!-- -->")
+    """Untrusted text for a comment: no control/BiDi chars, no @mentions, and no HTML comments (our marker)."""
+    from .report import printable
+
+    cleaned = "\n".join(printable(line) for line in text.split("\n"))
+    return cleaned.replace("<!--", "&lt;!--").replace("@", "@<!-- -->")
 
 
 def suggestion(root: Path, f: Finding, project, changed_lines) -> Optional[Tuple[int, int, str]]:
@@ -165,6 +168,7 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
         validate_http_url(url)
     except ValueError as e:
         raise ReviewError(str(e)) from None
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
     req = urllib.request.Request(  # noqa: S310 - scheme validated above
         url, method=method, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -172,7 +176,7 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
                  "Content-Type": "application/json"},
     )
     try:
-        with open_no_redirect(req, timeout=API_TIMEOUT) as resp:  # noqa: S310 - scheme validated above
+        with open_no_redirect(req, timeout=API_TIMEOUT, allow_private=(host != "api.github.com")) as resp:  # noqa: S310 - scheme validated above
             raw = resp.read(10 * 1024 * 1024 + 1)
             if len(raw) > 10 * 1024 * 1024:
                 raise ReviewError(f"GitHub API {method} {url.split('?')[0]}: response too large")

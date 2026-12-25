@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `57,039` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `57,283` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -23,7 +23,7 @@ This document is automatically generated from the repository source as of **`v0.
 | CLI subcommands | `32`: `agents`, `attest`, `cbom`, `claims`, `compare`, `doctor`, `explain`, `feedback`, `fix`, `impact`, `init`, `lsp`, `map`, `mcp`, `mcp-diff`, `mcp-pin`, `mcp-test`, `policy`, `probe`, `regress`, `review`, `routes`, `rules`, `sbom`, `scan`, `studio`, `test-exploit`, `test-rule`, `update`, `validate`, `verify`, `watch` |
 | Deterministic codemods | `12` auto-fix rules (`AUTH011`, `BE011`, `BE012`, `BE013`, `BE016`, `CSHARP003`, `DATA004`, `DATA013`, `GO002`, `LLM003`, `LLM011`, `REL001`) + checked `--apply` with rollback |
 | Report & IDE outputs | `25` renderer keys (JSON, SARIF 2.1.0, Markdown, HTML, prompt, badge, JUnit, CodeClimate, AI-BOM, text/docx/pdf, compliance), LSP + VS Code/Cursor extension, Studio local web UI, `17` MCP tools |
-| Test, tools & CI suite | `212` test files (`tests/test_*.py`), `38` utility scripts (`tools/*.py`), `15` GitHub Actions workflows, `142`-repo precision benchmark + `4` GHSA advisories + `186` advisory recall locations |
+| Test, tools & CI suite | `213` test files (`tests/test_*.py`), `38` utility scripts (`tools/*.py`), `15` GitHub Actions workflows, `142`-repo precision benchmark + `4` GHSA advisories + `186` advisory recall locations |
 
 ---
 
@@ -72,7 +72,7 @@ flowchart TD
 | `cli.py` | 2,028 | Command line interface. |
 | `compare.py` | 120 | Match the findings of two scans: `vibeaudit compare A.json B.json`, and the before/after check of `vibeaudit fix`. |
 | `compliance.py` | 144 | Compliance mapping: the framework controls each rule's findings are evidence for (data/compliance_map.json), and the `--report compliance.... |
-| `config.py` | 282 | Project configuration: `.vibeaudit.toml`, or a `[tool.vibeaudit]` table in `pyproject.toml`. |
+| `config.py` | 320 | Project configuration: `.vibeaudit.toml`, or a `[tool.vibeaudit]` table in `pyproject.toml`. |
 | `contracts.py` | 139 | Frontend-to-backend contract checks: calls from the browser code to API paths that no route handles, or with an HTTP method the route doe.... |
 | `correlate.py` | 150 | Attack-path correlation and observable AI-code risk signals across static findings and routes. |
 | `coverage.py` | 374 | Formal machine-readable scan coverage reporting across language, domain, and history analyzers. |
@@ -89,7 +89,7 @@ flowchart TD
 | `exploit.py` | 314 | Phase 6 proof-of-concept builder and runner (`vibeaudit test-exploit`). |
 | `external.py` | 379 | Run established scanners when they are installed and fold their results into the report. |
 | `feed.py` | 268 | The signed threat-intel feed: slopsquatted package names (DEP001), a model sunset calendar (LLM012) and prompt-injection patterns for age.... |
-| `feedback.py` | 347 | Per-project feedback: findings a person has reviewed, stored in `.vibeaudit/feedback.json` so the team shares it through version control. |
+| `feedback.py` | 367 | Per-project feedback: findings a person has reviewed, stored in `.vibeaudit/feedback.json` so the team shares it through version control. |
 | `files.py` | 766 | Find the files to scan and give the checks cheap, cached access to them. |
 | `fix.py` | 1,420 | `vibeaudit fix`: deterministic codemods for findings that have one obvious repair. |
 | `gitdiff.py` | 96 | Which lines changed: for pre-commit hooks (--staged) and pull requests (--diff REV). |
@@ -106,7 +106,7 @@ flowchart TD
 | `jvmconfig.py` | 79 | Java and Kotlin configuration checks (preview): JAVA002-JAVA004. |
 | `jvmsinks.py` | 231 | Java and Kotlin data flow: request data from Spring and JAX-RS handler parameters (and HttpServletRequest), followed through local assign.... |
 | `lexer.py` | 374 | Tiny lexers that produce offset-preserving "views" of source files. |
-| `llm.py` | 324 | Optional LLM-assisted checks through a pluggable provider (stdlib HTTP only, no SDKs). |
+| `llm.py` | 347 | Optional LLM-assisted checks through a pluggable provider (stdlib HTTP only, no SDKs). |
 | `lockfiles.py` | 885 | Manifests and lockfiles read in full: every package with its hashes, licence, source and dependencies. |
 | `logicscan.py` | 709 | Logic, authorization and state flaws that a manual audit of three FastAPI audio services found after a clean scan (all experimental). |
 | `lsp.py` | 468 | `vibeaudit lsp`: a Language Server Protocol server on stdio (standard library only). |
@@ -121,7 +121,7 @@ flowchart TD
 | `model.py` | 355 | Core data types shared by every scanner. |
 | `monorepo.py` | 281 | Monorepo mode (`vibeaudit scan --monorepo`): every package is scanned as a project of its own. |
 | `opsscan.py` | 144 | Data and operations checks added in 0.8.8: DATA014-DATA016 and CFG018 (all preview). |
-| `parallel.py` | 311 | Parallel two-wave multi-core execution for independent static analysis stages. |
+| `parallel.py` | 341 | Parallel two-wave multi-core execution for independent static analysis stages. |
 | `parse.py` | 227 | Optional tree-sitter function index for Go, Rust, Java, JavaScript and TypeScript (`pip install vibeaudit[parse]`). |
 | `phpscan.py` | 1,189 | PHP support: a linear lexer, route discovery for Laravel and Symfony, and a per-function data flow from request input (and the supergloba.... |
 | `plugins.py` | 178 | Custom rules: company or project checks written in a few lines of Python. |
@@ -137,8 +137,8 @@ flowchart TD
 | `regress.py` | 465 | Turn findings into permanent security regression tests (`vibeaudit regress`, MCP `regression_test`). |
 | `relscan.py` | 137 | Reliability checks: requests without timeouts, blocking calls in async handlers, webhooks that are not idempotent, unbounded uploads, in-.... |
 | `repomap.py` | 1,408 | The repository graph behind `vibeaudit map`: files, functions, classes, routes, data stores, external services, agents and their tools, a.... |
-| `report.py` | 1,133 | Report renderers: terminal text, JSON, SARIF 2.1.0, Markdown and a self-contained HTML page. |
-| `review.py` | 286 | `vibeaudit review`: pull request review comments on changed lines, with suggested fixes. |
+| `report.py` | 1,138 | Report renderers: terminal text, JSON, SARIF 2.1.0, Markdown and a self-contained HTML page. |
+| `review.py` | 290 | `vibeaudit review`: pull request review comments on changed lines, with suggested fixes. |
 | `reviewgaps.py` | 273 | Checks for gaps a manual review of a FastAPI + React agent app found after a clean scan (all preview). |
 | `routematrix.py` | 448 | The route authorization matrix behind `vibeaudit routes` and the Studio routes view. |
 | `rpcscan.py` | 254 | Routes for RPC-style APIs, so the route checks (AUTH001-003) apply to them: tRPC procedures, GraphQL resolvers (Apollo-style resolver map.... |
@@ -149,14 +149,14 @@ flowchart TD
 | `runtime.py` | 182 | Phase 6 staging-only passive runtime observability middleware for FastAPI and Express. |
 | `rustscan.py` | 538 | Rust support: a linear lexer, route discovery for Actix Web and Axum, and a per-handler data flow from request extractors into the generi.... |
 | `sbom.py` | 534 | `vibeaudit sbom`: the dependency inventory as CycloneDX 1.6 or SPDX 2.3 JSON, and `vibeaudit sbom diff`. |
-| `scancache.py` | 459 | Persistent content-hash scan cache and per-file secret scan cache. |
+| `scancache.py` | 546 | Persistent content-hash scan cache and per-file secret scan cache. |
 | `scanner.py` | 833 | Run every check over a project and return a cleaned-up, prioritised result. |
 | `secretscan.py` | 641 | Secret detection over raw file text (comments included: a key in a comment is still leaked). |
 | `secretverify.py` | 185 | Opt-in live check of committed provider secrets (`vibeaudit scan --verify-secrets`): is the key still active? For each SEC001 finding of.... |
 | `slopscan.py` | 253 | AI-slop checks added in 0.8.4: QA009-QA011 (all preview). |
 | `stdlib.py` | 26 | Names of standard-library modules (Python) and built-in modules (Node), to tell them apart from packages. |
 | `storagescan.py` | 212 | Data, storage and container checks added in 0.8.3: DATA011-DATA013 and CFG017 (all preview). |
-| `store.py` | 1,118 | Small persistent stores: the per-user cache (registry and OSV answers, LLM verdicts, refreshed data files) and the per-project feedback file. |
+| `store.py` | 1,155 | Small persistent stores: the per-user cache (registry and OSV answers, LLM verdicts, refreshed data files) and the per-project feedback file. |
 | `studio.py` | 311 | `vibeaudit studio`: a local web UI for one project (standard library only, no external assets). |
 | `supaprobe.py` | 142 | `vibeaudit probe --supabase`: is the data actually exposed? With the public anon key a browser ships, try read-only requests (GET, limit=.... |
 | `supplychain.py` | 429 | Supply-chain checks over lockfiles, package manager settings, install scripts and workflow pins (all experimental). |

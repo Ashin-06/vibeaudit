@@ -679,14 +679,15 @@ def render_sarif(res: Result) -> str:
 
 # --------------------------------------------------------------- markdown
 def _md(s: str) -> str:
-    """Text from the scanned code as inert Markdown: no HTML tags, no links, no table breaks."""
+    """Text from the scanned code as inert Markdown: no control/BiDi chars, HTML tags, links, or table breaks."""
+    s = printable(s)
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return re.sub(r"([\\`*_\[\]|])", r"\\\1", s).replace("\r", " ").replace("\n", " ")
 
 
 def _code(s: str) -> str:
     """A file location as an inline code span (where Markdown and HTML are inert) that cannot be closed early."""
-    return "`" + s.replace("`", "'").replace("\r", " ").replace("\n", " ") + "`"
+    return "`" + printable(s).replace("`", "'").replace("\r", " ").replace("\n", " ") + "`"
 
 
 def render_markdown(res: Result) -> str:
@@ -1036,11 +1037,15 @@ def render_codeclimate(res: Result) -> str:
     issues = []
     for f in res.findings:
         security = any(f.category in cats for name, cats in DOMAINS.items() if name in ("Security", "AI"))
+        why_clean = "\n".join(printable(ln) for ln in f.why.split("\n"))
+        fix_clean = "\n".join(printable(ln) for ln in f.fix.split("\n"))
         issues.append({
-            "type": "issue", "check_name": f.rule_id, "description": f"{f.title or f.rule_id}: {f.message}",
-            "content": {"body": f"**Why:** {f.why}\n\n**Fix:** {f.fix}"}, "categories": ["Security" if security else "Bug Risk"],
+            "type": "issue", "check_name": printable(f.rule_id),
+            "description": printable(f"{f.title or f.rule_id}: {f.message}"),
+            "content": {"body": f"**Why:** {why_clean}\n\n**Fix:** {fix_clean}"},
+            "categories": ["Security" if security else "Bug Risk"],
             "severity": CODECLIMATE_SEVERITY.get(f.severity, "major"), "fingerprint": f.fingerprint,
-            "location": {"path": f.file, "lines": {"begin": max(1, f.line)}}})
+            "location": {"path": printable(f.file), "lines": {"begin": max(1, f.line)}}})
     return json.dumps(_utf8(issues), indent=2)
 
 

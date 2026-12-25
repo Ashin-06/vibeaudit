@@ -230,7 +230,7 @@ def disabled_rules() -> Dict[str, dict]:
 
 def state() -> dict:
     """The update preferences kept next to the installed feed (channel, frozen)."""
-    got = read_json(cache_dir() / "data" / STATE)
+    got = read_json(cache_dir() / "data" / STATE, reject_symlink=True)
     st = got if isinstance(got, dict) else {}
     channel, installed = st.get("channel"), st.get("installed_channel")
     return {"channel": channel if channel in CHANNELS else "stable", "frozen": st.get("frozen") is True,

@@ -356,21 +356,29 @@ def open_safe_https(req: Any, timeout: float = 30.0, max_redirects: int = 5) -> 
     return opener.open(req, timeout=timeout)
 
 
-def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES) -> Any:
+def _is_symlink_path(path: Path) -> bool:
+    """True when `path` exists and `lstat` shows a POSIX symlink or Windows reparse point."""
+    try:
+        return _is_reparse_or_symlink(os.lstat(path))
+    except OSError:
+        return False
+
+
+def read_json(path: Path, max_bytes: Optional[int] = MAX_JSON_FILE_BYTES, *, reject_symlink: bool = False) -> Any:
+    cap = MAX_JSON_FILE_BYTES if max_bytes is None else max_bytes
     for attempt in range(3):
         try:
+            if reject_symlink and _is_symlink_path(path):
+                return None
             with open(path, "rb") as fh:
                 st = os.fstat(fh.fileno())
                 if not stat.S_ISREG(st.st_mode):
                     return None
-                if max_bytes is not None:
-                    if st.st_size > max_bytes:
-                        return None
-                    raw = fh.read(max_bytes + 1)
-                    if len(raw) > max_bytes:
-                        return None
-                else:
-                    raw = fh.read()
+                if st.st_size > cap:
+                    return None
+                raw = fh.read(cap + 1)
+                if len(raw) > cap:
+                    return None
             return loads_json(raw.decode("utf-8"))
         except PermissionError:
             if attempt == 2:
@@ -732,6 +740,52 @@ def verify_confined_path(root: Path, rel: Path, *, must_be_file: bool = True) ->
     return resolved
 
 
+def _inspect_existing_fd(
+    cur_fd: int,
+    orig_lst: Optional[os.stat_result],
+    expected_before: Optional[bytes],
+) -> Tuple[Optional[int], str]:
+    try:
+        fst = os.fstat(cur_fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return None, "symlink" if orig_lst is None else "parent_swapped"
+        if orig_lst is not None and orig_lst.st_ino and (fst.st_dev, fst.st_ino) != (orig_lst.st_dev, orig_lst.st_ino):
+            return None, "parent_swapped"
+        if expected_before is not None:
+            cur_bytes = _read_bounded_fd(cur_fd, max(len(expected_before) + 1024, 20 * 1024 * 1024))
+            if cur_bytes != expected_before:
+                return None, "modified_concurrently"
+        return stat.S_IMODE(fst.st_mode), "ok"
+    except (OSError, ValueError):
+        return None, "io_error"
+    finally:
+        os.close(cur_fd)
+
+
+def _check_win_target(root_res: Path, target: Path, prev: Optional[os.stat_result]) -> Optional[str]:
+    try:
+        lst2: Optional[os.stat_result] = os.lstat(target)
+    except FileNotFoundError:
+        lst2 = None
+    if lst2 is not None:
+        if _is_reparse_or_symlink(lst2) or not stat.S_ISREG(lst2.st_mode):
+            return "symlink"
+        if prev is not None and prev.st_ino and (lst2.st_dev, lst2.st_ino) != (prev.st_dev, prev.st_ino):
+            return "parent_swapped"
+        if not target.resolve(strict=True).is_relative_to(root_res):
+            return "outside_root"
+    elif prev is not None:
+        return "parent_swapped"
+    return None
+
+
+def _write_all_fd(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        written += os.write(fd, view[written:])
+
+
 def write_atomic_confined(
     root: Path,
     rel: Path,
@@ -769,25 +823,20 @@ def write_atomic_confined(
         tmp_name = f".{leaf}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
         tmp_created = False
         try:
+            orig_mode: Optional[int] = None
             try:
-                cur_fd = os.open(leaf, os.O_RDONLY | o_nofol | o_clo, dir_fd=dir_fd)
+                cur_fd: Optional[int] = os.open(leaf, os.O_RDONLY | o_nofol | o_clo, dir_fd=dir_fd)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", -1)):
                     return False, "symlink"
-                return False, "io_error"
-            try:
-                fst = os.fstat(cur_fd)
-                if not stat.S_ISREG(fst.st_mode):
-                    return False, "symlink"
-                orig_mode = stat.S_IMODE(fst.st_mode)
-                if expected_before is not None:
-                    cur_bytes = _read_bounded_fd(cur_fd, max(len(expected_before) + 1024, 20 * 1024 * 1024))
-                    if cur_bytes != expected_before:
-                        return False, "modified_concurrently"
-            except (OSError, ValueError):
-                return False, "io_error"
-            finally:
-                os.close(cur_fd)
+                if exc.errno == errno.ENOENT and expected_before is None:
+                    cur_fd = None
+                else:
+                    return False, "io_error"
+            if cur_fd is not None:
+                orig_mode, err = _inspect_existing_fd(cur_fd, None, expected_before)
+                if err != "ok":
+                    return False, err
 
             try:
                 tmp_fd = os.open(
@@ -801,16 +850,13 @@ def write_atomic_confined(
                 return False, "io_error"
 
             try:
-                view = memoryview(data)
-                written = 0
-                while written < len(view):
-                    written += os.write(tmp_fd, view[written:])
+                _write_all_fd(tmp_fd, data)
                 try:
                     os.fsync(tmp_fd)
                 except OSError:
                     pass
                 fchmod = getattr(os, "fchmod", None)
-                if callable(fchmod):
+                if orig_mode is not None and callable(fchmod):
                     try:
                         fchmod(tmp_fd, orig_mode)
                     except OSError:
@@ -848,33 +894,30 @@ def write_atomic_confined(
     target = parent_dir / leaf
     try:
         lst = os.lstat(target)
-    except OSError:
-        return False, "io_error"
-    if _is_reparse_or_symlink(lst) or not stat.S_ISREG(lst.st_mode):
-        return False, "symlink"
-    try:
-        if not target.resolve(strict=True).is_relative_to(root_res):
-            return False, "outside_root"
-    except (OSError, RuntimeError, ValueError):
-        return False, "outside_root"
-
-    orig_mode = stat.S_IMODE(lst.st_mode)
-    try:
-        cur_fd = os.open(target, os.O_RDONLY | o_nofol | o_bin | o_clo)
-    except OSError:
-        return False, "io_error"
-    try:
-        fst = os.fstat(cur_fd)
-        if not stat.S_ISREG(fst.st_mode) or (lst.st_ino and (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino)):
-            return False, "parent_swapped"
+    except FileNotFoundError:
         if expected_before is not None:
-            cur_bytes = _read_bounded_fd(cur_fd, max(len(expected_before) + 1024, 20 * 1024 * 1024))
-            if cur_bytes != expected_before:
-                return False, "modified_concurrently"
-    except (OSError, ValueError):
+            return False, "io_error"
+        lst = None
+    except OSError:
         return False, "io_error"
-    finally:
-        os.close(cur_fd)
+    if lst is not None:
+        if _is_reparse_or_symlink(lst) or not stat.S_ISREG(lst.st_mode):
+            return False, "symlink"
+        try:
+            if not target.resolve(strict=True).is_relative_to(root_res):
+                return False, "outside_root"
+        except (OSError, RuntimeError, ValueError):
+            return False, "outside_root"
+
+    orig_mode = stat.S_IMODE(lst.st_mode) if lst is not None else None
+    if lst is not None:
+        try:
+            cur_fd = os.open(target, os.O_RDONLY | o_nofol | o_bin | o_clo)
+        except OSError:
+            return False, "io_error"
+        orig_mode, err = _inspect_existing_fd(cur_fd, lst, expected_before)
+        if err != "ok":
+            return False, err
 
     tmp_path = parent_dir / f".{leaf}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     tmp_created = False
@@ -882,28 +925,22 @@ def write_atomic_confined(
         tmp_fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | o_nofol | o_bin | o_clo, 0o600)
         tmp_created = True
         try:
-            view = memoryview(data)
-            written = 0
-            while written < len(view):
-                written += os.write(tmp_fd, view[written:])
+            _write_all_fd(tmp_fd, data)
         finally:
             os.close(tmp_fd)
-        try:
-            os.chmod(tmp_path, orig_mode)
-        except OSError:
-            pass
+        if orig_mode is not None:
+            try:
+                os.chmod(tmp_path, orig_mode)
+            except OSError:
+                pass
 
         if _CONFINED_PRE_IO_HOOK is not None:
             _CONFINED_PRE_IO_HOOK("write", root_res / rel)
 
         _verify_parent_chain_win(root_res, pinned)
-        lst2 = os.lstat(target)
-        if _is_reparse_or_symlink(lst2) or not stat.S_ISREG(lst2.st_mode):
-            return False, "symlink"
-        if lst.st_ino and (lst2.st_dev, lst2.st_ino) != (lst.st_dev, lst.st_ino):
-            return False, "parent_swapped"
-        if not target.resolve(strict=True).is_relative_to(root_res):
-            return False, "outside_root"
+        post_err = _check_win_target(root_res, target, lst)
+        if post_err is not None:
+            return False, post_err
 
         for attempt in range(3):
             try:
@@ -953,7 +990,7 @@ class TimedCache:
     def _loaded(self) -> Dict[str, list]:
         """The entries; the caller holds the lock."""
         if self._data is None:
-            raw = read_json(cache_dir() / self.name) if ENABLED else None
+            raw = read_json(cache_dir() / self.name, reject_symlink=True) if ENABLED else None
             # a hand-edited or corrupt file may hold anything: keep only [number, value] entries
             self._data = {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[0], (int, float))
                           and not isinstance(v[0], bool)} if isinstance(raw, dict) else {}
