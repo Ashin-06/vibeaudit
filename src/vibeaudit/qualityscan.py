@@ -6,7 +6,7 @@ import ast
 import os
 import posixpath
 import re
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .deps import collect, pep503
 from .files import VALUES, Project, SourceFile, depend, probe, untracked, py_tree, walk
@@ -148,6 +148,12 @@ def _exports_of(project: Project, rel: str) -> object:
 
 
 VALUES["js exports"] = _exports_of
+
+
+def _skip_import_match(match: re.Match[str], v: Any, code: str, kw_idx: int) -> bool:
+    if v is not None and not v.bare[kw_idx:min(len(v.bare), kw_idx + 4)].strip():
+        return True  # import/require inside a string literal or template string
+    return bool(match.group(5) and re.search(r"[.#$]\s*$", code[max(0, kw_idx - 10):kw_idx]))
 
 
 class QualityScanner:
@@ -542,8 +548,8 @@ class QualityScanner:
                 continue
             # the match may start at the previous statement's `;` or `}`: report the line of the keyword itself
             kw_idx = m.start() + re.search(r"[A-Za-z]", m.group(0)).start()  # type: ignore[union-attr]
-            if v is not None and not v.bare[kw_idx:min(len(v.bare), kw_idx + 4)].strip():
-                continue  # import/require inside a string literal or template string
+            if _skip_import_match(m, v, code, kw_idx):
+                continue  # inside a literal or private/method call (`this.#require`, `obj.require`)
             line = sf.line_at(kw_idx)
             aliases, base_url = self._ts_config_for(rel)
             first = spec.split("/")[0]

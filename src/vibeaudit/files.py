@@ -53,10 +53,10 @@ TEST_PATH_RE = re.compile(
 )
 # demo code shipped beside a library (flask/examples, express/examples): not the deployed application
 # not a Java package: Spring Initializr puts every new app in com.example.demo
-EXAMPLE_PATH_RE = re.compile(r"(^|(?<!com)(?<!org)(?<!net)(?<!io)/)examples?/", re.I)
+EXAMPLE_PATH_RE = re.compile(r"(^|(?<!com)(?<!org)(?<!net)(?<!io)/)_?examples?/|\.examples?\.[a-z0-9]+$", re.I)
 # documentation, tutorials, benchmarks and sample folders: deployment context metadata (never downgrades severity)
-NON_PROD_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?|benchmarks?|samples?|demos?)/", re.I)
-DOCS_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?)/", re.I)
+NON_PROD_PATH_RE = re.compile(r"(^|/)(?:docs?|docs_src|tutorials?|benchmarks?|samples?|demos?)/", re.I)
+DOCS_PATH_RE = re.compile(r"(^|/)(?:docs?|docs_src|tutorials?)/", re.I)
 SAMPLE_PATH_RE = re.compile(r"(^|/)(?:samples?|demos?|benchmarks?)/", re.I)
 # one-off jobs run by a developer (migrations, management commands, seed and setup scripts): a query per loop
 # iteration or an f-string of constant identifiers there is not a request-time N+1 or an injection

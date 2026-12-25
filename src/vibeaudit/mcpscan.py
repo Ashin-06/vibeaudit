@@ -49,6 +49,12 @@ INCOMING_TOKEN = re.compile(
     r"|\bauthInfo\s*\??\.\s*token\b")
 OUT_AUTH = re.compile(r"""(?i)\bauthorization['"]?\]?\s*[:=](?!=)\s*([^\n,}]{1,200})""")
 FORWARD_ALL = re.compile(r"\bheaders\s*[:=]\s*(?:dict\s*\(\s*)?(?:request|req)\s*\.\s*headers\b(?!\s*\.)|\bheaders\s*=\s*get_http_headers\s*\(")
+OUTBOUND_HTTP = re.compile(
+    r"(?:" + NETWORK.pattern + r")"
+    r"|\b(?:AsyncClient|ClientSession|Session|Request|http_?client|api_?client|upstream|downstream)\s*\("
+    r"|\b(?:aiohttp|undici|ofetch|superagent|ky)\s*\.",
+    re.I,
+)
 TOKEN_EXCHANGE = re.compile(r"(?i)token[_-]?exchange|on_behalf_of|exchange_token|grant-type:token-exchange")
 FUNC_START = re.compile(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]|\bfunction\b|=>")
 NAME = re.compile(r"(?<![\w.])[A-Za-z_]\w*")
@@ -296,6 +302,21 @@ def _authorization(sf: SourceFile, t: Tool, transport_auth: bool, add: Add) -> N
             "scopes or role before acting.", sev="medium")
 
 
+def _enclosing_callee(text: str, pos: int) -> str:
+    """Return up to 80 chars up to and including the enclosing unclosed `(`, or '' if not inside a call."""
+    depth, j = 0, pos - 1
+    while j >= 0:
+        ch = text[j]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                return text[max(0, j - 80):j + 1]
+            depth -= 1
+        j -= 1
+    return ""
+
+
 def _passthrough(am: AgentMap, sf: SourceFile, add: Add) -> None:
     text = _blank(sf.text or "")
 
@@ -325,11 +346,21 @@ def _passthrough(am: AgentMap, sf: SourceFile, add: Add) -> None:
                 return True
         return False
 
+    func_starts = [m.start() for m in FUNC_START.finditer(text)]
     seen: Set[int] = set()
     for m in finditer(OUT_AUTH, text):
         if incoming(m.group(1), m.start()):
             seen.add(sf.line_at(m.start()))
     for m in finditer(FORWARD_ALL, text):
+        callee = _enclosing_callee(text, m.start())
+        if callee:
+            if not OUTBOUND_HTTP.search(callee):
+                continue  # internal helper/context constructor, not an outbound HTTP call
+        else:
+            scope = max((s for s in func_starts if s <= m.start()), default=0)
+            next_scope = next((s for s in func_starts if s > m.start()), len(text))
+            if not OUTBOUND_HTTP.search(text[scope:next_scope]):
+                continue  # headers copied without an outbound HTTP call in scope
         seen.add(sf.line_at(m.start()))
     for line in sorted(seen):
         add(sf, line, "MCP001", "This MCP server forwards the client's own access token to another API (token "

@@ -738,6 +738,39 @@ def merge(*ts: Taint) -> Taint:
     return out
 
 
+_ALLOW_ALL_CLASS = re.compile(
+    r"(?i)^(?:base|abstract)\w*permission\w*$|^(?:allow_?any|permit_?all|open_?access|no_?auth|public_?access)\w*$"
+)
+
+
+def _kwarg_name(fn: ast.AST) -> str:
+    args = getattr(fn, "args", None)
+    kwarg = getattr(args, "kwarg", None)
+    return kwarg.arg if kwarg is not None else ""
+
+
+def _skip_mass_kw_unpack(call: ast.Call, kw: ast.keyword, ctx: "Ctx") -> bool:
+    if kw.arg is not None:
+        return True
+    if _is_cbv_kwarg_forward(call, kw.value, ctx):
+        return True
+    return isinstance(kw.value, ast.Call) and last_name(kw.value.func) in ("dict", "model_dump", "dump", "validated_data")
+
+
+def _is_cbv_kwarg_forward(call: ast.Call, kw_val: ast.AST, ctx: "Ctx") -> bool:
+    return (
+        bool(ctx.kwarg_name)
+        and isinstance(kw_val, ast.Name)
+        and kw_val.id == ctx.kwarg_name
+        and isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id in ("self", "cls")
+        and bool(call.args)
+        and isinstance(call.args[0], ast.Name)
+        and call.args[0].id in ("request", "req")
+    )
+
+
 class Ctx:
     def __init__(self, kind: str, params: Set[str]):
         self.kind = kind  # module | route | tool | plain
@@ -750,6 +783,7 @@ class Ctx:
         self.try_depth = 0
         self.depth = 0  # calls followed to get here (cross-function taint)
         self.cli = False  # a click / Typer command the developer runs, not a request handler
+        self.kwarg_name = ""  # name of the enclosing function's **kwargs parameter
         self.origin: Dict[str, int] = {}  # line where a name last took on tainted data
         self.steps: Dict[str, Tuple[Step, ...]] = {}  # name -> the assignments its tainted value went through
 
@@ -772,6 +806,7 @@ class PyScanner:
         self.tool_methods: Set[int] = set()
         self.http_methods: Set[int] = set()  # do_GET / do_POST of http.server request handlers
         self.view_methods: Set[int] = set()  # methods of Django class-based views (get, post, dispatch, ...)
+        self.method_owner: Dict[int, str] = {}  # id(method) -> enclosing class name
         self.cbv_routes: Dict[int, Tuple[str, List[str], str, str]] = {}  # id(method) -> (path, methods, fw, cls_ctx)
         self._idents: Dict[str, Tuple[Set[str], List[Tuple[int, int, str]]]] = {}
         self.auth_aliases: Set[str] = set()
@@ -1352,19 +1387,40 @@ class PyScanner:
         return self.route_info(fn) is not None or self.is_tool(fn)
 
     def check_comments(self, sf: SourceFile) -> None:
-        from .jsscan import SECURITY_TODO
+        from .jsscan import security_todo_match
 
         views = sf.cache.get("py_views") or py_views(sf.text or "")
         sf.cache["views"] = sf.cache["py_views"] = views
         for a, b in views.comments:
             text = (sf.text or "")[a:b]
-            m = SECURITY_TODO.search(text)
+            m = security_todo_match(text)
             if m:
                 line = sf.line_at(a)
                 self.emit(Finding("QA004", sf.rel, line, f"Comment: {text.strip()[:120]}", "", sf.line(line).strip()))
 
+    def _index_class_owners(self, tree: ast.Module) -> None:
+        for node in walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.method_owner[id(item)] = node.name
+
+    def _is_sql_text_call(self, d: str) -> bool:
+        if d in ("sqlalchemy.text", "sa.text"):
+            return True
+        if d != "text":
+            return False
+        if "text" in self.defs.get(self.sf.rel, {}):
+            return False
+        imp = self.imports.get(self.sf.rel, {}).get("text")
+        if imp is not None:
+            mod = (imp[0] or "").lower()
+            return "sql" in mod or mod.startswith("sa")
+        return True
+
     # ---------------------------------------------------------------- module
     def scan_module(self, tree: ast.Module) -> None:
+        self._index_class_owners(tree)
         ctx = Ctx("module", set())
         for node in walk(tree):
             if isinstance(node, ast.ClassDef) and any("Tool" in dotted(b) for b in node.bases):
@@ -1430,6 +1486,7 @@ class PyScanner:
             params.append(fn.args.kwarg)
         names = {a.arg for a in params}
         ctx = Ctx("route" if route else "tool" if tool else "plain", names)
+        ctx.kwarg_name = _kwarg_name(fn)
         ctx.cli = not route and not tool and (
             any(
                 (isinstance(t, ast.Attribute) and t.attr in ("command", "group", "argument", "option"))
@@ -2163,7 +2220,7 @@ class PyScanner:
         db_call = recv is not None and (name in RAW_SQL_METHODS or (name in DB_ONLY_METHODS and bool(DB_RECEIVER.search(last_name(recv)))
                                                                     and not LLM_RECEIVER.search(dotted(recv))))
         if is_attr and name in ("execute", "executemany", "executescript", "raw", "read_sql", "read_sql_query") or db_call \
-                or d in ("text", "sqlalchemy.text", "sa.text"):
+                or self._is_sql_text_call(d):
             if arg0 is not None and not (is_attr and NON_DB_RECEIVER.search(dotted(call.func.value))):  # type: ignore[attr-defined]
                 src = self.resolve(arg0, ctx)
                 t_sql = self.taint(arg0, ctx, sink="sql")
@@ -2395,7 +2452,7 @@ class PyScanner:
         if isinstance(kw_trc := kws.get("trust_remote_code"), ast.Constant) and kw_trc.value is True:
             self.add("LLM008", call, "trust_remote_code=True runs Python code from the model repository.")
         for kw in call.keywords:
-            if kw.arg is None and not (isinstance(kw.value, ast.Call) and last_name(kw.value.func) in ("dict", "model_dump", "dump", "validated_data")):
+            if not _skip_mass_kw_unpack(call, kw, ctx):
                 tk = self.taint(kw.value, ctx)
                 if ("user" in tk or "llm" in tk) and not is_llm_call(call, self.llm_funcs) and (
                         name[:1].isupper() or name in ("create", "update", "insert", "update_or_create", "get_or_create", "filter_by")):
@@ -2585,6 +2642,8 @@ class PyScanner:
     def check_stub(self, fn: ast.AST) -> None:
         name = getattr(fn, "name", "")
         if not STUB_NAME.match(name) or name.lower() in self._AUTH_STATUS_NAMES:
+            return
+        if _ALLOW_ALL_CLASS.match(self.method_owner.get(id(fn), "")):
             return
         for dec in getattr(fn, "decorator_list", ()):
             if last_name(dec.func if isinstance(dec, ast.Call) else dec) in ("property", "cached_property"):

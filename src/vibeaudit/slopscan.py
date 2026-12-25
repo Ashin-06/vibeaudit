@@ -201,7 +201,7 @@ def _duplicates(project: Project, files: List[SourceFile], add: Add) -> None:
     manifest_dirs = {posixpath.dirname(f.rel) for f in project.files if f.rel.rsplit("/", 1)[-1] in MANIFESTS}
     defs: Dict[Tuple[str, str, str], List[Tuple[str, int, SourceFile]]] = {}
     for sf in files:
-        if STANDALONE.search(sf.rel):
+        if STANDALONE.search(sf.rel) or sf.context in ("documentation", "example"):
             continue
         for name, key, line in _functions(sf):
             if name in FRAMEWORK_NAMES or name.startswith("__"):

@@ -15,7 +15,7 @@ from .model import Finding
 
 Emit = Callable[[Finding], None]
 
-SKIP_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|stories|storybook|mocks?|__mocks__|fixtures?|examples?|demos?|docs?)/|\.stories\.|\.test\.|\.spec\.")
+SKIP_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|stories|storybook|mocks?|__mocks__|fixtures?|examples?|demos?|docs?|benchmarks?)/|\.stories\.|\.test\.|\.spec\.")
 JSX_EXT = re.compile(r"\.(?:jsx|tsx)$")
 SFC_EXT = re.compile(r"\.(?:vue|svelte)$")
 # Vue (@click, v-on:click) and Svelte (on:click, Svelte 5 onclick) event attributes, with optional modifiers

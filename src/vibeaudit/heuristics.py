@@ -287,13 +287,35 @@ def _skip_quantifier(pattern: str, pos: int) -> Tuple[bool, bool, int]:
             if "," in body:
                 lo, hi = body.split(",", 1)
                 mult = not hi.strip() or (hi.strip().isdigit() and int(hi.strip()) > max(1, int(lo.strip() or "0")))
-            elif body.strip().isdigit() and int(body.strip()) > 1:
-                mult = True
             nxt = close + 1
             if nxt < n and pattern[nxt] in ("?", "+"):
                 nxt += 1
             return True, mult, nxt
     return False, False, pos
+
+
+def _quantifier_repeats_multiple(pattern: str, start: int, end: int, has_q: bool, mult: bool) -> bool:
+    if mult:
+        return True
+    if not has_q:
+        return False
+    seg = pattern[start:end].rstrip("?+").strip()
+    if seg.startswith("{") and seg.endswith("}"):
+        body = seg[1:-1].strip()
+        return body.isdigit() and int(body) > 1
+    return False
+
+
+def _apply_atom_quantifier(frame: List[bool], pattern: str, atom_end: int) -> int:
+    has_q, mult, end_q = _skip_quantifier(pattern, atom_end)
+    if not has_q:
+        frame[1] = True
+        return atom_end
+    if mult:
+        frame[0] = True
+    elif pattern[atom_end:atom_end + 1] == "{":
+        frame[1] = True
+    return end_q
 
 
 def has_nested_quantifier(pattern: str) -> bool:
@@ -331,7 +353,7 @@ def has_nested_quantifier(pattern: str) -> bool:
                 ambiguous = cur[2] or (cur[0] and not cur[1])
                 has_any_quant = ambiguous or cur[0]
                 has_q, mult, end_q = _skip_quantifier(pattern, i + 1)
-                if mult and ambiguous:
+                if _quantifier_repeats_multiple(pattern, i + 1, end_q, has_q, mult) and ambiguous:
                     return True
                 if has_any_quant or mult:
                     stack[-1][0] = True
@@ -359,12 +381,5 @@ def has_nested_quantifier(pattern: str) -> bool:
             atom_end = j
         else:
             atom_end = i + 1
-        has_q, mult, end_q = _skip_quantifier(pattern, atom_end)
-        if has_q:
-            if mult:
-                stack[-1][0] = True
-            i = end_q
-        else:
-            stack[-1][1] = True
-            i = atom_end
+        i = _apply_atom_quantifier(stack[-1], pattern, atom_end)
     return False

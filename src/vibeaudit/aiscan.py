@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from .files import Project, SourceFile
 from .guard import GUARD, finditer
@@ -212,10 +212,43 @@ class AiScanner:
             pos += 1
         return sf.line_at(pos - 1)
 
+    @staticmethod
+    def _docstring_spans(sf: SourceFile) -> List[Tuple[int, int]]:
+        if sf.kind != "py" or not sf.text:
+            return []
+        import ast
+
+        try:
+            tree = ast.parse(sf.text)
+        except SyntaxError:
+            return []
+        lines = sf.lines
+        offsets: List[int] = []
+        pos = 0
+        for ln in lines:
+            offsets.append(pos)
+            pos += len(ln) + 1
+        spans: List[Tuple[int, int]] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) or not node.body:
+                continue
+            for idx, stmt in enumerate(node.body):
+                is_doc = idx == 0 or isinstance(node.body[idx - 1], (ast.Assign, ast.AnnAssign))
+                if is_doc and isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                    sl, el = stmt.lineno, stmt.end_lineno or stmt.lineno
+                    if 1 <= sl <= len(offsets) and 1 <= el <= len(offsets):
+                        start = offsets[sl - 1] + stmt.col_offset
+                        end = offsets[el - 1] + (stmt.end_col_offset or len(lines[el - 1]))
+                        spans.append((start, end))
+        return spans
+
     def _file(self, sf: SourceFile) -> None:
         v = sf.cache.get("views")
         code = v.code if v is not None else (sf.text or "")
+        doc_spans = self._docstring_spans(sf) if sf.kind == "py" and retired_models().search(code) else []
         for m in finditer(retired_models(), code):
+            if doc_spans and any(a <= m.start() < b for a, b in doc_spans):
+                continue  # model names cited in docstrings are documentation, not hardcoded API calls
             if m.group(1) not in self.retired_seen:  # model lists repeat ids across files; once per project is enough
                 self.retired_seen.add(m.group(1))
                 self.add(sf, "LLM012", sf.line_at(m.start()), _retired_message(m.group(1)))

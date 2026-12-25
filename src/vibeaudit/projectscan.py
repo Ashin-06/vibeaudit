@@ -399,8 +399,13 @@ class ProjectScanner:
                 self.add(sf, i, "CFG004", "Untrusted event data is expanded directly inside a script.")
         text = sf.text or ""
         if re.search(r"(?m)^\s*(?:on:\s*.*\bpull_request_target\b|pull_request_target\s*:|-\s*pull_request_target\b)", text) or re.search(r"(?m)^on:\s*\[?[^\n]*pull_request_target", text):
-            for m in finditer(r"ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref|refs/pull/", text):
-                self.add(sf, sf.line_at(m.start()), "CFG005", "pull_request_target workflow checks out the pull request's code.")
+            for i_ln, raw_ln in enumerate(lines, 1):
+                if raw_ln.lstrip().startswith("#"):
+                    continue
+                if re.search(r"ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref", raw_ln) or (
+                    "refs/pull/" in raw_ln and re.search(r"\b(?:ref:|checkout|switch|merge|cherry-pick)\b", raw_ln)
+                ):
+                    self.add(sf, i_ln, "CFG005", "pull_request_target workflow checks out the pull request's code.")
         self.action_pins(sf)
         for m in finditer(r"(?m)^[ \t]*permissions:[ \t]*['\"]?write-all\b", text):
             self.add(sf, sf.line_at(m.start()), "CFG011", "`permissions: write-all` gives the token write access to everything.")

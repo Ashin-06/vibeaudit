@@ -256,6 +256,20 @@ SECURITY_TODO = re.compile(
     r"|bypass(?:ing)? auth\w*|disabled? (?:auth\w*|security|validation|csrf))",
     re.I,
 )
+_DOC_FOR_TESTING_PREFIX = re.compile(
+    r"(?i)\b(?:useful|helpful|designed|intended|convenient|great|ideal|meant|good|used|built|made|suited)\s+$"
+)
+
+
+def security_todo_match(text: str) -> Optional[re.Match[str]]:
+    """Return a SECURITY_TODO match, ignoring benign docs like 'useful for testing auth scenarios'."""
+    m = SECURITY_TODO.search(text)
+    if m and re.match(r"(?i)for (?:demo|testing|simplicity|now)\b", m.group(0)):
+        if _DOC_FOR_TESTING_PREFIX.search(text[:m.start()]):
+            return None
+    return m
+
+
 AUTH_STUB = re.compile(
     r"(?:\bfunction\s+|\b(?:const|let|var)\s+)((?:is|verify|check|validate|authenticate|authorize|has|require|ensure|can)"
     r"[\w$]{0,40}?(?:auth|token|admin|permission|signature|password|login|jwt|credential|apikey|api_key|role|access|webhook)[\w$]{0,40})(?![\w$])"
@@ -574,6 +588,17 @@ def _taint_array_cb(fs: FileState, cb_info: Tuple[List[str], int, int], match_te
 def _llm_call_re(names: frozenset) -> "re.Pattern[str]":
     """A call to any of `names`: one pattern, compiled once, instead of one per name on every route."""
     return re.compile(r"(?<![\w$])(?:" + "|".join(map(re.escape, sorted(names))) + r")\s*\(")
+
+
+def _is_anonymous_random_fallback(code: str, bare: str, pos: int) -> bool:
+    line_start = bare.rfind("\n", 0, pos) + 1
+    line_end = bare.find("\n", pos)
+    if line_end == -1:
+        line_end = len(bare)
+    line = bare[line_start:line_end]
+    if not re.search(r"(?i)token|secret|passw|otp|api_?key|reset|verif|nonce|salt|session|invite|magic", line):
+        return True
+    return bool(re.search(r"(?i)(?:\?\?|\|\|)\s*`?['\"]?anonymous[:_-]", code[line_start:line_end]))
 
 
 class JsScanner:
@@ -2837,9 +2862,9 @@ class JsScanner:
                 break
         for m in finditer(r"addEventListener\s*\(\s*['\"]message['\"]\s*,", code):
             before = code[max(0, m.start() - 40):m.start()]
-            if re.search(r"(?i)(?:worker\w*|self|port\d*)\s*(?:\.\s*current)?\s*\.\s*$", before) or (
-                    re.search(r"(?i)(?:^|/)workers?/|worker\.[cm]?[jt]s$", sf.rel) and not re.search(r"\bwindow\s*\.\s*$", before)):
-                continue  # a Web Worker channel talks only to its own page: there is no foreign origin to check
+            if re.search(r"(?i)(?:worker\w*|self|port\d*|socket\w*|ws\w*|web_?socket\w*|server|client|conn\w*|channel|event_?source|sse)\s*(?:\.\s*current)?\s*\.\s*$", before) or (
+                    re.search(r"(?i)(?:^|/)(?:workers?|websockets?)/|(?:worker|websocket|ws)\.[cm]?[jt]s$", sf.rel) and not re.search(r"\bwindow\s*\.\s*$", before)):
+                continue  # Web Worker / WebSocket / server-socket channels have no foreign browser origin to check
             close = match_close(bare, bare.find("(", m.start()))
             seg = code[m.start():close]
             handler = re.search(r",\s*([A-Za-z_$][\w$]*)\s*\)?\s*$", seg)
@@ -2870,8 +2895,7 @@ class JsScanner:
         for m in finditer(r"\.\s*password\s*(?:===?|!==?)\s*(?:(?:req|request)\s*\.\s*body\s*\.\s*password|password|body\s*\.\s*password|input\s*\.\s*password|credentials\s*\.\s*password|data\s*\.\s*password)\b|(?<![\w$.])password\s*(?:===?|!==?)\s*[\w$]+\s*\.\s*password\b", bare):
             self.add(fs, "BE014", m.start(), "Password compared in plaintext; passwords appear to be stored unhashed.")
         for m in finditer(r"Math\s*\.\s*random\s*\(\s*\)", bare):
-            line = bare[bare.rfind("\n", 0, m.start()) + 1: bare.find("\n", m.start()) if bare.find("\n", m.start()) != -1 else len(bare)]
-            if re.search(r"(?i)token|secret|passw|otp|api_?key|reset|verif|nonce|salt|session|invite|magic", line):
+            if not _is_anonymous_random_fallback(code, bare, m.start()):
                 self.add(fs, "BE015", m.start(), "Math.random() used to generate a secret value.")
         for m in finditer(r"\balgorithms\s*:\s*\[[^\]]*['\"]none['\"]", code, re.I):
             self.add(fs, "BE016", m.start(), "JWT verification accepts the 'none' algorithm.")
@@ -2946,7 +2970,7 @@ class JsScanner:
     def check_comments(self, fs: FileState) -> None:
         for a, b in fs.v.comments:
             text = (fs.sf.text or "")[a:b]
-            m = SECURITY_TODO.search(text)
+            m = security_todo_match(text)
             if m:
                 self.add(fs, "QA004", a + m.start(), f"Comment: {text.strip()[:120]}")
 
