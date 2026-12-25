@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `57,283` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `57,280` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -149,7 +149,7 @@ flowchart TD
 | `runtime.py` | 182 | Phase 6 staging-only passive runtime observability middleware for FastAPI and Express. |
 | `rustscan.py` | 538 | Rust support: a linear lexer, route discovery for Actix Web and Axum, and a per-handler data flow from request extractors into the generi.... |
 | `sbom.py` | 534 | `vibeaudit sbom`: the dependency inventory as CycloneDX 1.6 or SPDX 2.3 JSON, and `vibeaudit sbom diff`. |
-| `scancache.py` | 546 | Persistent content-hash scan cache and per-file secret scan cache. |
+| `scancache.py` | 543 | Persistent content-hash scan cache and per-file secret scan cache. |
 | `scanner.py` | 833 | Run every check over a project and return a cleaned-up, prioritised result. |
 | `secretscan.py` | 641 | Secret detection over raw file text (comments included: a key in a comment is still leaked). |
 | `secretverify.py` | 185 | Opt-in live check of committed provider secrets (`vibeaudit scan --verify-secrets`): is the key still active? For each SEC001 finding of.... |
