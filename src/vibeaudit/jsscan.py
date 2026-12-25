@@ -154,6 +154,8 @@ def _chain_prefix(code: str, dot_pos: int, limit: int = 800) -> str:
 
 def _is_static_or_i18n_ident(ident: str, prefix: str) -> bool:
     esc = re.escape(ident)
+    if re.search(rf"(?<![\w$.]){esc}\s*\+=", prefix):
+        return False
     total = len(re.findall(_ANY_ASSIGN_TPL.format(name=esc), prefix))
     static_cnt = len(re.findall(_STATIC_ASSIGN_TPL.format(name=esc), prefix, re.M))
     return total > 0 and total == static_cnt

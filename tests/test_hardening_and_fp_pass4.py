@@ -37,6 +37,9 @@ def test_fe001_static_const_and_i18n_innerhtml(tmp_path: Path) -> None:
         "  el.innerHTML = '<p>' + msg + '</p>';\n"
         "  el.innerHTML = req.query.bio;\n"
         "  el.innerHTML = '<p>' + userText + '</p>';\n"
+        "  let html = '<div>';\n"
+        "  html += `<span>${userText}</span>`;\n"
+        "  el.innerHTML = html;\n"
         "}\n",
         encoding="utf-8",
     )
@@ -46,6 +49,7 @@ def test_fe001_static_const_and_i18n_innerhtml(tmp_path: Path) -> None:
     assert 5 not in lines
     assert 6 in lines
     assert 7 in lines
+    assert 10 in lines
 
 
 def test_ui016_vendored_iqonic_banner_vs_app_css(tmp_path: Path) -> None:

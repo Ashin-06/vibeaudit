@@ -246,7 +246,7 @@ class UiScanner:
         if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
             return  # vendored stylesheet library
         if re.search(
-            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Bootstrap|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template)\b",
+            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template)\b",
             (sf.text or "")[:800],
         ):
             return  # vendored UI theme stylesheet

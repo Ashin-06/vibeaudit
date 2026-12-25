@@ -91,10 +91,6 @@ LOGOUT_CONTROLLER = re.compile(r"(?i)\bLogout\w*Controller\b")
 _SCIM_PATH_RE = re.compile(r"(?i)(?:^|/)scim(?:/|$)")
 
 
-def _route_skips_idor(is_admin: bool, path: str) -> bool:
-    return is_admin or bool(_SCIM_PATH_RE.search(path))
-
-
 def strip_params(r: Route) -> str:
     """The route body with its path parameters and URL helpers blanked: a param is not ownership evidence, but
     `current_user().id` / `req.auth.user.id` are, and `user_messages_path(user_id: current_user.id)` checks nothing."""
@@ -720,7 +716,7 @@ class ProjectScanner:
                 check()
 
     def _check_param_idor(self, r: Route, path: str, is_admin: bool) -> bool:
-        if _route_skips_idor(is_admin, path):
+        if _SCIM_PATH_RE.search(path):
             return False
         id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
         handler = r.body.split("\n", 1)[-1]
@@ -731,7 +727,7 @@ class ProjectScanner:
         return False
 
     def _check_body_and_obj_idor(self, r: Route, path: str, is_admin: bool, idor: bool) -> bool:
-        if not r.has_auth or _route_skips_idor(is_admin, path):
+        if not r.has_auth or _SCIM_PATH_RE.search(path):
             return idor
         fetched = BODY_ID_FETCH.search(r.body)
         if (fetched and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
@@ -739,7 +735,7 @@ class ProjectScanner:
             idor = True
             self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
                                                 "the request body names, so a user can change another user's record.")
-        obj = unscoped_object(r) if not idor else None
+        obj = unscoped_object(r) if not idor and not is_admin else None
         if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
             self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
                                                 "without checking that it belongs to the caller (no user, owner or tenant "
