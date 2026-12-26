@@ -98,7 +98,7 @@ def test_role_check_uses_anonymous_regular_user_and_admin_contexts(url):
     v = _check(url, "AUTH002", "/admin/b", **USERS)  # refuses everyone: a broken route, not a role check
     assert v["status"] == INCONCLUSIVE and "admin context" in v["missing"]
     v = _check(url, "AUTH002", "/admin/a", user1=USERS["user1"])
-    assert v["status"] == REFUTED and "admin context was not tested" in v["reason"]
+    assert v["status"] == INCONCLUSIVE and "no admin context" in v["reason"]
 
 
 def test_idor_uses_owner_non_owner_and_other_tenant(url):

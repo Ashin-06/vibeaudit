@@ -123,11 +123,20 @@ def _py_controls(sf: SourceFile, corpus: str, add: Add) -> None:
             _py_flags(sf, node, add)
 
 
+def _skip_py_class(parent: Optional[ast.AST]) -> bool:
+    if not isinstance(parent, ast.ClassDef):
+        return False
+    from .pyscan import _ALLOW_ALL_CLASS
+
+    if _ALLOW_ALL_CLASS.match(parent.name):
+        return True
+    return any(ast.unparse(b).split("[")[0] in ("Protocol", "ABC", "typing.Protocol") for b in parent.bases)
+
+
 def _py_function(sf: SourceFile, fn, parent: Optional[ast.AST], corpus: str, add: Add) -> None:
     body = _body(fn)
     decos = set(_deco_names(fn))
-    if decos & SKIP_DECORATORS or isinstance(parent, ast.ClassDef) and any(
-            ast.unparse(b).split("[")[0] in ("Protocol", "ABC", "typing.Protocol") for b in parent.bases):
+    if decos & SKIP_DECORATORS or _skip_py_class(parent):
         return
     params = [a.arg for a in fn.args.args if a.arg not in ("self", "cls")]
     raises = any(isinstance(n, ast.Raise) for n in ast.walk(fn))

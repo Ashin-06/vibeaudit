@@ -26,6 +26,7 @@ def test_mcp_initialize_workspace_confinement_and_audit_log(tmp_path, monkeypatc
     monkeypatch.delenv("VIBEAUDIT_MCP_ROOTS", raising=False)
     monkeypatch.setenv("VIBEAUDIT_MCP_AUDIT", "1")
     mcp_server.reset_session()
+    mcp_server.set_allow_client_roots(True)
     try:
         init_res = handle({
             "jsonrpc": "2.0",
@@ -214,7 +215,7 @@ def test_mcp_fail_closed_confinement_and_standard_roots_list(tmp_path, monkeypat
                         "params": {"name": "scan_project", "arguments": {"path": str(outside)}}}),
         ]
         out_buf = io.StringIO()
-        assert serve(io.StringIO("\n".join(reqs) + "\n"), out_buf) == 0
+        assert serve(io.StringIO("\n".join(reqs) + "\n"), out_buf, allow_client_roots=True) == 0
         msgs = [json.loads(ln) for ln in out_buf.getvalue().splitlines() if ln.strip()]
         assert any(m.get("method") == "roots/list" for m in msgs)
         call_alt = next(m for m in msgs if m.get("id") == 2)

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
-from .store import loads_json
+from .store import loads_json, read_confined_bytes, run_git
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "bower_components", "jspm_packages", "vendor",
@@ -53,10 +53,10 @@ TEST_PATH_RE = re.compile(
 )
 # demo code shipped beside a library (flask/examples, express/examples): not the deployed application
 # not a Java package: Spring Initializr puts every new app in com.example.demo
-EXAMPLE_PATH_RE = re.compile(r"(^|(?<!com)(?<!org)(?<!net)(?<!io)/)examples?/", re.I)
+EXAMPLE_PATH_RE = re.compile(r"(^|(?<!com)(?<!org)(?<!net)(?<!io)/)_?examples?/|\.examples?\.[a-z0-9]+$", re.I)
 # documentation, tutorials, benchmarks and sample folders: deployment context metadata (never downgrades severity)
-NON_PROD_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?|benchmarks?|samples?|demos?)/", re.I)
-DOCS_PATH_RE = re.compile(r"(^|/)(?:docs?|tutorials?)/", re.I)
+NON_PROD_PATH_RE = re.compile(r"(^|/)(?:docs?|docs_src|tutorials?|benchmarks?|samples?|demos?)/", re.I)
+DOCS_PATH_RE = re.compile(r"(^|/)(?:docs?|docs_src|tutorials?)/", re.I)
 SAMPLE_PATH_RE = re.compile(r"(^|/)(?:samples?|demos?|benchmarks?)/", re.I)
 # one-off jobs run by a developer (migrations, management commands, seed and setup scripts): a query per loop
 # iteration or an f-string of constant identifiers there is not a request-time N+1 or an injection
@@ -67,7 +67,7 @@ ONE_OFF_PATH_RE = re.compile(
 # well-known libraries copied into the project unminified (static/jquery/jquery.js, bootstrap.css)
 VENDORED_NAME_RE = re.compile(
     r"(^|/)(?:jquery|bootstrap|materialize|popper|lodash|underscore|moment|angular|d3|chart|fontawesome|font-awesome"
-    r"|select2|datatables|tinymce|codemirror|highlight|prism|swagger-ui|vue|js\.cookie|hope-ui)[\w.-]*\.(?:js|css)$"
+    r"|select2|datatables|tinymce|codemirror|highlight|prism|swagger-ui|vue|js\.cookie|hope-ui|html5shiv|respond)[\w.-]*\.(?:js|css)$"
     # a folder of third-party code copied in (linkstack's assets/external-dependencies/)
     r"|(^|/)(?:external[-_]dependencies|third[-_]?party)/[^\n]*\.(?:js|css)$", re.I)
 # a vendored copy of a built library kept readable: "// Original source: .../dist/x-min.js"
@@ -332,7 +332,11 @@ class SourceFile:
                     data = self.overlay
                 else:
                     with open(self.path, "rb") as fh:
-                        sig = _stat_signature(os.fstat(fh.fileno()))
+                        fstat = os.fstat(fh.fileno())
+                        if not stat.S_ISREG(fstat.st_mode):
+                            self.skip_reason = "read_error"
+                            return None
+                        sig = _stat_signature(fstat)
                         if sig != self.signature:
                             self.changed = self.signature is not None and sig[:2] != self.signature[:2]
                             # another file than the one discovered: a link put in its place (or in place of one of
@@ -396,9 +400,7 @@ class SourceFile:
 
 def _git(root: Path, *args: str) -> Optional[str]:
     try:
-        out = subprocess.run(  # noqa: S603 - fixed git invocation
-            ["git", "-C", str(root), *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=False  # noqa: S607
-        )
+        out = run_git(args, repo=root, timeout=60, quote_path=True)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -431,10 +433,12 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
-def read_ignore_file(path: Path) -> List[str]:
+def read_ignore_file(path: Path, root: Optional[Path] = None) -> List[str]:
+    base = root if root is not None else path.parent
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+        rel = path.relative_to(base)
+        lines = read_confined_bytes(base, rel, 1 * 1024 * 1024).decode("utf-8", errors="replace").splitlines()
+    except (OSError, ValueError):
         return []
     return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
@@ -450,7 +454,7 @@ def gitignore_covers(root: Path, rel: str) -> bool:
     for depth in range(len(parts)):
         base = "/".join(parts[:depth])
         sub = "/".join(parts[depth:])
-        for pat in read_ignore_file(root / base / ".gitignore" if base else root / ".gitignore"):
+        for pat in read_ignore_file(root / base / ".gitignore" if base else root / ".gitignore", root):
             if pat.startswith("!"):
                 if _matches(sub, [pat[1:]]):
                     ignored = False
@@ -469,18 +473,21 @@ def _display(path: Path, root: Path) -> str:
 class Project:
     def __init__(self, root: Path, excludes: Iterable[str] = (), max_bytes: int = DEFAULT_MAX_BYTES,
                  outer: Optional[Tuple[str, List[str]]] = None, single_file: Optional[Path] = None,
-                 prediscovered: Optional[Dict[str, Any]] = None, ignore_file: bool = True):
+                 prediscovered: Optional[Dict[str, Any]] = None, ignore_file: bool = True,
+                 ignore_lines: Optional[List[str]] = None):
         """`outer`: (this folder's path in an enclosing repository + "/", that repository's exclude patterns),
         for one package of a monorepo scanned on its own (see monorepo.py).
         `single_file`: when set, discover only that regular file inside `root`.
         `prediscovered`: pre-computed discovery snapshot reused by parallel worker processes.
-        `ignore_file`: read the repository's .vibeauditignore (False under --no-config)."""
+        `ignore_file`: read the repository's .vibeauditignore (False under --no-config).
+        `ignore_lines`: explicit ignore lines (for example from a base git revision), overriding disk .vibeauditignore."""
         self.root = root.resolve()
         self._base_excludes = list(excludes)
         self._outer = outer
         self.single_file: Optional[str] = single_file.name if single_file is not None else None
         self._prediscovered = prediscovered
         self.ignore_file = ignore_file
+        self.ignore_lines = list(ignore_lines) if ignore_lines is not None else None
         self.max_bytes = max_bytes
         self.is_git = False
         self.tracked: Set[str] = set()
@@ -530,7 +537,11 @@ class Project:
         return changed
 
     def _discover(self, previous: Optional[Dict[str, "SourceFile"]] = None) -> None:
-        self.excludes = self._base_excludes + (read_ignore_file(self.root / ".vibeauditignore") if self.ignore_file else []) + ["vibeaudit-report*"]
+        disk_ignore = (
+            self.ignore_lines if self.ignore_lines is not None
+            else (read_ignore_file(self.root / ".vibeauditignore", self.root) if self.ignore_file else [])
+        )
+        self.excludes = self._base_excludes + disk_ignore + ["vibeaudit-report*"]
         self.tracked, self.untracked, self.binary = set(), set(), set()
         self.files, self._by_rel = [], {}
         self.skipped_files = []
@@ -659,10 +670,8 @@ class Project:
             self._by_rel[rel] = sf
         # unsaved content for a file that does not exist yet (an agent about to write it): same rules as above
         for rel in sorted(set(self.overlays) - set(self._by_rel)):
-            parts = rel.split("/")
-            if (self.root / rel).exists() or any(p in SKIP_DIRS for p in parts[:-1]) or self._in_venv(parts) \
-                    or _matches(rel, self.excludes) or os.path.splitext(rel)[1].lower() in BINARY_EXTS:
-                continue  # on disk, but left out by the rules above
+            if self._skip_overlay_rel(rel):
+                continue  # on disk, unsafe path, or left out by the rules above
             overlay = self.overlays[rel]
             sig = ("overlay", len(overlay), hash(overlay))
             sf = previous.get(rel) if previous else None
@@ -671,6 +680,17 @@ class Project:
                 sf.signature, sf.overlay = sig, overlay
             self.files.append(sf)
             self._by_rel[rel] = sf
+
+    def _skip_overlay_rel(self, rel: str) -> bool:
+        parts = rel.split("/")
+        return (
+            not_relative(rel)
+            or (self.root / rel).exists()
+            or any(p in SKIP_DIRS for p in parts[:-1])
+            or self._in_venv(parts)
+            or _matches(rel, self.excludes)
+            or os.path.splitext(rel)[1].lower() in BINARY_EXTS
+        )
 
     def _in_venv(self, parts: List[str]) -> bool:
         """True when a parent folder is a Python virtual environment (it has pyvenv.cfg)."""

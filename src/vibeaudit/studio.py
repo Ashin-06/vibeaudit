@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
+from .store import loads_json
 
 HOST = "127.0.0.1"
 FLOW_RULES = {"BE001": "database", "BE010": "database", "BE002": "shell", "BE003": "code execution",
@@ -108,10 +109,10 @@ def build(res, project) -> Dict[str, Any]:
     from .report import DOMAINS, WEIGHTS
 
     gating_ids = {id(f) for f in res.gating}
-    findings = [dict(f.to_dict(), gating=id(f) in gating_ids) for f in res.findings]
+    findings: List[Dict[str, Any]] = [dict(f.to_dict(), gating=id(f) in gating_ids) for f in res.findings]
     by_file: Dict[str, List[dict]] = {}
     for f in findings:
-        by_file.setdefault(f["file"], []).append(f)
+        by_file.setdefault(str(f["file"]), []).append(f)
     from . import routematrix
 
     routes = routematrix.build(res.routes, project)
@@ -160,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
     port: int
     server_version = "vibeaudit-studio"
     sys_version = ""
+    timeout = 30.0
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class's name
         pass  # quiet: the console shows only the URL
@@ -181,6 +183,13 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         return host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
 
+    def _origin_ok(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and origin not in (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"):
+            return False
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        return not sfs or sfs in ("same-origin", "none")
+
     def _token_ok(self) -> bool:
         got = self.headers.get("X-Studio-Token") or ""
         return bool(got) and hmac.compare_digest(got.encode("utf-8", "replace"), self.token.encode())
@@ -194,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, resources.files("vibeaudit").joinpath("studio_assets", name).read_bytes(), ctype)
         if not url.path.startswith("/api/"):
             return self._json(404, {"error": "not found"})
+        if not self._origin_ok():
+            return self._json(403, {"error": "cross-origin request rejected"})
         if not self._token_ok():
             return self._json(403, {"error": "missing or wrong token"})
         try:
@@ -218,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if not self._host_ok():
             return self._json(403, {"error": "unexpected Host header"})
+        if not self._origin_ok():
+            return self._json(403, {"error": "cross-origin request rejected"})
         if not self._token_ok():
             return self._json(403, {"error": "missing or wrong token"})
         path = urlparse(self.path).path
@@ -232,9 +245,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, data)
 
     def _triage(self) -> None:
+        if self.headers.get("Transfer-Encoding"):
+            return self._json(400, {"error": "Transfer-Encoding is not supported"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(n).decode("utf-8")) if 0 < n <= 4096 else None
+            body = loads_json(self.rfile.read(n).decode("utf-8")) if 0 < n <= 4096 else None
         except (ValueError, UnicodeDecodeError):
             body = None
         if not isinstance(body, dict):
@@ -243,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         note, expires = body.get("note") or "", body.get("expires") or None
         ok_fp = isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)
         ok_exp = expires is None or (isinstance(expires, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires))
-        if not ok_fp or not ok_exp or not isinstance(note, str) or verdict not in ("false-positive", "confirmed", "accepted", "reopen"):
+        if not ok_fp or not ok_exp or not isinstance(note, str) or len(note) > 500 or verdict not in ("false-positive", "confirmed", "accepted", "reopen"):
             return self._json(400, {"error": "need fingerprint, verdict (false-positive, confirmed, accepted, reopen), "
                                              "optional note and expires (YYYY-MM-DD)"})
         try:

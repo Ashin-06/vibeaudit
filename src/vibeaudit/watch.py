@@ -83,7 +83,7 @@ def run(root: str, opts: Options, out: TextIO, interval: float = 1.0,
         added, _gone, took = w.scan()
         for f in sorted(added, key=lambda f: (f.file, f.line)):
             out.write(_line(f) + "\n")
-        out.write(f"vibeaudit: {len(w.findings)} findings in {w.project.root} ({took * 1000:.0f} ms). "
+        out.write(f"vibeaudit: {len(w.findings)} findings in {printable(str(w.project.root))} ({took * 1000:.0f} ms). "
                   f"Watching for changes; press Ctrl+C to stop.\n")
         out.flush()
         error = ""
@@ -93,7 +93,7 @@ def run(root: str, opts: Options, out: TextIO, interval: float = 1.0,
             if w.config_error != error:
                 error = w.config_error
                 if error:
-                    out.write(f"\nvibeaudit: {error} (still using the last good settings)\n")
+                    out.write(f"\nvibeaudit: {printable(error)} (still using the last good settings)\n")
                     out.flush()
             if not changed:
                 continue

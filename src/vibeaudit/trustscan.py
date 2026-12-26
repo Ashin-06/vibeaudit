@@ -273,8 +273,56 @@ MODEL_CLASS = re.compile(r"(?m)^class[ \t]+(\w+)[ \t]*\([^)\n]*(?:BaseModel|Sche
 FIELD = re.compile(r"(?m)^[ \t]+(\w+)[ \t]*:[^\n=]*(?:=|$)")
 DECIDES = re.compile(r"\bif\b|\belif\b|[=!]==?|\bin\b|\?|\w[ \t]*=[ \t]*[^=]")
 FORM_PARAM = re.compile(r"(?<!\w)(\w+)[ \t]*:[ \t]*[\w.\[\]| ]+=[ \t]*(?:Form|Query|Body|Header)[ \t]*\(")
-REQ_FIELD = re.compile(r"""(?:req|request)\s*\.\s*(?:body|query|form|args|json|data)\s*(?:\.\s*get\s*\(\s*['"]|\[\s*['"]|\.\s*)(\w+)""")
+BARE_TRUST_PARAM = re.compile(r"(?<!\w)(\w+)[ \t]*:[ \t]*[\w.\[\]| ]+(?:[ \t]*=[ \t]*(?![ \t]*(?:Depends|Security)\b)[^,\)\n]+)?")
+REQ_FIELD = re.compile(r"""(?:req|request)\s*\.\s*(?:body|query|form|args|json|data|headers)\s*(?:\.\s*get\s*\(\s*['"]|\[\s*['"]|\.\s*)([\w-]+)""")
 ADMIN_GATE = re.compile(r"(?i)permission|admin|superuser|require_role|has_role")
+LOGGING_LINE = re.compile(r"(?i)^[ \t]*(?:logger|logging|console)\s*\.\s*\w+[ \t]*\(|^[ \t]*print[ \t]*\(")
+CALL_ARG_USE = re.compile(
+    r"(?i)\b(?:evaluate|verify|check|authori[sz]e|route|classify|admit|allow|grant|score|run_?pipeline|process|analy[sz]e)\w*[ \t]*\([^)\n]*\bX\b"
+    r"|\b(?:channel|source_channel|role|trusted|verified|sensitivity)[ \t]*=[ \t]*X\b"
+)
+
+
+def _norm_trust_name(raw: str) -> str:
+    norm = raw.strip().replace("-", "_").lower()
+    return norm[2:] if norm.startswith("x_") else norm
+
+
+def _is_policy_use(line: str, expr: str) -> bool:
+    stripped = line.lstrip()
+    if stripped.startswith(("#", "//")) or LOGGING_LINE.search(line):
+        return False
+    replaced = line.replace(expr, "X", 1)
+    return bool(DECIDES.search(replaced) or CALL_ARG_USE.search(replaced))
+
+
+def _collect_client_trust_uses(r: Route, models: Dict[str, Set[str]]) -> List[Tuple[int, str, str]]:
+    uses: List[Tuple[int, str, str]] = []
+    if r.lang == "py":
+        sig_end = r.body.find(":\n", r.body.find("def "))
+        sig = r.body[:sig_end if sig_end > 0 else len(r.body)]
+        for name, model in re.findall(r"(\w+)[ \t]*:[ \t]*(\w+)", sig):
+            for fld in models.get(model, ()):
+                for m in re.finditer(r"\b" + re.escape(name) + r"\s*\.\s*" + re.escape(fld) + r"\b", r.body):
+                    uses.append((m.start(), fld, f"{name}.{fld}"))
+        seen_params: Set[str] = set()
+        for m in FORM_PARAM.finditer(sig):
+            if TRUST_NAME.match(m.group(1)):
+                seen_params.add(m.group(1))
+                for u in re.finditer(r"(?<![\w.])" + re.escape(m.group(1)) + r"\b", r.body[len(sig):]):
+                    uses.append((len(sig) + u.start(), m.group(1), m.group(1)))
+        for m in BARE_TRUST_PARAM.finditer(sig):
+            pname = m.group(1)
+            if pname in seen_params or pname in ("self", "cls", "request", "req") or not TRUST_NAME.match(pname):
+                continue
+            seen_params.add(pname)
+            for u in re.finditer(r"(?<![\w.])" + re.escape(pname) + r"\b", r.body[len(sig):]):
+                uses.append((len(sig) + u.start(), pname, pname))
+    for m in REQ_FIELD.finditer(r.body):
+        raw_fld = m.group(1)
+        if TRUST_NAME.match(raw_fld) or TRUST_NAME.match(_norm_trust_name(raw_fld)):
+            uses.append((m.start(), raw_fld, m.group(0)))
+    return sorted(uses)
 
 
 def _trust_models(project: Project) -> Dict[str, Set[str]]:
@@ -298,26 +346,9 @@ def client_trust_labels(project: Project, routes: List[Route], add: Add) -> None
     for r in routes:
         if (r.has_auth and ADMIN_GATE.search(r.body)) or on_sim_app(project, r):
             continue  # an admin choosing a role or label is the point of the route; a sandbox app plays both sides
-        # (offset in body, field) of each use of a client-supplied trust field
-        uses: List[Tuple[int, str, str]] = []
-        sig = ""
-        if r.lang == "py":
-            sig_end = r.body.find(":\n", r.body.find("def "))
-            sig = r.body[:sig_end if sig_end > 0 else len(r.body)]
-            for name, model in re.findall(r"(\w+)[ \t]*:[ \t]*(\w+)", sig):
-                for fld in models.get(model, ()):
-                    for m in re.finditer(r"\b" + re.escape(name) + r"\s*\.\s*" + re.escape(fld) + r"\b", r.body):
-                        uses.append((m.start(), fld, f"{name}.{fld}"))
-            for m in FORM_PARAM.finditer(sig):
-                if TRUST_NAME.match(m.group(1)):
-                    for u in re.finditer(r"(?<![\w.])" + re.escape(m.group(1)) + r"\b", r.body[len(sig):]):
-                        uses.append((len(sig) + u.start(), m.group(1), m.group(1)))
-        for m in REQ_FIELD.finditer(r.body):
-            if TRUST_NAME.match(m.group(1)):
-                uses.append((m.start(), m.group(1), m.group(0)))
-        for off, fld, expr in sorted(uses):
+        for off, fld, expr in _collect_client_trust_uses(r, models):
             line = r.body[r.body.rfind("\n", 0, off) + 1: (r.body.find("\n", off) + 1 or len(r.body) + 1) - 1]
-            if DECIDES.search(line.replace(expr, "X", 1)) and not line.lstrip().startswith(("#", "//")):
+            if _is_policy_use(line, expr):
                 add(r.file, _route_line(project, r, line), "TRUST003",
                     f"{'/'.join(r.methods)} {r.path} takes `{fld}` from the client (`{expr}`) and uses it in a decision: "
                     "the caller picks their own role, channel or trust level.")
@@ -338,8 +369,17 @@ ANNOUNCED_TOKEN = re.compile(r"(?i)^(?!\w*(?:SECRET|SIGN|HMAC|SALT|PEPPER|JWT|_K
 ANNOUNCED = re.compile(r"\bprint\s*\(|\blog(?:ger|ging)?\s*\.\s*(?:warning|warn|info)\s*\(")
 
 
-# a production guard that refuses to start: `if is_prod:` ... names the variables or `:memory:` ... `raise RuntimeError`
-PROD_IF = re.compile(r"(?im)^[ \t]*(?:if|elif)\b[^\n]*prod")
+# a production guard that refuses to start: `if is_prod:` / `if not is_dev:` / `if env not in ("dev", ...)` / `if strict_mode:` ... `raise RuntimeError`
+PROD_IF = re.compile(
+    r"(?im)^[ \t]*(?:if|elif)\b[^\n]*(?:"
+    r"prod"
+    r"|not[ \t]+(?:is_?)?(?:dev\w*|debug|local)\b"
+    r"|!=[ \t]*['\"](?:dev|development|test|local)['\"]"
+    r"|not[ \t]+in[ \t]*[({\[]['\"](?:dev|development|test|local)['\"]"
+    r"|\bstrict_?mode\b|\brequire_?keys\b"
+    r")"
+)
+REQ_COLLECTION = re.compile(r"(?im)^[ \t]*(?:REQUIRED_(?:PROD_)?(?:VARS|KEYS|ENVS|SECRETS))[ \t]*=[ \t]*[({\[]")
 EXITS = re.compile(r"\braise\b|\bsys\.exit\b|\bSystemExit\b|\bprocess\.exit\b|\bthrow\b")
 UPPER_NAME = re.compile(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
 
@@ -350,10 +390,18 @@ def fail_closed(project: Project) -> Tuple[Set[str], bool]:
     memory = False
     for f in _code(project):
         text = f.text or ""
+        collections: Dict[str, Set[str]] = {}
+        for cm in REQ_COLLECTION.finditer(text):
+            cname = cm.group(0).split("=")[0].strip()
+            snippet = text[cm.start():cm.start() + 600]
+            collections[cname] = set(UPPER_NAME.findall(snippet)) - {cname}
         for m in PROD_IF.finditer(text):
             window = "\n".join(text[m.start():m.start() + 6000].split("\n")[:40])
             if EXITS.search(window):
-                envs |= set(UPPER_NAME.findall(window))
+                found_names = set(UPPER_NAME.findall(window))
+                envs |= found_names
+                for cname in found_names & set(collections):
+                    envs |= collections[cname]
                 memory = memory or ":memory:" in window
     return envs, memory
 

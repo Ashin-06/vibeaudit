@@ -131,7 +131,11 @@ class Finding:
             return "unknown", f"reported by {self.source} without a confidence"
         if self.memory:
             return level, self.memory
-        return level, "static analysis" + (", by a rule whose precision is not established yet" if self.preview else "")
+        if self.preview:
+            return level, "static analysis, by a rule whose precision is not established yet"
+        if evidence_summary(self.evidence):
+            return level, "traced static data-flow analysis"
+        return level, "static analysis"
 
     def _exploitability(self) -> Tuple[str, str]:
         status = self.verification_status

@@ -4,7 +4,7 @@ everyone, whatever the migrations say. Only column names are reported, never row
 from __future__ import annotations
 
 import base64
-import json
+import math
 import re
 import time
 import urllib.error
@@ -13,6 +13,8 @@ import urllib.request
 from typing import Dict, List, Optional, Tuple
 
 from .model import Finding
+from .report import printable
+from .store import loads_json, open_no_redirect, validate_http_url
 
 # tables vibe-coded apps usually have; the project's own CREATE TABLE names are tried first
 COMMON_TABLES = [
@@ -35,7 +37,11 @@ PRIVATE_COLUMN = re.compile(r"(?i)e_?mail|phone|mobile|address|passw|token|secre
 def jwt_role(token: str) -> str:
     try:
         payload = token.split(".")[1]
-        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if len(payload) > 65536:
+            return ""
+        data = loads_json(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if not isinstance(data, dict):
+            return ""
         return str(data.get("role", ""))
     except (IndexError, ValueError):
         return ""
@@ -63,14 +69,19 @@ def discover(project) -> Tuple[Optional[str], Optional[str], List[str]]:
 
 class SupabaseProbe:
     def __init__(self, url: str, key: str, timeout: float = 8.0, rate: float = 5.0, max_requests: int = 120):
-        parts = urllib.parse.urlsplit(url.strip())
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
-            raise ValueError("the Supabase URL must be http(s) with a host and no credentials")
+        url = validate_http_url(url, allow_local_http=True)
+        if not isinstance(key, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+            raise ValueError("the Supabase key must not contain control characters")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(float(timeout)) or float(timeout) <= 0:
+            raise ValueError("timeout must be a positive finite number")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(float(rate)) or float(rate) <= 0:
+            raise ValueError("rate must be a positive finite number")
+        parts = urllib.parse.urlsplit(url)
         self.base = f"{parts.scheme}://{parts.netloc}"
         self.key = key
-        self.timeout = timeout
-        self.interval = 1.0 / max(0.1, rate)
-        self.left = max_requests
+        self.timeout = float(timeout)
+        self.interval = 1.0 / max(0.1, float(rate))
+        self.left = max(1, min(1000, int(max_requests)))
         self.last = 0.0
 
     def get(self, path: str) -> Tuple[int, object]:
@@ -85,9 +96,9 @@ class SupabaseProbe:
             "apikey": self.key, "Authorization": f"Bearer {self.key}", "Accept": "application/json",
             "User-Agent": "vibeaudit-probe"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - http(s) checked above
+            with open_no_redirect(req, timeout=self.timeout) as resp:  # noqa: S310 - http(s) checked above
                 body = resp.read(200_000)
-                return resp.status, json.loads(body.decode("utf-8", "replace") or "null")
+                return resp.status, loads_json(body.decode("utf-8", "replace") or "null")
         except urllib.error.HTTPError as e:
             return e.code, None
         except (urllib.error.URLError, OSError, ValueError):
@@ -105,8 +116,8 @@ class SupabaseProbe:
                 continue
             status, data = self.get(f"/rest/v1/{urllib.parse.quote(table)}?select=*&limit=1")
             if status == 200 and isinstance(data, list) and data and isinstance(data[0], dict):
-                cols = ", ".join(sorted(data[0])[:12])
-                private = sorted(c for c in data[0] if PRIVATE_COLUMN.search(c))
+                cols = ", ".join(printable(str(c)).replace("`", "'") for c in sorted(data[0])[:12])
+                private = [printable(str(c)).replace("`", "'") for c in sorted(c for c in data[0] if PRIVATE_COLUMN.search(str(c)))]
                 if private:
                     out.append(Finding("AUTH005", where, 0, f"Confirmed live: the public anon key can read rows of table "
                                        f"`{table}`, including {', '.join(private[:6])} (columns: {cols}). Enable Row Level "
@@ -119,7 +130,8 @@ class SupabaseProbe:
         if status == 200 and isinstance(data, list):
             for b in data:
                 if isinstance(b, dict) and b.get("public"):
-                    out.append(Finding("AUTH006", where, 0, f"Storage bucket `{b.get('name')}` is public: anyone with a "
+                    bname = printable(str(b.get("name", ""))).replace("`", "'")
+                    out.append(Finding("AUTH006", where, 0, f"Storage bucket `{bname}` is public: anyone with a "
                                        "file's path can download it without signing in.", "medium"))
         return out
 

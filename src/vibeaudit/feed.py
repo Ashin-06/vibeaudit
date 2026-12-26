@@ -19,14 +19,13 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
-import json
 import re
 import sys
 from importlib import resources
 from typing import Dict, List, Optional, Tuple
 
 from .bundle import norm
-from .store import cache_dir, loads_json, read_json
+from .store import cache_dir, loads_json, read_bounded_bytes, read_json
 
 FEED = "threat_feed.json"
 MAX_FEED_BYTES = 2_000_000
@@ -83,7 +82,7 @@ def verify(message: bytes, signature: bytes, key: dict) -> bool:
 # ------------------------------------------------------------------ the feed file
 def public_key() -> Optional[dict]:
     try:
-        key = json.loads(resources.files("vibeaudit").joinpath("data", "feed_key.json").read_text(encoding="utf-8"))
+        key = loads_json(resources.files("vibeaudit").joinpath("data", "feed_key.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None  # a build made before the key was set up: only the shipped data is used
     return key if isinstance(key, dict) and isinstance(key.get("n"), str) and isinstance(key.get("e"), int) else None
@@ -109,6 +108,10 @@ def open_feed(raw: bytes, key: Optional[dict] = None) -> dict:
         if doc["format"] != FORMAT or not isinstance(doc["version"], int) or isinstance(doc["version"], bool) or doc["version"] < 0:
             raise FeedError(f"unknown feed format {doc['format']!r}")
         _when(doc["expires"])
+        if "created" in doc:
+            if not isinstance(doc["created"], str):
+                raise FeedError("created must be an ISO timestamp string")
+            _when(doc["created"])
         check_data(doc["data"])
     except (ValueError, KeyError, TypeError) as e:
         raise FeedError(f"the feed's contents are not valid ({e})") from None
@@ -177,7 +180,7 @@ def _warn(msg: str) -> None:
 
 
 def shipped() -> dict:
-    return json.loads(resources.files("vibeaudit").joinpath("data", "threat_data.json").read_text(encoding="utf-8"))
+    return loads_json(resources.files("vibeaudit").joinpath("data", "threat_data.json").read_text(encoding="utf-8"))
 
 
 def cached() -> Optional[dict]:
@@ -186,8 +189,8 @@ def cached() -> Optional[dict]:
     if not path.is_file():  # only after `vibeaudit update` or a bundle import
         return None
     try:
-        doc = open_feed(path.read_bytes())
-    except (OSError, FeedError) as e:
+        doc = open_feed(read_bounded_bytes(path, MAX_FEED_BYTES))
+    except (OSError, ValueError, FeedError) as e:
         _warn(f"the threat feed {path} was not used ({e}); using the threat data shipped with vibeaudit")
         return None
     if expired(doc):
@@ -227,7 +230,7 @@ def disabled_rules() -> Dict[str, dict]:
 
 def state() -> dict:
     """The update preferences kept next to the installed feed (channel, frozen)."""
-    got = read_json(cache_dir() / "data" / STATE)
+    got = read_json(cache_dir() / "data" / STATE, reject_symlink=True)
     st = got if isinstance(got, dict) else {}
     channel, installed = st.get("channel"), st.get("installed_channel")
     return {"channel": channel if channel in CHANNELS else "stable", "frozen": st.get("frozen") is True,
@@ -240,8 +243,8 @@ def status() -> dict:
     st = state()
     doc = cached()
     try:
-        raw = (cache_dir() / "data" / FEED).read_bytes() if doc is not None else b""
-    except OSError:
+        raw = read_bounded_bytes(cache_dir() / "data" / FEED, MAX_FEED_BYTES) if doc is not None else b""
+    except (OSError, ValueError):
         doc = None
     if doc is not None:
         return {"source": "feed", "channel": st["installed_channel"] or st["channel"], "version": doc["version"], "created": doc.get("created"),

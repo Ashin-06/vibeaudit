@@ -146,6 +146,66 @@ def test_vector(sf: SourceFile, text: str, off: int) -> bool:
 
 
 _BARE_PUBLIC_CONFIG = re.compile(r"(?:^|/)(?:svelte|astro)\.config\.[cm]?[jt]s$")
+E2E_CONFIG_RE = re.compile(r"(?i)(?:^|/)(?:cypress|playwright|wdio)\.config\.[cm]?[jt]s$")
+OPENAPI_SPEC_RE = re.compile(r"(?i)(?:^|/)(?:openapi|swagger)[\w.-]*\.(?:json|ya?ml)$")
+_SERVER_JS_RE = re.compile(
+    r"(?i)(?:^|/)(?:api[-_]?server|server)\.[cm]?js$"
+    r"|\brequire\s*\(\s*['\"](?:express|fastify|koa|http|https)['\"]\s*\)"
+    r"|\bfrom\s+['\"](?:express|fastify|koa|node:http|node:https)['\"]"
+)
+
+
+def _is_server_only_code(sf: SourceFile, text: str) -> bool:
+    if sf.kind == "py":
+        return True
+    if sf.kind != "js":
+        return False
+    if re.search(r"^\s*['\"]use client['\"]", text[:600], re.M):
+        return False
+    if re.search(r"^\s*['\"]use server['\"]", text[:600], re.M):
+        return True
+    return bool(_SERVER_JS_RE.search(sf.rel) or _SERVER_JS_RE.search(text))
+
+
+_NON_SECRET_METRIC_NAME_RE = re.compile(r"(?i)tokens?_?per_?(?:sec|min|s)\b")
+_DOC_PATH_VAL_RE = re.compile(r"\.(?:md|mdx|rst|adoc)$", re.I)
+_CLARK_QNAME_RE = re.compile(r"^\{[A-Za-z][A-Za-z0-9:._-]*\}[a-z0-9._-]+$")
+_ALGOLIA_CONTEXT_RE = re.compile(r"(?i)\balgolia\b")
+_ALGOLIA_PAIR_RE = re.compile(r"\b(?:appId|indexName)\b")
+
+
+def _is_non_secret_generic_assign(name: str, val: str, text: str, start: int, end: int) -> bool:
+    if re.search(r"(?i)tokens?_?(?:count|limit|url|endpoint|type|name|usage)|max_?tokens?|tokenizer|csrf|_url$|_path$|_file$|_id$|_ids$|placeholder|label|hint|password_?hash|passwd_?hash|pwd_?hash|security_?stamp|concurrency_?stamp", name):
+        return True
+    if _NON_SECRET_METRIC_NAME_RE.search(name) or _DOC_PATH_VAL_RE.search(val) or _CLARK_QNAME_RE.match(val):
+        return True
+    if val.startswith(("$2a$", "$2b$", "$2y$", "$argon2", "$scrypt$", "pbkdf2_sha256$", "AQAAAA")):
+        return True
+    if val.startswith("AIza") and FIREBASE_CONTEXT.search(text[max(0, start - 600): end + 600]):
+        return True
+    if name.lower() in ("apikey", "api_key"):
+        window = text[max(0, start - 400): end + 400]
+        if _ALGOLIA_CONTEXT_RE.search(window) and _ALGOLIA_PAIR_RE.search(window):
+            return True
+    if "#{" in val or val.startswith("%env(") or (re.search(r"(?i)_(?:column|col|field|attribute|attr|table|header|param)s?$", name) and re.fullmatch(r"[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*", val)) or re.fullmatch(r"[\w:,.]+(?:\|[\w:,.]+)+", val) \
+            or re.fullmatch(r"crwdns\d+:\d+crwdne\d+:\d+", val):
+        return True
+    return False
+
+
+def _is_ignored_password_value(name: str, val: str) -> bool:
+    low = val.lower()
+    same = re.sub(r"[\W_]", "", low) == re.sub(r"[\W_]", "", name.lower())
+    if (" " in val or not val.isascii() or same or low in DEFAULT_PASSWORD_VALUES
+            or H.PLACEHOLDER.search(val) or re.match(r"^[\w.]+\(|^\$|^%|^\{", val)):
+        return True
+    if (name.lower() == "pass" and STATUS_WORD.match(val)) or re.fullmatch(r"[A-Z]{3,}(?:_[A-Z]+)*", val):
+        return True
+    return bool(
+        val.startswith("/")
+        or re.search(r"\\[swdSWD]|\(\?[imsx]|\[[^\]]+\][+*?]", val)
+        or re.fullmatch(r"[a-z]+(?:_[a-z]+)*_(?:password|passwd|pass)", val)
+    )
 
 
 class SecretScanner:
@@ -154,6 +214,10 @@ class SecretScanner:
         self.emit = emit
         # a bare PUBLIC_ prefix reaches the browser only in SvelteKit and Astro; compute once per scan (not O(N^2))
         self.bare_public = any(_BARE_PUBLIC_CONFIG.search(f.rel) for f in project.files)
+        self._client_public_env_names: set[str] = set()
+        for f in project.files:
+            if f.kind in ("js", "html") and f.raw_text and not _is_server_only_code(f, f.raw_text):
+                self._client_public_env_names.update(PUBLIC_ENV.findall(f.raw_text))
 
     def add(self, sf: SourceFile, rule: str, off: int, msg: str, secret: str = "", sev: str = "") -> None:
         line = sf.line_at(off)
@@ -176,7 +240,12 @@ class SecretScanner:
             # JWTs, passwords in database URLs); the heuristic ones would be noise in generated code
             bundle = sf.text is None or sf.rel.endswith(".min.js")
             # Files containing SECRET_KEY in Python may inspect cross-file production_overrides(); run directly.
-            cacheable = use_cache and not (sf.kind == "py" and "SECRET_KEY" in text)
+            # Server-side files with PUBLIC_ENV may inspect cross-file client references; run directly.
+            cacheable = (
+                use_cache
+                and not (sf.kind == "py" and "SECRET_KEY" in text)
+                and not (sf.kind in ("py", "js") and _is_server_only_code(sf, text) and PUBLIC_ENV.search(text))
+            )
             if cacheable:
                 key = scancache.secret_file_key(sf, text, bundle, self.bare_public)
                 cached_items = cache.get(key)
@@ -202,16 +271,7 @@ class SecretScanner:
         if dirty:
             scancache.save_secret_cache(cache)
 
-    def scan_file(self, sf: SourceFile, text: str, bundle: bool = False) -> None:
-        seen_lines = set()
-
-        def once(off: int) -> bool:
-            line = sf.line_at(off)
-            if line in seen_lines:
-                return False
-            seen_lines.add(line)
-            return True
-
+    def _scan_provider_keys(self, sf: SourceFile, text: str, once: Any) -> None:
         for label, rx in PROVIDER_KEYS:
             for m in finditer(rx, text):
                 secret = m.group(1) if m.groups() else m.group(0)
@@ -226,15 +286,13 @@ class SecretScanner:
                 if label == "Mailgun API key" and not re.search(r"(?i)mailgun", text):
                     continue
                 if test_vector(sf, text, m.start()):
-                    once(m.start())  # no generic secret rule on that line either
-                    continue  # a sample key in the tests of a secret scanner or redactor
+                    once(m.start())
+                    continue
                 if once(m.start()):
-                    sev = ""
-                    if label == "AWS access key id" and not AWS_SECRET.search(text):
-                        sev = "medium"  # the id alone cannot sign requests; still worth removing
+                    sev = "medium" if (label == "AWS access key id" and not AWS_SECRET.search(text)) else ""
                     self.add(sf, "SEC001", m.start(), f"{label} committed in source.", secret, sev)
-        # keys in test code are generated fixtures; a real key sits in deploy, cert or sample-server paths
-        # Rust: anything after the first `#[cfg(test)]` is treated as test code, since test modules go at the end
+
+    def _scan_keys_and_urls(self, sf: SourceFile, text: str, once: Any) -> None:
         test_from = text.find("#[cfg(test)]") if sf.rel.endswith(".rs") else -1
         key_in_tests = sf.is_test or bool(re.search(r"(?:^|/)(?:api|unit|integration)tests?/", sf.rel))
         for m in finditer(PRIVATE_KEY, text):
@@ -244,111 +302,126 @@ class SecretScanner:
             body = window.split("-----END", 1)[0]
             if re.search(r"(?i)\.\.\.|example|your|redacted|fake|dummy|placeholder", window[:60]) or len(window.strip()) < 40 \
                     or ("-----END" in window and len(re.findall(r"[A-Za-z0-9+/=]", body)) < 40):
-                continue  # a placeholder (`...PRIVATE KEY-----\n123...-----END`), not a key
+                continue
             if once(m.start()):
                 self.add(sf, "SEC002", m.start(), "Private key committed in source.")
         for m in finditer(JWT, text):
             if _jwt_role(m.group(1)) == "service_role" and once(m.start()):
                 self.add(sf, "SEC009", m.start(), "Supabase service_role JWT committed in source.", m.group(0))
         for m in finditer(DB_URL, text):
-            pw, host = m.group(2), m.group(3).rsplit("@", 1)[-1]  # user:p@ss@127.0.0.1: the host follows the last @
+            pw, host = m.group(2), m.group(3).rsplit("@", 1)[-1]
             if "." not in host or host.startswith(("127.", "0.0.0.0")) or host == "localhost":  # noqa: S104 - placeholder loopback check
                 continue
             if H.PLACEHOLDER.search(pw) or pw.lower() in ("password", "pass", "postgres", "secret", "root", "admin", "user", "changeme", "pw"):
                 continue
             if once(m.start()):
                 self.add(sf, "SEC005", m.start(), f"Connection string for {host} includes a password.", pw)
-        is_doc = sf.rel.lower().endswith(DOC_EXTS)
-        if sf.is_test or is_doc or bundle:
-            return
-        public_lines = set()
+
+    def _skip_public_env(self, sf: SourceFile, var_name: str, text: str, end_pos: int) -> bool:
+        if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|MEASUREMENT|_PK_|PK_LIVE|PK_TEST", var_name):
+            return True
+        if var_name.startswith("PUBLIC_") and not self.bare_public:
+            return True
+        if sf.kind == "workflow" and "_TEST_" in var_name:
+            return True
+        if sf.kind in ("py", "js") and _is_server_only_code(sf, text) and var_name not in self._client_public_env_names:
+            return True
+        return bool(re.match(r"""[ \t]*=[ \t]*(?:null|""|''|)[ \t]*(?:#[^\n]*)?(?:\n|$)""", text[end_pos:end_pos + 200]))
+
+    def _scan_public_and_signing(self, sf: SourceFile, text: str, code: str, once: Any) -> None:
+        public_lines: set = set()
         for m in finditer(PUBLIC_ENV, text):
-            if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|MEASUREMENT|_PK_|PK_LIVE|PK_TEST", m.group(0)):
+            var_name = m.group(0)
+            if self._skip_public_env(sf, var_name, text, m.end()):
                 continue
-            if m.group(0).startswith("PUBLIC_") and not self.bare_public:
-                continue  # Laravel's PUBLIC_AWS_* (the public disk) stays on the server
-            if re.match(r"""[ \t]*=[ \t]*(?:null|""|''|)[ \t]*(?:#[^\n]*)?(?:\n|$)""", text[m.end():m.end() + 200]):
-                continue  # declared empty
             line = sf.line_at(m.start())
             if line not in public_lines:
                 public_lines.add(line)
-                self.add(sf, "SEC008", m.start(), f"{m.group(0)} is a public (browser-exposed) variable but holds a secret.")
-        code = self._code(sf, text)
+                self.add(sf, "SEC008", m.start(), f"{var_name} is a public (browser-exposed) variable but holds a secret.")
         views = sf.cache.get("views")
         bare = getattr(views, "bare", None) if sf.kind in ("py", "js", "html") else None
         for rx in SIGNING_LITERAL:
             for m in finditer(rx, code):
                 if bare is not None and len(bare) == len(code) and not bare[m.start()].strip():
-                    continue  # inside a string: an error message naming cookieParser("secret"), not a call
+                    continue
                 if rx is SESSION_CALL and sf.kind not in ("js", "html"):
-                    continue  # express-session and cookie-parser are JavaScript; PHP/Rust session("x") reads or builds
+                    continue
                 val = m.group(1)
                 if re.fullmatch(r"\s*(?:\{\{.*\}\}|\{%.*%\}|\$\{\w+\})\s*", val):
-                    continue  # a template placeholder ({{cookiecutter.secret_key}}) filled in when the project is generated
+                    continue
                 if H.PLACEHOLDER.search(val) and not re.search(r"(?i)changeme|change_me|secret|dev|insecure", val):
                     continue
                 if sf.kind == "py" and m.group(0).startswith("SECRET_KEY") and production_overrides(self.p, sf.rel, "SECRET_KEY"):
-                    once(m.start())  # base.py / dev.py key that production.py replaces: no other secret rule either
+                    once(m.start())
                     continue
                 if once(m.start()):
                     self.add(sf, "SEC004", m.start(), "Session/JWT signing secret is hard-coded.", val if len(val) > 8 else "")
         for rx in SIGNING_FALLBACK:
             for m in finditer(rx, code):
-                if sf.is_one_off:
-                    continue  # a local helper script with a development default
-                if once(m.start()):
+                if not sf.is_one_off and once(m.start()):
                     self.add(sf, "SEC004", m.start(), "Signing secret falls back to a hard-coded default when the env var is missing.", "", "medium")
+
+    def _scan_env_file(self, sf: SourceFile, text: str, once: Any) -> None:
+        if ENV_EXAMPLE_RE.search(sf.rel) or re.search(r"\.erb$|\.demo$", sf.rel, re.I):
+            return
+        for m in finditer(ENV_LINE, text):
+            if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|_PK\b|MEASUREMENT", m.group(1)) \
+                    or re.match(r"(?:[a-z]+_)?pub_|pk_(?:live|test)_", m.group(2)):
+                continue
+            jwt = JWT.match(m.group(2))
+            if (jwt and _jwt_role(jwt.group(1)) in ("anon", None)) or H.PLACEHOLDER.search(m.group(2)):
+                continue
+            if H.looks_random(m.group(2)) and once(m.start()):
+                self.add(sf, "SEC003", m.start(), f"{m.group(1)} has a real-looking value.", m.group(2))
+
+    def _scan_passwords_and_generic(self, sf: SourceFile, text: str, code: str, once: Any) -> None:
         if sf.kind == "env":
-            for m in finditer(ENV_LINE, text):
-                if re.search(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|_PK\b|MEASUREMENT", m.group(1)) \
-                        or re.match(r"(?:[a-z]+_)?pub_|pk_(?:live|test)_", m.group(2)):
-                    continue  # keys that are designed to be public (ck_pub_..., pk_live_...)
-                jwt = JWT.match(m.group(2))
-                if jwt and _jwt_role(jwt.group(1)) in ("anon", None):
-                    continue
-                if H.looks_random(m.group(2)) and once(m.start()):
-                    self.add(sf, "SEC003", m.start(), f"{m.group(1)} has a real-looking value.", m.group(2))
-        elif sf.kind in ("py", "js", "go", "html", "json", "yaml", "compose", "docker", "other", "workflow") and not ENV_EXAMPLE_RE.search(sf.rel):
-            if sf.kind in ("py", "js") and not sf.is_one_off:  # seed scripts create demo users on purpose
-                for m in finditer(PASSWORD_ASSIGN, code):
-                    name, val = m.group(1), m.group(2)
-                    low = val.lower()
-                    same = re.sub(r"[\W_]", "", low) == re.sub(r"[\W_]", "", name.lower())
-                    # a message ("Password is required", or the same in Chinese or Japanese, which has no spaces)
-                    if (" " in val or not val.isascii() or same or low in DEFAULT_PASSWORD_VALUES
-                            or H.PLACEHOLDER.search(val) or re.match(r"^[\w.]+\(|^\$|^%|^\{", val)):
-                        continue
-                    # a status verdict (`ok ? "PASS" : "FAIL"`, `{"PASS": "green"}`) or an enum label
-                    # (`{"password": "SECRET"}`, a type the redactor assigns), not a credential
-                    if (name.lower() == "pass" and STATUS_WORD.match(val)) or re.fullmatch(r"[A-Z]{3,}(?:_[A-Z]+)*", val):
-                        continue
-                    if once(m.start()):
-                        self.add(sf, "SEC011", m.start(), f"`{name}` is a hard-coded password.", val)
-            # translation files hold UI strings, in any script (Laravel resources/lang/ja/..., Symfony translations/)
-            translations = bool(re.search(r"(?:^|/)(?:lang|locales?|translations|i18n)/", sf.rel))
-            php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
-            assigns = [] if translations else list(finditer(GENERIC_ASSIGN, code if sf.kind in ("py", "js") or php or sf.rel.endswith(".rb") else text))
-            # in a JSON file, a key with a random-looking value five or more times is a list of records (recorded API
-            # responses, an OpenAPI example repeated per schema), not a credential
-            counts: Dict[str, int] = {}
-            for m in assigns:
-                if sf.kind == "json" and H.looks_random(m.group(2)):
-                    counts[m.group(1)] = counts.get(m.group(1), 0) + 1
-            for m in assigns:
+            self._scan_env_file(sf, text, once)
+            return
+        if sf.kind not in ("py", "js", "go", "html", "json", "yaml", "compose", "docker", "other", "workflow") or ENV_EXAMPLE_RE.search(sf.rel):
+            return
+        if sf.kind in ("py", "js") and not sf.is_one_off and not E2E_CONFIG_RE.search(sf.rel):
+            for m in finditer(PASSWORD_ASSIGN, code):
                 name, val = m.group(1), m.group(2)
-                if counts.get(name, 0) >= 5:
-                    continue
-                if re.search(r"(?i)tokens?_?(?:count|limit|url|endpoint|type|name|usage)|max_?tokens?|tokenizer|csrf|_url$|_path$|_file$|_id$|_ids$|placeholder|label|hint", name):
-                    continue
-                if val.startswith("AIza") and FIREBASE_CONTEXT.search(text[max(0, m.start() - 600): m.end() + 600]):
-                    continue
-                # not secrets: a column or key name (`google2fa_secret`), Laravel validation rules
-                # (`required|min:8|confirmed`), a Crowdin translation placeholder (`crwdns6798:0crwdne6798:0`)
-                if "#{" in val or val.startswith("%env(") or (re.search(r"(?i)_(?:column|col|field|attribute|attr|table|header|param)s?$", name) and re.fullmatch(r"[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*", val)) or re.fullmatch(r"[\w:,.]+(?:\|[\w:,.]+)+", val) \
-                        or re.fullmatch(r"crwdns\d+:\d+crwdne\d+:\d+", val):
-                    continue
-                if H.looks_random(val) and once(m.start()):
-                    self.add(sf, "SEC003", m.start(), f"`{name}` is assigned a real-looking secret.", val)
+                if not _is_ignored_password_value(name, val) and once(m.start()):
+                    self.add(sf, "SEC011", m.start(), f"`{name}` is a hard-coded password.", val)
+        translations = bool(re.search(r"(?:^|/)(?:lang|locales?|translations|i18n)/", sf.rel))
+        openapi_spec = sf.kind in ("json", "yaml") and bool(OPENAPI_SPEC_RE.search(sf.rel))
+        php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
+        is_template = sf.rel.lower().endswith((".twig", ".blade.php", ".html", ".htm"))
+        src_for_generic = (
+            blank_html_code_blocks(text) if is_template
+            else (code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text)
+        )
+        assigns = [] if (translations or openapi_spec) else list(finditer(GENERIC_ASSIGN, src_for_generic))
+        counts: Dict[str, int] = {}
+        for m in assigns:
+            if sf.kind == "json" and H.looks_random(m.group(2)):
+                counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+        for m in assigns:
+            name, val = m.group(1), m.group(2)
+            if counts.get(name, 0) >= 5 or _is_non_secret_generic_assign(name, val, text, m.start(), m.end()):
+                continue
+            if H.looks_random(val) and once(m.start()):
+                self.add(sf, "SEC003", m.start(), f"`{name}` is assigned a real-looking secret.", val)
+
+    def scan_file(self, sf: SourceFile, text: str, bundle: bool = False) -> None:
+        seen_lines: set = set()
+
+        def once(off: int) -> bool:
+            line = sf.line_at(off)
+            if line in seen_lines:
+                return False
+            seen_lines.add(line)
+            return True
+
+        self._scan_provider_keys(sf, text, once)
+        self._scan_keys_and_urls(sf, text, once)
+        if sf.is_test or sf.rel.lower().endswith(DOC_EXTS) or bundle:
+            return
+        code = self._code(sf, text)
+        self._scan_public_and_signing(sf, text, code, once)
+        self._scan_passwords_and_generic(sf, text, code, once)
 
     @staticmethod
     def _code(sf: SourceFile, text: str) -> str:
@@ -376,6 +449,12 @@ class SecretScanner:
                 from .rubyscan import ruby_code  # Ruby: `# config.secret_key = '...'` in a generated initializer
 
                 return cast(str, sf.cache.get("ruby_code") or ruby_code(text))
+            elif sf.rel.endswith(".rs"):
+                from .rustscan import rust_views, without_test_modules
+
+                rv = sf.cache.get("rust_views") or rust_views(text)
+                sf.cache["rust_views"] = rv
+                return without_test_modules(rv.code, rv.bare)
             else:
                 return text
             sf.cache["views"] = v
@@ -411,6 +490,8 @@ def scan_git_history(
     import threading
     from pathlib import Path
 
+    from .store import popen_git
+
     repo = Path(root)
     limit = max(1, int(max_commits))
     byte_cap = max(1, int(HISTORY_MAX_BYTES if max_bytes is None else max_bytes))
@@ -429,10 +510,7 @@ def scan_git_history(
         info["status"] = "not_git"
         return info
     try:
-        proc = subprocess.Popen(  # noqa: S603 - fixed git invocation
-            ["git", "-C", str(repo), "log", f"-n{limit + 1}", "-p", "--no-color", "--unified=0", "--diff-filter=AM"],  # noqa: S607
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
+        proc = popen_git(["log", f"-n{limit + 1}", "-p", "--no-color", "--unified=0", "--diff-filter=AM"], repo=repo)
     except OSError:
         info["status"] = "git_error"
         return info

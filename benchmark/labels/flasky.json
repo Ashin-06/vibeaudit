@@ -19,6 +19,14 @@
    "reason": "The password login, password change and reset request have no rate limit."
   },
   {
+   "rule": "BE008",
+   "file": "app/auth/views.py",
+   "line": 40,
+   "fingerprint": "c3436d0d2e6a128c90f64405868c8f6d",
+   "verdict": "tp",
+   "reason": "The next guard only checks next.startswith('/'), so a protocol-relative value like //evil.com bypasses the fallback and redirects off-site."
+  },
+  {
    "rule": "AUTH010",
    "file": "app/auth/views.py",
    "line": 95,

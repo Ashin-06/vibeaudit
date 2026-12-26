@@ -9,17 +9,19 @@ docs/SELF_UPDATE.md."""
 from __future__ import annotations
 
 import gzip
-import time
+import io
 import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from importlib import resources
 from typing import Callable, Dict, List, Optional
 
-from .store import cache_dir, validate_http_url, write_atomic, write_json
+from .store import cache_dir, open_no_redirect, read_bounded_bytes, validate_http_url, write_atomic, write_json
 
 DATA_URL = os.environ.get("VIBEAUDIT_DATA_URL", "https://raw.githubusercontent.com/Ashin-06/vibeaudit/main/src/vibeaudit/data/")
 FEED_BASE = "https://raw.githubusercontent.com/Ashin-06/vibeaudit/threat-feed/"
@@ -32,12 +34,17 @@ def feed_url(channel: str) -> str:
     return os.environ.get("VIBEAUDIT_FEED_URL") or f"{FEED_BASE}{channel}/threat_feed.json"
 REPO_URL = "git+https://github.com/Ashin-06/vibeaudit.git"
 MAX_BYTES = 10_000_000
+MAX_UNCOMPRESSED_TOP = 25 * 1024 * 1024
 PACKAGE_NAME = re.compile(r"(?i)[@a-z0-9][\w.@/-]{0,213}")
 MODEL_ID = re.compile(r"(?i)[a-z0-9][a-z0-9.@:_-]{1,80}\*?")
 
 
 def _names(data: bytes) -> List[str]:
-    return gzip.decompress(data).decode("utf-8").split()
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+        raw = gz.read(MAX_UNCOMPRESSED_TOP + 1)
+    if len(raw) > MAX_UNCOMPRESSED_TOP:
+        raise ValueError("decompressed package list exceeds size limit")
+    return raw.decode("utf-8").split()
 
 
 def _valid_top(data: bytes) -> bool:
@@ -70,24 +77,25 @@ def data_bytes(name: str) -> bytes:
     path = cache_dir() / "data" / name
     if path.is_file():  # only after `vibeaudit update`
         try:
-            data = path.read_bytes()
+            data = read_bounded_bytes(path, MAX_BYTES)
             if FILES[name](data):
                 return data
-        except OSError:
-            pass  # an unreadable refreshed copy falls back to the shipped one below
+        except (OSError, ValueError):
+            pass  # an unreadable or oversized refreshed copy falls back to the shipped one below
     return resources.files("vibeaudit").joinpath("data", name).read_bytes()
 
 
 def _download(url: str) -> bytes:
     headers = {"User-Agent": "vibeaudit-update"}
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    if token and url.startswith("https://raw.githubusercontent.com/"):
-        headers["Authorization"] = f"token {token}"  # needed while the repository is private
     try:
-        validate_http_url(url)
+        url = validate_http_url(url)
     except ValueError as e:
         raise ValueError(str(e)) from None
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310 - scheme validated above
+    parts = urllib.parse.urlsplit(url)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and parts.scheme.lower() == "https" and (parts.hostname or "").lower() == "raw.githubusercontent.com":
+        headers["Authorization"] = f"token {token}"  # strict host check + no-redirect below protect token
+    with open_no_redirect(urllib.request.Request(url, headers=headers), timeout=30, allow_private=False) as resp:  # noqa: S310 - scheme validated above
         data = resp.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("file is too large")
@@ -152,22 +160,22 @@ def _update_feed(log: Callable[[str], None], fetch: Callable[[str], bytes]) -> i
         return 1
     path = cache_dir() / "data" / feed.FEED
     try:
-        old = path.read_bytes() if path.is_file() else None
-    except OSError:
+        old = read_bounded_bytes(path, feed.MAX_FEED_BYTES) if path.is_file() else None
+    except (OSError, ValueError):
         old = None
     if old == raw:
         try:
             os.utime(path)  # counts as checked, for the once-a-day refresh at scan start
         except OSError:
             pass
-        log(f"{feed.FEED}: already up to date ({st['channel']}, signed {doc['created'][:10]})")
+        log(f"{feed.FEED}: already up to date ({st['channel']}, signed {str(doc.get('created') or '')[:10]})")
         return 0
     if (old is not None and not write_atomic(path.parent / PREVIOUS, old)) or not write_atomic(path, raw) \
             or not set_state(installed_channel=st["channel"]):
         log(f"{feed.FEED}: could not write to {cache_dir() / 'data'}")
         return 1
     d = doc["data"]
-    log(f"{feed.FEED}: updated from {st['channel']} (signed {doc['created'][:10]}, {len(d.get('slopsquatted', []))} slopsquatted "
+    log(f"{feed.FEED}: updated from {st['channel']} (signed {str(doc.get('created') or '')[:10]}, {len(d.get('slopsquatted', []))} slopsquatted "
         f"names, {len(d.get('model_sunsets', []))} model sunsets, {len(d.get('prompt_injection', []))} injection patterns, "
         f"{len(d.get('disabled_rules', []))} disabled rules)")
     return 0
@@ -192,9 +200,9 @@ def rollback_feed(log: Callable[[str], None]) -> int:
         log(f"{feed.FEED}: no previous feed to roll back to")
         return 1
     try:
-        raw = prev.read_bytes()
+        raw = read_bounded_bytes(prev, feed.MAX_FEED_BYTES)
         doc = feed.open_feed(raw)
-    except (OSError, feed.FeedError) as e:
+    except (OSError, ValueError, feed.FeedError) as e:
         log(f"{feed.FEED}: the previous feed was rejected ({e}); nothing changed")
         return 1
     if feed.expired(doc):
@@ -230,4 +238,4 @@ def update_self(log: Callable[[str], None], run: Optional[Callable[..., int]] = 
     """Upgrade the installed package from the repository with pip."""
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", REPO_URL]
     log("running: " + " ".join(cmd))
-    return (run or (lambda c: subprocess.call(c)))(cmd)  # noqa: S603 - fixed argument list
+    return (run or (lambda c: subprocess.run(c, stdin=subprocess.DEVNULL, timeout=300, check=False).returncode))(cmd)  # noqa: S603 - fixed argument list

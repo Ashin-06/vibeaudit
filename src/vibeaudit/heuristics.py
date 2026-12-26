@@ -78,7 +78,7 @@ OWNERSHIP_EVIDENCE = re.compile(
     r"|\.user\s*[?!]?\s*\.\s*(?:id|_id|sub)\b|session\s*\.\s*user|auth\s*\.\s*uid|\buid\b|\btenant|\borg_?id\b"
     r"|\baccount_?id\b|\bsub\b"
     # Java and Kotlin: user.getId(), principal.getName(), jwtPayload.getUserId(), userService.currentUser(), canWriteArticle(user, a)
-    r"|\b(?:user|principal|currentUser|authentication)\s*\.\s*get(?:Id|Name|Username)\s*\(|\.\s*(?:getUserId|currentUser)\s*\(|\bcan(?:Write|Edit|Delete|Modify|Update|Access)\w{0,30}\s*\("
+    r"|\b(?:user|principal|currentUser|authentication)\s*\.\s*get(?:Id|Name|Username)\s*\(|\.\s*(?:getUserId|currentUser|getApi[Kk]ey)\s*\(|\bcan(?:Write|Edit|Delete|Modify|Update|Access)\w{0,30}\s*\("
     r"|\bis_?owner\w{0,20}\s*\("
     # PHP: BookStack's findVisibleByIdOrFail() / deleteForCurrentUser() scope the record to what the caller may see
     r"|\bfind_?visible\w*\s*\(|for_?current_?user\w*\s*\(|for_?user\s*\(\s*(?:\$?(?:current_?)?user\b|auth\s*\()"
@@ -92,7 +92,7 @@ OWNERSHIP_EVIDENCE = re.compile(
     # `@message.author_user_id == @user.id`, `@story.is_editable_by_user?(@user)`
     r"|\b\w{1,40}_user_id\s*[!=]=|\b\w{0,40}(?:editable|deletable|owned|accessible|viewable|modifiable)_by\w{0,20}\?"
     # Rails filters that stop a caller who may not change the record: `before_action :ensure_editable`
-    r"|\bensure_(?:editable|current_user|owner\w{0,20}|can_\w{1,40}|access\w{0,20})\b|\.\s*editable\?)"
+    r"|\bensure_(?:editable|current_user|owner\w{0,20}|can_\w{1,40}|access\w{0,20})\b|\bbefore_action\s+:authorize_\w+|\.\s*editable\?)"
 )
 # a reset that needs a signed, emailed token, or a route that takes no credential: nothing to guess or rate-limit
 TOKEN_RESET = re.compile(r"(?i)verify\w*token\w*\s*\(|[<{:]token\b")
@@ -101,7 +101,7 @@ CREDENTIAL_INPUT = re.compile(r"(?i)password|passwd|\botp\b|\bcode\b|e-?mail|use
 
 PUBLIC_PATH = re.compile(
     r"(?i)(?:^|[/_.\-\s])(?:login|logout|signin|sign-in|sign_in|signup|sign-up|sign_up|register|auth|oauth|token|refresh"
-    r"|sessions?|health|healthz|ready|readyz|live|livez|ping|status|version|webhooks?|callback|public|forgot|reset"
+    r"|sessions?|health|healthz|ready|readyz|live|livez|ping|status|version|webhooks?|callback|public|forgot(?:pw|pass(?:word)?)?|reset(?:pw|pass(?:word)?)?|first[-_]?runs?"
     r"|verify|confirm|resets|passwordresets?|csrf|contact|subscribe|unsubscribe|newsletter|waitlist|feedback|track|analytics|og|robots"
     r"|sitemap|metrics|nextauth|saml|acs)(?:$|[/_.\-\s\[{<:])"
 )
@@ -186,8 +186,8 @@ JSON_MODE = re.compile(
 )
 
 PLACEHOLDER = re.compile(
-    r"(?i)your|example|xxx|\*\*\*|placeholder|changeme|change_me|replace|dummy|fake|sample|redacted|insert|todo"
-    r"|<[^<>]{0,100}>|\$\{|\{\{|%\(|^\$|process\.env|import\.meta|os\.environ|getenv|0000000000|1234567890|abcdef"
+    r"(?i)your|example|xxx|\*\*\*|placeholder|changeme|change_me|change[-_]?this|replace[-_]?with|someRandomString|replace|dummy|fake|sample|redacted|insert|todo"
+    r"|<[^<>]{0,100}>|<%[=\-]?|\$\{|\{\{|%\(|^\$|process\.env|import\.meta|os\.environ|getenv|0000000000|1234567890|abcdef"
     r"|lorem|test_?key|mock|not.?real|my_?(?:api|secret)|_here\b|\.\.\.|^sk-\.+$|^none$|^null$|^env\(|^\$\(|^vault:|changethis"
     r"|honeytoken|canarytoken"  # bait planted on purpose to catch exfiltration
 )
@@ -287,13 +287,35 @@ def _skip_quantifier(pattern: str, pos: int) -> Tuple[bool, bool, int]:
             if "," in body:
                 lo, hi = body.split(",", 1)
                 mult = not hi.strip() or (hi.strip().isdigit() and int(hi.strip()) > max(1, int(lo.strip() or "0")))
-            elif body.strip().isdigit() and int(body.strip()) > 1:
-                mult = True
             nxt = close + 1
             if nxt < n and pattern[nxt] in ("?", "+"):
                 nxt += 1
             return True, mult, nxt
     return False, False, pos
+
+
+def _quantifier_repeats_multiple(pattern: str, start: int, end: int, has_q: bool, mult: bool) -> bool:
+    if mult:
+        return True
+    if not has_q:
+        return False
+    seg = pattern[start:end].rstrip("?+").strip()
+    if seg.startswith("{") and seg.endswith("}"):
+        body = seg[1:-1].strip()
+        return body.isdigit() and int(body) > 1
+    return False
+
+
+def _apply_atom_quantifier(frame: List[bool], pattern: str, atom_end: int) -> int:
+    has_q, mult, end_q = _skip_quantifier(pattern, atom_end)
+    if not has_q:
+        frame[1] = True
+        return atom_end
+    if mult:
+        frame[0] = True
+    elif pattern[atom_end:atom_end + 1] == "{":
+        frame[1] = True
+    return end_q
 
 
 def has_nested_quantifier(pattern: str) -> bool:
@@ -331,7 +353,7 @@ def has_nested_quantifier(pattern: str) -> bool:
                 ambiguous = cur[2] or (cur[0] and not cur[1])
                 has_any_quant = ambiguous or cur[0]
                 has_q, mult, end_q = _skip_quantifier(pattern, i + 1)
-                if mult and ambiguous:
+                if _quantifier_repeats_multiple(pattern, i + 1, end_q, has_q, mult) and ambiguous:
                     return True
                 if has_any_quant or mult:
                     stack[-1][0] = True
@@ -359,12 +381,5 @@ def has_nested_quantifier(pattern: str) -> bool:
             atom_end = j
         else:
             atom_end = i + 1
-        has_q, mult, end_q = _skip_quantifier(pattern, atom_end)
-        if has_q:
-            if mult:
-                stack[-1][0] = True
-            i = end_q
-        else:
-            stack[-1][1] = True
-            i = atom_end
+        i = _apply_atom_quantifier(stack[-1], pattern, atom_end)
     return False

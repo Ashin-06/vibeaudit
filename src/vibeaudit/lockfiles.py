@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from . import deps as D
 from .files import Project, SourceFile, file_signature
+from .store import read_bounded_bytes
 
 HASH_HEX = {"md5": 32, "sha1": 40, "sha256": 64, "sha384": 96, "sha512": 128}
 EXACT = re.compile(r"v?\d[\w.+-]*")
@@ -651,10 +652,10 @@ def source_kind(url: str) -> str:
 
 def read(path: Path) -> str:
     try:
-        if not file_signature(path) or path.stat().st_size > D.MAX_LOCK_BYTES:
+        if not file_signature(path):
             return ""
-        return path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
-    except OSError:
+        return read_bounded_bytes(path, D.MAX_LOCK_BYTES).decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    except (OSError, ValueError):
         return ""
 
 

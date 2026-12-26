@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .fix import JS_FIX_EXTS, Change, Plan
+from .mcp_probe import printable
 from .rules import RULES
+from .store import _validate_rel_parts, loads_json, read_confined_bytes, verify_confined_path, write_atomic
 
 MARKER = "VIBEAUDIT-REGRESSION"
 RUN_TIMEOUT = 180
@@ -129,10 +131,12 @@ def _test_dir(root: Path, names: Sequence[str]) -> str:
 def js_runner(root: Path) -> Optional[Tuple[str, Path]]:
     """("vitest" or "jest", the runner binary in node_modules), when the project declares and installed one."""
     try:
-        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        pkg = loads_json(read_confined_bytes(root, Path("package.json"), 5 * 1024 * 1024).decode("utf-8"))
+    except (OSError, PermissionError, ValueError):
         return None
-    deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})} if isinstance(pkg, dict) else {}
+    if not isinstance(pkg, dict):
+        return None
+    deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
     for name in ("vitest", "jest"):
         if name in deps:
             exe = root / "node_modules" / ".bin" / (name + (".cmd" if os.name == "nt" else ""))
@@ -192,7 +196,7 @@ def commands(root: Path, plan: Plan) -> List[str]:
 def _run(cmd: List[str], cwd: str) -> Tuple[int, str]:
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "CI": "1"}
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",  # noqa: S603 - fixed argv, consented
+        p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",  # noqa: S603 - fixed argv, consented
                            errors="replace", timeout=RUN_TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         return -1, str(e)
@@ -201,25 +205,38 @@ def _run(cmd: List[str], cwd: str) -> Tuple[int, str]:
 
 def _prove(root: Path, c: Change, rule: str, test_path: str, test_text: str, runner: Tuple[str, Path]) -> Tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="vibeaudit-prove-") as tmp:
-        src, test = Path(tmp, c.file), Path(tmp, test_path)
+        tmp_res = Path(tmp).resolve()
+        try:
+            _validate_rel_parts(Path(c.file))
+            _validate_rel_parts(Path(test_path))
+            src = (tmp_res / c.file).resolve()
+            test = (tmp_res / test_path).resolve()
+            if not src.is_relative_to(tmp_res) or not test.is_relative_to(tmp_res):
+                return "not-proved", "refused unsafe file path outside temporary directory"
+        except (PermissionError, ValueError, OSError):
+            return "not-proved", "refused unsafe file path outside temporary directory"
         src.parent.mkdir(parents=True, exist_ok=True)
         test.parent.mkdir(parents=True, exist_ok=True)
-        test.write_text(test_text, encoding="utf-8")
+        if not write_atomic(test, test_text.encode("utf-8")):
+            return "not-proved", "cannot write temporary test file"
         if runner[0] == "pytest":
             ini = Path(tmp, "vibeaudit-pytest.ini")
-            ini.write_text("[pytest]\n", encoding="utf-8")
+            if not write_atomic(ini, b"[pytest]\n"):
+                return "not-proved", "cannot write temporary pytest config"
             cmd = [str(runner[1]), "-m", "pytest", "-q", "-p", "no:cacheprovider", "--noconftest", "-c", str(ini),
                    "--rootdir", tmp, str(test)]
         elif runner[0] == "vitest":
             cmd = [str(runner[1]), "run", "--root", tmp, str(test)]
         else:
             cmd = [str(runner[1]), "--ci", "--watchman=false", "--rootDir", tmp, str(test)]
-        src.write_text(c.before, encoding="utf-8")
+        if not write_atomic(src, c.before.encode("utf-8")):
+            return "not-proved", "cannot write temporary source file"
         rc, out = _run(cmd, tmp)
         if rc == 0 or MARKER not in out:
             why = "passed on the original code" if rc == 0 else f"did not run cleanly on the original code (exit {rc})"
             return "not-proved", f"the test {why}"
-        src.write_text(c.after, encoding="utf-8")
+        if not write_atomic(src, c.after.encode("utf-8")):
+            return "not-proved", "cannot write temporary fixed source file"
         rc, out = _run(cmd, tmp)
         if rc != 0:
             return "not-proved", f"the test still fails on the fixed code (exit {rc})"
@@ -276,10 +293,16 @@ def write_tests(root: Path, proofs: Sequence[Proof]) -> List[str]:
 
     written = []
     for p in proofs:
+        if p.status != "proved":
+            continue
+        try:
+            verify_confined_path(root, Path(p.test_file), must_be_file=False)
+        except (PermissionError, OSError):
+            continue
         path = root / p.test_file
-        if p.status == "proved" and not path.exists():
+        if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            if write_atomic(path, p.test_text.encode("utf-8")):
+            if write_atomic(path, p.test_text.encode("utf-8"), respect_umask=True):
                 written.append(p.test_file)
     return written
 
@@ -288,7 +311,7 @@ def consent(cmds: Sequence[str], allow_exec: bool) -> bool:
     """--prove runs a test runner, which can load code the project installed: ask first, as mcp-pin does."""
     print("vibeaudit: --prove runs these test commands on this machine:", file=sys.stderr)
     for cmd in cmds:
-        print(f"  {cmd}", file=sys.stderr)
+        print(f"  {printable(cmd, 1000)}", file=sys.stderr)
     if allow_exec:
         return True
     if not (sys.stdin and sys.stdin.isatty()):

@@ -54,14 +54,20 @@ def to_docx(text: str, title: str = "vibeaudit report") -> bytes:
     return buf.getvalue()
 
 
+MAX_PDF_LINES = 20_000
+
+
 def to_pdf(text: str, title: str = "vibeaudit report") -> bytes:
     """US Letter pages of 9pt Courier, 66 lines each; characters outside Latin-1 become '?'."""
     lines = _wrap([title, ""] + text.splitlines(), 100)
+    if len(lines) > MAX_PDF_LINES:
+        lines = lines[:MAX_PDF_LINES - 1] + ["[truncated: report exceeded PDF line limit]"]
     per_page = 66
     pages = [lines[i:i + per_page] for i in range(0, len(lines), per_page)] or [[]]
 
     def esc(s: str) -> str:
-        return s.encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        clean = "".join(" " if (ord(ch) < 32 or ord(ch) == 127) else ch for ch in s)
+        return clean.encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
     objs: List[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"]
     kids = []

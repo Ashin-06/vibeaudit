@@ -27,6 +27,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -34,7 +35,7 @@ from typing import List, Optional
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from vibeaudit import feed  # noqa: E402
+from vibeaudit import feed, store  # noqa: E402
 
 FEED = "threat_feed.json"
 STATE = "channels.json"
@@ -44,6 +45,7 @@ SUSPECT_HOURS = 48  # a regression this soon after a promotion blames the promot
 PRECISION_DROP = 0.05  # benchmark: a rule's precision this far under the baseline is a regression
 MIN_LABELLED = 5  # ... on at least this many labelled findings
 REALWORLD_ERRORS = ("internal analyzer error", "timed out", "skipped due to timeout", "false positive", "exceeds cap")
+_COMMIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def now() -> dt.datetime:
@@ -52,7 +54,12 @@ def now() -> dt.datetime:
 
 def load(d: Path) -> dict:
     p = d / STATE
-    st = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    if p.is_file():
+        st = store.read_json(p, max_bytes=store.MAX_JSON_FILE_BYTES)
+        if not isinstance(st, dict):
+            raise feed.FeedError("invalid channels.json")
+    else:
+        st = {}
     st.setdefault("canary", None)
     st.setdefault("stable", None)
     st.setdefault("history", [])
@@ -61,7 +68,9 @@ def load(d: Path) -> dict:
 
 
 def save(d: Path, st: dict) -> None:
-    (d / STATE).write_text(json.dumps(st, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    payload = (json.dumps(st, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    if not store.write_atomic(d / STATE, payload):
+        raise OSError(f"cannot write {d / STATE}")
 
 
 def describe(raw: bytes, key: Optional[dict] = None) -> dict:
@@ -76,13 +85,16 @@ def describe(raw: bytes, key: Optional[dict] = None) -> dict:
 
 def _write(d: Path, channel: str, raw: bytes) -> None:
     (d / channel).mkdir(parents=True, exist_ok=True)
-    (d / channel / FEED).write_bytes(raw)
-    if channel == "stable":
-        (d / FEED).write_bytes(raw)
+    if not store.write_atomic(d / channel / FEED, raw):
+        raise OSError(f"cannot write {d / channel / FEED}")
+    if channel == "stable" and not store.write_atomic(d / FEED, raw):
+        raise OSError(f"cannot write {d / FEED}")
 
 
 def publish(d: Path, raw: bytes, commit: str, rollback: bool = False, key: Optional[dict] = None,
             at: Optional[dt.datetime] = None) -> str:
+    if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit) or ".." in commit:
+        raise feed.FeedError(f"invalid commit ref: {commit!r}")
     st = load(d)
     if st["hold"] and not rollback:
         return f"held ({st['hold']['reason']}); nothing published"
@@ -101,6 +113,8 @@ def publish(d: Path, raw: bytes, commit: str, rollback: bool = False, key: Optio
 
 
 def promote(d: Path, days: int = PROMOTE_DAYS, key: Optional[dict] = None, at: Optional[dt.datetime] = None) -> str:
+    if days < 0:
+        raise feed.FeedError("days must be non-negative")
     st = load(d)
     if st["hold"]:
         return f"held ({st['hold']['reason']}); nothing promoted"
@@ -200,7 +214,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "publish":
-            print(publish(a.dir, a.signed.read_bytes(), a.commit, a.rollback))
+            print(publish(a.dir, store.read_bounded_bytes(a.signed, feed.MAX_BYTES), a.commit, a.rollback))
         elif a.cmd == "promote":
             print(promote(a.dir, a.days))
         elif a.cmd == "hold":
@@ -214,13 +228,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 1
             print(ref)
         else:
-            results = json.loads(a.results.read_text(encoding="utf-8"))
-            base = json.loads(a.baseline.read_text(encoding="utf-8")) if a.kind == "benchmark" else None
+            results = store.loads_json(store.read_bounded_bytes(a.results, 50 * 1024 * 1024).decode("utf-8"))
+            base = store.loads_json(store.read_bounded_bytes(a.baseline, 50 * 1024 * 1024).decode("utf-8")) if a.kind == "benchmark" else None
             problems = health(a.kind, results, base)
             for line in problems:
                 print(line)
             return 1 if problems else 0
-    except feed.FeedError as e:
+    except (feed.FeedError, OSError, ValueError) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     return 0

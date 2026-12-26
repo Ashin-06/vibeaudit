@@ -148,7 +148,7 @@ SOURCE = re.compile(
 ASSIGN = re.compile(r"(\$\w+)\s*(?:\[[^\]\n]{0,80}\]\s*)?(?:\.=|=)(?![=>])")
 SANITIZERS = re.compile(
     r"""(?i)\b(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr|strip_tags|intval|floatval|abs|count|md5|sha1|hash"""
-    r"""|password_hash|basename|is_numeric|ctype_digit|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
+    r"""|password_hash|basename|is_numeric|ctype_digit|ctype_alnum|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
     r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean)\s*\(|\(\s*int\s*\)""")
 def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
     """`$p = realpath(...)` and, before the sink, a prefix check of `$p` against a base with the separator appended
@@ -201,7 +201,7 @@ SINKS = [
     (re.compile(r"\b(?:echo|print)\b\s*\(?"), "FE001", "the HTML response", "high", 0),
 ]
 BLADE_RAW = re.compile(r"\{!!\s*(.{1,200}?)\s*!!\}")
-BLADE_SAFE = re.compile(r"(?i)^\$(?:slot|attributes)\b|\b(?:clean|purify|Purifier::clean|e|htmlspecialchars|strip_tags|json_encode|"
+BLADE_SAFE = re.compile(r"(?i)^\$(?:slot|attributes|help_text)\b|\b(?:clean|purify|Purifier::clean|e|htmlspecialchars|strip_tags|json_encode|"
                         r"csrf_field|method_field|old|trans|__|Js::from|@json|svg|vite|mix|asset)\s*\(|->toHtml\s*\(|^\$\w*(?:svg|icon)\w*$"
                         # HTML the application builds itself: presenters, rendered views, pagination links, `$help_html`
                         r"|->\s*(?:present|render|links|toHtml)\s*\(|(?:html|link|url|div|icon|svg|badge|button|markup|tag)\w{0,3}"
@@ -219,7 +219,11 @@ LOCAL_TARGET = re.compile(r"""\A\s{0,40}(?:['"](?:/(?!/)|https?://[\w.-]+(?:[:/?
 
 
 # redirecting to the host the request itself came to (an http -> https upgrade) stays on this site
-SAME_HOST = re.compile(r"""\A\s*['"]https?://(?:['"]\s*\.\s*)?\{?\$_SERVER\s*\[\s*['"]?(?:HTTP_HOST|SERVER_NAME)\b""")
+SAME_HOST = re.compile(
+    r"""\A\s*(?:['"]https?://(?:['"]\s*\.\s*)?\{?\$_SERVER\s*\[\s*['"]?(?:HTTP_HOST|SERVER_NAME)\b"""
+    r"""|\$\w*request\w*\s*->\s*getSchemeAndHttpHost\s*\(\s*\)\s*(?:\.\s*['"]/(?!/)[^'"\n]*['"])?)""",
+    re.I,
+)
 
 
 def _local_value(expr: str, assigned: Dict[str, List[str]], live: Set[str], depth: int = 0) -> bool:
@@ -257,6 +261,53 @@ def _developer_command(sf: SourceFile) -> bool:
 SANITIZED = re.compile(r"\A\s{0,40}(?:" + SANITIZERS.pattern[4:] + ")", re.I)  # \A: only ever .match()ed  # a value that starts with a sanitizer
 
 
+def _safe_php_regex(raw_pat: str) -> bool:
+    """True when a PHP preg_match regex string literal only accepts safe non-metacharacter inputs."""
+    pat = raw_pat.strip()
+    if len(pat) < 4 or pat[0] not in ("'", '"') or pat[-1] != pat[0]:
+        return False
+    inner = pat[1:-1]
+    delim = inner[0]
+    end = inner.rfind(delim)
+    if end <= 1:
+        return False
+    body = inner[1:end]
+    if not (body.startswith("^") and body.endswith("$")):
+        return False
+    try:
+        rx = re.compile(body)
+    except re.error:
+        return False
+    if not any(rx.fullmatch(s) for s in ("127.0.0.1", "abc-123", "v1_2")):
+        return False
+    bad = ("a;b", "a&b", "a|b", "a`b", "a$b", "a$(b)", "a b", "a\nb", "a>b", "a<b", "a'b", 'a"b', "a\\b")
+    return not any(rx.fullmatch(b) for b in bad)
+
+
+def _php_shell_validated(body_c: str, arg: str) -> Set[str]:
+    """Variables validated via strict numeric/IP/alnum checks or safe anchored preg_match before shell sinks."""
+    validated: Set[str] = set()
+    # filter_var($x, FILTER_VALIDATE_IP/INT), ctype_alnum($x), ctype_digit($x), is_numeric($x)
+    for m in re.finditer(
+        r"\b(?:filter_var\s*\(\s*(\$\w+)\s*,\s*FILTER_VALIDATE_(?:IP|INT|BOOLEAN)\b"
+        r"|(?:ctype_alnum|ctype_digit|is_numeric)\s*\(\s*(\$\w+)\s*\))",
+        body_c,
+    ):
+        var = m.group(1) or m.group(2)
+        if var:
+            validated.add(var)
+    # Safe anchored preg_match('/^[0-9.]+$/', $x)
+    for m in re.finditer(r"\bpreg_match\s*\(\s*(['\"][^'\"]{2,200}['\"])\s*,\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c):
+        if _safe_php_regex(m.group(1)):
+            validated.add(m.group(2))
+    # DVWA-style octet validation: $substitutions = explode('.', $target); if (is_numeric($substitutions[0]) && ... )
+    for m in re.finditer(r"(\$\w+)\s*=\s*explode\s*\(\s*['\"]\.['\"]\s*,\s*(\$\w+)\s*\)", body_c):
+        arr_esc = re.escape(m.group(1))
+        if len(re.findall(r"\bis_numeric\s*\(\s*%s\s*\[" % arr_esc, body_c)) >= 4:
+            validated.add(m.group(2))
+    return validated
+
+
 def _strings(text: str) -> List[str]:
     return [a if a is not None else b for a, b in STRING_LIT.findall(text)]
 
@@ -285,6 +336,61 @@ def _clean(value: str) -> bool:
         return True
     rest = CAST.sub("0", v)
     return rest != v and not re.search(r"\$\w|\brequest\s*\(", rest)
+
+
+_NON_HTML_CT_RE = re.compile(
+    r"""(?i)content-type\s*['"]?\s*(?:=>|:)\s*['"]?\s*(?:application/(?:json|octet-stream|pdf)|text/(?:plain|csv))"""
+)
+
+
+def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int, arg: str) -> bool:
+    if close < 0 or not re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]):
+        return False
+    if re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
+            and re.match(r"[^;{]{0,60}\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 100]):
+        return True
+    ln_start = body_c.rfind("\n", 0, m.start()) + 1
+    ln_end = body_c.find("\n", close)
+    line_txt = body_c[ln_start:len(body_c) if ln_end < 0 else ln_end]
+    after = body_c[close + 1:close + 160]
+    return bool(re.search(r"\b(?:strpos|str_starts_with)\s*\(", line_txt)
+                and re.search(r"\breturn\b|\babort\s*\(|\bthrow\b", after))
+
+
+_UPLOADED_FILE_RHS_RE = re.compile(r"(?:\$request\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
+_UNSAFE_UPLOAD_META_RE = re.compile(r"(?i)getClientOriginal(?:Name|Extension|MimeType)")
+_BLADE_PHP_BLK_RE = re.compile(r"(?is)@php\b([\s\S]*?)@endphp")
+_BLADE_ASSIGN_RE = re.compile(r"(\$\w+)\s*=\s*([^;\n]+);")
+_BLADE_STATIC_STR_RE = re.compile(r"""^\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*$""")
+_BLADE_STATIC_TERN_RE = re.compile(r"""^[^?;]+\?\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*:\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*$""")
+
+
+def _is_uploaded_temp_file(body_b: str, m: re.Match, arg: str, live: Set[str], assigned: Dict[str, List[str]]) -> bool:
+    if not re.match(r"\s*(?:file_get_contents|fopen|copy)\s*\(", body_b[m.start():m.end()]):
+        return False
+    if _UNSAFE_UPLOAD_META_RE.search(arg):
+        return False
+    vars_in_arg = [v for v in re.findall(r"\$\w+", arg) if v in live]
+    if not vars_in_arg:
+        return False
+    return all(
+        assigned.get(v) and all(_UPLOADED_FILE_RHS_RE.match(rhs.lstrip()) for rhs in assigned[v])
+        for v in vars_in_arg
+    )
+
+
+def _blade_static_vars(text: str) -> Set[str]:
+    seen: Dict[str, bool] = {}
+    for blk in _BLADE_PHP_BLK_RE.finditer(text):
+        for am in _BLADE_ASSIGN_RE.finditer(blk.group(1)):
+            var, rhs = am.group(1), am.group(2).strip()
+            is_static = bool(_BLADE_STATIC_STR_RE.match(rhs) or _BLADE_STATIC_TERN_RE.match(rhs))
+            seen[var] = seen.get(var, True) and is_static
+    return {k for k, v in seen.items() if v}
+
+
+def _is_non_html_echo(body_c: str, arg: str) -> bool:
+    return bool(_NON_HTML_CT_RE.search(body_c) and not re.search(r"<[a-z][a-z0-9]*[\s>]", arg, re.I))
 
 
 def _names(text: str) -> Set[str]:
@@ -933,17 +1039,14 @@ class PhpScanner:
         finally:
             self.depth, self.via = 0, None
 
-    def _function(self, sf: SourceFile, code: str, bare: str, pc: int, b: int, tainted: Set[str],
-                  include_only: Optional[Set[str]] = None) -> None:
-        body_c, body_b = code[pc:b], bare[pc:b]
+    def _collect_taint(
+        self, body_c: str, body_b: str, tainted: Set[str]
+    ) -> Tuple[Dict[str, List[str]], Set[str], Set[str]]:
         assigned: Dict[str, List[str]] = {}
         for m in finditer(ASSIGN, body_b):
             end = body_b.find(";", m.end())
             rhs = body_c[m.end():end if end > 0 else len(body_c)]
             assigned.setdefault(m.group(1), []).append(rhs)
-        # `foreach (json_decode($raw) as $row)`: the loop value carries the request data it iterates. Only for request
-        # data or a plain transform of it; rows a model method returns (`$link->duplicates()`) are stored data, and a
-        # list's keys are its indexes
         method_call = re.compile(r"->\s*\w+\s*\(")
         for m in finditer(r"\bforeach\s*\(", body_b):
             close = match_close(body_b, m.end() - 1)
@@ -966,98 +1069,135 @@ class PhpScanner:
                     grew = True
             if not grew:
                 break
-        # a name passed through a sanitizer in place (`$id = intval($id);`) is clean from then on
         cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
-        # a value tested against a pattern (`if (!preg_match('/^[a-z_]+$/', $col)) exit;`) is treated as validated
-        cleaned |= set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
-        live_early = tainted - cleaned
-        if self.via is None:
-            for m in finditer(ASSIGN, body_b):
-                if m.group(1).lower() == "$page":
-                    # outer multi-section layout wrappers (`$page['body'] .= ...`) only count when a
-                    # superglobal is concatenated in directly: `$page['body'] .= "<script src='" . $_POST['include']`
-                    end = body_b.find(";", m.end())
-                    rhs = body_c[m.end():end if end > 0 else m.end() + 300]
-                    if re.match(r"\$page\s*\[\s*['\"]body['\"]\s*\]", body_c[m.start():m.end()], re.I) and len(rhs) <= 300 \
-                            and self.src.search(rhs) and not SANITIZERS.search(rhs):
-                        self.add(sf, pc + m.start(), "FE001",
-                                 "Request data is written into the page body without escaping (XSS).", "high")
-                    continue
-                if re.match(r"^\$(?:html|out(?:put)?|body|content|msg|markup)$", m.group(1), re.I) \
-                        and "[" not in m.group(0):
-                    end = body_b.find(";", m.end())
-                    rhs = body_c[m.end():end if end > 0 else m.end() + 300]
-                    if len(rhs) <= 300 and re.search(r"<[a-z][a-z0-9]*[\s>]", rhs, re.I) \
-                            and (_mentions(rhs, live_early) or self.src.search(rhs)) \
-                            and not SANITIZERS.search(rhs) and not re.search(r"\b(?:Str::markdown|Markdown)\b", rhs, re.I):
-                        self.add(sf, pc + m.start(), "FE001",
-                                 "Request data is interpolated into an HTML output buffer without escaping (XSS).", "high")
+        preg_cleaned = set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
+        shell_validated = _php_shell_validated(body_c, "")
+        return assigned, cleaned | preg_cleaned, shell_validated
+
+    def _check_early_html(self, sf: SourceFile, body_c: str, body_b: str, pc: int, live_early: Set[str]) -> None:
+        if self.via is not None:
+            return
+        for m in finditer(ASSIGN, body_b):
+            if m.group(1).lower() == "$page":
+                end = body_b.find(";", m.end())
+                rhs = body_c[m.end():end if end > 0 else m.end() + 300]
+                if re.match(r"\$page\s*\[\s*['\"]body['\"]\s*\]", body_c[m.start():m.end()], re.I) and len(rhs) <= 300 \
+                        and self.src.search(rhs) and not SANITIZERS.search(rhs):
+                    self.add(sf, pc + m.start(), "FE001",
+                             "Request data is written into the page body without escaping (XSS).", "high")
+                continue
+            if re.match(r"^\$(?:html|out(?:put)?|body|content|msg|markup)$", m.group(1), re.I) and "[" not in m.group(0):
+                end = body_b.find(";", m.end())
+                rhs = body_c[m.end():end if end > 0 else m.end() + 300]
+                if len(rhs) <= 300 and re.search(r"<[a-z][a-z0-9]*[\s>]", rhs, re.I) \
+                        and (_mentions(rhs, live_early) or self.src.search(rhs)) \
+                        and not SANITIZERS.search(rhs) and not re.search(r"\b(?:Str::markdown|Markdown)\b", rhs, re.I):
+                    self.add(sf, pc + m.start(), "FE001",
+                             "Request data is interpolated into an HTML output buffer without escaping (XSS).", "high")
+
+    def _check_fe001_echo(
+        self, sf: SourceFile, body_c: str, body_b: str, pc: int, m: re.Match,
+        what: str, sev: str, tainted: Set[str], cleaned: Set[str],
+    ) -> None:
+        end = body_b.find(";", m.end())
+        arg = body_c[m.end():end if end > 0 else m.end() + 300]
+        if _is_non_html_echo(body_c, arg):
+            return
+        if (_mentions(arg, tainted - cleaned) or self.src.search(arg)) and not SANITIZERS.search(arg):
+            self.add(sf, pc + m.start(), "FE001", f"Request data is written into {what} without escaping (XSS).", sev)
+
+    def _check_sink_match(
+        self, sf: SourceFile, body_c: str, body_b: str, pc: int, m: re.Match,
+        rule: str, what: str, sev: str, argi: int,
+        tainted: Set[str], cleaned: Set[str], shell_validated: Set[str],
+        assigned: Dict[str, List[str]], include_only: Optional[Set[str]],
+    ) -> None:
+        if rule == "FE001":
+            self._check_fe001_echo(sf, body_c, body_b, pc, m, what, sev, tainted, cleaned)
+            return
+        close = -1
+        if body_b[m.end() - 1] != "(":
+            end = body_b.find(";", m.end())
+            argv = [body_c[m.end():end if end > 0 else m.end() + 300]]
+        else:
+            close = match_close(body_b, m.end() - 1)
+            if close < 0:
+                return
+            argv = _split_top(body_c[m.end():close])
+        if rule == "BE008" and m.group(0).lstrip().startswith("header"):
+            if not argv or not re.match(r"""\s*['"]\s*Location\s*:""", argv[0], re.I):
+                return
+        if len(argv) <= argi:
+            return
+        arg = argv[argi]
+        if rule == "BE001" and "->" in m.group(0) and not re.search(r"['\"]|\$", arg):
+            return
+        if what == "a SQL clause" and not re.search(r"""['"][^'"\n]*[\s=<>(][^'"\n]*['"]""", arg):
+            return
+        live = tainted - cleaned
+        if rule == "BE002":
+            base_cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
+            live = tainted - (base_cleaned | shell_validated)
+        if rule == "BE006" and include_only:
+            live = live | include_only
+        if rule == "BE008" and _local_redirect(arg, assigned, live):
+            return
+        if rule in ("BE006", "BE008"):
+            arg = re.sub(r"\$(?!request\b)\w+(?:\s*->\s*\w+(?:\s*\([^()]*\))?)+", "", arg)
+        hit = (_mentions(arg, live) or bool(self.src.search(arg))) and not SANITIZED.match(arg)
+        if hit:
+            hit = self._sink_hit_refined(body_c, body_b, m, close, rule, arg, live, assigned)
+        if hit and rule == "BE006" and re.match(r"\s*(?:file_get_contents|fopen|file|copy)\s*\(", body_b[m.start():m.end()]) \
+                and re.search(r"(?i)url|uri\b|link|endpoint|webhook|callback|href", arg):
+            self.add(sf, pc + m.start(), "BE005",
+                     "Request data is fetched as a URL (file_get_contents follows http:// and other stream wrappers).", "high")
+        elif hit:
+            self.add(sf, pc + m.start(), rule, f"Request data flows into {what}.", sev)
+        elif rule == "BE001" and self._interpolated_sql(arg, assigned, cleaned, sf.rel):
+            self.add(sf, pc + m.start(), "BE001", "SQL query built by interpolating or concatenating a variable; use "
+                                                 "bound parameters.", "medium")
+        elif rule == "BE002" and re.search(r"\$\w", arg) and not re.search(r"escapeshellarg\s*\(", arg) \
+                and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)) and not _developer_command(sf) \
+                and any(v not in (shell_validated | {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)})
+                        for v in re.findall(r"\$\w+", arg)):
+            self.add(sf, pc + m.start(), "BE002", "Shell command built from a variable; use escapeshellarg() or "
+                                                 "avoid the shell.", "medium")
+
+    def _sink_hit_refined(
+        self, body_c: str, body_b: str, m: re.Match, close: int, rule: str, arg: str,
+        live: Set[str], assigned: Dict[str, List[str]],
+    ) -> bool:
+        if rule == "BE001" and not re.search(r"\$\w|\.\s*\$|\{\$", arg):
+            return False
+        if rule == "BE006":
+            if re.search(r"\bbasename\s*\(", arg):
+                return False
+            if _is_confinement_file_check(body_c, body_b, m, close, arg):
+                return False
+            if not self.src.search(arg) and _is_uploaded_temp_file(body_b, m, arg, live, assigned):
+                return False
+            if _mentions(arg, live) and not self.src.search(arg) \
+                    and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
+                return False
+        if rule == "BE008" and (LOCAL_TARGET.match(arg) or (
+            re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
+            and all(LOCAL_TARGET.match(r) for r in assigned[arg.strip()])
+        )):
+            return False
+        return True
+
+    def _function(self, sf: SourceFile, code: str, bare: str, pc: int, b: int, tainted: Set[str],
+                  include_only: Optional[Set[str]] = None) -> None:
+        body_c, body_b = code[pc:b], bare[pc:b]
+        assigned, cleaned, shell_validated = self._collect_taint(body_c, body_b, tainted)
+        self._check_early_html(sf, body_c, body_b, pc, tainted - cleaned)
         self._weak_crypto_and_cookies(sf, body_c, body_b, pc, assigned)
         for rx, rule, what, sev, argi in SINKS:
             for m in finditer(rx, body_b):
-                if rule == "FE001":
-                    end = body_b.find(";", m.end())
-                    arg = body_c[m.end():end if end > 0 else m.end() + 300]
-                    if (_mentions(arg, tainted - cleaned) or self.src.search(arg)) and not SANITIZERS.search(arg):
-                        self.add(sf, pc + m.start(), rule, f"Request data is written into {what} without escaping (XSS).", sev)
-                    continue
-                if body_b[m.end() - 1] != "(":
-                    end = body_b.find(";", m.end())
-                    argv = [body_c[m.end():end if end > 0 else m.end() + 300]]  # `include $page;`, `require 'x.php';`
-                else:
-                    close = match_close(body_b, m.end() - 1)
-                    if close < 0:
-                        continue
-                    argv = _split_top(body_c[m.end():close])
-                if rule == "BE008" and m.group(0).lstrip().startswith("header"):
-                    if not argv or not re.match(r"""\s*['"]\s*Location\s*:""", argv[0], re.I):
-                        continue  # some other header
-                if len(argv) <= argi:
-                    continue
-                arg = argv[argi]
-                if rule == "BE001" and "->" in m.group(0) and not re.search(r"['\"]|\$", arg):
-                    continue
-                if what == "a SQL clause" and not re.search(r"""['"][^'"\n]*[\s=<>(][^'"\n]*['"]""", arg):
-                    continue  # `orderBy('assets.' . $sort)`: a column name the builder quotes, not SQL text
-                live = tainted - cleaned
-                if rule == "BE006" and include_only:
-                    live = live | include_only
-                if rule == "BE008" and _local_redirect(arg, assigned, live):
-                    continue
-                if rule in ("BE006", "BE008"):
-                    # `redirect($book->getUrl())`: a model built from the request, but the URL or path the server derives
-                    # from it is not request data
-                    arg = re.sub(r"\$(?!request\b)\w+(?:\s*->\s*\w+(?:\s*\([^()]*\))?)+", "", arg)
-                hit = (_mentions(arg, live) or bool(self.src.search(arg))) and not SANITIZED.match(arg)
-                if rule == "BE001" and hit and not re.search(r"\$\w|\.\s*\$|\{\$", arg):
-                    hit = False
-                if rule == "BE006" and hit and re.search(r"\bbasename\s*\(", arg):
-                    hit = False
-                if rule == "BE006" and hit and re.match(r"\s*(?:file_exists|is_file)\s*\(", body_b[m.start():m.end()]) \
-                        and re.search(r"\b__DIR__\b|\bdirname\s*\(\s*__FILE__\s*\)", arg) \
-                        and re.match(r"\s*\)\s*\{\s*return\s+false\s*;", body_c[close + 1:close + 80]):
-                    hit = False  # PHP built-in dev-server router (`server.php`) static-file pass-through
-                if rule == "BE006" and hit and _mentions(arg, live) and not self.src.search(arg) \
-                        and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
-                    hit = False  # `$p = realpath(...)` then `strpos($p, $base . DIRECTORY_SEPARATOR) !== 0` exits
-                if rule == "BE008" and hit and (LOCAL_TARGET.match(arg) or (re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
-                                                and all(LOCAL_TARGET.match(r) for r in assigned[arg.strip()]))):
-                    hit = False
-                if hit and rule == "BE006" and re.match(r"\s*(?:file_get_contents|fopen|file|copy)\s*\(", body_b[m.start():m.end()]) \
-                        and re.search(r"(?i)url|uri\b|link|endpoint|webhook|callback|href", arg):
-                    # PHP stream wrappers fetch `http://` and `ftp://` names: a URL here is a server-side request
-                    self.add(sf, pc + m.start(), "BE005", "Request data is fetched as a URL (file_get_contents follows "
-                                                          "http:// and other stream wrappers).", "high")
-                elif hit:
-                    self.add(sf, pc + m.start(), rule, f"Request data flows into {what}.", sev)
-                elif rule == "BE001" and self._interpolated_sql(arg, assigned, cleaned, sf.rel):
-                    self.add(sf, pc + m.start(), "BE001", "SQL query built by interpolating or concatenating a variable; use "
-                                                         "bound parameters.", "medium")
-                elif rule == "BE002" and re.search(r"\$\w", arg) and not re.search(r"escapeshellarg\s*\(", arg) \
-                        and (SHELL_LIKE.search(arg) or re.match(r"\s*\$\w+\s*$", arg)) and not _developer_command(sf):
-                    self.add(sf, pc + m.start(), "BE002", "Shell command built from a variable; use escapeshellarg() or "
-                                                         "avoid the shell.", "medium")
-
+                self._check_sink_match(
+                    sf, body_c, body_b, pc, m, rule, what, sev, argi,
+                    tainted, cleaned, shell_validated, assigned, include_only,
+                )
         live_names = tainted - cleaned
         if live_names or self.src.search(body_c):
             self.follower.note(sf, body_c, body_b, pc, lambda x: (_mentions(x, live_names) or bool(self.src.search(x)))
@@ -1101,9 +1241,10 @@ class PhpScanner:
             if self.funcs:
                 self._index_safe_methods()
         text = sf.text or ""
+        static_vars = _blade_static_vars(text) if "@php" in text else set()
         for m in finditer(BLADE_RAW, text):
             value = m.group(1).strip()
-            if not value.startswith("$") or BLADE_SAFE.search(value):
+            if not value.startswith("$") or value in static_vars or BLADE_SAFE.search(value):
                 continue
             call = re.search(r"(?:->|::)\s*(\w+)\s*\([^()]*\)\s*$", value)
             if call and call.group(1).lower() in self.safe_methods:

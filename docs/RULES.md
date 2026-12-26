@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-250 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+253 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
-77 of the 95 stable rules have legacy evidence.
+77 of the 95 stable rules (94 static + 1 LLM review) have legacy evidence.
 
-155 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+158 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1132,7 +1132,7 @@ Why it matters: A localhost API URL works on the developer's machine and silentl
 
 How to fix: Read the API base URL from configuration or use relative paths.
 
-References: CWE-1188
+References: CWE-1188, A05:2021
 
 ### FE008
 
@@ -2124,7 +2124,7 @@ Why it matters: Without CPU and memory limits one runaway or attacked pod can st
 
 How to fix: Set `resources.requests` and `resources.limits` for every container.
 
-References: CWE-770
+References: CWE-770, A05:2021
 
 ### CFG014
 
@@ -2309,6 +2309,8 @@ References: CWE-215, A05:2021
 | [LLM034](#llm034) | high | experimental | unmeasured | Agent memory shared across users |
 | [LLM035](#llm035) | medium | experimental | unmeasured | Untrusted content written to persistent agent memory |
 | [LLM036](#llm036) | high | experimental | unmeasured | Agent memory retrieved without user isolation |
+| [LLM037](#llm037) | high | experimental | unmeasured | Cross-agent privilege escalation without authorization boundary |
+| [LLM038](#llm038) | high | experimental | unmeasured | Irreversible agent action without human approval or confirmation gate |
 | [VOICE008](#voice008) | high | experimental | unmeasured | Audio prompt injection |
 
 ### LLM001
@@ -2495,6 +2497,8 @@ Why it matters: The provider has retired (or announced the retirement of) this m
 
 How to fix: Move to a current model and keep the model id in configuration rather than in code.
 
+References: CWE-1104, LLM03:2025
+
 ### LLM013
 
 **MCP server with broad access** (high, stable)
@@ -2665,7 +2669,7 @@ Why it matters: The project has tests, but none of them touches the code that bu
 
 How to fix: Add tests that run the prompt code with a stubbed model, and a small eval set (promptfoo, deepeval, ragas or your own) that checks real answers before a prompt or model change ships.
 
-References: CWE-1164
+References: CWE-1164, LLM09:2025
 
 ### LLM025
 
@@ -2835,6 +2839,34 @@ How to fix: Derive the memory namespace, user_id or session_id from the session 
 
 References: CWE-639, LLM08:2025
 
+### LLM037
+
+**Cross-agent privilege escalation without authorization boundary** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A lower-privilege agent can delegate to or invoke a higher-privilege agent (gaining capabilities such as shell execution, payments, database writes, file writes, or credentials) with no permission check, caller allowlist, or human-approval gate on the handoff.
+
+How to fix: Restrict cross-agent handoffs with an explicit authorization check, allowed-caller check, or human approval requirement before invoking privileged downstream agents.
+
+References: CWE-269, LLM06:2025
+
+### LLM038
+
+**Irreversible agent action without human approval or confirmation gate** (high, experimental)
+
+Experimental: New with the logic-flaw rules: measured on unit fixtures and one audited set of apps only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An agent tool can trigger an irreversible operation (payment/refund/transfer, recursive/account deletion, DROP/TRUNCATE, or IAM/privilege grant) from model-controlled arguments without an approval flag, human-in-the-loop confirmation, or dry-run guard.
+
+How to fix: Require an explicit human approval step (for example needs_approval=True or interrupt()/confirm()) or verified confirmation gate before executing irreversible actions.
+
+References: CWE-862, LLM06:2025
+
 ### VOICE008
 
 **Audio prompt injection** (high, experimental)
@@ -2860,6 +2892,7 @@ References: CWE-77, A03:2021
 | [MCP005](#mcp005) | high | experimental | unmeasured | SSRF through an MCP tool's URL argument |
 | [MCP006](#mcp006) | medium | experimental | unmeasured | MCP server with excessive capability |
 | [MCP007](#mcp007) | high | experimental | unmeasured | MCP server on all interfaces with auth off by default |
+| [MCP008](#mcp008) | high | experimental | unmeasured | MCP lockfile trust drift or unpinned server configuration |
 
 ### MCP001
 
@@ -2959,6 +2992,20 @@ How to fix: Bind to 127.0.0.1 by default, or refuse to start over HTTP on a publ
 
 References: CWE-306, A01:2021
 
+### MCP008
+
+**MCP lockfile trust drift or unpinned server configuration** (high, experimental)
+
+Experimental: New with the MCP security rules: not yet measured on held-out MCP servers.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An MCP client configuration adds an unpinned server outside mcp-manifest.lock.json, or a pinned server's command, environment policy, entrypoint script, or package lockfile drifted from its recorded SHA-256.
+
+How to fix: Re-audit the MCP server manifest and update the lockfile with `vibeaudit mcp-pin` before running the server.
+
+References: CWE-494, LLM03:2025
+
 ## Code quality and tests
 
 | ID | Severity | Maturity | Held-out confidence | Rule |
@@ -2993,7 +3040,7 @@ Why it matters: The README, SECURITY.md or docs promise a control (single-use to
 
 How to fix: Fix the finding the message names, or correct the claim. Run `vibeaudit claims` for every claim, the tests and code that back it, and what contradicts it.
 
-References: CWE-1059
+References: CWE-1059, A04:2021
 
 ### QA001
 
@@ -3013,6 +3060,8 @@ Why it matters: AI-generated code often looks right and is subtly wrong. Without
 
 How to fix: Add tests for the critical paths first (auth, payments, data writes) and run them in CI.
 
+References: CWE-1078, A04:2021
+
 ### QA002
 
 **No continuous integration** (low, stable)
@@ -3022,6 +3071,8 @@ Held-out confidence: high, 10/10 (100%, 95% CI 72%-100%).
 Why it matters: Without CI, tests and security checks only run when someone remembers to run them.
 
 How to fix: Add a CI workflow (for example GitHub Actions) that runs tests and `vibeaudit scan` on every push.
+
+References: CWE-1059, A05:2021
 
 ### QA003
 
@@ -3061,7 +3112,7 @@ Why it matters: Comments like "TODO: add auth" or "in production, use..." are wh
 
 How to fix: Implement the missing control now, or track it as a blocking issue before launch.
 
-References: CWE-1188
+References: CWE-1188, A04:2021
 
 ### QA005
 
@@ -3081,7 +3132,7 @@ Why it matters: A route handler or function that only passes, raises NotImplemen
 
 How to fix: Implement the function, or remove it and every caller until it is ready.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### QA006
 
@@ -3101,7 +3152,7 @@ Why it matters: The code imports a local module, file or function that is not in
 
 How to fix: Create the missing module or function, or import the one that actually exists.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### QA007
 
@@ -3121,7 +3172,7 @@ Why it matters: The package is installed on the author's machine but missing fro
 
 How to fix: Add the package with a pinned version to the project's dependency file.
 
-References: CWE-1104
+References: CWE-1104, A06:2021
 
 ### QA008
 
@@ -3135,6 +3186,8 @@ Why it matters: `// @ts-nocheck` hides every type error in the file, including t
 
 How to fix: Remove @ts-nocheck and fix or narrowly suppress the individual errors.
 
+References: CWE-1078, A04:2021
+
 ### QA009
 
 **Pages Router code in an App Router file** (medium, experimental)
@@ -3147,7 +3200,7 @@ Why it matters: `getServerSideProps` and the other Pages Router data functions a
 
 How to fix: In the App Router fetch data in the server component or a route handler, import `useRouter` from `next/navigation`, and export metadata from a server component.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### QA010
 
@@ -3161,7 +3214,7 @@ Why it matters: When a request or query fails, the code returns mock, fake or du
 
 How to fix: Show an error or empty state, log the failure, and keep mock data in tests, stories or behind an explicit development switch.
 
-References: CWE-754
+References: CWE-754, A04:2021
 
 ### QA011
 
@@ -3177,7 +3230,7 @@ Why it matters: A function with the same name and the same code is defined in mo
 
 How to fix: Keep one copy in a shared module and import it everywhere.
 
-References: CWE-1041
+References: CWE-1041, A04:2021
 
 ### QA015
 
@@ -3191,6 +3244,8 @@ Why it matters: The project has integration or end-to-end tests, but CI excludes
 
 How to fix: Run them in a CI job (with the database or services they need), or delete them if they are dead.
 
+References: CWE-1059, A04:2021
+
 ### TQ001
 
 **Test mocks away the authorization it relies on** (medium, experimental)
@@ -3203,7 +3258,7 @@ Why it matters: The test file patches an auth or permission check to always pass
 
 How to fix: Keep the real check in at least one test and add a case where an unauthorized caller gets 401 or 403.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### TQ002
 
@@ -3217,7 +3272,7 @@ Why it matters: An auth, permission or tenant test file only tests callers that 
 
 How to fix: Add tests for an anonymous caller, a caller with the wrong role and a caller who does not own the record.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### TQ003
 
@@ -3231,7 +3286,7 @@ Why it matters: A test about access control checks the status code and nothing e
 
 How to fix: Also assert the response body (whose data came back) or the state that changed.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ### TQ004
 
@@ -3245,7 +3300,7 @@ Why it matters: The test sends a write as a caller who should be refused and che
 
 How to fix: After the refused request, read the record back and assert it was not created, changed or deleted.
 
-References: CWE-1164
+References: CWE-1164, A04:2021
 
 ## LLM review (model-generated, unverified)
 
@@ -3264,6 +3319,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are suggestions from a model and can be wrong.
 
 How to fix: Check the issue by hand before acting on it; suppress or disable AI001 if it is a false alarm.
+
+References: CWE-710, LLM09:2025
 
 ## Data and database
 
@@ -3309,7 +3366,7 @@ Why it matters: One query per item turns a page with 100 rows into 101 round tri
 
 How to fix: Fetch everything in one query (IN / join / include / select_related / prefetch_related) or batch the writes (createMany, bulk_create, executemany).
 
-References: CWE-1050
+References: CWE-1050, A04:2021
 
 ### DATA002
 
@@ -3345,6 +3402,8 @@ Why it matters: DROP TABLE, DROP COLUMN, TRUNCATE and column type changes destro
 
 How to fix: Back up first, deploy in steps (stop writing, copy, then drop) and keep a down migration.
 
+References: CWE-664, A04:2021
+
 ### DATA004
 
 **Money stored as a floating-point number** (medium, stable)
@@ -3357,7 +3416,7 @@ Why it matters: Floats cannot represent most decimal amounts exactly (0.1 + 0.2 
 
 How to fix: Store integer cents or use NUMERIC/DECIMAL columns and Decimal types.
 
-References: CWE-1339
+References: CWE-1339, A04:2021
 
 ### DATA005
 
@@ -3391,6 +3450,8 @@ Why it matters: Naive datetimes and `timestamp without time zone` columns silent
 
 How to fix: Use timezone-aware values: `datetime.now(timezone.utc)` and `timestamptz` columns.
 
+References: CWE-682, A04:2021
+
 ### DATA007
 
 **Environment variable missing from the example env file** (low, preview)
@@ -3409,6 +3470,8 @@ Why it matters: The code reads a variable that .env.example does not document, s
 
 How to fix: Add the variable (with a placeholder value) to .env.example.
 
+References: CWE-1188, A05:2021
+
 ### DATA008
 
 **Database client created per request** (medium, stable)
@@ -3421,7 +3484,7 @@ Why it matters: Creating a client, pool or engine inside a handler opens new con
 
 How to fix: Create one client at module level (and reuse it via globalThis in Next.js development).
 
-References: CWE-400
+References: CWE-400, A04:2021
 
 ### DATA009
 
@@ -3434,6 +3497,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: Serverless platforms give each request a fresh, read-only or throw-away file system, so data written to a SQLite file disappears or fails to save.
 
 How to fix: Use a hosted database (Postgres, MySQL, Turso, D1) or a mounted persistent volume.
+
+References: CWE-732, A05:2021
 
 ### DATA010
 
@@ -3451,7 +3516,7 @@ Why it matters: When one of several related writes fails halfway (for example ch
 
 How to fix: Wrap related writes in a transaction (prisma.$transaction, db.transaction, BEGIN/COMMIT).
 
-References: CWE-662
+References: CWE-662, A04:2021
 
 ### DATA011
 
@@ -3469,7 +3534,7 @@ Why it matters: A plain CREATE INDEX on a table that already holds data blocks e
 
 How to fix: Use `CREATE INDEX CONCURRENTLY` in its own migration that does not run in a transaction (Alembic: `autocommit_block()`; Django: `AddIndexConcurrently`).
 
-References: CWE-833
+References: CWE-833, A04:2021
 
 ### DATA012
 
@@ -3489,7 +3554,7 @@ Why it matters: Postgres does not index foreign key columns. Every delete or key
 
 How to fix: Add an index on the foreign key column, for example `CREATE INDEX ON orders (user_id)`.
 
-References: CWE-1050
+References: CWE-1050, A04:2021
 
 ### DATA013
 
@@ -3507,7 +3572,7 @@ Why it matters: Keys written without a TTL stay until something deletes them; ca
 
 How to fix: Set an expiry when writing (`set(key, value, ex=3600)`, `set(key, value, { EX: 3600 })`) or call `expire` right after.
 
-References: CWE-401
+References: CWE-401, A04:2021
 
 ### DATA014
 
@@ -3535,7 +3600,7 @@ Why it matters: On a cache miss each request recomputes the value itself. When a
 
 How to fix: Let one request refill the key while the others wait or serve the stale value (a lock with SET NX, single-flight, stale-while-revalidate, or a caching library that does this).
 
-References: CWE-400
+References: CWE-400, A04:2021
 
 ### DATA016
 
@@ -3549,7 +3614,7 @@ Why it matters: Queues and schedulers retry jobs after errors and timeouts, and 
 
 How to fix: Make the job idempotent: pass an idempotency key to payment APIs, record processed job ids, or use an upsert or a unique constraint.
 
-References: CWE-837
+References: CWE-837, A04:2021
 
 ### DATA017
 
@@ -3654,7 +3719,7 @@ Why it matters: A goroutine runs an endless loop with no context, done channel o
 
 How to fix: Pass a `context.Context` and leave the loop on `<-ctx.Done()` (or a done channel), so the goroutine stops with its request or at shutdown.
 
-References: CWE-772
+References: CWE-772, A04:2021
 
 ### GO002
 
@@ -3668,7 +3733,7 @@ Why it matters: An HTTP response body that is not closed keeps its connection ou
 
 How to fix: Add `defer resp.Body.Close()` right after checking the error.
 
-References: CWE-772
+References: CWE-772, A04:2021
 
 ### GO003
 
@@ -3682,7 +3747,7 @@ Why it matters: A package-level map is written from HTTP handlers or goroutines,
 
 How to fix: Guard the map with a `sync.Mutex` (or `sync.RWMutex`), or use `sync.Map`.
 
-References: CWE-362
+References: CWE-362, A04:2021
 
 ### REL001
 
@@ -3701,7 +3766,7 @@ Why it matters: `requests` and `urlopen` wait forever by default. One slow or de
 
 How to fix: Always pass a timeout, for example `requests.get(url, timeout=10)`.
 
-References: CWE-1088
+References: CWE-1088, A04:2021
 
 ### REL002
 
@@ -3715,7 +3780,7 @@ Why it matters: time.sleep, requests and subprocess block the event loop, so eve
 
 How to fix: Use the async equivalent (asyncio.sleep, httpx.AsyncClient, asyncio.create_subprocess_exec) or run the call in a thread with asyncio.to_thread.
 
-References: CWE-1050
+References: CWE-1050, A04:2021
 
 ### REL003
 
@@ -3734,7 +3799,7 @@ Why it matters: Payment and other providers retry webhooks. Without recording th
 
 How to fix: Store each processed event id (unique constraint) and skip events you have already handled.
 
-References: CWE-837
+References: CWE-837, A04:2021
 
 ### REL004
 
@@ -3748,7 +3813,7 @@ Why it matters: Reading an upload with no size limit lets one large request exha
 
 How to fix: Set a limit (MAX_CONTENT_LENGTH, multer limits.fileSize, a size check before reading) and stream large files.
 
-References: CWE-770
+References: CWE-770, A04:2021
 
 ### REL005
 
@@ -3762,6 +3827,8 @@ Why it matters: Serverless functions run many short-lived instances that do not 
 
 How to fix: Keep shared state in Redis/Upstash, the database or the platform's KV store.
 
+References: CWE-400, A05:2021
+
 ### REL006
 
 **No health-check endpoint** (low, stable)
@@ -3773,6 +3840,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: Load balancers, containers and uptime monitors need a cheap endpoint to tell a dead instance from a live one.
 
 How to fix: Add GET /health (or /healthz) that returns 200 when the app and its database are reachable.
+
+References: CWE-778, A09:2021
 
 ### REL007
 
@@ -3908,7 +3977,7 @@ Why it matters: Screen-reader users get the file name or nothing, and the image 
 
 How to fix: Add alt text that says what the image shows, or alt="" for purely decorative images.
 
-References: CWE-1078
+References: CWE-1078, A04:2021
 
 ### UI002
 
@@ -3926,7 +3995,7 @@ Why it matters: A div or span with onClick cannot be focused or triggered with t
 
 How to fix: Use a <button> (or <a> for navigation); otherwise add role, tabIndex and an onKeyDown handler.
 
-References: CWE-1078
+References: CWE-1078, A04:2021
 
 ### UI003
 
@@ -3944,7 +4013,7 @@ Why it matters: Without a label, screen readers announce only "edit text", and p
 
 How to fix: Wrap the field in a <label>, point a <label htmlFor> at its id, or add aria-label.
 
-References: CWE-1078
+References: CWE-1078, A04:2021
 
 ### UI004
 
@@ -3958,6 +4027,8 @@ Why it matters: A button whose handler is empty or only logs, or a link to "#", 
 
 How to fix: Wire the control to its action, or remove it until the feature exists.
 
+References: CWE-1164, A04:2021
+
 ### UI005
 
 **Array index used as key for a changing list** (low, stable)
@@ -3969,6 +4040,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: When items are added, removed or reordered, React reuses the wrong component state (inputs keep the old text, the wrong row stays checked).
 
 How to fix: Use a stable id from the item as the key.
+
+References: CWE-670, A04:2021
 
 ### UI006
 
@@ -3988,6 +4061,8 @@ Why it matters: A delete or remove that runs on a single click, with no confirma
 
 How to fix: Ask for confirmation (a dialog), or offer undo for a few seconds before deleting for good.
 
+References: CWE-841, A04:2021
+
 ### UI007
 
 **Hydration mismatch** (medium, stable)
@@ -3999,6 +4074,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: Random numbers or the current time rendered on the server differ on the client, so React reports a hydration error and re-renders the page.
 
 How to fix: Compute the value in useEffect after mount, or pass it from the server as a prop.
+
+References: CWE-665, A04:2021
 
 ### UI008
 
@@ -4016,7 +4093,7 @@ Why it matters: An effect that starts a timer, listener or subscription without 
 
 How to fix: Return a function from the effect that clears the timer, removes the listener or unsubscribes.
 
-References: CWE-401
+References: CWE-401, A04:2021
 
 ### UI009
 
@@ -4034,6 +4111,8 @@ Why it matters: If the request is slow the user sees an empty screen; if it fail
 
 How to fix: Track loading and error state (or use a data library such as SWR or React Query) and render both.
 
+References: CWE-754, A04:2021
+
 ### UI010
 
 **Placeholder content left in the UI** (low, stable)
@@ -4050,6 +4129,8 @@ Why it matters: Lorem ipsum in shipped pages makes the product look unfinished.
 
 How to fix: Replace it with real copy, or hide the section until it has content.
 
+References: CWE-1188, A04:2021
+
 ### UI011
 
 **No error page** (low, stable)
@@ -4059,6 +4140,8 @@ Held-out confidence: high, 5/5 (100%, 95% CI 57%-100%).
 Why it matters: Without app/error.tsx a thrown error replaces the page with the generic Next.js "Application error" screen, with no way back.
 
 How to fix: Add app/error.tsx (and app/global-error.tsx) with a friendly message and a retry button.
+
+References: CWE-755, A05:2021
 
 ### UI012
 
@@ -4072,6 +4155,8 @@ Why it matters: Pages without a title and description look broken in tabs, bookm
 
 How to fix: Export metadata (title, description) from the root layout and include the viewport meta tag.
 
+References: CWE-1059, A05:2021
+
 ### UI013
 
 **Link to a page that does not exist** (medium, stable)
@@ -4083,6 +4168,8 @@ Evidence: legacy. Stable before promotion records were kept, without 5 labelled 
 Why it matters: The link points to a path with no matching page or route, so users land on a 404.
 
 How to fix: Fix the path, or create the page.
+
+References: CWE-602, A04:2021
 
 ### UI014
 
@@ -4100,6 +4187,8 @@ Why it matters: The browser cannot reserve space for an image without dimensions
 
 How to fix: Set `width` and `height` (the intrinsic size is enough; CSS can still scale it), or give the image a fixed box with CSS such as `aspect-ratio`.
 
+References: CWE-1078, A04:2021
+
 ### UI015
 
 **Form error not announced to screen readers** (low, experimental)
@@ -4111,6 +4200,8 @@ Held-out confidence: unmeasured.
 Why it matters: An error message that only appears next to the field is invisible to a screen reader user, who hears nothing when the form is rejected.
 
 How to fix: Give the message an id and point the input's `aria-describedby` at it, with `aria-invalid` on the input, or render it in a `role="alert"` element.
+
+References: CWE-1078, A04:2021
 
 ### UI016
 
@@ -4130,6 +4221,8 @@ Why it matters: `outline: none` with no replacement leaves keyboard users unable
 
 How to fix: Keep the outline, or replace it with a visible `:focus-visible` style such as a ring, border or box-shadow.
 
+References: CWE-1078, A04:2021
+
 ### UI017
 
 **Link to an asset that does not exist** (medium, experimental)
@@ -4141,6 +4234,8 @@ Held-out confidence: unmeasured.
 Why it matters: The image, font, icon or file is not in the public folder, so the browser gets a 404: a broken image or a missing font.
 
 How to fix: Add the file to the public folder, or fix the path.
+
+References: CWE-668, A05:2021
 
 ## Frontend-backend contracts
 
@@ -4167,6 +4262,8 @@ Why it matters: The browser code requests a path that no backend route in this p
 
 How to fix: Create the route, or fix the path in the call.
 
+References: CWE-628, A04:2021
+
 ### API002
 
 **Frontend calls an API route with the wrong method** (medium, stable)
@@ -4183,6 +4280,8 @@ Why it matters: The route exists but does not accept this HTTP method, so the re
 
 How to fix: Send the method the route handles, or add a handler for this method.
 
+References: CWE-628, A04:2021
+
 ### API003
 
 **Duplicate API surface for one resource** (low, experimental)
@@ -4194,3 +4293,5 @@ Held-out confidence: unmeasured.
 Why it matters: Two route groups under different prefixes implement the same resource (cart, checkout, orders). They drift apart: a fix or an authorization check lands in one and the other keeps the bug. This is an architecture note, not a vulnerability.
 
 How to fix: Keep one implementation and have the other prefix forward to it, or delete the unused one.
+
+References: CWE-1041, A04:2021

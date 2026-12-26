@@ -45,7 +45,7 @@ flowchart LR
     Discovery --> CfgScan["Config, RLS, Supply-Chain & OSV Scanner"]
     Discovery --> Agents["Agent, MCP & Memory Map (tools, handoffs, pins)"]
     Discovery --> ExtTools["Optional Tool Merger (gitleaks, bandit, semgrep, osv-scanner)"]
-    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["250 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
+    PyAST & JSLex & CfgScan & Agents & ExtTools --> Rules["253 Rules Across 14 Categories (CWE & OWASP LLM Mapped)"]
     Rules --> Dedup["Deduplication, Domain Scoring & Fix Generator"]
     Dedup --> Out["Outputs: Terminal, SARIF 2.1.0, HTML, Studio UI, LSP & MCP Server"]
 ```
@@ -55,8 +55,16 @@ flowchart LR
 vibeaudit is on [PyPI](https://pypi.org/project/vibeaudit/). Python 3.11 or newer:
 
 ```bash
+pip install "vibeaudit[parse]"   # recommended production profile with tree-sitter AST parsers for Go, Rust, Java, JS, TS
+```
+
+Or minimal core install (falls back to regex function indexing when tree-sitter grammars are absent):
+
+```bash
 pip install vibeaudit
 ```
+
+Reports include `meta.parser_modes` (and `meta.parser_warnings` when active languages run in `regex` fallback mode) in JSON, SARIF, HTML, Markdown, and text outputs.
 
 or, to keep it in its own environment:
 
@@ -133,7 +141,8 @@ Every command has `--help`.
 | `--diff REV` | Report only findings on lines changed since `REV`, for example `origin/main` (pull requests). |
 | `--config FILE` | Read settings from this file instead of `.vibeaudit.toml` / `pyproject.toml`. |
 | `--no-config` | Ignore the scanned project's settings and feedback files (use this for code you do not trust). |
-| `--base REV` | Read `.vibeaudit.toml` (or `[tool.vibeaudit]`) from git revision REV, the pull request's base branch, instead of the working tree, and report config drift: excludes, disabled rules, auth helpers, sanitizers and public paths the working tree adds, changed settings such as `fail_on`, new `.vibeauditignore` lines, changed `.vibeaudit/feedback.json` verdicts and new inline `vibeaudit: ignore` comments on lines changed since REV. Drift is printed, noted in every report and stored under `meta.config_drift` in JSON. |
+| `--no-feedback` | Ignore `.vibeaudit/feedback.json` verdicts and rule auto-demotion during this scan. |
+| `--base REV` | Read `.vibeaudit.toml` (or `[tool.vibeaudit]`) and `.vibeauditignore` from git revision REV, the pull request's base branch, instead of the working tree, ignore working-tree feedback overrides, and report config drift: excludes, disabled rules, auth helpers, sanitizers and public paths the working tree adds, changed settings such as `fail_on`, new `.vibeauditignore` lines, changed `.vibeaudit/feedback.json` verdicts and new inline `vibeaudit: ignore` comments on lines changed since REV. Drift is printed, noted in every report (including SARIF notifications and HTML policy alerts) and stored under `meta.config_drift` in JSON. |
 | `--fail-on-config-drift` | With `--base`: exit 1 when there is any config drift, so every new exclusion or suppression needs a reviewer to approve the change (fail-closed CI). |
 | `--plugin FILE_OR_MODULE` | Load custom rules (repeatable; this runs that Python code). |
 | `--llm gemini\|openai\|openrouter\|anthropic` | Ask an LLM to triage findings (see [LLM-assisted checks](#llm-assisted-checks-optional)). |
@@ -655,7 +664,7 @@ jobs:
           args: --diff origin/${{ github.base_ref }} --baseline .vibeaudit-baseline.json --fail-on-regression 5
 ```
 
-`vibeaudit review . --diff origin/main` prints the same review as JSON without posting it. To keep the
+`vibeaudit review . --diff origin/main` prints the same review as JSON without posting it. Pass `--base origin/main` (and optionally `--fail-on-config-drift`) to use the base branch's config/ignore file and include any config or suppression drift in the review summary. To keep the
 overall score from slipping, commit a baseline (`vibeaudit scan . --write-baseline .vibeaudit-baseline.json`)
 and pass `--fail-on-regression N`: the build fails when the whole project's score drops more than N points
 below the baseline's, even if every new finding is below `--fail-on`.
@@ -754,6 +763,9 @@ By default, `vibeaudit mcp` automatically confines file and directory tools to w
 client during `initialize` (`rootUri`, `workspaceFolders`, `roots`). Set `VIBEAUDIT_MCP_ROOTS` using your OS
 path separator (for example `VIBEAUDIT_MCP_ROOTS=/home/user/work`) to override or enforce explicit roots even
 before `initialize`. Set `VIBEAUDIT_MCP_AUDIT=1` to emit structured JSON tool-call audit records to `stderr`.
+Pass `vibeaudit mcp --untrusted` (or set `VIBEAUDIT_MCP_UNTRUSTED=1`) when auditing untrusted repositories so
+repository-controlled `.vibeaudit.toml`, `.vibeauditignore`, baselines, and feedback are ignored by default
+unless a call explicitly passes `trust_repo_config: true`.
 
 ## Testing your own MCP server (`vibeaudit mcp-test`)
 

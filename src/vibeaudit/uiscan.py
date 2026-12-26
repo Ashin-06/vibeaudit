@@ -15,7 +15,7 @@ from .model import Finding
 
 Emit = Callable[[Finding], None]
 
-SKIP_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|stories|storybook|mocks?|__mocks__|fixtures?|examples?|demos?|docs?)/|\.stories\.|\.test\.|\.spec\.")
+SKIP_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|stories|storybook|mocks?|__mocks__|fixtures?|examples?|demos?|docs?|benchmarks?)/|\.stories\.|\.test\.|\.spec\.")
 JSX_EXT = re.compile(r"\.(?:jsx|tsx)$")
 SFC_EXT = re.compile(r"\.(?:vue|svelte)$")
 # Vue (@click, v-on:click) and Svelte (on:click, Svelte 5 onclick) event attributes, with optional modifiers
@@ -38,7 +38,9 @@ SWALLOW_ONLY = re.compile(r"""\bonClick\s*=\s*\{\s*\(?\s*(\w+)\s*\)?\s*=>\s*\{?\
 # a full-screen overlay behind a modal or drawer that closes it on click: the dialog has its own close control
 BACKDROP = re.compile(r"\binset-0\b|\b(?:fixed|absolute)\b[^\"'`]{0,300}?\bh-full\s+w-full\b"
                       r"|\bh-full\s+w-full\b[^\"'`]{0,300}?\b(?:fixed|absolute)\b")  # bounded: linear on long class lists
-CLOSE_HANDLER = re.compile(r"(?i)\bonClick\s*=\s*\{\s*(?:\(\s*\w*\s*\)\s*=>\s*\{?\s*)?(?:set\w*\(\s*(?:false|null)\s*\)|\w*(?:close|toggle|dismiss|hide)\w*)")
+CLOSE_HANDLER = re.compile(
+    r"(?i)\bonClick\s*=\s*\{\s*(?:\(\s*\w*\s*\)\s*=>\s*\{?\s*)?(?:[\w$.]+\.)?(?:set\w*\(\s*(?:false|null)\s*\)|\w*(?:close|toggle|dismiss|hide)\w*)"
+)
 CONFIRMATION = re.compile(r"(?i)\bconfirm\s*\(|AlertDialog|Dialog|Modal|Popconfirm|useConfirm|Confirm\w*|\bundo\b|DropdownMenu|ContextMenu")
 INDEX_KEY = re.compile(r"\.map\(\s*\(\s*\w+\s*,\s*(\w+)\s*\)\s*=>")
 CLOCK_IN_JSX = re.compile(r"<[A-Za-z][^<>]{0,300}>[^<>{}]{0,200}\{[^{}]{0,200}\b(Math\.random\(\)|Date\.now\(\)|new Date\(\)\.(?:toLocale\w*|get(?!FullYear)\w+)\(|crypto\.randomUUID\(\)|window\.inner(?:Width|Height)\b)")
@@ -87,6 +89,83 @@ def tag_end(bare: str, start: int) -> int:
     return -1
 
 
+_CLOSE_WRAPPER_RE = re.compile(r"</(?:div|section|li|tr|td|label|form|fieldset|article)\b")
+_PROG_FOCUS_RE = re.compile(r"\baria-activedescendant\b")
+_LANDMARK_PROG_TAG_RE = re.compile(r"^<(?:main|h[1-6]|article|section)\b")
+_NEG_TABINDEX_RE = re.compile(r"""\btabIndex\s*=\s*(?:\{\s*-1\s*\}|["']-1["'])""")
+
+
+def _exempt_focus_element(code: str, lo: int, hi: int, start: int, end: int) -> bool:
+    elem_start = code.rfind("<", lo, start)
+    elem_start = elem_start if elem_start >= 0 else lo
+    tag_close = code.find(">", end, hi)
+    tag_close = tag_close if tag_close >= 0 else end
+    elem = code[elem_start:tag_close]
+    if _PROG_FOCUS_RE.search(elem) or (_LANDMARK_PROG_TAG_RE.match(elem) and _NEG_TABINDEX_RE.search(elem)):
+        return True
+    parent_ctx = code[max(lo, elem_start - 300):elem_start]
+    last_fw = parent_ctx.rfind("focus-within:")
+    return last_fw >= 0 and not _CLOSE_WRAPPER_RE.search(parent_ctx[last_fw:])
+
+
+_SFC_CLOSE_CLICK = re.compile(
+    r"""(?i)(?:@click|v-on:click|on:click)(?:\.[\w.]+)?\s*=\s*["'][^"']*(?:=\s*false|close|dismiss|hide)"""
+)
+_SLOT_WRAPPER_BODY = re.compile(r"^\s*<slot\b[^<>]*(?:/>|>\s*</slot>)\s*$", re.I)
+
+
+def _is_jsx_backdrop(attrs: str, battrs: str) -> bool:
+    return bool(BACKDROP.search(attrs) and (CLOSE_HANDLER.search(attrs) or re.search(r"\baria-hidden\b", battrs)))
+
+
+def _is_sfc_unaccessible_click(text: str, m: re.Match, name: str, attrs: str) -> bool:
+    if name not in NON_INTERACTIVE or not SFC_CLICK.search(attrs) or SFC_KEYBOARD.search(attrs):
+        return False
+    if re.search(r"(?:@click|v-on:click|on:click)\.(?:self|stop)\b", attrs):
+        return False
+    return not _is_sfc_backdrop_or_slot_wrapper(text, m, name, attrs)
+
+
+def _is_sfc_backdrop_or_slot_wrapper(text: str, m: re.Match, name: str, attrs: str) -> bool:
+    if BACKDROP.search(attrs) and _SFC_CLOSE_CLICK.search(attrs):
+        return True
+    if attrs.rstrip().endswith("/>"):
+        return False
+    close_tag = text.find(f"</{name}>", m.end(), m.end() + 400)
+    if close_tag < 0:
+        return False
+    return bool(_SLOT_WRAPPER_BODY.match(text[m.end():close_tag]))
+
+
+_FOCUS_ACTIVE_ONLY_RE = re.compile(
+    r":(?:where\([^)]*:focus(?:-visible)?[^)]*\):active|focus(?:-visible)?:active|active:focus(?:-visible)?)"
+)
+
+
+def _is_active_or_non_keyboard_focus(selector: str) -> bool:
+    focus_parts = [part for part in selector.split(",") if ":focus" in part]
+    if not focus_parts:
+        return True
+    return all(
+        ":focus:not(:focus-visible)" in part or bool(_FOCUS_ACTIVE_ONLY_RE.search(part))
+        for part in focus_parts
+    )
+
+
+def _has_companion_focus_visible(text: str, selector: str, end_pos: int) -> bool:
+    after = text[end_pos:end_pos + 700]
+    if ":focus-visible" not in after:
+        return False
+    base = re.sub(r":focus\b.*$", "", selector.strip().split(",")[-1].strip()).strip()
+    if not base:
+        return False
+    fv_re = re.compile(
+        re.escape(base)
+        + r":focus-visible[^{]{0,60}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)"
+    )
+    return bool(fv_re.search(after))
+
+
 class UiScanner:
     def __init__(self, project: Project, emit: Emit):
         self.p = project
@@ -110,12 +189,17 @@ class UiScanner:
                                 m = IMG_IN_CLASS.search(sel.strip()[-200:])
                                 if m:
                                     self._img_parents.add(m.group(1))
-        if not self._img_parents:
-            return False
         tags = list(OPEN_TAG.finditer(text, max(0, start - 1500), start))
         if not tags:
             return False
-        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", tags[-1].group(0))
+        parent = tags[-1].group(0)
+        if re.match(r"(?i)<foreignObject\b", parent) or (
+            not re.match(r"(?i)<img\b", parent) and bool(re.search(r"\bsize-(?:\d|\[)", parent))
+        ):
+            return True
+        if not self._img_parents:
+            return False
+        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", parent)
         return bool(cls and self._img_parents.intersection(cls.group(1).split()))
 
     def run(self) -> None:
@@ -153,7 +237,7 @@ class UiScanner:
             if name == "img" and not SIZED.search(attrs) and not self.parent_sized(code, m.start()):
                 self.add(sf, "UI014", line, "<img> has no width and height, so the page jumps when the image loads.")
             if (name in NON_INTERACTIVE and re.search(r"\bonClick\s*=", battrs) and not SWALLOW_ONLY.search(attrs)
-                    and not (BACKDROP.search(attrs) and CLOSE_HANDLER.search(attrs))
+                    and not _is_jsx_backdrop(attrs, battrs)
                     and not re.search(r"\brole\s*=|\bonKey(?:Down|Up|Press)\s*=", battrs)):
                 self.add(sf, "UI002", line, f"<{name} onClick> cannot be reached or used with the keyboard.")
             if name in ("input", "select", "textarea") and self._unlabeled(attrs, battrs, bare, m.start()):
@@ -202,22 +286,38 @@ class UiScanner:
                     or (tags and tags[-1].lower() in ("input", "textarea")) \
                     or re.search(r"\beditorProps\b|\bcontentEditable\b", code[max(lo, start - 300):start]):
                 continue  # replaced, styled by its selected/open state, or a text field whose caret shows the focus
-            if tags and re.search(r"(?:Content|List)$", tags[-1]) and "Tabs" not in tags[-1]:
-                continue  # a dialog, popover or list container: focus moves to the controls inside it
+            if _exempt_focus_element(code, lo, hi, start, end):
+                continue  # programmatic focus target, composite widget, or focus-within parent
+            if tags and re.search(r"(?:Content|List|Popup|Positioner|Panel|Drawer|Dialog|Modal|Overlay|Portal|Viewport)$", tags[-1]) and "Tabs" not in tags[-1]:
+                continue  # a dialog, popover, drawer, or list container: focus moves to the controls inside it
             seen.add(line)
             self.add(sf, "UI016", line, "The focus outline is removed and no other focus style replaces it.")
 
     def _css(self, sf: SourceFile) -> None:
+        if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
+            return  # vendored stylesheet library
+        if re.search(
+            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template)\b",
+            (sf.text or "")[:800],
+        ):
+            return  # vendored UI theme stylesheet
         text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), sf.text or "")
         for m in finditer(CSS_BLOCK, text):
             # the selector is what stands between the previous block or declaration and this brace
             head = text[max(0, m.start() - 500):m.start()]
             selector = head[max(head.rfind("}"), head.rfind("{"), head.rfind(";")) + 1:]
-            if ":focus" not in selector or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
-                continue  # not a focus rule, or a text field whose caret shows the focus
+            if _is_active_or_non_keyboard_focus(selector) \
+                    or re.search(r"\b(?:input|textarea|select)\b|\[contenteditable", selector):
+                continue  # not a focus rule, preserves keyboard focus-visible, active press only, or text field with caret
+            if re.search(r"(?i)(?:^|[\s,>+~])(?:h[1-6]|dialog|main|section|article|body)\s*:focus"
+                         r"|\b(?:modal|drawer|dialog|popup|overlay|panel)\b[^,{]{0,60}:focus"
+                         r"|\[(?:role=['\"]?dialog|tabindex=['\"]?-1)|\.no-outline\b", selector):
+                continue  # container or heading focused programmatically, not a tab stop
             body = m.group(1)
             if re.search(r"\boutline\s*:\s*(?:none|0)\b", body) and "@apply" not in body and not re.search(
                     r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color)\s*:", body):
+                if _has_companion_focus_visible(text, selector, m.end()):
+                    continue
                 self.add(sf, "UI016", sf.line_at(m.start()), "The focus outline is removed and no other focus style replaces it.")
 
     @staticmethod
@@ -226,7 +326,7 @@ class UiScanner:
             return False  # file inputs are almost always hidden behind a labelled button
         if re.search(r"""\btabIndex\s*=\s*\{\s*-1\s*\}|\baria-hidden\b|\shidden(?:\s|=|/|>)""", attrs):
             return False
-        if re.search(r"\b(?:aria-label|aria-labelledby|id|title|label)\s*=", battrs):
+        if re.search(r"\b(?:aria-label|aria-labelledby|id|title|label)\s*=", battrs) or re.search(r"""\bv-bind\s*=\s*["']\$attrs["']""", attrs):
             return False
         before = bare[max(0, at - 600):at]
         opened, closed = before.rfind("<label"), before.rfind("</label")
@@ -282,8 +382,7 @@ class UiScanner:
         for m in finditer(SFC_TAG, text):
             name, attrs = m.group(1), m.group(0)
             line = sf.line_at(m.start())
-            if name in NON_INTERACTIVE and SFC_CLICK.search(attrs) and not SFC_KEYBOARD.search(attrs) \
-                    and not re.search(r"(?:@click|v-on:click|on:click)\.(?:self|stop)\b", attrs):  # backdrop or swallow
+            if _is_sfc_unaccessible_click(text, m, name, attrs):  # backdrop or slot wrapper
                 self.add(sf, "UI002", line, f"<{name}> with a click handler cannot be reached or used with the keyboard.")
             if name in ("input", "select", "textarea") and self._unlabeled(attrs, attrs, text, m.start()):
                 self.add(sf, "UI003", line, f"<{name}> has no label, aria-label or id that a <label> could point to.")

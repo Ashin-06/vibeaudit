@@ -114,9 +114,37 @@ def test_action_inputs_hook_and_versions_match():
 
 
 def test_docs_are_plain_ascii():
-    for doc in ("README.md", "docs/USAGE.md", "docs/MCP.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docs/RULES.md"):
+    for doc in ("README.md", "STABILITY.md", "docs/USAGE.md", "docs/MCP.md", "docs/PROJECT_OVERVIEW.md",
+                "docs/PRECISION_DASHBOARD.md", "docs/BENCHMARK_REPRO.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md",
+                "docs/RULES.md"):
         data = (ROOT / doc).read_bytes()
         assert all(b < 127 for b in data), doc
+
+
+def test_precision_dashboard_is_current():
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "precision_dashboard.py"), "--check"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+
+
+def test_release_manifest_is_current():
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "release_manifest.py"), "--check"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+
+
+def test_project_overview_and_stability_counts_are_current():
+    from vibeaudit.rules import confidence
+
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "gen_project_overview.py"), "--check"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    stability = (ROOT / "STABILITY.md").read_text(encoding="utf-8")
+    stable_all = sum(1 for r in RULES.values() if r.maturity == "stable")
+    stable_static = sum(1 for r in RULES.values() if r.maturity == "stable" and r.category != "llm-review")
+    legacy = sum(1 for r in RULES.values() if confidence(r.id)["evidence"] == "legacy-evidence")
+    assert f"Of the {stable_all} stable rules ({stable_static} static" in stability
+    assert f"{legacy} are grandfathered" in stability
 
 
 def test_readme_accuracy_numbers_match_the_benchmark_results():

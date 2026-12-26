@@ -221,6 +221,23 @@ def _parse_guard(entry: Any) -> Tuple[str, str]:
     return rel, rest.split(":", 1)[0].strip()
 
 
+def _history_status_label(raw: Any) -> str:
+    """Map git-history status to a static allowlisted literal (prevents taint flow into CLI logs)."""
+    if raw == "truncated_commits":
+        return "truncated_commits"
+    if raw == "truncated_size":
+        return "truncated_size"
+    if raw == "timeout":
+        return "timeout"
+    if raw == "git_error":
+        return "git_error"
+    if raw == "not_git":
+        return "not_git"
+    if raw == "complete":
+        return "complete"
+    return "unknown"
+
+
 def build(
     project: Project,
     opts: Any,
@@ -290,9 +307,10 @@ def build(
     }
 
     if history_info is None:
+        hst = "complete"
         scanners["git_history"] = {"status": "not_applicable", "parser": "git-log-stream", "commits_scanned": 0}
     else:
-        hst = str(history_info.get("status", "complete"))
+        hst = _history_status_label(history_info.get("status", "complete"))
         if hst in ("truncated_commits", "truncated_size", "timeout"):
             mapped = "partial"
         elif hst == "git_error":
@@ -324,7 +342,7 @@ def build(
     if guard_errors:
         incomplete_reasons.append(f"{len(guard_errors)} internal analyzer errors")
     if history_info and scanners["git_history"]["status"] in ("partial", "failed"):
-        incomplete_reasons.append(f"git history scan {history_info.get('status')}")
+        incomplete_reasons.append(f"git history scan {hst}")
     if scan_timed_out:
         incomplete_reasons.append(f"scan_timeout ({opts.scan_timeout}s limit reached; remaining stages skipped)")
     ext_map = dict(external_status or {})

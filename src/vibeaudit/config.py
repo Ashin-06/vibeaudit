@@ -8,13 +8,41 @@ disable rules or exclude paths. Use `--no-config` when the repository itself is 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import tomllib  # noqa: F401 - exposed for tests and callers
 
 from .model import SEVERITIES
-from .store import loads_toml
+from .store import (
+    MAX_JSON_FILE_BYTES,
+    _validate_rel_parts,
+    loads_toml,
+    read_bounded_bytes,
+    read_confined_bytes,
+    verify_confined_path,
+)
+
+MAX_CONFIG_BYTES = 1 * 1024 * 1024
+MAX_DRIFT_FILE_BYTES = 5 * 1024 * 1024
+MAX_CONFIG_FILE_SIZE = 100 * 1024 * 1024
+MAX_CONFIG_JOBS = 64
+MAX_CONFIG_LLM_REQUESTS = 500
+MAX_CONFIG_FILE_TIMEOUT = 300.0
+MAX_CONFIG_SCAN_TIMEOUT = 3600.0
+MAX_CONFIG_LIST_ITEMS = 500
+MAX_CONFIG_STR_LEN = 512
+
+_INT_CAPS: Dict[str, int] = {
+    "max_file_size": MAX_CONFIG_FILE_SIZE,
+    "jobs": MAX_CONFIG_JOBS,
+    "llm_max_requests": MAX_CONFIG_LLM_REQUESTS,
+}
+_NUM_CAPS: Dict[str, float] = {
+    "file_timeout": MAX_CONFIG_FILE_TIMEOUT,
+    "scan_timeout": MAX_CONFIG_SCAN_TIMEOUT,
+}
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "vibe-web": {"fail_on": "high", "min_severity": "low", "disable": []},
@@ -46,6 +74,26 @@ class ConfigError(Exception):
     pass
 
 
+def _has_ctl(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def _check_bounds(key: str, value: object, where: str) -> None:
+    if key in _INT_CAPS and isinstance(value, int) and value > _INT_CAPS[key]:
+        raise ConfigError(f"{where}: `{key}` exceeds maximum {_INT_CAPS[key]}")
+    if key in _NUM_CAPS and isinstance(value, (int, float)) and value > _NUM_CAPS[key]:
+        raise ConfigError(f"{where}: `{key}` exceeds maximum {_NUM_CAPS[key]:g}")
+    if isinstance(value, list):
+        if len(value) > MAX_CONFIG_LIST_ITEMS:
+            raise ConfigError(f"{where}: `{key}` exceeds maximum {MAX_CONFIG_LIST_ITEMS} entries")
+        for item in value:
+            if len(item) > MAX_CONFIG_STR_LEN or _has_ctl(item):
+                raise ConfigError(f"{where}: `{key}` contains an overlong entry or control character")
+    elif key in ("external", "baseline", "llm_model") and isinstance(value, str):
+        if len(value) > MAX_CONFIG_STR_LEN or _has_ctl(value):
+            raise ConfigError(f"{where}: `{key}` is overlong or contains control characters")
+
+
 def _check(key: str, value: object, where: str) -> object:
     kind = KEYS[key]
     ok = {
@@ -53,7 +101,7 @@ def _check(key: str, value: object, where: str) -> object:
         "string": isinstance(value, str),
         "boolean": isinstance(value, bool),
         "integer": isinstance(value, int) and not isinstance(value, bool) and value >= 0,
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0,
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0,
         "severity": value in SEVERITIES,
         "severity or none": value in SEVERITIES[:4] + ["none"],
         "score model": value in ("diminishing-v2", "linear-v1"),
@@ -61,6 +109,7 @@ def _check(key: str, value: object, where: str) -> object:
     }[kind]
     if not ok:
         raise ConfigError(f"{where}: `{key}` must be a {kind}, got {value!r}")
+    _check_bounds(key, value, where)
     if key == "llm" and value not in ("gemini", "openai", "openrouter", "anthropic"):
         raise ConfigError(f"{where}: `llm` must be gemini, openai, openrouter or anthropic")
     return value
@@ -91,8 +140,11 @@ def load(root: Path, explicit: Optional[str] = None) -> Tuple[Dict[str, Any], Op
         if not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
+            if explicit:
+                text = read_bounded_bytes(path, MAX_CONFIG_BYTES).decode("utf-8")
+            else:
+                text = read_confined_bytes(root, Path(path.name), MAX_CONFIG_BYTES).decode("utf-8")
+        except (OSError, PermissionError, ValueError, UnicodeDecodeError) as e:
             if path.name == "pyproject.toml" and not explicit:
                 continue
             raise ConfigError(f"{path}: cannot read TOML: {e}") from None
@@ -147,6 +199,16 @@ def load_at(root: Path, rev: str) -> Tuple[Dict[str, Any], Optional[str]]:
     return {}, None
 
 
+def load_ignore_at(root: Path, rev: str) -> List[str]:
+    """The `.vibeauditignore` patterns as they are in git revision `rev` (empty list if missing)."""
+    if not rev or rev.startswith("-"):
+        raise ConfigError(f"not a git revision: {rev!r}")
+    text = _show(root, rev, ".vibeauditignore")
+    if not text:
+        return []
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
 # settings that, when added to or changed, can hide findings
 WEAKENING_LISTS = ("exclude", "disable", "auth_helpers", "sanitizers", "public_paths")
 NOT_CODE = (".md", ".rst", ".txt", ".adoc")
@@ -169,11 +231,15 @@ def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> D
     def ignore_lines(text: Optional[str]) -> set:
         return {ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
 
-    cur = root / ".vibeauditignore"
-    now = ignore_lines(cur.read_text(encoding="utf-8", errors="replace") if cur.is_file() else None)
+    def _read_opt(rel_path: Path, cap: int) -> Optional[str]:
+        try:
+            return read_confined_bytes(root, rel_path, cap).decode("utf-8", errors="replace")
+        except (OSError, PermissionError, ValueError):
+            return None
+
+    now = ignore_lines(_read_opt(Path(".vibeauditignore"), MAX_CONFIG_BYTES))
     settings += [{"setting": ".vibeauditignore", "added": p} for p in sorted(now - ignore_lines(_show(root, rev, ".vibeauditignore")))]
-    fb = root / ".vibeaudit" / "feedback.json"  # false-positive verdicts hide findings too
-    fb_now = fb.read_text(encoding="utf-8", errors="replace") if fb.is_file() else None
+    fb_now = _read_opt(Path(".vibeaudit") / "feedback.json", MAX_JSON_FILE_BYTES)  # false-positive verdicts hide findings too
     if fb_now is not None and fb_now.split() != (_show(root, rev, ".vibeaudit/feedback.json") or "").split():
         settings.append({"setting": ".vibeaudit/feedback.json", "added": "changed verdicts"})
 
@@ -183,17 +249,29 @@ def drift(root: Path, head: Dict[str, Any], base: Dict[str, Any], rev: str) -> D
     except DiffError as e:
         raise ConfigError(f"--base {rev}: cannot compute changes: {e}") from None
     for rel, lines in sorted(changes.items()):
-        path = root / rel
-        if rel.lower().endswith(NOT_CODE) or not path.is_file():
+        if rel.lower().endswith(NOT_CODE):
             continue
         try:
-            text = path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            continue  # binary
+            text = read_confined_bytes(root, Path(rel), MAX_DRIFT_FILE_BYTES).decode("utf-8").splitlines()
+        except (OSError, PermissionError, ValueError, UnicodeDecodeError):
+            continue  # binary, symlink, oversized, or missing
         for n in sorted(lines) if lines is not None else range(1, len(text) + 1):
             if 0 < n <= len(text) and parse_suppression_meta(text[n - 1]) is not None:
                 suppressions.append({"file": rel, "line": n, "text": text[n - 1].strip()[:200]})
     return {"settings": settings, "suppressions": suppressions}
+
+
+def _confine_repo_baseline(root: Path, raw_baseline: str, where: str) -> str:
+    """Require repository-configured `baseline` paths to stay inside `root` without symlinks."""
+    rel = Path(raw_baseline)
+    try:
+        _validate_rel_parts(rel)
+        verify_confined_path(root, rel, must_be_file=False)
+    except (PermissionError, OSError):
+        raise ConfigError(
+            f"{where}: `baseline` must stay inside the project root without symlinks: {raw_baseline!r}"
+        ) from None
+    return str(root / raw_baseline)
 
 
 def project_options(root: str, config: Optional[str] = None, **overrides):
@@ -212,7 +290,12 @@ def project_options(root: str, config: Optional[str] = None, **overrides):
     prof = PROFILES.get(str(prof_name), {}) if prof_name else {}
     baseline = cfg.get("baseline")
     if baseline and cfg_path:
-        baseline = str(Path(cfg_path).parent / str(baseline))
+        cfg_root = Path(cfg_path).parent
+        baseline = (
+            _confine_repo_baseline(cfg_root, str(baseline), cfg_path)
+            if config is None
+            else str(cfg_root / str(baseline))
+        )
     disabled = {x.strip() for d in list(prof.get("disable", ())) + list(cfg.get("disable", []))
                 for x in str(d).split(",") if x.strip()}
     values = {

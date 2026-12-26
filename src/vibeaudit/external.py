@@ -7,14 +7,32 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .heuristics import mask
 from .model import Finding
-from .store import loads_json
+from .store import _is_reparse_or_symlink, loads_json, read_bounded_bytes, read_confined_bytes, write_atomic
+
+
+def _as_dict(v: Any) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _as_list(v: Any) -> list:
+    return v if isinstance(v, list) else []
+
+
+def _safe_int(v: Any, default: int = 1) -> int:
+    if isinstance(v, bool):
+        return default
+    try:
+        return int(v) if v is not None else default
+    except (TypeError, ValueError):
+        return default
 
 TOOLS = ("gitleaks", "osv-scanner", "bandit", "semgrep")
 NEEDS_NETWORK = {"osv-scanner", "semgrep"}
@@ -58,13 +76,16 @@ def _invoke_run(cmd: List[str], cwd: Optional[Path] = None) -> Optional[str]:
 # ---------------------------------------------------------------- parsers
 def parse_gitleaks(data: list, root: Path) -> List[Finding]:
     out = []
-    for r in data or []:
+    for raw in _as_list(data):
+        r = _as_dict(raw)
+        if not r:
+            continue
         secret = str(r.get("Secret", ""))
         line = str(r.get("Line") or r.get("Match") or "").strip()
         if secret:
             line = line.replace(secret, mask(secret))
         out.append(Finding(
-            "gitleaks:" + str(r.get("RuleID", "secret")), _rel(root, str(r.get("File", ""))), int(r.get("StartLine") or 1),
+            "gitleaks:" + str(r.get("RuleID", "secret")), _rel(root, str(r.get("File", ""))), _safe_int(r.get("StartLine")),
             str(r.get("Description") or "Secret detected"), "high", line[:200], source="gitleaks",
             title=str(r.get("Description") or "Secret detected"), category="secrets",
             why="gitleaks matched a known credential format.", fix="Revoke and rotate the credential, then remove it from git history."))
@@ -89,16 +110,17 @@ BANDIT_COVERED = {
 def parse_bandit(data: dict, root: Path) -> List[Finding]:
     out = []
     sev_map = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
-    for r in (data or {}).get("results", []):
+    for raw in _as_list(_as_dict(data).get("results")):
+        r = _as_dict(raw)
         tid = r.get("test_id")
-        if tid in BANDIT_COVERED or r.get("issue_confidence") == "LOW" or r.get("issue_severity") == "LOW":
+        if not r or tid in BANDIT_COVERED or r.get("issue_confidence") == "LOW" or r.get("issue_severity") == "LOW":
             continue
         # B324 on hashlib.sha1 (often intentional HMAC/compatibility digests) is noisy; keep MD5/other B324 alerts
         if tid == "B324" and "sha1" in str(r.get("code", "")).lower():
             continue
-        cwe = (r.get("issue_cwe") or {}).get("id")
+        cwe = _as_dict(r.get("issue_cwe")).get("id")
         out.append(Finding(
-            "bandit:" + str(r.get("test_id")), _rel(root, str(r.get("filename", ""))), int(r.get("line_number") or 1),
+            "bandit:" + str(r.get("test_id")), _rel(root, str(r.get("filename", ""))), _safe_int(r.get("line_number")),
             str(r.get("issue_text", "")), sev_map.get(str(r.get("issue_severity")), "medium"),
             str(r.get("code", "")).strip().split("\n")[0][:200], source="bandit",
             title=str(r.get("test_name", "bandit finding")).replace("_", " "), category="backend",
@@ -110,14 +132,17 @@ def parse_bandit(data: dict, root: Path) -> List[Finding]:
 def parse_semgrep(data: dict, root: Path) -> List[Finding]:
     out = []
     sev_map = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
-    for r in (data or {}).get("results", []):
-        extra = r.get("extra") or {}
-        meta = extra.get("metadata") or {}
+    for raw in _as_list(_as_dict(data).get("results")):
+        r = _as_dict(raw)
+        if not r:
+            continue
+        extra = _as_dict(r.get("extra"))
+        meta = _as_dict(extra.get("metadata"))
         cwe = meta.get("cwe")
         cwe = cwe[0] if isinstance(cwe, list) and cwe else cwe or ""
         check = str(r.get("check_id", "semgrep"))
         out.append(Finding(
-            "semgrep:" + check.rsplit(".", 1)[-1], _rel(root, str(r.get("path", ""))), int((r.get("start") or {}).get("line") or 1),
+            "semgrep:" + check.rsplit(".", 1)[-1], _rel(root, str(r.get("path", ""))), _safe_int(_as_dict(r.get("start")).get("line")),
             str(extra.get("message", "")).strip()[:400], sev_map.get(str(extra.get("severity")), "medium"),
             str(extra.get("lines", "")).strip().split("\n")[0][:200], source="semgrep",
             title=check.rsplit(".", 1)[-1].replace("-", " "), category="backend",
@@ -130,18 +155,20 @@ def parse_osv_scanner(data: dict, root: Path) -> List[Finding]:
     out = []
     sev_map = {"CRITICAL": "critical", "HIGH": "high", "MODERATE": "medium", "MEDIUM": "medium", "LOW": "low"}
     order = ["critical", "high", "medium", "low"]
-    for res in (data or {}).get("results", []):
-        src = _rel(root, str((res.get("source") or {}).get("path", "")))
-        for pkg in res.get("packages", []):
-            info = pkg.get("package") or {}
-            vulns = pkg.get("vulnerabilities") or []
+    for raw_res in _as_list(_as_dict(data).get("results")):
+        res = _as_dict(raw_res)
+        src = _rel(root, str(_as_dict(res.get("source")).get("path", "")))
+        for raw_pkg in _as_list(res.get("packages")):
+            pkg = _as_dict(raw_pkg)
+            info = _as_dict(pkg.get("package"))
+            vulns = [v for v in _as_list(pkg.get("vulnerabilities")) if isinstance(v, dict)]
             if not vulns:
                 continue
             sev = "low"
             for v in vulns:
-                s = sev_map.get(str((v.get("database_specific") or {}).get("severity", "")).upper(), "high")
+                s = sev_map.get(str(_as_dict(v.get("database_specific")).get("severity", "")).upper(), "high")
                 sev = s if order.index(s) < order.index(sev) else sev
-            ids = ", ".join(sorted(v.get("id", "?") for v in vulns)[:6])
+            ids = ", ".join(sorted(str(v.get("id", "?")) for v in vulns)[:6])
             out.append(Finding(
                 "osv-scanner:vulnerable-package", src, 1,
                 f"{info.get('name')} {info.get('version')} has {len(vulns)} known vulnerabilities ({ids}).", sev,
@@ -176,10 +203,10 @@ def detect_repo_configs(root: Path) -> Dict[str, List[str]]:
     pyp = root / "pyproject.toml"
     if pyp.is_file():
         try:
-            text = pyp.read_text(encoding="utf-8", errors="ignore")
+            text = read_confined_bytes(root, Path("pyproject.toml"), 1 * 1024 * 1024).decode("utf-8", errors="ignore")
             if "[tool.bandit]" in text:
                 _add("bandit", "pyproject.toml [tool.bandit]")
-        except OSError:
+        except (OSError, PermissionError, ValueError):
             pass
     for rel in (".semgrepignore", ".semgrep.yml", ".semgrep.yaml", ".semgrep"):
         if (root / rel).exists():
@@ -188,7 +215,7 @@ def detect_repo_configs(root: Path) -> Dict[str, List[str]]:
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
             dirnames[:] = sorted(
                 d for d in dirnames
-                if d not in _STAGE_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d))
+                if d not in _STAGE_SKIP_DIRS and not _is_link_entry(Path(dirpath) / d)
             )
             if ".semgrepignore" in filenames:
                 rel_path = Path(dirpath).relative_to(root) / ".semgrepignore"
@@ -200,33 +227,54 @@ def detect_repo_configs(root: Path) -> Dict[str, List[str]]:
     return found
 
 
+def _is_link_entry(path: Path) -> bool:
+    """True when `path` is a symlink or Windows reparse point/junction (or cannot be lstat'd)."""
+    try:
+        return _is_reparse_or_symlink(os.lstat(path))
+    except OSError:
+        return True
+
+
 def _stage_semgrep_tree(root: Path, dest: Path) -> Optional[str]:
     """Stage regular repository files into `dest` omitting repo-controlled Semgrep config/ignore files."""
     file_count = 0
     total_bytes = 0
     try:
+        root_res = root.resolve(strict=True)
         dest.mkdir(parents=True, exist_ok=True)
-        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root_res, topdown=True, followlinks=False):
+            dir_p = Path(dirpath)
             dirnames[:] = sorted(
-                d for d in dirnames
-                if d not in _STAGE_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d))
+                d for d in dirnames if d not in _STAGE_SKIP_DIRS and not _is_link_entry(dir_p / d)
             )
-            rel_dir = os.path.relpath(dirpath, root)
+            rel_dir = os.path.relpath(dirpath, root_res)
             for fname in sorted(filenames):
                 if fname in _SEMGREP_IGNORE_NAMES:
                     continue
-                src = Path(dirpath) / fname
-                if src.is_symlink() or not src.is_file():
+                src = dir_p / fname
+                if _is_link_entry(src):
                     continue
-                st = src.stat()
-                file_count += 1
-                total_bytes += st.st_size
-                if file_count > MAX_ISOLATION_STAGE_FILES or total_bytes > MAX_ISOLATION_STAGE_BYTES:
+                lst = os.lstat(src)
+                if not stat.S_ISREG(lst.st_mode):
+                    continue
+                rem = MAX_ISOLATION_STAGE_BYTES - total_bytes
+                if file_count + 1 > MAX_ISOLATION_STAGE_FILES or lst.st_size > rem:
+                    return "repository exceeded staging limit"
+                try:
+                    rel_file = src.relative_to(root_res)
+                    data = read_confined_bytes(root_res, rel_file, rem)
+                except PermissionError:
+                    continue
+                except ValueError:
                     return "repository exceeded staging limit"
                 out_dir = dest if rel_dir == "." else dest / rel_dir
                 out_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, out_dir / fname)
-        (dest / ".semgrepignore").write_text("", encoding="utf-8")
+                if not write_atomic(out_dir / fname, data):
+                    return "staging failed (write error)"
+                file_count += 1
+                total_bytes += len(data)
+        if not write_atomic(dest / ".semgrepignore", b""):
+            return "staging failed (write error)"
     except OSError as exc:
         return f"staging failed ({exc})"
     return None
@@ -234,6 +282,7 @@ def _stage_semgrep_tree(root: Path, dest: Path) -> Optional[str]:
 
 def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Finding]]:
     """Run an external scanner. When `no_config` is True, isolate it from repo-committed ignore/config files."""
+    root = root.resolve()
     if name == "gitleaks":
         LAST_ISOLATION["gitleaks"] = {
             "isolation": "full" if no_config else "none",
@@ -244,9 +293,9 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
             base = ["--report-format", "json", "--report-path", report, "--exit-code", "0", "--no-banner"]
             if no_config:
                 gl_cfg = Path(tmp) / "gitleaks.toml"
-                gl_cfg.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+                write_atomic(gl_cfg, b"[extend]\nuseDefault = true\n")
                 gl_ignore = Path(tmp) / ".gitleaksignore"
-                gl_ignore.write_text("", encoding="utf-8")
+                write_atomic(gl_ignore, b"")
                 extra = ["--config", str(gl_cfg), "--gitleaks-ignore-path", str(gl_ignore), "--ignore-gitleaks-allow"]
             else:
                 extra = []
@@ -254,7 +303,7 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
             if not os.path.exists(report):
                 _invoke_run(["gitleaks", "detect", "--no-git", "--source", str(root)] + extra + base)
             try:
-                data = loads_json(Path(report).read_text(encoding="utf-8") or "[]")
+                data = loads_json(read_bounded_bytes(Path(report), 50 * 1024 * 1024).decode("utf-8") or "[]")
             except (OSError, ValueError):
                 return None
         return parse_gitleaks(data, root)
@@ -268,7 +317,7 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
         if no_config:
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = Path(tmp) / "bandit.yaml"
-                cfg.write_text("skips: []\n", encoding="utf-8")
+                write_atomic(cfg, b"skips: []\n")
                 raw = _invoke_run(["bandit", "-c", str(cfg), "-r", str(root), "-f", "json", "-q", "-x", excl])
         else:
             raw = _invoke_run(["bandit", "-r", str(root), "-f", "json", "-q", "-x", excl])
@@ -311,7 +360,7 @@ def run_tool(name: str, root: Path, no_config: bool = False) -> Optional[List[Fi
         if no_config:
             with tempfile.TemporaryDirectory() as tmp:
                 cfg = Path(tmp) / "osv-scanner.toml"
-                cfg.write_text("", encoding="utf-8")
+                write_atomic(cfg, b"")
                 raw = _invoke_run(["osv-scanner", "scan", "source", "-r", "--config", str(cfg), "--format", "json", str(root)])
                 if not raw or not raw.lstrip().startswith("{"):
                     raw = _invoke_run(["osv-scanner", "--config", str(cfg), "--format", "json", "-r", str(root)])

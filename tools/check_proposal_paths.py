@@ -24,10 +24,10 @@ def problems(paths: List[str]) -> List[str]:
         p = raw.strip().replace("\\", "/")
         if not p:
             continue
-        if ".." in p.split("/"):
+        if "\x00" in p or p.startswith("/") or ":" in p.split("/")[0] or ".." in p.split("/"):
             bad.append(f"{p}: path leaves the repository")
         elif p.startswith(DATA_DIR) and "/" not in p[len(DATA_DIR):]:
-            if p[len(DATA_DIR):] in NEVER_DATA:
+            if p[len(DATA_DIR):].lower() in NEVER_DATA:
                 bad.append(f"{p}: never changed by a proposal")
         elif not p.startswith(ALLOWED_DIRS):
             bad.append(f"{p}: outside rules, data and fixtures")
@@ -35,8 +35,18 @@ def problems(paths: List[str]) -> List[str]:
 
 
 def changed(base: str) -> List[str]:
-    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],  # noqa: S603,S607 - fixed git call
-                         capture_output=True, text=True, check=True)
+    if not base or base.startswith("-") or "\x00" in base:
+        raise ValueError(f"invalid git base ref: {base!r}")
+    out = subprocess.run(  # noqa: S603,S607 - fixed git call
+        [
+            "git", "-c", "core.fsmonitor=false", "-c", "diff.external=",
+            "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", f"{base}...HEAD",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     return out.stdout.splitlines()
 
 

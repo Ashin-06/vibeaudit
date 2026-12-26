@@ -3,10 +3,11 @@ imported but never declared (they work on the author's machine and crash on depl
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 import posixpath
 import re
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .deps import collect, pep503
 from .files import VALUES, Project, SourceFile, depend, probe, untracked, py_tree, walk
@@ -63,7 +64,7 @@ JS_IMPORT = re.compile(
     re.M,
 )
 # example and documentation code runs with whatever the reader installs, not with the project's dependencies
-NOT_DEPLOYED = re.compile(r"(?i)(?:^|/)(?:examples?|docs?|samples?)/")
+NOT_DEPLOYED = re.compile(r"(?i)(?:^|/)(?:examples?|docs?|samples?|demos?)/")
 NOT_IMPLEMENTED_JS = re.compile(r"""\bthrow\s+new\s+Error\s*\(\s*['"`](?:not\s+(?:yet\s+)?implemented|unimplemented|implement\s+me|todo\b)[^'"`]*['"`]\s*\)""", re.I)
 
 
@@ -150,6 +151,40 @@ def _exports_of(project: Project, rel: str) -> object:
 VALUES["js exports"] = _exports_of
 
 
+def _skip_import_match(match: re.Match[str], v: Any, code: str, kw_idx: int) -> bool:
+    if v is not None and not v.bare[kw_idx:min(len(v.bare), kw_idx + 4)].strip():
+        return True  # import/require inside a string literal or template string
+    return bool(match.group(5) and re.search(r"[.#$]\s*$", code[max(0, kw_idx - 10):kw_idx]))
+
+
+def _collect_json_outputs(obj: Any, base_dir: str, out_paths: Set[str], out_names: Set[str], depth: int = 0) -> None:
+    if depth > 10:
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "output" and isinstance(v, str) and v.lower().endswith((".ts", ".tsx", ".js", ".jsx")):
+                norm = posixpath.normpath(posixpath.join(base_dir, v.replace("\\", "/"))) if base_dir else posixpath.normpath(v.replace("\\", "/"))
+                norm = norm.lstrip("./")
+                out_paths.add(norm)
+                out_names.add(posixpath.basename(norm))
+            else:
+                _collect_json_outputs(v, base_dir, out_paths, out_names, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj[:200]:
+            _collect_json_outputs(item, base_dir, out_paths, out_names, depth + 1)
+
+
+def _match_ts_exclude(rel: str, pat: str) -> bool:
+    if fnmatch.fnmatchcase(rel, pat):
+        return True
+    if pat.endswith(("/**", "/*")):
+        prefix = pat.rsplit("/*", 1)[0].rstrip("/")
+        return bool(prefix) and rel.startswith(prefix + "/")
+    if not any(ch in pat for ch in "*?["):
+        return rel == pat or rel.startswith(pat.rstrip("/") + "/")
+    return False
+
+
 class QualityScanner:
     def __init__(self, project: Project, emit: Emit):
         self.p = project
@@ -158,6 +193,10 @@ class QualityScanner:
         self.py_manifest = False
         self.dynamic_version = False
         self.generated_py_files: Set[str] = set()
+        self.ts_excludes: List[str] = []
+        self.ts_exact_aliases: Dict[str, Set[str]] = {}
+        self.generated_js_files: Set[str] = set()
+        self.generated_js_basenames: Set[str] = set()
         self.reported_py: Set[str] = set()
         self.reported_js: Dict[str, Set[str]] = {}
         self._bases: Optional[Set[str]] = None
@@ -169,6 +208,7 @@ class QualityScanner:
         GUARD.run("<project>", "dependency declarations", self._load_declared)
         self.local_py = self._local_python_names()
         self.ts_configs = self._ts_configs()
+        self._generated_js_outputs()
         # QA007 is reported once per package.json: the JavaScript step publishes every candidate (so it can be
         # replayed) and the first one per package and folder is reported after the loop, in file order
         self.missing_js: List[Tuple[str, str, str, int]] = []
@@ -335,6 +375,8 @@ class QualityScanner:
             return
         if NOT_DEPLOYED.search(sf.rel):
             return  # examples and docs are not deployed with the project's dependencies
+        if top in ("setuptools", "distutils") and sf.rel.rsplit("/", 1)[-1] == "setup.py":
+            return  # setup.py imports the build tool itself
         if self.py_manifest and top not in reported and not self._py_declared(top):
             reported.add(top)
             self.add(sf, "QA007", node.lineno, f"`{top}` is imported but not declared in the project's Python dependencies.")  # type: ignore[attr-defined]
@@ -451,6 +493,47 @@ class QualityScanner:
 
 
     # --------------------------------------------------------- javascript
+    def _record_ts_excludes(self, data: Any, folder: str) -> None:
+        if not isinstance(data, dict) or not isinstance(data.get("exclude"), list):
+            return
+        for pat in data["exclude"]:
+            if not isinstance(pat, str):
+                continue
+            raw = pat.strip().replace("\\", "/")
+            if not raw or raw in ("*", "**", "**/*", "./*", "./**", "./**/*"):
+                continue
+            norm = posixpath.normpath(posixpath.join(folder, raw)) if folder else posixpath.normpath(raw)
+            norm = norm.lstrip("./")
+            if norm and norm not in ("*", "**", "**/*"):
+                self.ts_excludes.append(norm)
+
+    def _ts_excluded(self, rel: str) -> bool:
+        return any(_match_ts_exclude(rel, pat) for pat in self.ts_excludes)
+
+    def _report_missing_js(self, sf: SourceFile, line: int, spec: str, generated: bool, in_try: bool) -> None:
+        if not generated and not in_try and not self._ts_excluded(sf.rel):
+            self.add(sf, "QA006", line, f"Import `{spec}` does not resolve to a file in the project.")
+
+    def _check_js_names_if_included(self, sf: SourceFile, line: int, spec: str, target: str, clause: str, generated: bool) -> None:
+        if not generated and not self._ts_excluded(sf.rel):
+            self._check_js_names(sf, line, spec, target, clause)
+
+    def _generated_js_outputs(self) -> None:
+        for f in self.p.files:
+            low = f.rel.lower()
+            if not (low.endswith(".nswag") or low == "nswag.json" or low.endswith("/nswag.json")) or not f.text:
+                continue
+            try:
+                data = loads_json(f.text)
+            except ValueError:
+                continue
+            _collect_json_outputs(data, posixpath.dirname(f.rel), self.generated_js_files, self.generated_js_basenames)
+
+    def _is_generated_js(self, candidates: List[str]) -> bool:
+        if not self.generated_js_files:
+            return False
+        return any(c in self.generated_js_files or posixpath.basename(c) in self.generated_js_basenames for c in candidates)
+
     def _ts_configs(self) -> Dict[str, Tuple[List[Tuple[str, str]], Optional[str]]]:
         """Per tsconfig/jsconfig directory: (`paths` aliases as (prefix, target dir) pairs, baseUrl dir or None)."""
         out: Dict[str, Tuple[List[Tuple[str, str]], Optional[str]]] = {}
@@ -462,17 +545,21 @@ class QualityScanner:
                 data = loads_json(_strip_jsonc(f.text))
             except ValueError:
                 continue
+            folder = posixpath.dirname(f.rel)
+            self._record_ts_excludes(data, folder)
             opts = data.get("compilerOptions") if isinstance(data, dict) else None
             if not isinstance(opts, dict):
                 continue
-            folder = posixpath.dirname(f.rel)
             base = posixpath.normpath(posixpath.join(folder, str(opts.get("baseUrl", "."))))
             base = "" if base == "." else base
             aliases: List[Tuple[str, str]] = []
             for key, targets in (opts.get("paths") or {}).items() if isinstance(opts.get("paths"), dict) else []:
-                if isinstance(targets, list) and targets and isinstance(targets[0], str) and key.endswith("*") and targets[0].endswith("*"):
-                    tgt = posixpath.normpath(posixpath.join(base or ".", targets[0][:-1]))
-                    aliases.append((key[:-1], "" if tgt == "." else tgt + "/"))
+                if isinstance(targets, list) and targets and isinstance(targets[0], str):
+                    if key.endswith("*") and targets[0].endswith("*"):
+                        tgt = posixpath.normpath(posixpath.join(base or ".", targets[0][:-1]))
+                        aliases.append((key[:-1], "" if tgt == "." else tgt + "/"))
+                    elif "*" not in key and "*" not in targets[0]:
+                        self.ts_exact_aliases.setdefault(folder, set()).add(key)
             previous = out.get(folder)
             if previous is None or name.startswith("tsconfig.json"):
                 out[folder] = (sorted(aliases, key=lambda p: -len(p[0])), base if "baseUrl" in opts else None)
@@ -508,20 +595,32 @@ class QualityScanner:
         candidates = [base]
         stem, ext = os.path.splitext(base)
         if ext in (".js", ".jsx", ".mjs", ".cjs"):
-            candidates += [stem + e for e in (".ts", ".tsx", ".mts", ".cts")]  # ESM TypeScript: './a.js' is a.ts
+            candidates += [stem + e for e in (".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts")]  # ESM TypeScript: './a.js' is a.ts or a.d.ts
         candidates += [base + e for e in JS_EXTS] + [posixpath.join(base, "index" + e) for e in JS_EXTS]
         for c in candidates:
             if c in self.p._by_rel:  # existence only (an added or removed file resets the step memo)
                 return c, True
             if probe(self.p.root / c, "file"):
                 return None, True  # exists but excluded from the scan (generated code, too large)
+        if self._is_generated_js(candidates):
+            return None, True
         return None, False
+
+    def _is_exact_ts_alias(self, rel: str, spec: str) -> bool:
+        parts = rel.split("/")[:-1]
+        while True:
+            key = "/".join(parts)
+            if spec in self.ts_exact_aliases.get(key, ()):
+                return True
+            if not parts:
+                return False
+            parts.pop()
 
     def _javascript(self, sf: SourceFile) -> None:
         v = sf.cache.get("views")
         code = v.code if v is not None else (sf.text or "")
         rel = sf.rel
-        if rel.endswith(".d.ts"):
+        if rel.endswith(".d.ts") or sf.is_vendored:
             return
         # @ts-nocheck counts only before the first statement (after any header comments); report its own line
         generated = re.search(r"\.gen(?:erated)?\.|(?:^|/)(?:generated|__generated__)/", rel) or re.search(
@@ -541,7 +640,10 @@ class QualityScanner:
             if not spec or "?" in spec or "!" in spec or "*" in spec or ":" in spec.split("/")[0] or spec.startswith("/"):
                 continue
             # the match may start at the previous statement's `;` or `}`: report the line of the keyword itself
-            line = sf.line_at(m.start() + re.search(r"[A-Za-z]", m.group(0)).start())  # type: ignore[union-attr]
+            kw_idx = m.start() + re.search(r"[A-Za-z]", m.group(0)).start()  # type: ignore[union-attr]
+            if _skip_import_match(m, v, code, kw_idx):
+                continue  # inside a literal or private/method call (`this.#require`, `obj.require`)
+            line = sf.line_at(kw_idx)
             aliases, base_url = self._ts_config_for(rel)
             first = spec.split("/")[0]
             via_base_url = base_url is not None and not spec.startswith("@") and (
@@ -556,11 +658,27 @@ class QualityScanner:
                     or via_base_url or via_catch_all:
                 target, exists = self._resolve_js(sf, spec)
                 if not exists:
-                    self.add(sf, "QA006", line, f"Import `{spec}` does not resolve to a file in the project.")
+                    in_try = False
+                    if (m.group(5) or m.group(6)) and v is not None:
+                        bare = v.bare
+                        # Optional runtime require()/import() guarded inside a `try { ... }` block
+                        depth_b = 0
+                        pos_b = kw_idx - 1
+                        while pos_b >= 0:
+                            if bare[pos_b] == "}":
+                                depth_b += 1
+                            elif bare[pos_b] == "{":
+                                if depth_b == 0:
+                                    if re.search(r"\btry\s*$", bare[max(0, pos_b - 20):pos_b]):
+                                        in_try = True
+                                    break
+                                depth_b -= 1
+                            pos_b -= 1
+                    self._report_missing_js(sf, line, spec, bool(generated), in_try)
                 elif target and m.group(2) and not m.group(1):
-                    self._check_js_names(sf, line, spec, target, m.group(2))
+                    self._check_js_names_if_included(sf, line, spec, target, m.group(2), bool(generated))
                 continue
-            if declared is None or spec.startswith(("#", "$", "virtual:", "~")):
+            if declared is None or spec.startswith(("#", "$", "virtual:", "~")) or self._is_exact_ts_alias(rel, spec) or self._ts_excluded(rel):
                 continue
             pkg = "/".join(spec.split("/")[:2]) if spec.startswith("@") else spec.split("/")[0]
             if pkg in NODE_BUILTINS or pkg.startswith("node:") or pkg in declared or pkg in published or m.group(1) or NOT_DEPLOYED.search(rel):
@@ -609,6 +727,13 @@ class QualityScanner:
             if not parts:
                 break
             parts.pop()
+        imp = self.p.get("config/importmap.rb")
+        if imp is not None and imp.text:
+            found = True
+            for m in re.finditer(r"""^\s*pin\s+['"]([^'"]+)['"]""", imp.text, re.M):
+                out.add(m.group(1))
+            for m in re.finditer(r"""^\s*pin_all_from\s+[^,\n]+,\s*under:\s*['"]([^'"]+)['"]""", imp.text, re.M):
+                out.add(m.group(1))
         return out if found else None
 
     def _workspace_names(self) -> Set[str]:

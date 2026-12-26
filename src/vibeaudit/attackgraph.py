@@ -37,6 +37,9 @@ TIER_LABEL = {TIER_ASSOC: "code association (no data flow shown)", TIER_POTENTIA
               TIER_VERIFIED: "verified attack path"}
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 GENERIC_NAMES = {"self", "this", "req", "request", "res", "response", "ctx", "app", "os", "json", "str", "data", "args"}
+SHARED_STORE_NAME = re.compile(
+    r"(?i)(?:session|cache|redis|store|memory|state|queue|topic|bucket|table|db|collection|context|prompt_store)"
+)
 NAME = re.compile(r"[A-Za-z_$][\w$]{2,}")
 MAX_PATHS = 50
 MAX_DEPTH = 6
@@ -56,6 +59,11 @@ def stage(f: Finding) -> str:
     if f.rule_id.startswith(("LLM", "MCP")) and not sink:
         return "llm_output"
     return "sink"
+
+
+def _is_capability_only(f: Finding) -> bool:
+    ev = f.evidence if isinstance(f.evidence, dict) else {}
+    return ev.get("tier") == "capability_combination" or ev.get("kind") == "capability combination"
 
 
 def _ev(f: Finding, key: str) -> dict:
@@ -116,7 +124,7 @@ def _names(text: object) -> set:
     return {n for n in NAME.findall(str(text or "")) if n.lower() not in GENERIC_NAMES}
 
 
-def relation(a: Finding, b: Finding) -> Optional[Tuple[str, str]]:
+def relation(a: Finding, b: Finding, *, same_route: bool = False) -> Optional[Tuple[str, str]]:
     """(evidence type, why) when the static evidence shows data moving from finding `a` to finding `b`, else None."""
     if a is b or not _ev(a, "sink"):  # only a data-flow finding (one with a traced sink) can feed another
         return None
@@ -132,7 +140,10 @@ def relation(a: Finding, b: Finding) -> Optional[Tuple[str, str]]:
     a_call, b_expr = _ev(a, "sink").get("call"), src.get("expr")
     shared = _names(a_call) & _names(b_expr)
     if shared and a_sink[0] == src.get("file") and isinstance(src.get("line"), int) and a_sink[1] < src["line"]:
-        name = sorted(shared)[0]
+        store_hits = [n for n in sorted(shared) if SHARED_STORE_NAME.search(n)]
+        if not same_route and not store_hits:
+            return None
+        name = store_hits[0] if store_hits else sorted(shared)[0]
         return SHARED, f"{a.rule_id} writes `{name}` at {a_sink[0]}:{a_sink[1]} and {b.rule_id} reads it at line {src['line']}"
     return None
 
@@ -146,6 +157,35 @@ def _edge(a: str, a_loc: dict, b: str, b_loc: dict, kind: str, why: str, states:
         state = "inconclusive" if "inconclusive" in states else "static"
     return {"from": a, "to": b, "from_location": a_loc, "to_location": b_loc, "evidence_type": kind,
             "confidence": EVIDENCE_CONFIDENCE[kind], "verification": state, "why": why}
+
+
+def _mcp_entry_paths(
+    fs: List[Finding],
+    node,
+    fnode,
+    edges: List[dict],
+    out: Dict[str, List[Tuple[str, dict]]],
+    by_id: Dict[str, Finding],
+    incoming: set,
+    paths: List[dict],
+) -> None:
+    """Create MCP tool/server entry paths for MCP exposure/authz findings not already linked under a route."""
+    mcp_entries = {"MCP003", "MCP004", "MCP005", "MCP007"}
+    already = {step.get("fingerprint") for p in paths for step in p.get("steps", []) if step.get("fingerprint")}
+    for f in fs:
+        if f.rule_id not in mcp_entries or _fid(f) in incoming or (f.fingerprint and f.fingerprint in already):
+            continue
+        if _is_capability_only(f):
+            continue
+        kind = "mcp_server" if f.rule_id == "MCP007" else "mcp_tool"
+        entry = node(f"{kind}:{f.file}:{f.line}", kind=kind, label=f"{f.rule_id} entry in {f.file}", file=f.file, line=f.line)
+        e = _edge(entry, _loc(f.file, f.line), fnode(f), _loc(f.file, f.line), MODEL,
+                  f"MCP entry {f.rule_id} at {f.file}:{f.line}", [_verification(f)])
+        edges.append(e)
+        head = [{"stage": "entry", "title": f"{kind.replace('_', ' ')} ({f.rule_id})", "file": f.file, "line": f.line,
+                 "evidence": f.title or f.rule_id}]
+        _walk([(f, e)], out, by_id, head, f"{kind.replace('_', ' ')} in {f.file}", True, f.rule_id in ("MCP003", "MCP007"),
+              external=(f.rule_id == "MCP007"), paths=paths)
 
 
 def build(findings: List[Finding], routes: List[Route]) -> dict:
@@ -175,13 +215,16 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         keys |= {(h.get("file"), h.get("line")) for h in (flow if isinstance(flow, list) else []) if isinstance(h, dict)}
         for k in keys:
             touches.setdefault(k, []).append(b)
+    route_by_f = {id(f): route_of(f, routes) for f in fs}
     for a in fs:
         if not _ev(a, "sink"):
             continue
         sink = _sink_loc(a)
+        ra = route_by_f.get(id(a))
         at = [sink, (a.file, a.line)] + [(sink[0], n) for n in sorted(_names(_ev(a, "sink").get("call")))]
         for b in {id(b): b for k in at for b in touches.get(k, [])}.values():
-            rel = relation(a, b)
+            rb = route_by_f.get(id(b))
+            rel = relation(a, b, same_route=(ra is not None and ra is rb))
             if rel:
                 e = _edge(fnode(a), _loc(*_sink_loc(a)), fnode(b), _loc(_source(b).get("file"), _source(b).get("line")),
                           rel[0], rel[1], [_verification(a), _verification(b)])
@@ -209,7 +252,8 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         starts = []
         for f in in_route:
             src = _source(f)
-            if f.rule_id in AUTH_RULES or src.get("kind") != "request" or not _in_route(r, src.get("file"), src.get("line")):
+            if (f.rule_id in AUTH_RULES or _is_capability_only(f) or src.get("kind") != "request"
+                    or not _in_route(r, src.get("file"), src.get("line"))):
                 continue
             e = _edge(entry, _loc(r.file, r.line), fnode(f), _loc(src.get("file"), src.get("line")), TAINT,
                       f"request data read at {src['file']}:{src['line']} reaches {f.rule_id}", [_verification(f)])
@@ -228,7 +272,7 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
 
     by_model: Dict[str, List[Finding]] = {}
     for f in fs:  # model output reaching a sink that no other finding feeds
-        if _source(f).get("kind") in MODEL_SOURCES and _fid(f) not in incoming:
+        if not _is_capability_only(f) and _source(f).get("kind") in MODEL_SOURCES and _fid(f) not in incoming:
             by_model.setdefault(str(_source(f).get("file") or f.file), []).append(f)
     for file, group in sorted(by_model.items()):
         entry = node(f"model:{file}", kind="llm_output", label=f"model output in {file}", file=file, line=0)
@@ -243,6 +287,8 @@ def build(findings: List[Finding], routes: List[Route]) -> dict:
         head = [{"stage": "llm_output", "title": "model output or a model-chosen tool argument", "file": file,
                  "line": 0, "evidence": "untrusted for the code that uses it"}]
         _walk(starts, out, by_id, head, f"model output in {file}", True, False, external=False, paths=paths)
+
+    _mcp_entry_paths(fs, node, fnode, edges, out, by_id, incoming, paths)
 
     paths.sort(key=lambda p: (-p["score"], p["title"]))
     for i, p in enumerate(paths[:MAX_PATHS], 1):
@@ -290,7 +336,7 @@ def _path(where: str, head: List[dict], chain: List[Tuple[Finding, dict]], anony
     sev = min((s["severity"] for s in steps), key=lambda s: SEVERITY_RANK.get(s, 9), default="info")
     word = "Verified" if verified else "Candidate"
     route_head = "anonymous " if external and anonymous else "signed-in " if external else ""
-    return {"tier": tier, "label": TIER_LABEL[tier],
+    return {"tier": tier, "label": TIER_LABEL[tier], "evidence_tier": "data_flow_evidence",
             "title": f"{word}: {route_head}{where} -> " + " -> ".join(f"{s['rule_id']} ({STAGE_LABEL[s['stage']]})"
                                                                      for s in steps),
             "severity": sev, "score": 0 if refuted else sum(factors.values()), "ranking": factors,

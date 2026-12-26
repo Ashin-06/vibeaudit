@@ -182,11 +182,16 @@ def _route(r: Route) -> str:
 
 
 # ------------------------------------------------------------------ DATA025
-SECRET_WORDS = ("secret", "signature", "hmac", "embedding", "voiceprint")
+SECRET_WORDS = (
+    "secret", "signature", "hmac", "embedding", "voiceprint",
+    "voice_print", "voice_template", "biometric_template", "speaker_vector", "d_vector", "x_vector",
+)
 NOT_SECRET = ("is", "has", "valid", "verified", "ok", "required", "present", "algorithm", "alg", "scheme", "version",
               "dim", "dims", "dimension", "model", "count", "size", "type", "name", "url", "provider", "status",
               "similarity", "score", "distance", "error", "match", "matched", "threshold", "calibration",
               "sha256", "sha512", "hash", "digest")  # a digest of a template is not the template
+JS_JSON_CALL = re.compile(r"(?:res|reply)\s*\.\s*(?:json|send)\s*\(|NextResponse\s*\.\s*json\s*\(")
+JS_OBJ_KEY = re.compile(r"""(?:['"](\w+)['"]|\b(\w+))[ \t]*:""")
 
 
 def _secret_field(name: str) -> bool:
@@ -203,23 +208,82 @@ def _excluded(stmt: ast.AnnAssign) -> bool:
                                            for k in v.keywords)
 
 
+def _unwrap_response_expr(e: ast.expr) -> ast.expr:
+    if isinstance(e, ast.Await):
+        e = e.value
+    if isinstance(e, ast.Call) and _call_name(e) in ("JSONResponse", "ORJSONResponse", "UJSONResponse"):
+        kw_content = next((k.value for k in e.keywords if k.arg == "content"), None)
+        if kw_content is not None:
+            e = kw_content
+        elif e.args:
+            e = e.args[0]
+    if isinstance(e, ast.Call) and _call_name(e) == "dict" and e.args:
+        e = e.args[0]
+    return e
+
+
+def _assigned_source(fn: Fn, name: str) -> Optional[ast.expr]:
+    for n in _own_nodes(fn):
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+            return n.value
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name and n.value is not None:
+            return n.value
+    return None
+
+
 def _model_type(py: _Py, fn: Fn, e: ast.expr) -> Tuple[str, bool]:
     """(class name, dumped with exclude=) of a returned `x.model_dump()`, `x.dict()`, `jsonable_encoder(x)` or `x`."""
     excl = False
+    e = _unwrap_response_expr(e)
     if isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and e.func.attr in ("model_dump", "dict", "model_dump_json", "json", "to_dict"):
         excl, e = _kw(e, "exclude", "include"), e.func.value
     elif isinstance(e, ast.Call) and _call_name(e) in ("jsonable_encoder", "asdict") and e.args:
         e = e.args[0]
-    if isinstance(e, ast.Name):  # `ch = guard.issue_challenge(...)` earlier in the handler
-        src = next((n.value for n in _own_nodes(fn) if isinstance(n, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == e.id for t in n.targets)), None)
+    if isinstance(e, ast.Name):  # `ch = guard.issue_challenge(...)` or `ch = await ...` earlier in the handler
+        src = _assigned_source(fn, e.id)
         if src is None:
             return "", excl
-        e = src
+        e = _unwrap_response_expr(src)
     if isinstance(e, ast.Call):
         name = _call_name(e)
         return (name if name in py.classes else py.returns(name)), excl
     return "", excl
+
+
+def _response_model_secrets(py: _Py, fn: Fn, embeds: bool) -> Tuple[bool, List[str]]:
+    """Return `(has_response_model, secret_fields_on_response_model)`."""
+    for d in fn.decorator_list:
+        if not isinstance(d, ast.Call):
+            continue
+        rm = next((k.value for k in d.keywords if k.arg == "response_model"), None)
+        if rm is not None:
+            cls = _type_name(rm)
+            fields = [n for n, s in py.fields(cls) if _secret_field(n) and not _excluded(s)
+                      and not (n == "signature" and cls.startswith("Signed"))
+                      and not (embeds and "embedding" in n.lower())] if cls in py.classes else []
+            return True, fields
+    return False, []
+
+
+def _js_secret_in_response(routes: List[Route], add: Add, project: Project) -> None:
+    from .trustscan import on_sim_app
+
+    for r in routes:
+        if r.lang != "js" or on_sim_app(project, r):
+            continue
+        embeds = "embed" in r.path.lower()
+        keys = []
+        for m in JS_JSON_CALL.finditer(r.body):
+            snippet = r.body[m.end():m.end() + 400]
+            for km in JS_OBJ_KEY.finditer(snippet):
+                key = km.group(1) or km.group(2) or ""
+                if _secret_field(key) and not (embeds and "embedding" in key.lower()):
+                    keys.append(key)
+        if keys:
+            uniq = sorted(set(keys))
+            add(r.file, r.line, "DATA025",
+                f"{_route(r)} returns the key{'s' if len(uniq) > 1 else ''} {', '.join(uniq)}: "
+                "a client reads the server-side secret, expected answer or biometric template.")
 
 
 def secret_in_response(py: _Py, routes: List[Route], add: Add, project: Project) -> None:
@@ -228,9 +292,14 @@ def secret_in_response(py: _Py, routes: List[Route], add: Add, project: Project)
     for r, fn in _handlers(py, routes):
         if on_sim_app(project, r):
             continue  # a separate simulation app hands out its own test challenges on purpose
-        if any(isinstance(d, ast.Call) and _kw(d, "response_model") for d in fn.decorator_list):
-            continue  # FastAPI filters the response to the declared model
         embeds = "embed" in r.path.lower()  # an embeddings API returns embeddings by design
+        has_rm, rm_fields = _response_model_secrets(py, fn, embeds)
+        if has_rm:
+            if rm_fields:
+                add(r.file, r.line, "DATA025",
+                    f"{_route(r)} declares response_model with {', '.join(rm_fields)}: a client reads the server-side "
+                    "secret, expected answer or biometric template.")
+            continue
         for ret in (n for n in _own_nodes(fn) if isinstance(n, ast.Return)):
             if ret.value is None:
                 continue
@@ -242,7 +311,6 @@ def secret_in_response(py: _Py, routes: List[Route], add: Add, project: Project)
                 cls, excl = _model_type(py, fn, ret.value)
                 fields = [n for n, s in py.fields(cls) if _secret_field(n) and not _excluded(s)
                           and not (n == "signature" and cls.startswith("Signed"))] if cls and not excl else []
-                # a Signed* record carries its signature to the holder by design
                 fields = [f for f in fields if not (embeds and "embedding" in f.lower())]
                 what = f"`{cls}` with {', '.join(fields)}" if fields else ""
             if what:
@@ -502,21 +570,66 @@ def unhandled_parse(py: _Py, project: Project, routes: List[Route], add: Add) ->
 # ------------------------------------------------------------------ DATA027
 HASH_CALL = re.compile(r"\bhashlib\.(?:sha\w{1,8}|blake2\w|md5|new)\s*\(")
 DECODED = re.compile(r"\.tobytes\s*\(|\.astype\s*\(|\.getdata\s*\(|\.numpy\s*\(")
+DECODED_AUDIO_SRC = re.compile(
+    r"\b(?:librosa\.load|soundfile\.read|sf\.read|torchaudio\.load|wavfile\.read|readframes|AudioSegment\.from_\w+)\s*\("
+    r"|\.tobytes\s*\(|\.astype\s*\(|\.numpy\s*\(|\.getdata\s*\(|\bnp\.asarray\s*\(|\bmemoryview\s*\("
+)
 EVIDENCE = re.compile(r"(?i)evidence|custody|forensic|provenance|audit|hash_?chain")
 
 
+def _target_names(node: ast.AST) -> List[str]:
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return [node.elts[0].id] if node.elts and isinstance(node.elts[0], ast.Name) else []
+    return []
+
+
+def _decoded_vars_in_fn(fn: Fn, f: SourceFile) -> Set[str]:
+    decoded: Set[str] = set()
+    for _ in range(3):
+        for n in _own_nodes(fn):
+            if not isinstance(n, (ast.Assign, ast.AnnAssign)) or n.value is None:
+                continue
+            rhs_line = f.line(n.value.lineno)
+            rhs_names = {u.id for u in ast.walk(n.value) if isinstance(u, ast.Name)}
+            if DECODED_AUDIO_SRC.search(rhs_line) or (rhs_names & decoded):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                for t in targets:
+                    decoded.update(_target_names(t))
+    return decoded
+
+
 def evidence_hash_decoded(py: _Py, add: Add) -> None:
-    for f in py.files.values():
+    msg = ("The evidence hash is computed over decoded samples, not the bytes that were received: it cannot "
+           "prove which file was submitted, and a different file that decodes the same hashes the same. Hash "
+           "the original upload bytes and record that digest.")
+    for rel, f in py.files.items():
         text = f.text or ""
         if not EVIDENCE.search(text):
             continue
+        flagged: Set[int] = set()
         for m in HASH_CALL.finditer(text):
             line = f.line_at(m.start())
             if DECODED.search(f.line(line)):
-                add(f, line, "DATA027",
-                    "The evidence hash is computed over decoded samples, not the bytes that were received: it cannot "
-                    "prove which file was submitted, and a different file that decodes the same hashes the same. Hash "
-                    "the original upload bytes and record that digest.")
+                flagged.add(line)
+                add(f, line, "DATA027", msg)
+        tree = py.trees.get(rel)
+        if tree is None:
+            continue
+        for node in walk(tree):
+            if not isinstance(node, FN):
+                continue
+            decoded = _decoded_vars_in_fn(node, f)
+            if not decoded:
+                continue
+            for c in (n for n in _own_nodes(node) if isinstance(n, ast.Call)):
+                if isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name) \
+                        and c.func.value.id == "hashlib" and c.lineno not in flagged and c.args:
+                    used = {u.id for u in ast.walk(c.args[0]) if isinstance(u, ast.Name)}
+                    if used & decoded:
+                        flagged.add(c.lineno)
+                        add(f, c.lineno, "DATA027", msg)
 
 
 # ------------------------------------------------------------------ REL028
@@ -579,10 +692,13 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     cross_owner_mutation(routes, add)
     short_capability_ids(project, routes, add)
     py_routes = [r for r in routes if r.lang == "py"]
-    if not py_routes and not any(r.lang == "js" for r in routes):
+    has_evidence_py = any(f.kind == "py" and not f.is_test and f.text and EVIDENCE.search(f.text) for f in project.files)
+    if not py_routes and not any(r.lang == "js" for r in routes) and not has_evidence_py:
         return
     py = _Py(project)
     evidence_hash_decoded(py, add)
+    if not py_routes and not any(r.lang == "js" for r in routes):
+        return
     health_leak(py, routes, add)
     unhandled_parse(py, project, routes, add)
     if py_routes:
@@ -590,3 +706,4 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
         unbounded_params(py, py_routes, add)
         decode_bomb(py, py_routes, add)
         model_per_request(py, py_routes, add)
+    _js_secret_in_response(routes, add, project)

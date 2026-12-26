@@ -21,6 +21,7 @@ Safety boundaries (docs/USAGE.md "vibeaudit verify"):
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -36,18 +37,22 @@ from .attackgraph import route_of
 from .exploit import ExploitError, validate_localhost
 from .llm import redact
 from .model import Finding, Route
-from .probe import (FILEISH, LOGOUT_PATH, PARAM_SEG, REDIRECT_CANARY, REDIRECTISH, URLISH, Canary, Target, concrete,
-                    param_names, signed_out)
+from .probe import (CORS_CANARY_ORIGIN, FILEISH, LOGOUT_PATH, PARAM_SEG, REDIRECT_CANARY, REDIRECTISH, URLISH,
+                    Canary, Target, _origin_allows_canary, _redirects_to_canary, concrete, param_names, signed_out)
+from .store import loads_json, read_bounded_bytes
 
 STATIC, NOT_TESTED, CONFIRMED, REFUTED, INCONCLUSIVE = (
     "static", "not_tested", "dynamically_confirmed", "dynamically_refuted", "inconclusive")
 READ_ONLY = ("GET", "HEAD", "OPTIONS")
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 CHECKS = {
-    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "CTL005": "auth", "TRUST001": "auth", "VOICE003": "auth", "VOICE007": "auth",
+    "AUTH001": "auth", "AUTH008": "auth", "AUTH017": "auth", "AUTH018": "auth", "AUTH029": "auth",
+    "CTL005": "auth", "TRUST001": "auth", "VOICE003": "auth", "VOICE007": "auth",
     "JAVA001": "auth", "JAVA003": "auth", "CSHARP001": "auth",
-    "AUTH002": "role",
-    "AUTH003": "idor", "AUTH016": "idor", "VOICE006": "idor",
+    "MCP003": "auth", "MCP007": "auth",
+    "AUTH002": "role", "AUTH032": "role",
+    "AUTH003": "idor", "AUTH016": "idor", "AUTH027": "idor", "AUTH028": "idor", "AUTH030": "idor", "AUTH031": "idor",
+    "MCP004": "idor", "VOICE006": "idor",
     "BE006": "traversal", "BE005": "ssrf", "MCP005": "ssrf",
     "BE008": "redirect", "BE012": "cors", "AUTH010": "rate", "LLM004": "rate", "REL007": "rate",
 }
@@ -87,36 +92,65 @@ class Skip(Exception):
         self.missing = missing
 
 
+def _has_ctl(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def _check_header(k: str, v: str, source: str) -> Tuple[str, str]:
+    name, val = k.strip(), v.strip()
+    if not name or _has_ctl(name) or any(ch.isspace() for ch in name) or ":" in name:
+        raise ExploitError(f"{source} contains an invalid header name {k!r}")
+    if _has_ctl(val):
+        raise ExploitError(f"{source} contains control characters in header {name!r}")
+    return name, val
+
+
+def _single_line_ascii(text: object, limit: int = 120) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text))
+    cleaned = cleaned.encode("ascii", "replace").decode("ascii")
+    return re.sub(r" +", " ", cleaned).strip()[:limit]
+
+
 def load_users(path: Optional[str] = None) -> Dict[str, Dict[str, str]]:
     """Headers for the synthetic test users: user1 (owner), user2 (another user in the same tenant), other_tenant and
     admin. A JSON file {"user1": {"Header": "value"}, ...}, else VIBEAUDIT_USER1 / VIBEAUDIT_USER2 /
     VIBEAUDIT_OTHER_TENANT / VIBEAUDIT_ADMIN, one 'Header: value' per line. Missing users are empty."""
     if path:
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            data = loads_json(read_bounded_bytes(Path(path), 1 * 1024 * 1024).decode("utf-8"))
         except (OSError, ValueError) as e:
             raise ExploitError(f"cannot read the users file {path}: {e}") from None
         users = {k: (data.get(k) or {}) if isinstance(data, dict) else {} for k in USER_KEYS}
         if not all(isinstance(u, dict) and all(isinstance(v, str) for v in u.values()) for u in users.values()):
             raise ExploitError('the users file must look like {"user1": {"Header": "value"}, "user2": {...}, '
                                '"other_tenant": {...}, "admin": {...}}')
-        return {k: dict(v) for k, v in users.items()}
+        out_file: Dict[str, Dict[str, str]] = {}
+        for user_key, hdrs in users.items():
+            out_file[user_key] = dict(_check_header(str(k), v, f"users file {user_key}") for k, v in hdrs.items())
+        return out_file
     out: Dict[str, Dict[str, str]] = {}
     for key, name in USER_KEYS.items():
-        hdrs: Dict[str, str] = {}
+        hdrs_env: Dict[str, str] = {}
         for line in os.environ.get(name, "").splitlines():
             if line.strip():
                 if ":" not in line:
                     raise ExploitError(f"{name} takes 'Header: value' lines, e.g. 'Authorization: Bearer test-user-1'")
                 k, v = line.split(":", 1)
-                hdrs[k.strip()] = v.strip()
-        out[key] = hdrs
+                hk, hv = _check_header(k, v, name)
+                hdrs_env[hk] = hv
+        out[key] = hdrs_env
     return out
 
 
 def make_target(url: str, allow_host: str = "", allow_writes: bool = False, rate: float = 5.0,
                 max_requests: int = 400) -> Target:
     """A Target for local hosts, or for the one host --allow-host names; read-only methods unless --allow-writes."""
+    if _has_ctl(allow_host):
+        raise ExploitError("allow_host contains control characters")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(float(rate)) or float(rate) <= 0:
+        raise ExploitError("rate must be a positive finite number")
+    if isinstance(max_requests, bool) or not isinstance(max_requests, int) or max_requests < 1:
+        raise ExploitError("max_requests must be a positive integer")
     try:
         validate_localhost(url)
         own = False
@@ -125,7 +159,7 @@ def make_target(url: str, allow_host: str = "", allow_writes: bool = False, rate
         if not allow_host or allow_host.lower() != name.lower():
             raise ExploitError(f"{e}. To test a staging app you own, pass --allow-host {name or 'HOST'}") from None
         own = True
-    t = Target(url, own, rate, max_requests)
+    t = Target(url, own, float(rate), max_requests)
     t.methods = READ_ONLY + (WRITES if allow_writes else ())
     return t
 
@@ -158,6 +192,25 @@ def _exchange(target: Target, method: str, path: str, headers: Dict[str, str], p
     }
 
 
+_GENERIC_KEYS = frozenset({"ok", "success", "status", "message", "msg", "result", "error", "code"})
+_GENERIC_TEXT = re.compile(r"^\s*(?:ok|success|done|completed|accepted|created|updated|deleted|true)\s*[.!]?\s*$", re.I)
+
+
+def _is_generic_success_body(text: str) -> bool:
+    """True when a response looks like generic status boilerplate rather than record-specific data."""
+    raw = text.strip()
+    if not raw or _GENERIC_TEXT.match(raw):
+        return True
+    if raw.startswith("{") and raw.endswith("}"):
+        try:
+            obj = loads_json(raw)
+        except ValueError:
+            return False
+        if isinstance(obj, dict) and obj and set(k.lower() for k in obj) <= _GENERIC_KEYS:
+            return all(isinstance(v, (bool, int, float, str, type(None))) for v in obj.values())
+    return False
+
+
 def _same(a: str, b: str, at_least: float) -> bool:
     return SequenceMatcher(None, a[:4000], b[:4000]).quick_ratio() > at_least
 
@@ -165,13 +218,19 @@ def _same(a: str, b: str, at_least: float) -> bool:
 class Verifier:
     def __init__(self, target: Target, routes: List[Route], user1: Optional[Dict[str, str]] = None,
                  user2: Optional[Dict[str, str]] = None, burst: int = 12, *, admin: Optional[Dict[str, str]] = None,
-                 other_tenant: Optional[Dict[str, str]] = None, sustained_gap: float = 1.0):
+                 other_tenant: Optional[Dict[str, str]] = None, sustained_gap: float = 1.0,
+                 sustained: Optional[int] = None, owner_marker: str = "",
+                 rate_headers: Tuple[str, ...] = ("ratelimit", "x-ratelimit", "retry-after")):
         self.t = target
         self.routes = routes
         self.user1, self.user2 = user1 or {}, user2 or {}
         self.admin, self.other_tenant = admin or {}, other_tenant or {}
         self.burst = max(2, min(MAX_BURST, burst))
-        self.sustained_gap = max(0.0, min(2.0, sustained_gap))
+        self.sustained = self.burst if sustained is None else max(0, min(MAX_BURST, sustained))
+        self.rate_headers = tuple(h.lower() for h in rate_headers)
+        self.owner_marker = owner_marker or os.environ.get("VIBEAUDIT_OWNER_MARKER", "").strip()
+        gap = float(sustained_gap) if not isinstance(sustained_gap, bool) and isinstance(sustained_gap, (int, float)) and math.isfinite(float(sustained_gap)) else 1.0
+        self.sustained_gap = max(0.0, min(2.0, gap))
         self.local = not target.own
         self.secrets = [v for u in (self.user1, self.user2, self.admin, self.other_tenant) for v in u.values()]
         self.log: List[dict] = []
@@ -205,8 +264,9 @@ class Verifier:
     def run(self, findings: List[Finding]) -> Dict[str, int]:
         counts = {NOT_TESTED: 0, CONFIRMED: 0, REFUTED: 0, INCONCLUSIVE: 0}
         self.canary = Canary()
-        self.canary_file = self._canary_file() if self.local else None
+        self.canary_file = None
         try:
+            self.canary_file = self._canary_file() if self.local else None
             for f in findings:
                 f.verification = self.verify(f)
                 counts[f.verification["status"]] += 1
@@ -257,13 +317,18 @@ class Verifier:
         if self._refused(st, hdrs, text):
             return REFUTED, f"{method} {path} refuses an anonymous request (HTTP {st})"
         if 200 <= st < 300 and not LOGIN_PAGE.search(text):
-            for name, who in (("regular user", self.user1), ("admin", self.admin)):
-                if who:
-                    st1, _h, text1 = self.send(method, path, who, context=name)
-                    if 200 <= st1 < 300 and not _same(text, text1, 0.5):
-                        raise Skip(f"an anonymous answer that matches the {name} one (it differs: a public view?)",
-                                   f"the anonymous answer at {method} {path} differs from the {name} one")
-            return CONFIRMED, f"{method} {path} answers an anonymous request with HTTP {st}"
+            baselines = [(name, who) for name, who in (("regular user", self.user1), ("admin", self.admin)) if who]
+            if not baselines:
+                raise Skip(
+                    "an authenticated test user (VIBEAUDIT_USER1 or VIBEAUDIT_ADMIN) to compare against the anonymous 2xx response",
+                    f"{method} {path} returned HTTP {st} anonymously, but no authenticated baseline was configured to rule out a public endpoint",
+                )
+            for name, who in baselines:
+                st1, _h, text1 = self.send(method, path, who, context=name)
+                if 200 <= st1 < 300 and not _same(text, text1, 0.5):
+                    raise Skip(f"an anonymous answer that matches the {name} one (it differs: a public view?)",
+                               f"the anonymous answer at {method} {path} differs from the {name} one")
+            return CONFIRMED, f"{method} {path} answers an anonymous request with HTTP {st} matching an authenticated baseline"
         raise Skip(f"a 2xx or 401/403 answer to an anonymous {method} {path}",
                    f"{method} {path} answered HTTP {st or 'nothing'}")
 
@@ -284,13 +349,40 @@ class Verifier:
         if not self._refused(st, hdrs, text):
             raise Skip(f"a 2xx or 401/403 answer to a regular user at {method} {path}", f"a regular user got HTTP {st or 'nothing'}")
         if not self.admin:
-            return REFUTED, (f"a regular test user is refused at {method} {path} (HTTP {st}); the admin context was "
-                             "not tested (VIBEAUDIT_ADMIN), so the route may refuse everyone")
+            raise Skip(
+                "an admin test account (VIBEAUDIT_ADMIN or --users admin) to verify the route accepts admins",
+                f"a regular test user was refused at {method} {path} (HTTP {st}), but no admin context was tested so the route may refuse everyone",
+            )
         sta, _h, _t = self.send(method, path, self.admin, context="admin")
         if 200 <= sta < 300:
             return REFUTED, f"a regular user is refused (HTTP {st}) and an admin is served (HTTP {sta}) at {method} {path}"
         raise Skip(f"an admin context that {method} {path} accepts (the admin got HTTP {sta or 'nothing'})",
                    "both the regular user and the admin were refused: the route may be broken, not role-checked")
+
+    def _idor_targets(self, r: Route) -> List[Tuple[str, Optional[Dict[str, str]]]]:
+        if PARAM_SEG.search(r.path):
+            return [(PARAM_SEG.sub(v, r.path), None) for v in ("1", "2", "3")]
+        id_params = [p for p in r.params if re.search(r"(?i)(?:^|_)(?:id|pk|uuid|record|doc|order|account|tenant)$", p)]
+        if id_params:
+            pname = id_params[0]
+            return [(concrete(r.path), {pname: v}) for v in ("1", "2", "3")]
+        return []
+
+    def _idor_leaks(self, text1: str, text2: str, text0: str) -> Tuple[bool, str]:
+        if self.owner_marker:
+            if self.owner_marker in text1 and self.owner_marker in text2 and self.owner_marker not in text0:
+                return True, f"unique owner marker `{self.owner_marker}` exposed"
+            return False, ""
+        if _is_generic_success_body(text1):
+            raise Skip(
+                "record-specific content or a unique owner marker (VIBEAUDIT_OWNER_MARKER)",
+                "generic success response body cannot prove unauthorized record access",
+            )
+        if _same(text1, text2, 0.95):
+            if text0 and _same(text1, text0, 0.95):
+                raise Skip("a record that anonymous requests cannot read (this one is public, or the route has no auth at all)")
+            return True, "same record-specific body"
+        return False, ""
 
     def idor(self, r: Route) -> Tuple[str, str]:
         """IDOR / tenant isolation: the owner reads a record; a non-owner and a user of another tenant ask for it."""
@@ -300,26 +392,26 @@ class Verifier:
                        "(VIBEAUDIT_OTHER_TENANT), or --users", "two synthetic test users are needed")
         if self.method(r) != "GET":
             raise Skip("a GET route: only GET routes are tested for cross-user reads")
-        if not PARAM_SEG.search(r.path):
-            raise Skip("an id in the route path to swap between users")
-        for value in ("1", "2", "3"):
-            path = PARAM_SEG.sub(value, r.path)
-            st1, _h, text1 = self.send("GET", path, self.user1, context="owner")
+        targets = self._idor_targets(r)
+        if not targets:
+            raise Skip("an id in the route path or query parameters to swap between users")
+        for path, params in targets:
+            st1, _h, text1 = self.send("GET", path, self.user1, params=params, context="owner")
             if not (200 <= st1 < 300) or len(text1) < 2:
                 continue
             refused: List[str] = []
             for name, who in others:
-                st2, hdrs2, text2 = self.send("GET", path, who, context=name)
+                st2, hdrs2, text2 = self.send("GET", path, who, params=params, context=name)
                 if st2 in (401, 403, 404) or self._refused(st2, hdrs2, text2):
                     refused.append(f"{name} (HTTP {st2})")
                     continue
-                if 200 <= st2 < 300 and _same(text1, text2, 0.95):
-                    st0, _h0, text0 = self.send("GET", path)
-                    if 200 <= st0 < 300 and _same(text1, text0, 0.95):
-                        raise Skip(f"a record at {path} that anonymous requests cannot read (this one is public, or "
-                                   "the route has no auth at all)")
-                    return CONFIRMED, f"the {name} reads the owner's record at {path} (HTTP {st2}, same body)"
-                raise Skip(f"a refusal or the owner's body for the {name} at {path}",
+                if 200 <= st2 < 300:
+                    st0, _h0, text0 = self.send("GET", path, params=params)
+                    anon_body = text0 if 200 <= st0 < 300 else ""
+                    leaked, proof = self._idor_leaks(text1, text2, anon_body)
+                    if leaked:
+                        return CONFIRMED, f"the {name} reads the owner's record at {path} (HTTP {st2}, {proof})"
+                raise Skip(f"a refusal or the owner's record for the {name} at {path}",
                            f"the {name} got HTTP {st2} with a different body at {path}")
             untested = [n for n in ("non-owner", "other tenant") if n not in dict(others)]
             return REFUTED, (f"the owner's record at {path} is refused to: {', '.join(refused)}"
@@ -399,7 +491,7 @@ class Verifier:
         for name in names:
             st, hdrs, _t = self.send(method, concrete(r.path), params={name: REDIRECT_CANARY}, context="foreign URL")
             loc = hdrs.get("location", "")
-            if 300 <= st < 400 and "vibeaudit-canary.invalid" in loc.split("?")[0]:
+            if _redirects_to_canary(st, loc):
                 return CONFIRMED, f"{name} redirects to another site ({loc[:80]})"
             verdicts.append(300 <= st < 500)
         if verdicts and all(verdicts):
@@ -409,7 +501,7 @@ class Verifier:
     def cors(self, r: Optional[Route]) -> Tuple[str, str]:
         """CORS: does the app trust a foreign origin? Preflight (OPTIONS) for routes that are not GET."""
         path = concrete(r.path) if r is not None else "/"
-        origin = "https://evil.vibeaudit-canary.invalid"
+        origin = CORS_CANARY_ORIGIN
         if r is not None and self.method(r) != "GET":
             st, hdrs, _t = self.send("OPTIONS", path, {"Origin": origin, "Access-Control-Request-Method": self.method(r)},
                                      context="foreign origin preflight")
@@ -418,33 +510,35 @@ class Verifier:
         if not st:
             raise Skip("an answer from the target", "the target did not answer")
         acao, acac = hdrs.get("access-control-allow-origin", ""), hdrs.get("access-control-allow-credentials", "")
-        if "vibeaudit-canary.invalid" in acao or (acao == "*" and acac.lower() == "true"):
+        if _origin_allows_canary(acao, acac, origin):
             return CONFIRMED, f"a foreign origin is allowed (Access-Control-Allow-Origin: {acao}, credentials: {acac or 'no'})"
         return REFUTED, f"a foreign origin is not allowed (Access-Control-Allow-Origin: {acao or 'absent'})"
 
     def rate(self, r: Route) -> Tuple[str, str]:
-        """A bounded burst of failing requests, then as many paced (sustained) ones; a 429 or rate-limit header
+        """A bounded burst of failing requests, then paced (sustained) ones; a 429 or rate-limit header
         in either refutes the finding."""
         method, path = self.method(r), concrete(r.path)
         wrong = "vibeaudit-verify-" + secrets.token_hex(4)
         names = param_names(r) or ["username", "password"]
         body = json.dumps({n: wrong for n in names}) if method != "GET" else ""
         statuses: List[int] = []
-        for phase in ("burst", "sustained"):
-            for i in range(self.burst):
+        for phase, count in (("burst", self.burst), ("sustained", self.sustained)):
+            for i in range(count):
                 if phase == "sustained" and self.sustained_gap:
                     time.sleep(self.sustained_gap)
                 st, hdrs, _text = self.send(method, path, {"Content-Type": "application/json"} if body else {},
                                             params=None if body else {n: wrong for n in names}, body=body,
                                             context=f"rate {phase}")
-                if st == 429 or any(k.startswith(("ratelimit", "x-ratelimit", "retry-after")) for k in hdrs):
+                if st == 429 or any(k.startswith(self.rate_headers) for k in hdrs):
                     return REFUTED, f"rate limited after {i + 1} {phase} requests (HTTP {st})"
                 if st not in (200, 400, 401, 403, 422):
                     raise Skip(f"a 2xx, 400, 401, 403, 422 or 429 answer to {method} {path}",
                                f"HTTP {st or 'nothing'} says nothing about rate limiting")
                 statuses.append(st)
-        return CONFIRMED, (f"{self.burst} burst and {self.burst} sustained requests were all processed "
-                           f"(HTTP {sorted(set(statuses))}, no 429)")
+        return CONFIRMED, (
+            f"{self.burst} burst and {self.sustained} sustained requests (gap {self.sustained_gap:.2f}s) "
+            f"were all processed (HTTP {sorted(set(statuses))}, no 429); higher thresholds were not tested"
+        )
 
 
 def coverage_markdown() -> str:
@@ -467,3 +561,70 @@ def coverage_markdown() -> str:
         "## Probes", "", *probes, "",
         "Requests go to the target's host only. SSRF and path traversal aim at local canaries only, so they run only "
         "when the target is on this machine.", ""])
+
+
+_IMAGE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,199}$")
+_MEM_RX = re.compile(r"^\d+[kmgKMG]?$")
+
+
+def docker_isolation_command(image: str, port: int, cmd: Optional[List[str]] = None,
+                             mem_limit: str = "512m", pids_limit: int = 128) -> List[str]:
+    """Build a hardened Docker container command with read-only rootfs, dropped caps, and localhost-only port binding."""
+    if not isinstance(image, str) or not _IMAGE_RX.fullmatch(image) or image.startswith("-"):
+        raise ValueError(f"invalid container image name: {image!r}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"invalid port: {port!r}")
+    if not isinstance(mem_limit, str) or not _MEM_RX.fullmatch(mem_limit):
+        raise ValueError(f"invalid memory limit: {mem_limit!r}")
+    if isinstance(pids_limit, bool) or not isinstance(pids_limit, int) or not 1 <= pids_limit <= 4096:
+        raise ValueError(f"invalid pids limit: {pids_limit!r}")
+    extra: List[str] = []
+    for arg in cmd or ():
+        if not isinstance(arg, str) or "\x00" in arg:
+            raise ValueError("invalid command argument")
+        extra.append(arg)
+    return [
+        "docker", "run", "--rm", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true", "--user=65534:65534",
+        f"--memory={mem_limit}", f"--pids-limit={pids_limit}",
+        "--tmpfs=/tmp:rw,noexec,nosuid,size=64m",
+        "-p", f"127.0.0.1:{port}:{port}",
+        image, *extra,
+    ]
+
+
+def reproducible_test_case(finding: Finding, verification: Dict[str, object]) -> str:
+    """Generate a self-contained plain-ASCII pytest regression test from redacted dynamic verification evidence."""
+    safe_name = re.sub(r"[^a-z0-9_]+", "_", f"{finding.rule_id}_{finding.file}_{finding.line}".lower()).strip("_")
+    check = _single_line_ascii(verification.get("check") or CHECKS.get(finding.rule_id) or "probe", 40)
+    raw_method = str(verification.get("method") or "GET").upper()
+    method = raw_method if re.fullmatch(r"[A-Z]{2,16}", raw_method) else "GET"
+    path = re.sub(r"[\x00-\x1f\x7f]+", "", str(verification.get("path") or "/"))
+    safe_rule = _single_line_ascii(finding.rule_id, 32)
+    safe_file = _single_line_ascii(finding.file, 160)
+    safe_detail = _single_line_ascii(verification.get("detail") or verification.get("summary") or "reproduced", 120)
+    target = re.sub(r"[\x00-\x1f\x7f]+", "", str(verification.get("target") or "http://127.0.0.1:8000"))
+    safe_path = path if path.startswith("/") else "/" + path
+    return "\n".join([
+        "import os",
+        "import urllib.parse",
+        "import urllib.request",
+        "",
+        "",
+        "class _NoRedirect(urllib.request.HTTPRedirectHandler):",
+        "    def redirect_request(self, req, fp, code, msg, headers, newurl):",
+        "        return None",
+        "",
+        "",
+        f"def test_reproduce_{safe_name}():",
+        f"    # Rule {safe_rule} ({safe_file}:{int(finding.line)}) [{check}]: {safe_detail}",
+        f"    base = os.environ.get('VIBEAUDIT_TARGET_URL', {json.dumps(target)})",
+        "    parsed = urllib.parse.urlsplit(base)",
+        "    assert parsed.scheme in ('http', 'https') and parsed.hostname in ('127.0.0.1', 'localhost', '::1')",
+        f"    url = base.rstrip('/') + {json.dumps(safe_path)}",
+        f"    req = urllib.request.Request(url, method={json.dumps(method)})",
+        "    opener = urllib.request.build_opener(_NoRedirect())",
+        "    with opener.open(req, timeout=5) as resp:",
+        "        assert resp.status < 400",
+        "",
+    ])

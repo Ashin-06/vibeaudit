@@ -19,6 +19,31 @@ Emit = Callable[[Finding], None]
 
 POLY_EXTS = (".go", ".java", ".kt", ".cs", ".cshtml", ".rs", ".php")
 POLY_TEST_RE = re.compile(r"_test\.go$|(?:Test|Tests|Spec)\.(?:java|kt|cs|php)$|(^|/)(?:src/test|tests?)/", re.I)
+POLY_SEED_OR_CMD = re.compile(
+    r"(?i)(?:^|/)(?:management/commands|migrations?|seeds?|seeders?|fixtures?|factories)(?:/|$)"
+    r"|(?:^|/)(?:setup|seed)[\w-]*\.(?:php|cs|go|rs|java|kt)$"
+)
+RETRY_LOOP_HEAD = re.compile(r"(?i)\b(?:attempt|attempts|retry|retries|try_?count|max_?retries|max_?attempts)\b")
+RETRY_LOOP_BODY = re.compile(
+    r"(?i)\b(?:time\.Sleep|Task\.Delay|Thread\.Sleep|usleep|ConcurrencyException|DbUpdateConcurrencyException)\b|\bsleep\s*\("
+)
+CHUNK_LOOP_HEAD = re.compile(r"(?i)(?:\.|->)\s*chunk\s*\(|\b(?:chunks|batches)\b")
+LITERAL_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*\[[^\]]{1,160}\]\s+as\b|\brange\s+\[\]\w+\{[^}]{1,160}\}")
+CLASS_CONST_LOOP_HEAD = re.compile(r"\bforeach\s*\(\s*(?:self|static|[A-Z]\w*)\s*::\s*[A-Z][A-Z0-9_]{1,60}\s+as\b")
+WHILE_TRUE_HEAD = re.compile(r"(?i)\bwhile\s*\(\s*true\s*\)")
+BATCH_DRAIN_BODY = re.compile(r"(?i)->\s*(?:limit|take)\s*\([\s\S]{0,400}\bbreak\s*;")
+SMALL_CONST_LOOP_HEAD = re.compile(r"\bfor\s+(?:_\s+in\s+0\.\.[2-5]\b|[\w$]+\s*:?=\s*0\s*;\s*[\w$]+\s*<\s*[2-5]\b)")
+UPSERT_CONFLICT_BODY = re.compile(r"(?i)UniqueViolation|ON\s+CONFLICT\s+DO\s+NOTHING")
+
+
+def _is_non_n1_poly_loop(header: str, body: str) -> bool:
+    if (RETRY_LOOP_HEAD.search(header) or CHUNK_LOOP_HEAD.search(header)
+            or LITERAL_LOOP_HEAD.search(header) or CLASS_CONST_LOOP_HEAD.search(header)
+            or RETRY_LOOP_BODY.search(body)):
+        return True
+    if SMALL_CONST_LOOP_HEAD.search(header) and UPSERT_CONFLICT_BODY.search(body):
+        return True
+    return bool(WHILE_TRUE_HEAD.search(header) and BATCH_DRAIN_BODY.search(body))
 
 # Direct per-language patterns (kept simple and bounded so every pattern runs in linear time)
 GO_SQLI = re.compile(
@@ -273,13 +298,18 @@ class PolyScanner:
         self.routes.append(r)
 
     def _loop_n_plus_one(self, sf: SourceFile, code: str, db_rx: re.Pattern, head: re.Pattern = LOOP_HEAD) -> None:
+        if POLY_SEED_OR_CMD.search(sf.rel):
+            return
         seen = set()
         for m in finditer(head, code):
             line_end = code.find("\n", m.end())
             brace = code.find("{", m.end(), len(code) if line_end < 0 else line_end + 80)
             if brace < 0:
                 continue
+            header = code[m.start():brace]
             body = _brace_block(code, brace, limit=2000)
+            if _is_non_n1_poly_loop(header, body):
+                continue
             hit = db_rx.search(body)
             if hit:
                 ln = sf.line_at(brace + hit.start())

@@ -15,7 +15,7 @@ from .lexer import py_views
 from .phpscan import php_views
 from .rustscan import rust_views
 from .model import Finding, Route
-from .store import loads_json
+from .store import loads_json, read_confined_bytes, run_git
 from .aiscan import SERVICE_ROLE
 
 # a Supabase client in use, not the word: a secret-redaction table naming "Supabase secret key" is not a project
@@ -88,6 +88,7 @@ PRIVATE_MODEL_NAME = re.compile(r"(?i)" + _PRIVATE_MODEL + r"\Z")
 HAS_UPLOAD = re.compile(r"\brequest\s*\.\s*FILES\b")
 FILE_WRITE = re.compile(r"\bopen\s*\([^()\n]{1,200},\s*['\"][wax+]|\.\s*(?:write_bytes|write_text)\s*\(")
 LOGOUT_CONTROLLER = re.compile(r"(?i)\bLogout\w*Controller\b")
+_SCIM_PATH_RE = re.compile(r"(?i)(?:^|/)scim(?:/|$)")
 
 
 def strip_params(r: Route) -> str:
@@ -154,8 +155,7 @@ ROOT_TEST_FILE = re.compile(r"^(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?
 def _git_root(root: Path) -> Optional[Path]:
     """Enclosing git top-level directory when `root` is a subfolder inside a repository."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],  # noqa: S603, S607 - fixed git invocation
-                             capture_output=True, stdin=subprocess.DEVNULL, timeout=5, check=False)
+        out = run_git(["rev-parse", "--show-toplevel"], repo=root, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -173,12 +173,20 @@ def _git_root(root: Path) -> Optional[Path]:
     return top
 
 
+def _env_file_has_secret(ctx: Path, name: str) -> bool:
+    try:
+        text = read_confined_bytes(ctx, Path(name), 1_000_000).decode("utf-8", errors="replace")[:100000]
+    except (OSError, PermissionError, ValueError):
+        return False
+    return env_has_secret(text)
+
+
 def copied_env(ctx: Path) -> str:
     """The first .env file in a Docker build context that `COPY .` puts in the image, or "". Only files that set a
     value count (not `use flake` in .envrc, not `TOKEN=` left empty)."""
     try:
         envs = [p.name for p in sorted(ctx.glob(".env*")) if p.is_file() and not ENV_EXAMPLE_RE.search(p.name)
-                and env_has_secret(p.read_text(encoding="utf-8", errors="replace")[:100000])]
+                and _env_file_has_secret(ctx, p.name)]
     except OSError:  # deleted while it was read
         return ""
     ignore = [p for p in read_ignore_file(ctx / ".dockerignore") if not p.startswith("!")]
@@ -392,8 +400,13 @@ class ProjectScanner:
                 self.add(sf, i, "CFG004", "Untrusted event data is expanded directly inside a script.")
         text = sf.text or ""
         if re.search(r"(?m)^\s*(?:on:\s*.*\bpull_request_target\b|pull_request_target\s*:|-\s*pull_request_target\b)", text) or re.search(r"(?m)^on:\s*\[?[^\n]*pull_request_target", text):
-            for m in finditer(r"ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref|refs/pull/", text):
-                self.add(sf, sf.line_at(m.start()), "CFG005", "pull_request_target workflow checks out the pull request's code.")
+            for i_ln, raw_ln in enumerate(lines, 1):
+                if raw_ln.lstrip().startswith("#"):
+                    continue
+                if re.search(r"ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref", raw_ln) or (
+                    "refs/pull/" in raw_ln and re.search(r"\b(?:ref:|checkout|switch|merge|cherry-pick)\b", raw_ln)
+                ):
+                    self.add(sf, i_ln, "CFG005", "pull_request_target workflow checks out the pull request's code.")
         self.action_pins(sf)
         for m in finditer(r"(?m)^[ \t]*permissions:[ \t]*['\"]?write-all\b", text):
             self.add(sf, sf.line_at(m.start()), "CFG011", "`permissions: write-all` gives the token write access to everything.")
@@ -556,7 +569,8 @@ class ProjectScanner:
 
     # ---------------------------------------------------------- env files
     def env_files(self) -> None:
-        for rel in sorted(f.rel for f in self.p.files if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel)):
+        for rel in sorted(f.rel for f in self.p.files
+                          if ENV_FILE_RE.search(f.rel) and not ENV_EXAMPLE_RE.search(f.rel) and not re.search(r"\.erb$|\.demo$", f.rel, re.I)):
             if self.p.is_git:
                 if rel in self.p.tracked and self._has_secret_value(rel):
                     self.add(rel, 0, "SEC006", f"{rel} is tracked by git and contains secret values.")
@@ -701,6 +715,46 @@ class ProjectScanner:
             if self.parts == "all" or (module in SPLIT_OFF) == (self.parts == "api"):
                 check()
 
+    def _check_param_idor(self, r: Route, path: str, is_admin: bool) -> bool:
+        if _SCIM_PATH_RE.search(path):
+            return False
+        id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
+        handler = r.body.split("\n", 1)[-1]
+        if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
+                and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
+            return True
+        return False
+
+    def _check_body_and_obj_idor(self, r: Route, path: str, is_admin: bool, idor: bool) -> bool:
+        if not r.has_auth or _SCIM_PATH_RE.search(path):
+            return idor
+        fetched = BODY_ID_FETCH.search(r.body)
+        if (fetched and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
+                and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
+            idor = True
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
+                                                "the request body names, so a user can change another user's record.")
+        obj = unscoped_object(r) if not idor and not is_admin else None
+        if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
+            self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
+                                                "without checking that it belongs to the caller (no user, owner or tenant "
+                                                "condition), so any signed-in user can reach anyone's.")
+        return idor
+
+    _PURE_REDIRECT_DB_RE = re.compile(
+        r"(?i)(?:\b(?:select|find\w*|where|all|query|fetch\w*)\s*\(|\bDB::|::(?:find|where|all|get|first)\s*\()"
+    )
+
+    @classmethod
+    def _is_pure_redirect_route(cls, r: Route, writes: bool) -> bool:
+        return (
+            not writes
+            and r.methods == ["GET"]
+            and bool(re.search(r"\bredirect\s*\(", r.body))
+            and not cls._PURE_REDIRECT_DB_RE.search(r.body)
+        )
+
     def route_checks(self) -> None:
         rate_limited = self.any_code(H.RATE_LIMIT_EVIDENCE)
         roles = self.any_code(H.ANY_ROLE)  # no roles anywhere: every signed-in user is the admin
@@ -732,7 +786,7 @@ class ProjectScanner:
                 # an API key or login check on the route (alerta's @permission('write:webhooks')) replaces a signature
                 if not H.WEBHOOK_VERIFY.search(r.body) and not r.has_auth:
                     self.add(r.file, r.line, "AUTH004", f"Webhook {path} does not verify the sender's signature.")
-            elif is_admin and not H.ADMIN_ROLE_EVIDENCE.search(r.body) and (roles or not r.has_auth):
+            elif is_admin and not H.ADMIN_ROLE_EVIDENCE.search(r.body) and (roles or not r.has_auth) and not self._is_pure_redirect_route(r, writes):
                 msg = "has no authentication or role check" if not r.has_auth else "checks login but not the admin role"
                 self.add(r.file, r.line, "AUTH002", f"{'/'.join(r.methods)} {path} {msg}.")
             elif (mutating and not r.has_auth and not public and not r.framework.endswith("-unsecured")  # JAVA001/CSHARP001
@@ -740,23 +794,8 @@ class ProjectScanner:
                 what = "has no authentication check" if writes else "calls a paid AI API without an authentication check"
                 self.add(r.file, r.line, "AUTH001", f"{'/'.join(r.methods)} {path} {what}.")
             elif mutating and r.has_auth and r.params and r.methods != ["POST"]:
-                id_params = [p for p in r.params if re.search(r"(?i)id$|^pk$|^slug$", p)]
-                handler = r.body.split("\n", 1)[-1]
-                if id_params and any(re.search(r"\b" + re.escape(p) + r"\b", handler) for p in id_params) \
-                        and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
-                    idor = True
-                    self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} changes a record by id without checking that it belongs to the caller.")
-            fetched = BODY_ID_FETCH.search(r.body)
-            if (fetched and r.has_auth and r.mutating and re.search(r"\.\s*(?:save|update|destroy|set)\s*\(", r.body)
-                    and not BODY_ID_OWNER.search(r.body) and not H.ADMIN_ROLE_EVIDENCE.search(r.body)):
-                idor = True
-                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} updates the {fetched.group(1)} whose id "
-                                                    "the request body names, so a user can change another user's record.")
-            obj = unscoped_object(r) if r.has_auth and not idor and not is_admin else None
-            if obj and not H.OWNERSHIP_EVIDENCE.search(strip_params(r)) and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
-                self.add(r.file, r.line, "AUTH003", f"{'/'.join(r.methods)} {path} loads a {obj} by an id from the request "
-                                                    "without checking that it belongs to the caller (no user, owner or tenant "
-                                                    "condition), so any signed-in user can reach anyone's.")
+                idor = self._check_param_idor(r, path, is_admin)
+            idor = self._check_body_and_obj_idor(r, path, is_admin, idor)
             read = READ_BY_ID.search(r.body)
             if (read and not mutating and not r.has_auth and not public and any(m in ("GET", "ALL") for m in r.methods)
                     and ID_FROM_REQUEST.search(r.body)):

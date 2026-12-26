@@ -20,12 +20,13 @@ import os
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .model import SEVERITY_RANK, Finding
-from .store import loads_json, validate_http_url
+from .store import loads_json, open_no_redirect, read_bounded_bytes, run_git, same_origin, validate_http_url
 
 MARKER = "<!-- vibeaudit:{} -->"
 MARKER_RX = re.compile(r"<!-- vibeaudit:([0-9a-f]{32}) -->\s*$")  # only at the very end of our own comments
@@ -38,8 +39,11 @@ class ReviewError(Exception):
 
 
 def neutralise(text: str) -> str:
-    """Untrusted text for a comment: no @mentions (they notify people) and no HTML comments (our marker)."""
-    return text.replace("<!--", "&lt;!--").replace("@", "@<!-- -->")
+    """Untrusted text for a comment: no control/BiDi chars, no @mentions, and no HTML comments (our marker)."""
+    from .report import printable
+
+    cleaned = "\n".join(printable(line) for line in text.split("\n"))
+    return cleaned.replace("<!--", "&lt;!--").replace("@", "@<!-- -->")
 
 
 def suggestion(root: Path, f: Finding, project, changed_lines) -> Optional[Tuple[int, int, str]]:
@@ -82,7 +86,8 @@ def comment_for(f: Finding, fix_lines: Optional[Tuple[int, int, str]], prefix: s
         body += ["", neutralise(f.why)]
     if fix_lines is not None:
         new = fix_lines[2]
-        fence = "````" if "```" in new else "```"
+        longest = max((len(m.group(0)) for m in re.finditer(r"`{3,}", new)), default=2)
+        fence = "`" * (longest + 1)
         body += ["", "Suggested fix (from `vibeaudit fix`):", "", f"{fence}suggestion", new, fence]
     elif f.fix:
         body += ["", "Fix: " + neutralise(f.fix)]
@@ -99,7 +104,50 @@ def comment_for(f: Finding, fix_lines: Optional[Tuple[int, int, str]], prefix: s
     return c
 
 
-def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_comments: int = 30, project=None) -> Dict:
+def _format_drift(drift: Optional[Dict]) -> str:
+    if not isinstance(drift, dict):
+        return ""
+    settings = drift.get("settings") or []
+    suppressions = drift.get("suppressions") or []
+    if not settings and not suppressions:
+        return ""
+    base = neutralise(str(drift.get("base", "base")))
+    lines = ["", f"### Configuration & Suppression Drift (vs `{base}`)", ""]
+    for d in settings:
+        what = f"adds `{neutralise(repr(d['added']))}`" if "added" in d else f"changes `{neutralise(repr(d['from']))}` -> `{neutralise(repr(d['to']))}`"
+        lines.append(f"- `{neutralise(str(d.get('setting', '')))}` {what}")
+    for s in suppressions:
+        lines.append(f"- new inline suppression at `{neutralise(str(s.get('file', '')))}:{int(s.get('line') or 0)}`")
+    return "\n".join(lines)
+
+
+def _format_attack_paths(attack_paths: Optional[List[Dict]]) -> str:
+    if not attack_paths:
+        return ""
+    items = [p for p in attack_paths if isinstance(p, dict)]
+    if not items:
+        return ""
+    lines = ["", "### Correlated Attack Paths", ""]
+    for p in items[:10]:
+        sev = neutralise(str(p.get("severity") or "high"))
+        title = neutralise(str(p.get("title") or p.get("summary") or p.get("id") or "attack path"))
+        raw_steps = p.get("steps") or []
+        rendered_steps: List[str] = []
+        for step in raw_steps:
+            if isinstance(step, dict):
+                s = step.get("label") or step.get("file") or step.get("stage") or str(step)
+            else:
+                s = str(step)
+            rendered_steps.append(f"`{neutralise(s)}`")
+        chain = " -> ".join(rendered_steps)
+        lines.append(f"- **{sev}** {title}" + (f": {chain}" if chain else ""))
+    if len(items) > 10:
+        lines.append(f"- ... and {len(items) - 10} more correlated attack path(s)")
+    return "\n".join(lines)
+
+
+def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_comments: int = 30, project=None,
+          drift: Optional[Dict] = None, attack_paths: Optional[List[Dict]] = None) -> Dict:
     """The review payload for `findings` (already limited to changed lines)."""
     ordered = sorted((f for f in findings if f.line), key=lambda f: (SEVERITY_RANK.get(f.severity, 9), f.file, f.line))
     comments = []
@@ -109,6 +157,8 @@ def build(root: Path, findings: List[Finding], changes, prefix: str = "", max_co
     extra = len(ordered) - len(comments)
     summary = (f"vibeaudit found {len(ordered)} issue{'s' if len(ordered) != 1 else ''} on the changed lines."
                + (f" The {extra} least severe are not commented; run `vibeaudit scan --diff` to see them." if extra > 0 else ""))
+    summary += _format_drift(drift)
+    summary += _format_attack_paths(attack_paths)
     return {"event": "COMMENT", "body": summary, "comments": comments}
 
 
@@ -118,6 +168,7 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
         validate_http_url(url)
     except ValueError as e:
         raise ReviewError(str(e)) from None
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
     req = urllib.request.Request(  # noqa: S310 - scheme validated above
         url, method=method, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -125,9 +176,16 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
                  "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=API_TIMEOUT) as resp:  # noqa: S310 - scheme validated above
-            return loads_json(resp.read().decode("utf-8") or "null"), dict(resp.headers)
+        with open_no_redirect(req, timeout=API_TIMEOUT, allow_private=(host != "api.github.com")) as resp:  # noqa: S310 - scheme validated above
+            raw = resp.read(10 * 1024 * 1024 + 1)
+            if len(raw) > 10 * 1024 * 1024:
+                raise ReviewError(f"GitHub API {method} {url.split('?')[0]}: response too large")
+            return loads_json(raw.decode("utf-8") or "null"), dict(resp.headers)
     except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            raise ReviewError(
+                f"GitHub API {method} {url.split('?')[0]}: HTTP {e.code} redirect blocked to protect credentials"
+            ) from None
         raise ReviewError(f"GitHub API {method} {url.split('?')[0]}: HTTP {e.code}") from None
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise ReviewError(f"GitHub API request failed: {e}") from None
@@ -135,7 +193,9 @@ def _request(method: str, url: str, token: str, body: Optional[dict] = None) -> 
 
 def posted_fingerprints(api: str, repo: str, pr: int, token: str, request=_request, max_pages: int = 20) -> set:
     seen: set = set()
-    url: Optional[str] = f"{api}/repos/{repo}/pulls/{pr}/comments?per_page=100"
+    api_base = api.rstrip("/")
+    api_path = urllib.parse.urlsplit(api_base).path.rstrip("/")
+    url: Optional[str] = f"{api_base}/repos/{repo}/pulls/{pr}/comments?per_page=100"
     for _ in range(max_pages):
         if not url:
             break
@@ -146,7 +206,12 @@ def posted_fingerprints(api: str, repo: str, pr: int, token: str, request=_reque
             if isinstance(c, dict) and isinstance(c.get("user"), dict) and c["user"].get("type") == "Bot":
                 seen.update(MARKER_RX.findall(str(c.get("body", ""))))
         m = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", "") or headers.get("link", ""))
-        url = m.group(1) if m and m.group(1).startswith(api) else None
+        cand = m.group(1) if m else ""
+        if cand and same_origin(cand, api_base):
+            c_path = urllib.parse.urlsplit(cand).path
+            url = cand if (not api_path or c_path == api_path or c_path.startswith(api_path + "/")) else None
+        else:
+            url = None
     return seen
 
 
@@ -166,30 +231,31 @@ def github_context(env: Dict[str, str]) -> Tuple[str, str, int, str]:
     repo = env.get("GITHUB_REPOSITORY", "")
     api = env.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     try:
-        event = loads_json(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        event = loads_json(read_bounded_bytes(Path(env["GITHUB_EVENT_PATH"]), 20 * 1024 * 1024).decode("utf-8"))
         pr = event["pull_request"]
         number, head = int(pr["number"]), str(pr["head"]["sha"])
     except (KeyError, OSError, ValueError, TypeError):
         raise ReviewError("not running for a pull request (GITHUB_EVENT_PATH has no pull_request)") from None
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ReviewError("GITHUB_REPOSITORY or the head commit is missing")
-    if not api.startswith("https://"):
-        raise ReviewError("GITHUB_API_URL must be https")
+    try:
+        api = validate_http_url(api)
+    except ValueError:
+        raise ReviewError("GITHUB_API_URL must be https") from None
     return api, repo, number, head
 
 
 def repo_prefix(root: Path) -> str:
     """The scanned folder relative to the repository root ("" at the root), for review comment paths."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-prefix"], capture_output=True,  # noqa: S603, S607 - fixed git invocation
-                             stdin=subprocess.DEVNULL, timeout=30, check=False)
+        out = run_git(["rev-parse", "--show-prefix"], repo=root, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.decode("utf-8", "replace").strip() if out.returncode == 0 else ""
 
 
 def run(path: str, base: str, opts, do_post: bool, max_comments: int, out: Callable[[str], None],
-        log: Callable[[str], None], env: Optional[Dict[str, str]] = None) -> int:
+        log: Callable[[str], None], env: Optional[Dict[str, str]] = None, drift: Optional[Dict] = None) -> int:
     from .files import Project
     from .gitdiff import DiffError, changed
     from .scanner import scan
@@ -204,7 +270,9 @@ def run(path: str, base: str, opts, do_post: bool, max_comments: int, out: Calla
     opts.changes = changes
     res = scan(path, opts)
     review = build(root, res.findings, changes, repo_prefix(root), max_comments,
-                   Project(root, opts.excludes, opts.max_file_bytes))
+                   Project(root, opts.excludes, opts.max_file_bytes, ignore_file=not getattr(opts, "no_config", False),
+                           ignore_lines=getattr(opts, "ignore_lines", None)),
+                   drift=drift, attack_paths=res.meta.get("attack_paths"))
     if not do_post:
         out(json.dumps(review, indent=2))
         return 0

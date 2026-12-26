@@ -27,6 +27,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from . import heuristics as H
 from .files import Project, SourceFile, py_tree, walk
+from .lexer import js_views
 from .model import Route
 
 Add = Callable[..., None]
@@ -171,7 +172,30 @@ def _py_tainted(fn: Fn, route: Optional[Route], seeds: Set[str]) -> Set[str]:
     return tainted
 
 
-def _guarded_after(idx: _PyIndex, fn: Fn, var: str, line: int) -> Tuple[bool, bool]:
+_TRUSTED_PRINCIPAL = re.compile(
+    r"\b(?:request|self\.request|req|ctx|c|context|res|response|session|g)\s*\.\s*(?:user|auth|session|locals|state|context)\b"
+    r"|\b(?:current_user|currentUser|get_current_user|userFromSession|getServerSession|caller|principal)\b"
+)
+_OWNER_BINDING = re.compile(
+    r"(?i)\b(?:user|owner|created_by|author|creator|tenant|org|workspace|team|account)(?:_?id)?\s*==?\s*"
+    r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)"
+)
+_NON_TAINT_ROOTS = frozenset({"self", "request", "current_user", "session", "g", "caller", "principal"})
+
+
+def _trusted_query_scope(text: str, taint: Set[str]) -> bool:
+    """True when query predicate binds ownership/tenant to a trusted principal (not a tainted request value)."""
+    if PUBLIC_FILTER.search(text) or _TRUSTED_PRINCIPAL.search(text):
+        return True
+    if not (USER_KEY.search(text) or IDENTITY.search(text) or TENANT_KEY.search(text)):
+        return False
+    rhs_vals = _OWNER_BINDING.findall(text)
+    if rhs_vals and all((v.split(".", 1)[0] in taint and v.split(".", 1)[0] not in _NON_TAINT_ROOTS) for v in rhs_vals):
+        return False
+    return True
+
+
+def _guarded_after(idx: _PyIndex, fn: Fn, var: str, line: int, depth: int = 0) -> Tuple[bool, bool]:
     """(an owner/permission check on `var` after `line`, that check is skipped when the owner field is empty)."""
     fail_open = False
     skip: Set[int] = set()
@@ -195,13 +219,41 @@ def _guarded_after(idx: _PyIndex, fn: Fn, var: str, line: int) -> Tuple[bool, bo
                 return True, False
             if _name_of(n.func) in ("check_object_permissions", "has_perm", "has_object_permission", "authorize"):
                 return True, False
-            # the record handed to a project helper that checks it (`delete_shelf_helper(shelf)` -> check_..._permissions)
+            # the record handed to a project helper that checks it (up to 2 hops: delete_helper -> verify_owner)
             if var and any(isinstance(a, ast.Name) and a.id == var for a in n.args):
                 for _crel, cfn in idx.funcs.get(_name_of(n.func), [])[:2]:
                     body = _src(cfn)
                     if GUARD_CALL.search(body) or OWNER_FILTER.search(body) or OWNER_COMPARE.search(body):
                         return True, False
+                    if depth < 2:
+                        params = [a.arg for a in cfn.args.args if a.arg not in ("self", "cls")]
+                        pos_args = [a for a in n.args]
+                        for pi, pa in enumerate(pos_args):
+                            if isinstance(pa, ast.Name) and pa.id == var and pi < len(params):
+                                h_guard, _ = _guarded_after(idx, cfn, params[pi], 0, depth=depth + 1)
+                                if h_guard:
+                                    return True, False
     return False, fail_open
+
+
+def _caller_guards_args(fn: Fn, used_taint: Set[str], call_line: int) -> bool:
+    """True when `fn` enforces admin, guard-call, or owner checks on the arguments or caller before calling callee."""
+    if ADMIN_ONLY.search(_src(fn.args)):
+        return True
+    for n in _own(fn):
+        ln = getattr(n, "lineno", 0)
+        if ln > call_line:
+            continue
+        txt = _src(n)
+        if ADMIN_ONLY.search(txt):
+            return True
+        if isinstance(n, ast.Call) and GUARD_CALL.search(txt):
+            if (_names(n) & used_taint) or IDENTITY.search(txt):
+                return True
+        if isinstance(n, ast.If) and (OWNER_COMPARE.search(txt) or GUARD_CALL.search(txt)
+                                      or (IDENTITY.search(txt) and bool(_names(n.test) & used_taint))):
+            return True
+    return False
 
 
 def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
@@ -230,23 +282,55 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
                         queries.append((rel, fn, c, model, text))
                         if OWNER_FILTER.search(text):
                             scoped.add(model)
-    # one hop: helper parameters that a route passes request data to
+    # multi-hop (up to 3 hops): helper parameters that routes/callers pass request data to, and whether callers guard
     seeds: Dict[int, Set[str]] = defaultdict(set)
-    for tree in idx.trees.values():
-        for fn in (n for n in walk(tree) if isinstance(n, FN) and id(n) in handlers):
-            taint = _py_tainted(fn, handlers[id(fn)], set())
+    caller_edges: Dict[int, Dict[int, bool]] = defaultdict(dict)  # callee_id -> {caller_id: directly_guarded}
+    all_fns = [(rel, fn) for rel, tree in idx.trees.items() for fn in walk(tree) if isinstance(fn, FN)]
+    for _hop in range(3):
+        changed = False
+        for _rel, fn in all_fns:
+            if id(fn) not in handlers and id(fn) not in seeds:
+                continue
+            taint = _py_tainted(fn, handlers.get(id(fn)), seeds.get(id(fn), set()))
             for c in (x for x in _own(fn) if isinstance(x, ast.Call)):
                 for _crel, cfn in idx.funcs.get(_name_of(c.func), [])[:3]:
+                    if id(cfn) == id(fn):
+                        continue
                     params = [a.arg for a in cfn.args.args if a.arg not in ("self", "cls")]
+                    matched_args: Set[str] = set()
                     for i, a in enumerate(c.args):
-                        if i < len(params) and _names(a) & taint:
-                            seeds[id(cfn)].add(params[i])
+                        if i < len(params) and (_names(a) & taint or PY_SOURCE.search(_src(a))):
+                            matched_args |= _names(a) & taint
+                            if params[i] not in seeds[id(cfn)]:
+                                seeds[id(cfn)].add(params[i])
+                                changed = True
                     for k in c.keywords:
-                        if k.arg in params and _names(k.value) & taint:
-                            seeds[id(cfn)].add(k.arg)
+                        if k.arg in params and (_names(k.value) & taint or PY_SOURCE.search(_src(k.value))):
+                            matched_args |= _names(k.value) & taint
+                            if k.arg not in seeds[id(cfn)]:
+                                seeds[id(cfn)].add(k.arg)
+                                changed = True
+                    if matched_args or any(PY_SOURCE.search(_src(a)) for a in c.args):
+                        direct_g = _caller_guards_args(fn, matched_args or taint, c.lineno)
+                        caller_edges[id(cfn)][id(fn)] = caller_edges[id(cfn)].get(id(fn), False) or direct_g
+        if not changed:
+            break
+    guarded_by_callers: Set[int] = set()
+    for _ in range(3):
+        g_changed = False
+        for callee_id, edges in caller_edges.items():
+            if callee_id in handlers or not edges or callee_id in guarded_by_callers:
+                continue
+            if all(direct_g or caller_id in guarded_by_callers for caller_id, direct_g in edges.items()):
+                guarded_by_callers.add(callee_id)
+                g_changed = True
+        if not g_changed:
+            break
     seen: Set[Tuple[str, int]] = set()
     for rel, fn, c, model, text in queries:
         route = handlers.get(id(fn))
+        if route is None and id(fn) in guarded_by_callers:
+            continue  # all callers already enforce authorization before delegating to this repository helper
         view_only = route is None and id(fn) not in seeds  # a class-based view method: only the fail-open variant
         if view_only and not VIEW_SOURCE.search(_src(fn)):
             continue
@@ -261,7 +345,7 @@ def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
         cond_names = set(re.findall(r"\w+", text))
         if not (any(ID_NAME.search(n) for n in cond_names & taint) or PY_SOURCE.search(text)):
             continue
-        if USER_KEY.search(text) or IDENTITY.search(text) or TENANT_KEY.search(text) or PUBLIC_FILTER.search(text):
+        if _trusted_query_scope(text, taint):
             continue
         var = ""  # the variable the record lands in
         for st in _own(fn):
@@ -310,15 +394,29 @@ JS_FUNC_START = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\b|=>\s*\{\s
 JS_OWNER_AFTER = re.compile(r"(?i)\.\s*(?:user_?id|owner\w{0,10}|created_?by|author\w{0,6}|fk_user_id|account_?id)\s*[!=]==?"
                             r"|[!=]==?\s*\w+\??\.\s*(?:user_?id|owner\w{0,10}|created_?by|fk_user_id)\b")
 JS_SECRET_ARG = re.compile(r"(?i)\.\s*\w{0,20}(?:code|token|secret|state)\b")
-JS_CALLER_ARG = re.compile(r"\b(?:session|user)\s*\.")
+JS_CALLER_ARG = re.compile(r"\b(?:session|user|currentUser|caller)\s*\.|\b(?:userId|ownerId|callerId)\b")
 API_KEY = re.compile(r"(?i)api_?key")
+JS_FN_BLOCK = re.compile(
+    r"(?:export[ \t]+)?(?:async[ \t]+)?function[ \t]+([A-Za-z_$][\w$]*)[ \t]*\(([^)\n]{0,200})\)[ \t]*(?::[^{=\n]{0,80})?\{|"
+    r"\b(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]{0,80})?=[ \t]*(?:async[ \t]+)?\(([^)\n]{0,200})\)[ \t]*(?::[^{=\n]{0,80})?=>[ \t]*\{|"
+    r"^[ \t]*(?:(?:public|private|async|static)[ \t]+)*([A-Za-z_$][\w$]*)[ \t]*\(([^)\n]{0,200})\)[ \t]*(?::[^{=\n]{0,80})?\{",
+    re.M,
+)
 
 
-def _balanced(text: str, start: int, limit: int = 2000) -> str:
-    """The text inside the parentheses opened just before `start` (linear, capped)."""
-    depth, i, end = 1, start, min(len(text), start + limit)
+def _balanced(text: str, start: int, limit: int = 2000, bare: Optional[str] = None) -> str:
+    """The text inside the parentheses opened just before `start`, using lexer bare view so strings/comments are skipped."""
+    end = min(len(text), start + limit)
+    if bare is None or len(bare) < end:
+        scan = js_views(text[start:end]).bare
+        offset = start
+    else:
+        scan = bare
+        offset = 0
+    depth = 1
+    i = start
     while i < end:
-        ch = text[i]
+        ch = scan[i - offset]
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
@@ -356,21 +454,123 @@ def _js_model(m: re.Match, f: Optional[SourceFile] = None) -> str:
     return m.group(1) or m.group(3) or "adapter"
 
 
+def _js_helpers(
+    files: List[SourceFile],
+    bare_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, List[Tuple[SourceFile, int, int, List[str]]]]:
+    """Index named JS/TS functions and service methods -> (SourceFile, start_line, end_line, param_names)."""
+    out: Dict[str, List[Tuple[SourceFile, int, int, List[str]]]] = defaultdict(list)
+    skip = {"if", "for", "while", "switch", "catch", "constructor", "return"}
+    for f in files:
+        txt = f.text or ""
+        bare = bare_map[f.rel] if bare_map is not None and f.rel in bare_map else js_views(txt).bare
+        for m in JS_FN_BLOCK.finditer(bare):
+            name = m.group(1) or m.group(3) or m.group(5)
+            raw_p = m.group(2) if m.group(1) else m.group(4) if m.group(3) else m.group(6)
+            if not name or name in skip:
+                continue
+            start_line = txt.count("\n", 0, m.start()) + 1
+            open_b = bare.find("{", m.end() - 1)
+            if open_b < 0:
+                continue
+            depth, i, n = 0, open_b, min(len(bare), open_b + 8000)
+            while i < n:
+                ch = bare[i]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            end_line = txt.count("\n", 0, i) + 1
+            params = []
+            for p in (raw_p or "").split(","):
+                pm = re.match(r"\s*(?:\.\.\.)?\s*([A-Za-z_$][\w$]*)", p)
+                if pm:
+                    params.append(pm.group(1))
+            out[name].append((f, start_line, end_line, params))
+    return out
+
+
+def _js_call_args_split(text: str, bare: Optional[str] = None) -> List[str]:
+    """Split top-level call arguments on `,`, using lexer bare view so strings/comments are ignored."""
+    scan = bare if (bare is not None and len(bare) == len(text)) else js_views(text).bare
+    out: List[str] = []
+    start = 0
+    depth = 0
+    for idx, ch in enumerate(scan):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            out.append(text[start:idx].strip())
+            start = idx + 1
+    if start < len(text) or out:
+        out.append(text[start:].strip())
+    return out
+
+
 def _js_scan(project: Project, add: Add) -> None:
-    files = [f for f in project.files if f.kind == "js" and f.context == "production" and f.text
-             and not f.secrets_only and "/dist/" not in "/" + f.rel and JS_QUERY.search(f.text)]
+    prod_js = [f for f in project.files if f.kind == "js" and f.context == "production" and f.text
+               and not f.secrets_only and "/dist/" not in "/" + f.rel]
+    bare_map = {f.rel: js_views(f.text or "").bare for f in prod_js}
+    files = [f for f in prod_js if JS_QUERY.search(bare_map[f.rel])]
     if not files:
         return
+    helpers = _js_helpers(prod_js, bare_map)
+    # propagate request-tainted id arguments from controllers into service/repo helpers (2 hops)
+    js_seeds: Dict[Tuple[str, int], Set[str]] = defaultdict(set)  # (rel, start_line) -> seeded param names
+    js_caller_guards: Dict[Tuple[str, int], List[bool]] = defaultdict(list)
+    call_rx = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
+    for _hop in range(2):
+        for f in prod_js:
+            txt = f.text or ""
+            bare = bare_map[f.rel]
+            for m in call_rx.finditer(bare):
+                cname = m.group(1)
+                cands = helpers.get(cname)
+                if not cands:
+                    continue
+                cline = f.line_at(m.start())
+                cstart, cheader = _js_enclosing(f.lines, cline)
+                cwin = "\n".join(f.lines[cstart - 1:cline])
+                if not (JS_SOURCE.search(cwin) or (f.rel, cstart) in js_seeds):
+                    continue
+                ctaint = _js_tainted(cwin) | js_seeds.get((f.rel, cstart), set())
+                arg_text = _balanced(txt, m.end(), bare=bare)
+                arg_bare = bare[m.end():m.end() + len(arg_text)]
+                call_args = _js_call_args_split(arg_text, arg_bare)
+                caller_has_identity = bool(IDENTITY.search(arg_text) or USER_KEY.search(arg_text) or JS_CALLER_ARG.search(arg_text))
+                reg = "\n".join(f.lines[max(0, cstart - 7):cstart])
+                caller_guarded = bool(ADMIN_ONLY.search(cwin + reg) or GUARD_CALL.search(cwin) or API_KEY.search(reg))
+                for cf, hs, _he, hparams in cands[:3]:
+                    if cf is f and hs == cstart:
+                        continue
+                    for idx_a, aval in enumerate(call_args):
+                        if idx_a >= len(hparams):
+                            break
+                        awords = set(re.findall(r"\w+", aval))
+                        if not (JS_SOURCE.search(aval) or (awords & ctaint)):
+                            continue
+                        if caller_has_identity and any(USER_KEY.search(hp) or SCOPE_PARAM.match(hp) for hp in hparams):
+                            js_caller_guards[(cf.rel, hs)].append(True)
+                            continue
+                        js_caller_guards[(cf.rel, hs)].append(caller_guarded)
+                        js_seeds[(cf.rel, hs)].add(hparams[idx_a])
     calls: List[Tuple[SourceFile, re.Match, str]] = []
     scoped: Set[str] = set()
     for f in files:
-        for m in JS_QUERY.finditer(f.text or ""):
-            arg = _balanced(f.text or "", m.end())
+        txt = f.text or ""
+        bare = bare_map[f.rel]
+        for m in JS_QUERY.finditer(bare):
+            arg = _balanced(txt, m.end(), bare=bare)
             calls.append((f, m, arg))
-            if USER_KEY.search(arg) and IDENTITY.search(arg + " " + (f.text or "")[max(0, m.start() - 400):m.start()]):
+            if USER_KEY.search(arg) and IDENTITY.search(arg + " " + txt[max(0, m.start() - 400):m.start()]):
                 scoped.add(_js_model(m, f))
-        for m in JS_THIS_QUERY.finditer(f.text or ""):
-            arg = _balanced(f.text or "", m.end())
+        for m in JS_THIS_QUERY.finditer(bare):
+            arg = _balanced(txt, m.end(), bare=bare)
             calls.append((f, m, arg))
     seen: Set[Tuple[str, int]] = set()
     for f, m, arg in calls:
@@ -383,7 +583,10 @@ def _js_scan(project: Project, add: Add) -> None:
                 break  # the next handler or function is not this one's check
             tail.append(ln)
         after = "\n".join(tail)
-        tainted = _js_tainted(window)
+        helper_seeded = js_seeds.get((f.rel, start), set())
+        tainted = _js_tainted(window) | helper_seeded
+        if helper_seeded and (guards := js_caller_guards.get((f.rel, start))) and all(guards):
+            continue  # every caller verified auth or supplied caller identity to a scoped helper
         arg_names = set(re.findall(r"\w+", arg))
         model = _js_model(m, f)
         params = re.findall(r"\w+", header.split("(", 1)[1]) if "(" in header else []
@@ -572,6 +775,34 @@ JS_MCP_AUTH = re.compile(
     r"|\bx-api-key\b|\bapi_?key\b|\brequireAuth\b|\bauthenticate\b|\bverifyToken\b|\bbasicAuth\b|\boauth\b")
 
 
+PY_MCP_REMOTE_RUN = re.compile(
+    r"\.\s*run\s*\([^)\n]{0,160}['\"](?:sse|streamable-http|http)['\"]"
+    r"|\buvicorn\s*\.\s*run\s*\([^)\n]{0,160}(?:sse_app|streamable_http_app|http_app)\s*\("
+)
+PY_MCP_ANY_AUTH = re.compile(r"\b(?:auth|token_verifier|auth_server_provider)\s*=\s*(?!None\b)\w|\bAuthMiddleware\b|\bBearerAuth\b|\bRequireAuthMiddleware\b")
+PY_MCP_BIND_ALL = re.compile(r"""\bhost\s*=\s*['"]0\.0\.0\.0['"]""")
+
+
+def _py_mcp_auth_optional(project: Project, f: SourceFile, add: Add) -> None:
+    text = f.text or ""
+    m = MCP_SERVER.search(text)
+    if m and m.group(1) != "None":
+        var = m.group(1)
+        if re.search(r"(?m)^\s*" + re.escape(var) + r"\s*(?::\s*[^=\n]{1,60})?=\s*None\b", text) \
+                and any(g.text and ALL_INTERFACES in g.text and not g.is_test for g in project.files):
+            add(f, f.line_at(m.start()), "MCP007",
+                f"The MCP server's `auth` is `{var}`, which stays None unless OAuth is configured, and the server binds to "
+                "0.0.0.0: by default any host on the network can call its tools without credentials.")
+            return
+    if f.context == "production" and ("FastMCP" in text or "mcp.server" in text):
+        rm = PY_MCP_REMOTE_RUN.search(text)
+        if rm and not PY_MCP_ANY_AUTH.search(text) and (
+            PY_MCP_BIND_ALL.search(text) or ALL_INTERFACES in text
+        ):
+            add(f, f.line_at(rm.start()), "MCP007",
+                "This Python HTTP MCP server binds to 0.0.0.0 with no authentication configured: any host on the network can call its tools.")
+
+
 def _mcp_auth_optional(project: Project, add: Add) -> None:
     for f in project.files:
         if f.is_test or f.is_example or not f.text:
@@ -582,19 +813,8 @@ def _mcp_auth_optional(project: Project, add: Add) -> None:
                 add(f, f.line_at(lm.start()), "MCP007",
                     "This HTTP MCP server binds to 0.0.0.0 with no authentication check: any host on the network can call its tools.")
             continue
-        if f.kind != "py":
-            continue
-        m = MCP_SERVER.search(f.text)
-        if not m or m.group(1) == "None":
-            continue
-        var = m.group(1)
-        if not re.search(r"(?m)^\s*" + re.escape(var) + r"\s*(?::\s*[^=\n]{1,60})?=\s*None\b", f.text):
-            continue  # always configured
-        if not any(g.text and ALL_INTERFACES in g.text and not g.is_test for g in project.files):
-            continue
-        add(f, f.line_at(m.start()), "MCP007",
-            f"The MCP server's `auth` is `{var}`, which stays None unless OAuth is configured, and the server binds to "
-            "0.0.0.0: by default any host on the network can call its tools without credentials.")
+        if f.kind == "py":
+            _py_mcp_auth_optional(project, f, add)
 
 
 def run(project: Project, routes: List[Route], add: Add) -> None:

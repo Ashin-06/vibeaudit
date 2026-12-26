@@ -31,6 +31,7 @@ from typing import Dict, Iterator, List, Optional, Set, Tuple
 from . import heuristics as H
 from .agentmap import _close
 from .gitdiff import DiffError, _git
+from .store import read_confined_bytes, run_git
 
 CONTROLS: Dict[str, "re.Pattern[str]"] = {
     "authentication": H.AUTH_EVIDENCE,
@@ -173,26 +174,55 @@ def diff_tokens(files: Dict[str, Tuple[Optional[str], Optional[str]]], patterns:
 
 
 # ------------------------------------------------------------------ git plumbing
+MAX_ARCHIVE_MEMBERS = 50_000
+MAX_ARCHIVE_MEMBER_BYTES = 50 * 1024 * 1024
+MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
+
+
+def _safe_tar_members(tar: tarfile.TarFile) -> List[tarfile.TarInfo]:
+    """Filter tar entries to safe relative regular files/dirs and enforce archive size caps."""
+    members: List[tarfile.TarInfo] = []
+    total_bytes = 0
+    for m in tar.getmembers():
+        if not (m.isfile() or m.isdir()):
+            continue
+        if not m.name or "\x00" in m.name or m.name.startswith(("/", "\\", "..")) or ":" in m.name:
+            continue
+        parts = Path(m.name).parts
+        if Path(m.name).is_absolute() or ".." in parts:
+            continue
+        members.append(m)
+        if len(members) > MAX_ARCHIVE_MEMBERS:
+            raise DiffError("git archive exceeds maximum file count")
+        if m.isfile():
+            if m.size < 0 or m.size > MAX_ARCHIVE_MEMBER_BYTES:
+                raise DiffError("git archive contains an oversized file")
+            total_bytes += m.size
+            if total_bytes > MAX_ARCHIVE_TOTAL_BYTES:
+                raise DiffError("git archive exceeds maximum uncompressed size")
+    return members
+
+
 def extract(root: Path, rev: str, dest: Path) -> None:
-    if not rev or rev.startswith("-"):
+    if not rev or rev.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in rev):
         raise DiffError(f"not a git revision: {rev!r}")
     try:
-        data = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", rev],  # noqa: S603, S607 - fixed git invocation
-                              capture_output=True, stdin=subprocess.DEVNULL, timeout=300, check=False)
+        data = run_git(["archive", "--format=tar", rev], repo=root, timeout=300)
     except (OSError, subprocess.SubprocessError) as e:
         raise DiffError(f"git is not available: {e}") from None
     if data.returncode != 0:
         raise DiffError(data.stderr.decode("utf-8", "replace").strip() or "git archive failed")
     with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
-        members = [m for m in tar.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith(("/", ".."))
-                   and ".." not in Path(m.name).parts]
-        tar.extractall(dest, members=members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # type: ignore[arg-type]  # noqa: S202 - members filtered above: regular files inside dest only
+        members = _safe_tar_members(tar)
+        tar.extractall(dest, members=members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # type: ignore[arg-type]  # noqa: S202 - members filtered and size-bounded above
 
 
 def changed_files(root: Path, point: str) -> Dict[str, Tuple[Optional[str], Optional[str]]]:
     """rel path -> (base text, head text); None where the file does not exist on that side."""
+    if not point or point.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in point):
+        raise DiffError(f"not a git revision: {point!r}")
     out: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
-    names = _git(root, "diff", "--relative", "--name-status", "--no-renames", point)
+    names = _git(root, "diff", "--relative", "--name-status", "--no-renames", point, "--")
     names += "".join(f"A\t{r}\n" for r in _git(root, "ls-files", "--others", "--exclude-standard").splitlines() if r.strip())
     for row in names.splitlines():
         status, _, rel = row.partition("\t")
@@ -204,8 +234,12 @@ def changed_files(root: Path, point: str) -> Dict[str, Tuple[Optional[str], Opti
                 base = _git(root, "show", f"{point}:./{rel}")
             except DiffError:
                 base = None
-        head_path = root / rel
-        head = head_path.read_text(encoding="utf-8", errors="replace") if status[:1] != "D" and head_path.is_file() else None
+        head: Optional[str] = None
+        if status[:1] != "D":
+            try:
+                head = read_confined_bytes(root, Path(rel), 5 * 1024 * 1024).decode("utf-8", errors="replace")
+            except (OSError, PermissionError, ValueError):
+                head = None
         out[rel] = (base, head)
     return out
 
@@ -314,8 +348,38 @@ def weakened(report: dict) -> int:
     return len(report["controls_weakened"]) + len(report["routes_weakened"])
 
 
+def _md_safe(s: object) -> str:
+    """Neutralise mentions, HTML comments, line breaks, and inline code delimiters in repository text."""
+    return str(s).replace("\r", " ").replace("\n", " ").replace("<!--", "&lt;!--").replace("@", "@<!-- -->").replace("`", "'")
+
+
+def _format_dep_row(x: dict, kind: str) -> str:
+    if kind == "added":
+        ver = f" {_md_safe(x['version'])}" if x["version"] else ""
+        return f"added {_md_safe(x['ecosystem'])} `{_md_safe(x['name'])}`{ver}"
+    if kind == "removed":
+        return f"removed {_md_safe(x['ecosystem'])} `{_md_safe(x['name'])}`"
+    return f"{_md_safe(x['ecosystem'])} `{_md_safe(x['name'])}` {_md_safe(x['from'] or '?')} -> {_md_safe(x['to'] or '?')}"
+
+
+def _format_tool_row(t: dict, is_new: bool) -> str:
+    acts = ", ".join(f"{_md_safe(k)} via `{_md_safe(v)}`" for k, v in t["actions"].items())
+    if is_new:
+        guards = f"; guards: {', '.join(_md_safe(g) for g in t['guards'])}" if t["guards"] else ""
+        return f"`{_md_safe(t['name'])}` ({_md_safe(t['file'])}:{t['line']}): {acts or 'no dangerous action'}{guards}"
+    return f"`{_md_safe(t['name'])}` ({_md_safe(t['file'])}:{t['line']}) can now {acts}"
+
+
+def _format_change_row(c: dict) -> str:
+    ch = Change(**c)
+    fn, file_s, cat, code = _md_safe(ch.function), _md_safe(ch.file), _md_safe(ch.category), _md_safe(ch.code)
+    if ch.kind == "removed":
+        return f"`{fn}` in {file_s} no longer has its {cat} (base line {ch.line}: `{code}`)"
+    return f"`{fn}` in {file_s} gains a {cat}: `{code}` (line {ch.line})"
+
+
 def to_markdown(r: dict) -> str:
-    out = [f"## Security impact vs `{r['base']}`", ""]
+    out = [f"## Security impact vs `{_md_safe(r['base'])}`", ""]
     s = r["score"]
     out.append(f"Score {s['base']} -> {s['head']}. {len(r['new_findings'])} new and {len(r['resolved_findings'])} "
                f"resolved findings; {weakened(r)} security controls weakened; {len(r['new_agent_tools'])} new agent "
@@ -325,28 +389,24 @@ def to_markdown(r: dict) -> str:
         if rows:
             out.extend(["", f"### {title}", ""] + [f"- {x}" for x in rows])
     section("Security controls weakened",
-            [Change(**c).text() for c in r["controls_weakened"]]
-            + [f"`{'/'.join(x['methods'])} {x['path']}` ({x['file']}:{x['line']}) was authenticated ({x['was']}) "
-               f"and is not now" for x in r["routes_weakened"]])
+            [_format_change_row(c) for c in r["controls_weakened"]]
+            + [f"`{'/'.join(_md_safe(m) for m in x['methods'])} {_md_safe(x['path'])}` ({_md_safe(x['file'])}:{x['line']}) "
+               f"was authenticated ({_md_safe(x['was'])}) and is not now" for x in r["routes_weakened"]])
     section("New routes without authentication that write data or call a model",
-            [f"`{'/'.join(x['methods'])} {x['path']}` ({x['file']}:{x['line']})" for x in r["new_unauthenticated_routes"]])
+            [f"`{'/'.join(_md_safe(m) for m in x['methods'])} {_md_safe(x['path'])}` ({_md_safe(x['file'])}:{x['line']})"
+             for x in r["new_unauthenticated_routes"]])
     section("New agent or MCP tools",
-            [f"`{t['name']}` ({t['file']}:{t['line']}): "
-             + (", ".join(f"{k} via `{v}`" for k, v in t["actions"].items()) or "no dangerous action")
-             + (f"; guards: {', '.join(t['guards'])}" if t["guards"] else "") for t in r["new_agent_tools"]]
-            + [f"`{t['name']}` ({t['file']}:{t['line']}) can now " + ", ".join(f"{k} via `{v}`" for k, v in t["actions"].items())
-               for t in r["new_tool_actions"]])
-    section("New external capabilities", [Change(**c).text() for c in r["new_capabilities"]])
+            [_format_tool_row(t, True) for t in r["new_agent_tools"]]
+            + [_format_tool_row(t, False) for t in r["new_tool_actions"]])
+    section("New external capabilities", [_format_change_row(c) for c in r["new_capabilities"]])
     d = r["dependencies"]
     section("Dependency changes",
-            [f"added {x['ecosystem']} `{x['name']}`" + (f" {x['version']}" if x["version"] else "") for x in d["added"]]
-            + [f"removed {x['ecosystem']} `{x['name']}`" for x in d["removed"]]
-            + [f"{x['ecosystem']} `{x['name']}` {x['from'] or '?'} -> {x['to'] or '?'}" for x in d["changed"]])
-    section("New attack paths (candidates unless verified)", [f"**{p['severity']}** {p['title']} ({', '.join(p['steps'][:4])})"
+            [_format_dep_row(x, k) for k in ("added", "removed", "changed") for x in d[k]])
+    section("New attack paths (candidates unless verified)", [f"**{_md_safe(p['severity'])}** {_md_safe(p['title'])} ({', '.join(_md_safe(st) for st in p['steps'][:4])})"
                                   for p in r["new_attack_paths"]])
-    section("New findings", [f"**{f['severity']}** {f['rule_id']} {f['title']} - {f['file']}:{f['line']}"
+    section("New findings", [f"**{_md_safe(f['severity'])}** {_md_safe(f['rule_id'])} {_md_safe(f['title'])} - {_md_safe(f['file'])}:{f['line']}"
                              + (" (preview)" if f["preview"] else "") for f in r["new_findings"]])
-    section("Resolved findings", [f"{f['rule_id']} {f['title']} - {f['file']}:{f['line']}" for f in r["resolved_findings"]])
+    section("Resolved findings", [f"{_md_safe(f['rule_id'])} {_md_safe(f['title'])} - {_md_safe(f['file'])}:{f['line']}" for f in r["resolved_findings"]])
     out += ["", "<sub>vibeaudit impact (preview): control matching is lexical; check each item in the diff.</sub>", ""]
     return "\n".join(out)
 

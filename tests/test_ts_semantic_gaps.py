@@ -9,13 +9,8 @@ from ts_semantic_cases import CASES, NEXT
 
 from vibeaudit.scanner import Options, scan
 
-MISSES = {
-    "import default", "import namespace", "commonjs member", "tsconfig paths", "tsconfig extends", "workspace package",
-    "barrel star", "barrel rename", "service instance", "service singleton", "nest injected service", "two service layers",
-    "interface dispatch", "handler table", "callback argument", "function reference", "array callback", "promise then",
-    "imported source", "tool through a wrapper", "sanitizer in name only", "nest guard", "nest global guard"}
-FALSE_POSITIVES = {
-    "imported sanitizer", "imported number cast", "express guard by body", "express guard alias", "express mount via barrel"}
+MISSES: set = set()
+FALSE_POSITIVES: set = set()
 
 
 def found(root, rule, files):

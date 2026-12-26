@@ -30,6 +30,7 @@ from .lexer import js_views, match_close, py_views, split_args, stmt_end
 from .model import SEVERITY_RANK, Finding
 from .pyscan import LC_CTORS, TOKEN_LIMIT_CALLS, dotted, last_name
 from .relscan import REQUESTS_CALL
+from .store import read_bounded_bytes, read_confined_bytes, write_atomic_confined
 
 Edit = Tuple[int, int, str]  # replace text[start:end] with the string
 Result = Union[List[Edit], str]  # edits, or the reason no fix was made
@@ -851,9 +852,29 @@ def balanced(bare: str) -> bool:
 
 
 def apply_edits(text: str, edits: List[Edit]) -> str:
-    for a, b, s in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
-        text = text[:a] + s + text[b:]
-    return text
+    ordered = sorted(edits, key=lambda e: (e[0], e[1]))
+    prev_a, prev_b = -1, -1
+    for a, b, _s in ordered:
+        if a < 0 or b < a or b > len(text):
+            raise ValueError(f"edit bounds out of range: {a}..{b}")
+        if prev_b > a or (prev_a < a == b < prev_b):
+            raise ValueError(f"overlapping edit spans: {prev_a}..{prev_b} and {a}..{b}")
+        prev_a, prev_b = a, b
+    seen_imports: Set[str] = {ln.strip() for ln in text[:4000].splitlines() if ln.strip().startswith(("import ", "from "))}
+    out = text
+    for a, b, s in reversed(ordered):
+        if a == b and ("import " in s or "from " in s):
+            kept = []
+            for ln in s.splitlines(keepends=True):
+                st = ln.strip()
+                if st.startswith(("import ", "from ")) and st in seen_imports:
+                    continue
+                if st.startswith(("import ", "from ")):
+                    seen_imports.add(st)
+                kept.append(ln)
+            s = "".join(kept)
+        out = out[:a] + s + out[b:]
+    return out
 
 
 @dataclass
@@ -867,6 +888,7 @@ class Change:
     bom: bool
     fixed: List[Finding] = field(default_factory=list)
     check: str = ""  # the syntax check the fixed file passed
+    root: Optional[Path] = None
 
     def diff(self) -> str:
         def split(text: str) -> List[str]:  # the file's own line endings, so `git apply` takes the patch
@@ -904,18 +926,14 @@ class Plan:
         return [f for c in self.changes for f in c.fixed]
 
     def apply(self) -> List[str]:
-        """Write every change atomically; a file that changed on disk since it was read is left alone.
+        """Write every change atomically via confined parent pinning; modified or swapped targets are left alone.
         Returns the files written."""
-        from .store import write_atomic
-
         self.written = []
+        default_root = self.root.resolve()
         for c in self.changes:
-            try:
-                if c.path.is_symlink() or c.path.read_bytes() != c.original:
-                    continue
-            except OSError:
-                continue
-            if write_atomic(c.path, c.encoded()):
+            root_res = c.root.resolve() if c.root is not None else default_root
+            ok, _reason = write_atomic_confined(root_res, Path(c.file), c.encoded(), expected_before=c.original)
+            if ok:
                 self.written.append(c)
         return [c.file for c in self.written]
 
@@ -929,12 +947,7 @@ class Plan:
             self.skipped += again.skipped + [(f, reason) for f in held]
 
 
-def read_text(path: Path) -> Union[Tuple[str, str, bool], str]:
-    """(text with LF endings, original line ending, had a BOM), or the reason the file cannot be edited safely."""
-    try:
-        data = path.read_bytes()
-    except OSError as e:
-        return f"cannot read the file ({e.strerror})"
+def _decode_editable_bytes(data: bytes) -> Union[Tuple[str, str, bool], str]:
     bom = data.startswith(b"\xef\xbb\xbf")
     try:
         text = data[3 if bom else 0:].decode("utf-8")
@@ -944,6 +957,17 @@ def read_text(path: Path) -> Union[Tuple[str, str, bool], str]:
     if text.count("\r") != crlf or (crlf and crlf != lf):
         return "the file mixes line endings"
     return text.replace("\r\n", "\n"), ("\r\n" if crlf else "\n"), bom
+
+
+def read_text(path: Path) -> Union[Tuple[str, str, bool], str]:
+    """(text with LF endings, original line ending, had a BOM), or the reason the file cannot be edited safely."""
+    try:
+        data = read_bounded_bytes(path, 20 * 1024 * 1024)
+    except ValueError:
+        return "the file is too large"
+    except OSError as e:
+        return f"cannot read the file ({e.strerror})"
+    return _decode_editable_bytes(data)
 
 
 def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: Optional[Dict[str, str]] = None,
@@ -961,6 +985,7 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
     for rel in sorted(by_file):
         fs = sorted(by_file[rel], key=lambda f: f.line)
         path = root / rel
+        original = b""
         try:
             if not_relative(rel) or os.path.isabs(rel) or (os.name == "nt" and ":" in rel):  # `:` also: NTFS streams
                 raise OSError("not a relative path")  # absolute, drive, UNC or NUL: never resolve it
@@ -976,7 +1001,16 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
             buf = texts[rel]
             got = (buf.replace("\r\n", "\n"), "\r\n" if "\r\n" in buf else "\n", False)
         else:
-            got = read_text(path)
+            try:
+                original = read_confined_bytes(resolved_root, Path(rel), 20 * 1024 * 1024)
+            except PermissionError as e:
+                got = "the file is outside the project" if str(e) == "outside_root" else "the file is a symlink"
+            except ValueError:
+                got = "the file is too large"
+            except OSError as e:
+                got = f"cannot read the file ({e.strerror})"
+            else:
+                got = _decode_editable_bytes(original)
         if isinstance(got, str):
             plan.skipped += [(f, got) for f in fs]
             continue
@@ -1014,8 +1048,7 @@ def plan_findings(root: Path, findings: Sequence[Finding], project=None, texts: 
         if not ok or after == text:
             plan.skipped += [(f, f"the fixed file would not parse ({check})") for f in fixed]
             continue
-        original = b"" if texts is not None and rel in texts else path.read_bytes()
-        plan.changes.append(Change(rel, path, original, text, after, eol, bom, fixed, check))
+        plan.changes.append(Change(rel, path, original, text, after, eol, bom, fixed, check, root=resolved_root))
     return plan
 
 
@@ -1091,20 +1124,34 @@ def run_tests(root: Path, cmd: str) -> Tuple[bool, str]:
     return run.returncode == 0, "passed" if run.returncode == 0 else f"failed (exit {run.returncode})"
 
 
-def rollback(changes: Sequence[Change]) -> List[str]:
-    """Restore every file that still holds exactly what the fix wrote; returns the files restored."""
-    from .store import write_atomic
-
-    done = []
+def rollback_detailed(changes: Sequence[Change]) -> Tuple[List[str], List[Dict[str, str]]]:
+    """Restore unmodified fixed files via confined writes and report detailed failure reasons."""
+    done: List[str] = []
+    failed: List[Dict[str, str]] = []
     for c in changes:
         try:
-            if c.path.is_symlink() or c.path.read_bytes() != c.encoded():
-                continue  # edited after the fix was written or turned into a symlink: keep untouched
+            rel = Path(c.file)
+            if c.root is not None:
+                c_root = c.root.resolve()
+            elif rel.parts and len(c.path.parents) >= len(rel.parts):
+                c_root = c.path.parents[len(rel.parts) - 1].resolve()
+            else:
+                failed.append({"file": c.file, "reason": "outside_root"})
+                continue
         except OSError:
+            failed.append({"file": c.file, "reason": "io_error"})
             continue
-        if write_atomic(c.path, c.original):
+        ok, reason = write_atomic_confined(c_root, rel, c.original, expected_before=c.encoded())
+        if ok:
             done.append(c.file)
-    return done
+        else:
+            failed.append({"file": c.file, "reason": reason})
+    return done, failed
+
+
+def rollback(changes: Sequence[Change]) -> List[str]:
+    """Restore every file that still holds exactly what the fix wrote; returns the files restored."""
+    return rollback_detailed(changes)[0]
 
 
 def _sink(f: Finding) -> Optional[Tuple[str, int]]:
@@ -1203,7 +1250,7 @@ def _verify(root: Path, applied_plan: Plan, opts, scan_fn, test_cmd: Optional[st
     if test_cmd and clean and types_ok:
         tests_ok, checks["tests"] = run_tests(root, test_cmd)
     ok = clean and types_ok and tests_ok is not False
-    rolled_back = [] if ok else rollback(written)
+    rolled_back, rollback_failed = ([], []) if ok else rollback_detailed(written)
     results = []
     for f in fixed:
         proof = (f.file, f.rule_id) in proved
@@ -1230,6 +1277,7 @@ def _verify(root: Path, applied_plan: Plan, opts, scan_fn, test_cmd: Optional[st
         "outcome": next((s for s in reversed(STATUSES) if s in found), "failed" if not ok else "pattern-removed-only"),
         "rolled_back": not ok,
         "rolled_back_files": rolled_back,
+        "rollback_failed": rollback_failed,
         "results": results,
         "remaining": remaining,
         "introduced": introduced,
@@ -1237,6 +1285,46 @@ def _verify(root: Path, applied_plan: Plan, opts, scan_fn, test_cmd: Optional[st
         "findings_after": len(after.findings),
         "checks": checks,
     }
+
+
+def validate_in_worktree(root: Path, applied_plan: Plan, opts, scan_fn=None,
+                         test_cmd: Optional[str] = None, allow_exec: bool = True) -> dict:
+    """Apply and verify `applied_plan` inside an isolated temporary worktree copy without mutating `root`."""
+    import shutil
+    import tempfile
+
+    ignore_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache"}
+
+    def _ignore(_src: str, names: List[str]) -> Set[str]:
+        return {n for n in names if n in ignore_dirs}
+
+    with tempfile.TemporaryDirectory(prefix="vibeaudit-worktree-") as tmp:
+        stage = Path(tmp) / "worktree"
+        shutil.copytree(root, stage, symlinks=False, ignore=_ignore)
+        stage_res = stage.resolve()
+        staged_changes = [
+            Change(c.file, stage_res / c.file, c.original, c.before, c.after, c.eol, c.bom, list(c.fixed), c.check, root=stage_res)
+            for c in applied_plan.changes
+        ]
+        staged_plan = Plan(
+            root=stage, changes=staged_changes, skipped=list(applied_plan.skipped),
+            before=applied_plan.before, scan_opts=applied_plan.scan_opts, project=None,
+            max_tokens=applied_plan.max_tokens, tsc_before=applied_plan.tsc_before,
+            tests_before=applied_plan.tests_before,
+        )
+        staged_plan.apply()
+        ver = verify_plan(stage, staged_plan, opts, scan_fn=scan_fn, test_cmd=test_cmd, allow_exec=allow_exec)
+        ver["worktree_isolated"] = True
+        ver["rollback_manifest"] = [
+            {
+                "file": c.file,
+                "sha256_before": hashlib.sha256(c.original).hexdigest(),
+                "sha256_after": hashlib.sha256(c.encoded()).hexdigest(),
+                "diff": c.diff(),
+            }
+            for c in staged_changes
+        ]
+        return ver
 
 
 def report(result: Plan, verified: Optional[dict] = None, applied: bool = False) -> Dict[str, Any]:
@@ -1294,7 +1382,11 @@ def patches(root: Path, skipped: Sequence[Tuple[Finding, str]], provider, max_re
         if provider.requests >= max_requests:
             log(f"LLM patches stopped after {provider.requests} requests (limit {max_requests}).")
             break
-        got = read_text(root / f.file)
+        try:
+            raw_bytes = read_confined_bytes(root.resolve(), Path(f.file), 20 * 1024 * 1024)
+        except (OSError, PermissionError, ValueError):
+            continue
+        got = _decode_editable_bytes(raw_bytes)
         if isinstance(got, str):
             continue
         text = got[0]

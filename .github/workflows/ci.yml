@@ -28,6 +28,23 @@ jobs:
         run: ruff check src tests
       - name: Mypy typecheck
         run: mypy src/vibeaudit
+      - name: Cyclomatic complexity ratchet
+        run: python tools/check_complexity.py --check
+      - name: Security invariants gate
+        run: python -m pytest -q tests/test_security_invariants.py
+
+  coverage:
+    name: coverage (ubuntu, py3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]" pytest-cov pytest-xdist
+      - name: Run parallel test suite with coverage threshold
+        run: python -m pytest -n auto --cov=vibeaudit --cov-report=term-missing --cov-fail-under=65 -q -m "not slow and not network"
 
   proposal-paths:
     # a rule proposal (proposal/* branch or proposal label) may change only rules, data and fixtures:
@@ -67,6 +84,14 @@ jobs:
         run: python -m pytest -q -m network
       - name: Plain ASCII check
         run: python tools/check_ascii.py
+      - name: Generated docs check
+        run: |
+          python tools/gen_rules_doc.py --check
+          python tools/gen_coverage.py --check
+          python tools/gen_verify_coverage.py --check
+          python tools/gen_project_overview.py --check
+          python tools/precision_dashboard.py --check
+          python tools/release_manifest.py --check
       - name: Scan this repository with itself
         run: vibeaudit scan . --external none --fail-on high --no-color -q
 

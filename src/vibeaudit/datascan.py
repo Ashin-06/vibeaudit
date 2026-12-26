@@ -55,8 +55,55 @@ PLATFORM_ENV = re.compile(
     r"FLY_\w+|HEROKU\w*|GITHUB_\w+|RUNNER_\w+|NEXT_RUNTIME|NEXT_PHASE|PYTHON\w*|VIRTUAL_ENV|AWS_REGION|AWS_LAMBDA_\w+|"
     r"AWS_EXECUTION_ENV|LAMBDA_TASK_ROOT|K_SERVICE|K_REVISION|GOOGLE_CLOUD_PROJECT|WEBSITE_\w+|DENO_\w+|SUPABASE_URL|"
     r"SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_DB_URL|DYNO|TERM|MODE|BASE_URL|DEV|PROD|SSR|npm_\w+|"
-    r"KUBERNETES_\w+|POD_\w+|OTEL_\w+)$"
+    r"KUBERNETES_\w+|POD_\w+|OTEL_\w+|LOG_LEVEL|APP_ENV|FLASK_ENV|DJANGO_SETTINGS_MODULE|RAILS_ENV|RUST_LOG|"
+    r"HTTP_PROXY|HTTPS_PROXY|NO_PROXY|SSL_CERT_FILE|REQUESTS_CA_BUNDLE|TMPDIR|TEMP|TMP|XDG_\w+|USERPROFILE|"
+    r"APPDATA|LOCALAPPDATA|NO_COLOR|FORCE_COLOR|EDITOR|PAGER|PYTEST_\w+|JEST_\w+|VITEST_\w+|PLAYWRIGHT_\w+|"
+    r"DOCKER_\w+|COMPOSE_\w+)$"
 )
+SEED_OR_CMD_PATH = re.compile(r"(?i)(?:^|/)(?:fixtures?|seeds?|factories|management/commands|console/commands|migrations?|demos?|samples?)(?:/|$)")
+RETRY_TARGET_RE = re.compile(r"(?i)^(?:attempt|retry|retries|_retry|_attempt)$")
+BATCH_NAME_RE = re.compile(r"(?i)^(?:chunks|batches)$")
+JS_NON_N1_LOOP_RE = re.compile(r"(?i)\b(?:attempt|retry|retries|maxRetries|maxAttempts|chunks?|batches?)\b")
+
+
+def _js_loop_body_span(bare: str, m: "re.Match[str]") -> tuple[int, int]:
+    open_paren = bare.find("(", m.start())
+    if m.group(0).startswith(("for", "while")):
+        close = match_close(bare, open_paren)
+        brace = bare.find("{", close)
+        if close < 0 or brace < 0 or bare[close + 1:brace].strip():
+            return (-1, -1)
+        head = bare[open_paren:close + 1]
+        if re.search(r"\bof\s*\[\s*[^\]]*\]", head) or JS_NON_N1_LOOP_RE.search(head):
+            return (-1, -1)
+        return (brace, match_close(bare, brace))
+    prefix = bare[max(0, m.start() - 160):m.start()].rstrip()
+    if prefix.endswith("]"):
+        return (-1, -1)
+    return (open_paren, match_close(bare, open_paren))
+
+
+def _is_py_non_n1_loop(node: ast.AST, small_const_seqs: Set[str], dotted_fn) -> bool:
+    """True when a Python loop iterates a literal/small const seq, chunk/batch, or retry counter."""
+    it = getattr(node, "iter", None)
+    if it is None or isinstance(it, (ast.Tuple, ast.List, ast.Set, ast.Constant)):
+        return True
+    if isinstance(it, ast.Name) and (it.id in small_const_seqs or BATCH_NAME_RE.match(it.id)):
+        return True
+    target = getattr(node, "target", None)
+    if isinstance(target, ast.Name) and RETRY_TARGET_RE.match(target.id):
+        return True
+    if isinstance(it, ast.Call):
+        fn_d = dotted_fn(it.func)
+        if fn_d == "range" and len(it.args) == 3:
+            return True
+        if fn_d.endswith(("batched", "chunked", "chunk", "chunks")):
+            return True
+        if fn_d == "range" and len(it.args) == 1 and isinstance(it.args[0], ast.Constant) \
+                and isinstance(it.args[0].value, int) and it.args[0].value <= 5 \
+                and any(isinstance(s, ast.Try) for s in getattr(node, "body", ())):
+            return True
+    return False
 
 
 # Switches and test toggles: optional by nature, so a missing entry cannot break a deploy.
@@ -146,13 +193,22 @@ class DataScanner:
             head, _, rest = d.partition(".")
             return aliases.get(head, head) + ("." + rest if rest else "")
 
+        # Module-level small constant literal sequences (<= 10 elements) so iterating fixed config tables isn't N+1
+        small_const_seqs: Set[str] = set()
+        todo_seqs: List[ast.AST] = list(tree.body)
+        while todo_seqs:
+            st = todo_seqs.pop()
+            if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) \
+                    and isinstance(st.value, (ast.Tuple, ast.List, ast.Set)) and len(st.value.elts) <= 10 \
+                    and all(isinstance(e, ast.Constant) for e in st.value.elts):
+                small_const_seqs.add(st.targets[0].id)
+
+        seed_or_cmd = bool(SEED_OR_CMD_PATH.search(sf.rel))
         for node in walk(tree):
             GUARD.tick()
-            # range(start, stop, step) walks a list in chunks: one batched query per chunk is the fix, not N+1
-            chunked = isinstance(getattr(node, "iter", None), ast.Call) and dotted(node.iter.func) == "range" and len(node.iter.args) == 3  # type: ignore[attr-defined]
-            if isinstance(node, (ast.For, ast.AsyncFor)) and not sf.is_one_off \
-                    and not isinstance(node.iter, (ast.Tuple, ast.List, ast.Set, ast.Constant)) \
-                    and not chunked and not any(isinstance(n, ast.Call) and dotted(n.func).endswith("sleep") for n in self._walk_body(node.body)):
+            if isinstance(node, (ast.For, ast.AsyncFor)) and not sf.is_one_off and not seed_or_cmd \
+                    and not _is_py_non_n1_loop(node, small_const_seqs, dotted) \
+                    and not any(isinstance(n, ast.Call) and dotted(n.func).endswith("sleep") for n in self._walk_body(node.body)):
                 for inner in self._walk_body(node.body):
                     if isinstance(inner, ast.Call):
                         d = dotted(inner.func)
@@ -217,22 +273,17 @@ class DataScanner:
             return
         code, bare = v.code, v.bare
         reported: Set[int] = set()
+        seed_or_cmd = bool(SEED_OR_CMD_PATH.search(sf.rel))
         for m in finditer(JS_LOOP, bare):
-            open_paren = bare.find("(", m.start())
-            if m.group(0).startswith(("for", "while")):
-                close = match_close(bare, open_paren)
-                brace = bare.find("{", close)
-                if close < 0 or brace < 0 or bare[close + 1:brace].strip():
-                    continue
-                end = match_close(bare, brace)
-                span = (brace, end)
-            else:
-                end = match_close(bare, open_paren)
-                span = (open_paren, end)
+            if sf.is_one_off or seed_or_cmd:
+                continue
+            span = _js_loop_body_span(bare, m)
             if span[1] < 0:
                 continue
+            if re.search(r"\b(?:setTimeout|sleep)\s*\(", bare[span[0]:span[1]]):
+                continue
             q = JS_QUERY.search(code, span[0], span[1])
-            if q and not sf.is_one_off and sf.line_at(q.start()) not in reported:
+            if q and sf.line_at(q.start()) not in reported:
                 reported.add(sf.line_at(q.start()))
                 self.add(sf, "DATA001", sf.line_at(q.start()), "Database call runs once per loop iteration.")
         # a full user record fetched without a field selection and sent to the client
@@ -246,9 +297,12 @@ class DataScanner:
             args = code[m.end():close]
             if re.search(r"\bselect\s*:|\bomit\s*:|\.select\s*\(|\battributes\s*:|\bprojection\b|['\"]-\w", args + code[close:close + 60]):
                 continue
-            ret = re.search(r"(?:res\s*\.\s*(?:json|send)|(?:Next)?Response\s*\.\s*json|return)\s*\(?\s*\{?\s*(?:\w+\s*:\s*)?" + re.escape(name) + r"\s*[}),;]",
-                            code[close:close + 3000])
-            if ret:
+            tail = code[close:close + 3000]
+            pat_name = re.escape(name) + r"\s*[}),;]"
+            http_ret = re.search(r"(?:res\s*\.\s*(?:json|send)|(?:Next)?Response\s*\.\s*json)\s*\(?\s*\{?\s*(?:\w+\s*:\s*)?" + pat_name, tail)
+            bare_ret = re.search(r"\breturn\s+\(?\s*\{?\s*(?:\w+\s*:\s*)?" + pat_name, tail)
+            auth_helper = bool(re.search(r"\bpassport\b|\bdone\s*\(\s*null\s*,", code) and not re.search(r"^\s*['\"]use server['\"]", code[:600], re.M))
+            if http_ret or (bare_ret and not auth_helper):
                 self.add(sf, "DATA002", sf.line_at(m.start()),
                          f"The whole `{model}` record (including password hashes or tokens) is returned without selecting fields.")
         for m in finditer(r"\bnew\s+PrismaClient\s*\(", bare):
@@ -338,16 +392,22 @@ class DataScanner:
             r"""|\bprocess\.env\.([A-Z][A-Z0-9_]+)\b(?!\s*(?:\|\||\?\?))|\bprocess\.env\[\s*['"]([A-Z][A-Z0-9_]+)['"]\s*\](?!\s*(?:\|\||\?\?))"""
             r"""|\bimport\.meta\.env\.([A-Z][A-Z0-9_]+)\b|\bDeno\.env\.get\(\s*['"]([A-Z][A-Z0-9_]+)['"]""")
         for sf in self.p.files:
-            if sf.kind not in ("py", "js") or sf.is_test or sf.text is None:
+            if sf.kind not in ("py", "js") or sf.is_test or sf.is_one_off or sf.text is None:
                 continue
             v = sf.cache.get("views")
             code = v.code if v is not None else (sf.text or "")
             bare = v.bare if v is not None else code
-            reads = [(m, next(g for g in m.groups() if g)) for m in finditer(pattern, code)]
-            reads = [(m, name) for m, name in reads if not self._in_plain_string(bare, m.start(), sf.kind == "py")]
+            reads = self._collect_env_reads(pattern, code, bare, sf.kind == "py")
             # one guarded read makes the variable optional in this file: `process.env.X ? { url: process.env.X } : {}`
             present = set(re.findall(r"""['"]([A-Z][A-Z0-9_]+)['"]\s+in\s+os\.environ\b""", code)) if reads else set()
-            optional = {name for m, name in reads if self._guarded_env(code, m, name, present)}
+            py_guarded_lines = self._py_guarded_env_lines(sf) if (reads and sf.kind == "py") else set()
+            js_guarded_offsets = self._js_guarded_env_offsets(code, bare) if (reads and sf.kind == "js") else []
+            optional = {
+                name for m, name in reads
+                if self._guarded_env(code, m, name, present)
+                or (sf.kind == "py" and (sf.line_at(m.start()), name) in py_guarded_lines)
+                or (sf.kind == "js" and self._in_js_guard(m.start(), name, js_guarded_offsets))
+            }
             for m, name in reads:
                 if name in optional:
                     continue
@@ -360,11 +420,94 @@ class DataScanner:
                          f"`{name}` is read from the environment but is not in {names[folder]}.")
 
     @classmethod
+    def _collect_env_reads(cls, pattern: re.Pattern, code: str, bare: str, is_py: bool) -> List[tuple]:
+        out: List[tuple] = []
+        for m in finditer(pattern, code):
+            if cls._in_plain_string(bare, m.start(), is_py):
+                continue
+            if re.match(r"\s*\]\s*=(?!=)", code[m.end():m.end() + 12]):
+                continue
+            out.append((m, next(g for g in m.groups() if g)))
+        return out
+
+    @classmethod
     def _guarded_env(cls, code: str, m: "re.Match[str]", name: str, present: Set[str]) -> bool:
         after = code[m.end():m.end() + 40]
         if re.match(r"\s*,", after) or re.match(r"\s*[)\]]?\s*(?:==|!=|===|!==|\bor\b|\bin\b|\|\||\?\?|\?(?!\.))", after):
             return True  # a default, a fallback, a comparison or a ternary: a missing value cannot crash the app
+        # `z.string().optional()` / `.default(...)` or `Boolean(process.env.X)` / `typeof process.env.X`
+        before_short = code[max(0, m.start() - 32):m.start()]
+        if re.search(r"\b(?:Boolean|typeof)\s*\(?\s*$", before_short) or re.match(r"\s*[)\]]?\s*\.\s*(?:optional|default)\s*\(", after):
+            return True
         return cls._optional_env(code, m.start(), name, present)
+
+    @staticmethod
+    def _env_prefix(name: str) -> str:
+        return name.split("_", 1)[0] if "_" in name else ""
+
+    @classmethod
+    def _py_guarded_env_lines(cls, sf: SourceFile) -> Set[tuple]:
+        """(lineno, VAR) pairs guarded by try/except or `if <VAR/PREFIX_VAR in os.environ / os.getenv(...)>:`."""
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError, RecursionError):
+            return set()
+        guarded: Set[tuple] = set()
+        env_read_rx = re.compile(r"""(?:['"]([A-Z][A-Z0-9_]+)['"]\s+in\s+os\.environ|os\.(?:getenv|environ\.get)\(\s*['"]([A-Z][A-Z0-9_]+)['"])""")
+        env_any_rx = re.compile(r"""\bos\.(?:environ(?:\.get)?|getenv)\s*(?:\[|\()\s*['"]([A-Z][A-Z0-9_]+)['"]""")
+
+        def record_block(stmts, allowed_names: Set[str], prefixes: Set[str], allow_all: bool = False) -> None:
+            for st in stmts:
+                for sub in walk(st):
+                    if isinstance(sub, (ast.Call, ast.Subscript)):
+                        txt = ast.unparse(sub)
+                        for m in env_any_rx.finditer(txt):
+                            var = m.group(1)
+                            if allow_all or var in allowed_names or cls._env_prefix(var) in prefixes:
+                                guarded.add((getattr(sub, "lineno", 0), var))
+
+        for node in walk(tree):
+            if isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+                if any(
+                    not (h.body and isinstance(h.body[-1], ast.Raise))
+                    and (h.type is None or any(k in ast.unparse(h.type) for k in ("KeyError", "Exception", "LookupError")))
+                    for h in node.handlers  # type: ignore[attr-defined]
+                ):
+                    record_block(node.body, set(), set(), allow_all=True)  # type: ignore[attr-defined]
+            elif isinstance(node, ast.If):
+                test_txt = ast.unparse(node.test)
+                guards = {g for m in env_read_rx.finditer(test_txt) for g in m.groups() if g}
+                if guards:
+                    prefixes = {cls._env_prefix(g) for g in guards if cls._env_prefix(g)}
+                    record_block(node.body, guards, prefixes)
+        return guarded
+
+    @classmethod
+    def _js_guarded_env_offsets(cls, code: str, bare: str) -> List[tuple]:
+        """[(start, end, guarded_names, guarded_prefixes)] for `if (process.env.X ...)` blocks."""
+        out: List[tuple] = []
+        for m in finditer(r"\bif\s*\(", bare):
+            open_p = m.end() - 1
+            close_p = match_close(bare, open_p)
+            if close_p < 0:
+                continue
+            cond = code[open_p + 1:close_p]
+            names = set(re.findall(r"\b(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]+)\b", cond))
+            if not names:
+                continue
+            brace = bare.find("{", close_p)
+            if brace < 0 or bare[close_p + 1:brace].strip():
+                continue
+            end_b = match_close(bare, brace)
+            if end_b > brace:
+                prefixes = {cls._env_prefix(n) for n in names if cls._env_prefix(n)}
+                out.append((brace, end_b, names, prefixes))
+        return out
+
+    @classmethod
+    def _in_js_guard(cls, offset: int, name: str, spans: List[tuple]) -> bool:
+        pref = cls._env_prefix(name)
+        return any(a <= offset <= b and (name in names or (pref and pref in prefs)) for a, b, names, prefs in spans)
 
     @staticmethod
     def _in_plain_string(bare: str, i: int, py: bool) -> bool:

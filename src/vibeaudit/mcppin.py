@@ -26,8 +26,11 @@ from .agentmap import ACTIONS, NETWORK, AgentMap
 from .files import Project
 from .mcp_probe import printable
 from .mcpscan import NEEDS_AUTHZ, VALUE_FLAGS
+from .store import _validate_rel_parts, loads_json, read_bounded_bytes, verify_confined_path, write_atomic
 
 LOCK_NAME = "mcp-manifest.lock.json"
+MAX_CONFIG_BYTES = 10 * 1024 * 1024
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 CAPABILITIES = {
     "shell": re.compile(r"(?i)(?<![a-z])(?:exec\w*|shell|bash|terminal|subprocess|run_?(?:command|cmd|code|script)|command|eval|powershell)(?![a-z])"),
     "file write": re.compile(r"(?i)(?<![a-z])(?:write|save|create|delete|remove|edit|move|overwrite|append|upload)_?(?:file|dir\w*|path)s?(?![a-z])"
@@ -52,11 +55,9 @@ HIGH_IMPACT = {"shell", "file write", "payment", "database"}
 
 
 def _sha(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    from .store import sha256_file
+
+    return sha256_file(Path(path))
 
 
 def _local(argv: List[str]) -> Optional[str]:
@@ -82,11 +83,13 @@ def _image(argv: List[str]) -> str:
 
 
 def _image_digest(runtime: str, image: str) -> str:
+    if not image or image.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in image):
+        return ""
     if "@sha256:" in image:
         return image.split("@", 1)[1]
     try:  # the local image ID (a SHA-256 of the image config): it changes whenever the tag points at another image
-        out = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,  # noqa: S603
-                             text=True, timeout=20, check=False)
+        out = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", image],  # noqa: S603
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.strip() if out.returncode == 0 else ""
@@ -197,8 +200,8 @@ def capabilities(tool: Dict[str, Any]) -> List[str]:
 def config_servers(path: str) -> Dict[str, Tuple[List[str], Dict[str, str]]]:
     """The stdio servers of an MCP client config (`mcpServers`, VS Code's `servers`): name -> (argv, env)."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+        raw = read_bounded_bytes(Path(path), MAX_CONFIG_BYTES)
+        data = loads_json(raw.decode("utf-8"))
     except (OSError, ValueError) as e:
         raise PinError(f"cannot read MCP config {path}: {e}") from None
     nested = data.get("mcp") if isinstance(data, dict) else None
@@ -223,6 +226,9 @@ def command(source: Dict[str, Any], base: str) -> Tuple[List[str], Dict[str, str
     if container:  # `docker run -i --rm IMAGE` + the server command; env goes in by name (`-e NAME`), never in argv
         at = container.index("run") + 1 if "run" in container else len(container)
         names = [*env, *pass_env]
+        for n in names:
+            if not ENV_NAME_RE.fullmatch(n):
+                raise PinError(f"invalid environment variable name {n!r}")
         argv = container[:at] + [x for n in names for x in ("-e", n)] + container[at:] + argv
     return argv, env, pass_env
 
@@ -234,13 +240,13 @@ def consent(sources: Dict[str, Dict[str, Any]], base: str, origin: str, allow_ex
     import shlex
     import sys
 
-    print(f"vibeaudit: {origin} asks to start these commands on this machine:", file=sys.stderr)
+    print(f"vibeaudit: {printable(origin, 200)} asks to start these commands on this machine:", file=sys.stderr)
     for label, source in sources.items():
         try:
             argv = command(source, base)[0]
         except PinError as e:
             argv = [f"<{e}>"]
-        print(f"  {label}: {shlex.join(argv)}", file=sys.stderr)
+        print(f"  {printable(label, 200)}: {printable(shlex.join(argv), 2000)}", file=sys.stderr)
     if allow_exec:
         return True
     if not (sys.stdin and sys.stdin.isatty()):
@@ -266,7 +272,15 @@ def _fetch(source: Dict[str, Any], base: str, timeout: float) -> Dict[str, Any]:
 
 def _resolve(source: Dict[str, Any], base: str) -> Tuple[List[str], Dict[str, str]]:
     if "config" in source:
-        path = os.path.join(base, source["config"])
+        cfg_rel = source["config"]
+        if not isinstance(cfg_rel, str) or not cfg_rel.strip():
+            raise PinError("invalid MCP config path")
+        try:
+            _validate_rel_parts(Path(cfg_rel))
+            confined = verify_confined_path(Path(base), Path(cfg_rel), must_be_file=True)
+        except (PermissionError, OSError, ValueError):
+            raise PinError(f"MCP config path escapes lockfile directory or is a symlink: {cfg_rel}") from None
+        path = str(confined)
         servers = config_servers(path)
         if source.get("server") not in servers:
             raise PinError(f"server `{source.get('server')}` is no longer a stdio server in {path}")
@@ -306,6 +320,36 @@ def shadowing(tools_by_server: Dict[str, List[str]]) -> List[Dict[str, Any]]:
     return [{"tool": n, "servers": sorted(s)} for n, s in sorted(owners.items()) if len(s) > 1]
 
 
+_TRUST_PROV_FIELDS = {
+    "command", "resolved_command", "executable_sha256", "entrypoint_sha256",
+    "package_lock", "image", "image_digest", "environment",
+}
+
+
+def _schema_widened(before: Any, after: Any) -> List[str]:
+    """Detect schema relaxation: additionalProperties enabled, constraint removal, or new unconstrained string."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return []
+    reasons: List[str] = []
+    if before.get("additionalProperties") is False and after.get("additionalProperties") is not False:
+        reasons.append("additionalProperties relaxed")
+    raw_bp = before.get("properties")
+    b_props: Dict[str, Any] = raw_bp if isinstance(raw_bp, dict) else {}
+    raw_ap = after.get("properties")
+    a_props: Dict[str, Any] = raw_ap if isinstance(raw_ap, dict) else {}
+    for pname, a_spec in sorted(a_props.items()):
+        if not isinstance(a_spec, dict):
+            continue
+        b_spec = b_props.get(pname)
+        if isinstance(b_spec, dict):
+            for ckey in ("enum", "pattern", "maxLength"):
+                if ckey in b_spec and ckey not in a_spec:
+                    reasons.append(f"constraint {ckey} removed on `{pname}`")
+        elif a_spec.get("type") == "string" and not any(k in a_spec for k in ("enum", "pattern")):
+            reasons.append(f"unconstrained string parameter `{pname}` added")
+    return reasons
+
+
 def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Dict[str, Any],
             now_prov: Optional[Dict[str, Any]] = None, impl: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
     """The changes between one pinned server and its current tools/list (and provenance, when both sides have one)."""
@@ -314,13 +358,32 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
     if isinstance(old_prov, dict) and now_prov is not None:
         for k in sorted(set(old_prov) | set(now_prov)):
             if old_prov.get(k) != now_prov.get(k):
-                changes.append({"kind": "provenance", "field": k,
-                                "detail": f"{k} changed: {old_prov.get(k, 'absent')} -> {now_prov.get(k, 'absent')}"})
+                pchange: Dict[str, Any] = {
+                    "kind": "provenance", "field": k,
+                    "detail": f"{k} changed: {old_prov.get(k, 'absent')} -> {now_prov.get(k, 'absent')}",
+                }
+                if k in _TRUST_PROV_FIELDS:
+                    if k == "environment":
+                        raw_oe = old_prov.get(k)
+                        old_env: Dict[str, Any] = raw_oe if isinstance(raw_oe, dict) else {}
+                        raw_ne = now_prov.get(k)
+                        now_env: Dict[str, Any] = raw_ne if isinstance(raw_ne, dict) else {}
+                        widen_env = (not old_env.get("inherit") and now_env.get("inherit")) or bool(
+                            set(now_env.get("names") or ()) - set(old_env.get("names") or ())
+                        )
+                        if widen_env:
+                            pchange["trust_escalation"] = ["provenance_changed"]
+                            pchange["dangerous"] = True
+                    else:
+                        pchange["trust_escalation"] = ["provenance_changed"]
+                        pchange["dangerous"] = True
+                changes.append(pchange)
     now = {str(t.get("name")): t for t in tools}
     old = pinned.get("tools") or {}
     ver = {"name": str(server_info.get("name") or ""), "version": str(server_info.get("version") or "")}
     if ver != pinned.get("server"):
-        changes.append({"kind": "server", "detail": f"server {pinned.get('server')} is now {ver}"})
+        changes.append({"kind": "server", "detail": f"server {pinned.get('server')} is now {ver}",
+                        "trust_escalation": ["provenance_changed"]})
     for name in sorted(set(old) - set(now)):
         changes.append({"kind": "removed", "tool": name})
     for name in sorted(set(now) - set(old)):
@@ -342,6 +405,24 @@ def compare(pinned: Dict[str, Any], tools: List[Dict[str, Any]], server_info: Di
         new_caps = sorted(set(assess(t, impl)["capabilities"]) - was - {"unknown"})
         if new_caps:
             change["new_capabilities"], change["dangerous"] = new_caps, True
+        escalations: List[str] = []
+        old_desc = str(before.get("description") or "")
+        new_desc = str(t.get("description") or "")
+        if mcp_probe.covert(new_desc) and not mcp_probe.covert(old_desc):
+            escalations.append("covert_instruction_added")
+        raw_oa = before.get("annotations")
+        old_ann: Dict[str, Any] = raw_oa if isinstance(raw_oa, dict) else {}
+        raw_na = t.get("annotations")
+        new_ann: Dict[str, Any] = raw_na if isinstance(raw_na, dict) else {}
+        if ((old_ann.get("readOnlyHint") is True and new_ann.get("readOnlyHint") is not True)
+                or (old_ann.get("destructiveHint") is not True and new_ann.get("destructiveHint") is True)
+                or (old_ann.get("openWorldHint") is False and new_ann.get("openWorldHint") is True)):
+            escalations.append("annotation_weakened")
+        if _schema_widened(before.get("inputSchema"), t.get("inputSchema")):
+            escalations.append("schema_widened")
+        if escalations:
+            change["trust_escalation"] = escalations
+            change["dangerous"] = True
         changes.append(change)
     return changes
 
@@ -350,13 +431,22 @@ def diff(lock: Dict[str, Any], base: str, timeout: float = 15.0) -> Dict[str, An
     servers = lock.get("servers") if isinstance(lock, dict) else None
     if not isinstance(servers, dict) or not servers:
         raise PinError("lockfile has no servers")
-    report: Dict[str, Any] = {"servers": {}, "shadowing": []}
+    report: Dict[str, Any] = {"servers": {}, "shadowing": [], "trust_changes": []}
     by_config: Dict[str, Dict[str, List[str]]] = {}
     for label, pinned in servers.items():
         source = pinned.get("source") or {}
         info = _fetch(source, base, timeout)
-        report["servers"][label] = compare(pinned, info["raw_tools"], info.get("server_info") or {},
-                                           provenance(source, base), implementation(source, base))
+        changes = compare(pinned, info["raw_tools"], info.get("server_info") or {},
+                          provenance(source, base), implementation(source, base))
+        report["servers"][label] = changes
+        for c in changes:
+            if c.get("trust_escalation"):
+                report["trust_changes"].append({
+                    "server": label,
+                    "kind": c["kind"],
+                    "tool": c.get("tool", ""),
+                    "trust_escalation": c["trust_escalation"],
+                })
         if "config" in source:
             by_config.setdefault(source["config"], {})[label] = [str(t.get("name")) for t in info["raw_tools"]]
     for config, tools in by_config.items():
@@ -377,9 +467,10 @@ def render(report: Dict[str, Any]) -> str:
             caps = c.get("new_capabilities") or (c.get("declared_capabilities") if c["kind"] == "added" else None)
             danger = (" [capabilities unknown]" if caps == ["unknown"] else
                       f" [DANGEROUS: {', '.join(caps)}]" if caps else "")
+            trust = f" [TRUST: {', '.join(c['trust_escalation'])}]" if c.get("trust_escalation") else ""
             was = " (was approved)" if c.get("review_status") == "approved" else ""
             review = f" [needs human review: {c['needs_review']}]" if c.get("needs_review") else ""
-            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{was}{review}")
+            lines.append(f"  {c.get('tool', '') + ': ' if c.get('tool') else ''}{what}{danger}{trust}{was}{review}")
     for s in report["shadowing"]:
         lines.append(f"shadowing in {s['config']}: tool `{s['tool']}` is served by {', '.join(s['servers'])}")
     return "\n".join(printable(ln, 2000) for ln in lines) + "\n"  # names and details are the server's text
@@ -427,9 +518,9 @@ def cli_pin(target: List[str], config: Optional[str], output: str, timeout: floa
     except PinError as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
         return 2
-    with open(output, "w", encoding="utf-8") as fh:
-        json.dump(lock, fh, indent=2, sort_keys=True)
-        fh.write("\n")
+    if not write_atomic(Path(output), (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode("utf-8"), respect_umask=True):
+        print(f"vibeaudit: cannot write {output}", file=sys.stderr)
+        return 2
     for label, s in lock["servers"].items():
         print(f"pinned {label}: {len(s['tools'])} tools ({printable(s['server']['name'] or 'unnamed', 80)} {printable(s['server']['version'], 80)})"
               + ("" if s["implementation_inspected"] else "; source not local, capabilities from the definitions only"))
@@ -450,8 +541,8 @@ def cli_diff(lockfile: str, fmt: str, timeout: float, allow_exec: bool = False) 
     print(RUN_WARNING, file=sys.stderr)
 
     try:
-        with open(lockfile, encoding="utf-8") as fh:
-            lock = json.load(fh)
+        raw = read_bounded_bytes(Path(lockfile), MAX_CONFIG_BYTES)
+        lock = loads_json(raw.decode("utf-8"))
         base = os.path.dirname(os.path.abspath(lockfile))
         servers = lock.get("servers") if isinstance(lock, dict) else None
         if isinstance(servers, dict) and not consent({k: v.get("source") or {} for k, v in servers.items()

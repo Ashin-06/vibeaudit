@@ -1,394 +1,6329 @@
 {
-"disclaimer": "This mapping is an aid for reviewers, not a certification, an audit result or legal advice. It links each vibeaudit rule to controls its findings are evidence for; a control with no findings is not thereby met, and most controls need evidence that code scanning cannot provide. Mappings to Indian law and regulators' directions (DPDP Act 2023 and DPDP Rules 2025, CERT-In Directions 2022, RBI and SEBI frameworks) are indicative only: they name the provision a finding is relevant to, not whether an obligation applies to you or is met.",
-"frameworks": {
- "owasp": {
-  "name": "OWASP Top 10",
-  "version": "2021",
-  "controls": {
-   "A01:2021": "Broken Access Control",
-   "A02:2021": "Cryptographic Failures",
-   "A03:2021": "Injection",
-   "A04:2021": "Insecure Design",
-   "A05:2021": "Security Misconfiguration",
-   "A06:2021": "Vulnerable and Outdated Components",
-   "A07:2021": "Identification and Authentication Failures",
-   "A08:2021": "Software and Data Integrity Failures",
-   "A09:2021": "Security Logging and Monitoring Failures",
-   "A10:2021": "Server-Side Request Forgery"
+ "disclaimer": "This mapping is an aid for reviewers, not a certification, an audit result or legal advice. It links each vibeaudit rule to controls its findings are evidence for; a control with no findings is not thereby met, and most controls need evidence that code scanning cannot provide. Mappings to Indian law and regulators' directions (DPDP Act 2023 and DPDP Rules 2025, CERT-In Directions 2022, RBI and SEBI frameworks) are indicative only: they name the provision a finding is relevant to, not whether an obligation applies to you or is met.",
+ "frameworks": {
+  "owasp": {
+   "name": "OWASP Top 10",
+   "version": "2021",
+   "controls": {
+    "A01:2021": "Broken Access Control",
+    "A02:2021": "Cryptographic Failures",
+    "A03:2021": "Injection",
+    "A04:2021": "Insecure Design",
+    "A05:2021": "Security Misconfiguration",
+    "A06:2021": "Vulnerable and Outdated Components",
+    "A07:2021": "Identification and Authentication Failures",
+    "A08:2021": "Software and Data Integrity Failures",
+    "A09:2021": "Security Logging and Monitoring Failures",
+    "A10:2021": "Server-Side Request Forgery"
+   }
+  },
+  "owasp-llm": {
+   "name": "OWASP Top 10 for LLM Applications",
+   "version": "2025",
+   "controls": {
+    "LLM01:2025": "Prompt Injection",
+    "LLM02:2025": "Sensitive Information Disclosure",
+    "LLM03:2025": "Supply Chain",
+    "LLM04:2025": "Data and Model Poisoning",
+    "LLM05:2025": "Improper Output Handling",
+    "LLM06:2025": "Excessive Agency",
+    "LLM07:2025": "System Prompt Leakage",
+    "LLM08:2025": "Vector and Embedding Weaknesses",
+    "LLM09:2025": "Misinformation",
+    "LLM10:2025": "Unbounded Consumption"
+   }
+  },
+  "eu-ai-act": {
+   "name": "EU AI Act themes",
+   "version": "Regulation (EU) 2024/1689",
+   "controls": {
+    "Art. 9": "Risk management system",
+    "Art. 10": "Data and data governance",
+    "Art. 14": "Human oversight",
+    "Art. 15": "Accuracy, robustness and cybersecurity"
+   }
+  },
+  "soc2": {
+   "name": "SOC 2 Trust Services Criteria",
+   "version": "2017 (revised points of focus 2022)",
+   "controls": {
+    "CC6.1": "Logical access security software, infrastructure and architectures",
+    "CC6.3": "Role-based access and least privilege",
+    "CC6.6": "Protection against threats from sources outside the system boundaries",
+    "CC6.7": "Restriction of the transmission and movement of information",
+    "CC6.8": "Prevention or detection of unauthorized or malicious software",
+    "CC7.1": "Detection of configuration changes and vulnerabilities",
+    "CC7.2": "Monitoring of system components for anomalies",
+    "CC8.1": "Change management",
+    "CC9.2": "Vendor and business partner risk",
+    "A1.1": "Capacity management",
+    "A1.2": "Backup and recovery infrastructure",
+    "PI1.3": "Processing integrity: system processing",
+    "C1.1": "Identification and protection of confidential information"
+   }
+  },
+  "hipaa": {
+   "name": "HIPAA Security and Privacy Rules",
+   "version": "45 CFR Part 164",
+   "controls": {
+    "164.308(a)(1)(ii)(B)": "Risk management",
+    "164.308(a)(5)(ii)(B)": "Protection from malicious software",
+    "164.308(a)(7)(ii)(A)": "Data backup plan",
+    "164.312(a)(1)": "Access control",
+    "164.312(a)(2)(iv)": "Encryption and decryption",
+    "164.312(b)": "Audit controls",
+    "164.312(c)(1)": "Integrity",
+    "164.312(d)": "Person or entity authentication",
+    "164.312(e)(1)": "Transmission security",
+    "164.502(b)": "Minimum necessary"
+   }
+  },
+  "gdpr": {
+   "name": "GDPR",
+   "version": "Regulation (EU) 2016/679",
+   "controls": {
+    "Art. 5(1)(c)": "Data minimisation",
+    "Art. 5(1)(e)": "Storage limitation",
+    "Art. 5(1)(f)": "Integrity and confidentiality",
+    "Art. 25": "Data protection by design and by default",
+    "Art. 32": "Security of processing"
+   }
+  },
+  "dpdp": {
+   "name": "India DPDP Act 2023 (indicative)",
+   "version": "Digital Personal Data Protection Act, 2023 (No. 22 of 2023) and DPDP Rules, 2025",
+   "indicative": true,
+   "controls": {
+    "s. 6(1)": "Consent limited to the personal data necessary for the specified purpose",
+    "s. 8(4)": "Appropriate technical and organisational measures for effective observance of the Act",
+    "s. 8(5)": "Reasonable security safeguards to prevent personal data breach (including by Data Processors)",
+    "s. 8(6)": "Intimation of a personal data breach to the Board and each affected Data Principal",
+    "s. 8(7)": "Erasure when the specified purpose is no longer served or consent is withdrawn",
+    "Rules r. 6": "DPDP Rules, 2025: reasonable security safeguards (encryption or masking, access control, logs, backups)",
+    "Rules r. 7": "DPDP Rules, 2025: intimation of personal data breach"
+   }
+  },
+  "cert-in": {
+   "name": "CERT-In Directions (indicative)",
+   "version": "Directions under s. 70B(6) of the IT Act, 2000, No. 20(3)/2022-CERT-In, 28 April 2022",
+   "indicative": true,
+   "controls": {
+    "Direction (i)": "Synchronise ICT system clocks to the NTP servers of NIC or NPL (or traceable sources)",
+    "Direction (ii)": "Report cyber incidents to CERT-In within 6 hours of noticing them",
+    "Direction (v)": "Enable logs of all ICT systems and keep them securely for a rolling 180 days within India"
+   }
+  },
+  "rbi": {
+   "name": "RBI Cyber Security Framework in Banks (indicative)",
+   "version": "RBI/2015-16/418, DBS.CO/CSITE/BC.11/33.01.001/2015-16, 2 June 2016, Annex 1 baseline (scheduled commercial banks)",
+   "indicative": true,
+   "controls": {
+    "Annex 1: Secure Configuration": "Secure configuration of systems and applications",
+    "Annex 1: Application Security Life Cycle": "Secure design, coding and testing of applications (ASLC)",
+    "Annex 1: Patch/Vulnerability and Change Management": "Known vulnerabilities and patching of components",
+    "Annex 1: User Access Control/Management": "Least privilege and access control",
+    "Annex 1: Authentication Framework for Customers": "Customer authentication",
+    "Annex 1: Data Leak Prevention Strategy": "Protection of sensitive data against leakage",
+    "Annex 1: Vendor Risk Management": "Third-party and supply-chain risk",
+    "Annex 1: Audit Logs": "Audit log settings, maintenance, monitoring and analysis"
+   }
+  },
+  "sebi-cscrf": {
+   "name": "SEBI CSCRF (indicative)",
+   "version": "Cybersecurity and Cyber Resilience Framework, SEBI/HO/ITD/ITD_VAPT/P/CIR/2024/113, 20 August 2024",
+   "indicative": true,
+   "controls": {
+    "PR.AA": "Protect: identity management, authentication and access control",
+    "PR.DS": "Protect: data security",
+    "DE.CM": "Detect: security continuous monitoring"
+   }
   }
  },
- "owasp-llm": {
-  "name": "OWASP Top 10 for LLM Applications",
-  "version": "2025",
-  "controls": {
-   "LLM01:2025": "Prompt Injection",
-   "LLM02:2025": "Sensitive Information Disclosure",
-   "LLM03:2025": "Supply Chain",
-   "LLM04:2025": "Data and Model Poisoning",
-   "LLM05:2025": "Improper Output Handling",
-   "LLM06:2025": "Excessive Agency",
-   "LLM07:2025": "System Prompt Leakage",
-   "LLM08:2025": "Vector and Embedding Weaknesses",
-   "LLM09:2025": "Misinformation",
-   "LLM10:2025": "Unbounded Consumption"
-  }
- },
- "eu-ai-act": {
-  "name": "EU AI Act themes",
-  "version": "Regulation (EU) 2024/1689",
-  "controls": {
-   "Art. 9": "Risk management system",
-   "Art. 10": "Data and data governance",
-   "Art. 14": "Human oversight",
-   "Art. 15": "Accuracy, robustness and cybersecurity"
-  }
- },
- "soc2": {
-  "name": "SOC 2 Trust Services Criteria",
-  "version": "2017 (revised points of focus 2022)",
-  "controls": {
-   "CC6.1": "Logical access security software, infrastructure and architectures",
-   "CC6.3": "Role-based access and least privilege",
-   "CC6.6": "Protection against threats from sources outside the system boundaries",
-   "CC6.7": "Restriction of the transmission and movement of information",
-   "CC6.8": "Prevention or detection of unauthorized or malicious software",
-   "CC7.1": "Detection of configuration changes and vulnerabilities",
-   "CC7.2": "Monitoring of system components for anomalies",
-   "CC8.1": "Change management",
-   "CC9.2": "Vendor and business partner risk",
-   "A1.1": "Capacity management",
-   "A1.2": "Backup and recovery infrastructure",
-   "PI1.3": "Processing integrity: system processing",
-   "C1.1": "Identification and protection of confidential information"
-  }
- },
- "hipaa": {
-  "name": "HIPAA Security and Privacy Rules",
-  "version": "45 CFR Part 164",
-  "controls": {
-   "164.308(a)(1)(ii)(B)": "Risk management",
-   "164.308(a)(5)(ii)(B)": "Protection from malicious software",
-   "164.308(a)(7)(ii)(A)": "Data backup plan",
-   "164.312(a)(1)": "Access control",
-   "164.312(a)(2)(iv)": "Encryption and decryption",
-   "164.312(b)": "Audit controls",
-   "164.312(c)(1)": "Integrity",
-   "164.312(d)": "Person or entity authentication",
-   "164.312(e)(1)": "Transmission security",
-   "164.502(b)": "Minimum necessary"
-  }
- },
- "gdpr": {
-  "name": "GDPR",
-  "version": "Regulation (EU) 2016/679",
-  "controls": {
-   "Art. 5(1)(c)": "Data minimisation",
-   "Art. 5(1)(e)": "Storage limitation",
-   "Art. 5(1)(f)": "Integrity and confidentiality",
-   "Art. 25": "Data protection by design and by default",
-   "Art. 32": "Security of processing"
-  }
- },
- "dpdp": {
-  "name": "India DPDP Act 2023 (indicative)",
-  "version": "Digital Personal Data Protection Act, 2023 (No. 22 of 2023) and DPDP Rules, 2025",
-  "indicative": true,
-  "controls": {
-   "s. 6(1)": "Consent limited to the personal data necessary for the specified purpose",
-   "s. 8(4)": "Appropriate technical and organisational measures for effective observance of the Act",
-   "s. 8(5)": "Reasonable security safeguards to prevent personal data breach (including by Data Processors)",
-   "s. 8(6)": "Intimation of a personal data breach to the Board and each affected Data Principal",
-   "s. 8(7)": "Erasure when the specified purpose is no longer served or consent is withdrawn",
-   "Rules r. 6": "DPDP Rules, 2025: reasonable security safeguards (encryption or masking, access control, logs, backups)",
-   "Rules r. 7": "DPDP Rules, 2025: intimation of personal data breach"
-  }
- },
- "cert-in": {
-  "name": "CERT-In Directions (indicative)",
-  "version": "Directions under s. 70B(6) of the IT Act, 2000, No. 20(3)/2022-CERT-In, 28 April 2022",
-  "indicative": true,
-  "controls": {
-   "Direction (i)": "Synchronise ICT system clocks to the NTP servers of NIC or NPL (or traceable sources)",
-   "Direction (ii)": "Report cyber incidents to CERT-In within 6 hours of noticing them",
-   "Direction (v)": "Enable logs of all ICT systems and keep them securely for a rolling 180 days within India"
-  }
- },
- "rbi": {
-  "name": "RBI Cyber Security Framework in Banks (indicative)",
-  "version": "RBI/2015-16/418, DBS.CO/CSITE/BC.11/33.01.001/2015-16, 2 June 2016, Annex 1 baseline (scheduled commercial banks)",
-  "indicative": true,
-  "controls": {
-   "Annex 1: Secure Configuration": "Secure configuration of systems and applications",
-   "Annex 1: Application Security Life Cycle": "Secure design, coding and testing of applications (ASLC)",
-   "Annex 1: Patch/Vulnerability and Change Management": "Known vulnerabilities and patching of components",
-   "Annex 1: User Access Control/Management": "Least privilege and access control",
-   "Annex 1: Authentication Framework for Customers": "Customer authentication",
-   "Annex 1: Data Leak Prevention Strategy": "Protection of sensitive data against leakage",
-   "Annex 1: Vendor Risk Management": "Third-party and supply-chain risk",
-   "Annex 1: Audit Logs": "Audit log settings, maintenance, monitoring and analysis"
-  }
- },
- "sebi-cscrf": {
-  "name": "SEBI CSCRF (indicative)",
-  "version": "Cybersecurity and Cyber Resilience Framework, SEBI/HO/ITD/ITD_VAPT/P/CIR/2024/113, 20 August 2024",
-  "indicative": true,
-  "controls": {
-   "PR.AA": "Protect: identity management, authentication and access control",
-   "PR.DS": "Protect: data security",
-   "DE.CM": "Detect: security continuous monitoring"
+ "rules": {
+  "SEC001": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "SEC002": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(a)(2)(iv)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "SEC003": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "SEC004": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)",
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "SEC005": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "SEC006": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "SEC007": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "SEC008": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "SEC009": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "SEC010": {
+   "owasp": [
+    "A09:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "C1.1",
+    "CC7.2"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(b)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6",
+    "s. 8(6)",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy",
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "PR.DS",
+    "DE.CM"
+   ]
+  },
+  "SEC011": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "DEP001": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP002": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP003": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP004": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.308(a)(1)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP005": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP006": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP007": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP008": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP009": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.308(a)(1)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP010": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP011": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP012": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP013": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP014": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP015": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "DEP016": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE001": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)",
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE002": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)",
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE003": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE004": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE005": {
+   "owasp": [
+    "A10:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE006": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "BE007": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE008": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "BE009": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE010": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)",
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE011": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE012": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE013": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.7"
+   ],
+   "hipaa": [
+    "164.312(e)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "BE014": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "BE015": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "BE016": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "BE017": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "C1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE018": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "PI1.3"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE019": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE020": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE021": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE022": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "BE023": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Patch/Vulnerability and Change Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "FE001": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "FE002": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM02:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "FE003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "FE004": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "FE005": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "FE006": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "C1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "FE007": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "A deployment defect (the app calls a developer machine): no control in these frameworks."
+  },
+  "FE008": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "AUTH001": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH002": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH019": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH004": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(c)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "AUTH005": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH006": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH007": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH008": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH009": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH010": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH011": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "AUTH012": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH013": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(c)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH014": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "AUTH015": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH016": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "AUTH017": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH018": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "JAVA001": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "JAVA002": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "JAVA003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "JAVA004": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CSHARP001": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CSHARP002": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CSHARP003": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG001": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG002": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG003": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "CFG004": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG005": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG006": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG007": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CFG008": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG009": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "CFG010": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG011": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CFG012": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG013": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "CFG014": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "CFG015": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG016": {
+   "owasp": [
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(2)(iv)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "CFG017": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "CFG018": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1",
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG019": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6",
+    "CC7.1"
+   ],
+   "hipaa": [
+    "164.312(e)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "CFG020": {
+   "owasp": [
+    "A05:2021",
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM001": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM032": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM002": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [
+    "LLM05:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM003": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "A1.1",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM005": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM006": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM007": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM07:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "C1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM008": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.8"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM009": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA002": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA003": {
+   "owasp": [
+    "A09:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC7.2"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [
+    "s. 8(6)",
+    "Rules r. 6",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "DE.CM"
+   ]
+  },
+  "QA004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CLM001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CTL001": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CTL002": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "CTL003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CTL004": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "CTL005": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "TQ001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "TQ002": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "TQ003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "TQ004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "QA005": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA006": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA007": {
+   "owasp": [
+    "A06:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA008": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA009": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA010": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "QA011": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Maintainability check: no control in these frameworks."
+  },
+  "GO001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "GO002": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "GO003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "GO004": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "DATA001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA002": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.502(b)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(c)",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 6(1)",
+    "s. 8(4)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "DATA003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1",
+    "A1.2"
+   ],
+   "hipaa": [
+    "164.308(a)(7)(ii)(A)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(f)",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "DATA004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA005": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "DATA006": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA007": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA008": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA009": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.2"
+   ],
+   "hipaa": [
+    "164.308(a)(7)(ii)(A)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA010": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA011": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA012": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA013": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 5(1)(e)"
+   ],
+   "dpdp": [
+    "s. 8(7)"
+   ],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA014": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM02:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10"
+   ],
+   "soc2": [
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.502(b)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(c)",
+    "Art. 25",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 6(1)",
+    "s. 8(4)",
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "DATA015": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "DATA016": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL002": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL005": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "REL007": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "REL008": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "DATA017": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(e)",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "s. 8(7)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "API003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "An architecture note (two implementations of one resource): no control in these frameworks."
+  },
+  "CFG021": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.7"
+   ],
+   "hipaa": [
+    "164.312(e)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "AUTH020": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "QA015": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "TRUST001": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "TRUST002": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration"
+   ],
+   "sebi-cscrf": []
+  },
+  "TRUST003": {
+   "owasp": [
+    "A04:2021",
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "TRUST004": {
+   "owasp": [
+    "A05:2021",
+    "A02:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC6.7"
+   ],
+   "hipaa": [
+    "164.312(e)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Secure Configuration",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "TRUST005": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1",
+    "CC7.2"
+   ],
+   "hipaa": [
+    "164.312(b)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "s. 8(6)",
+    "Rules r. 6",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers",
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "DE.CM"
+   ]
+  },
+  "VOICE001": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE002": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)",
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE004": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE005": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 6(1)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE006": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "VOICE007": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "VOICE008": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "REL006": {
+   "owasp": [
+    "A09:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC7.2",
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [
+    "s. 8(6)",
+    "Rules r. 6",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "DE.CM"
+   ]
+  },
+  "LLM010": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "LLM031": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "LLM033": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "LLM034": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "LLM036": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "LLM035": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM04:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "PI1.3",
+    "CC7.2"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6",
+    "s. 8(6)",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Data Leak Prevention Strategy",
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "PR.DS",
+    "DE.CM"
+   ]
+  },
+  "LLM011": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM05:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM012": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM013": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM014": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [
+    "LLM02:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM015": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM016": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM017": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM018": {
+   "owasp": [
+    "A09:2021"
+   ],
+   "owasp-llm": [
+    "LLM02:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "C1.1"
+   ],
+   "hipaa": [
+    "164.502(b)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(c)",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 6(1)",
+    "s. 8(5)",
+    "s. 8(6)",
+    "Rules r. 6",
+    "Rules r. 7"
+   ],
+   "cert-in": [
+    "Direction (ii)",
+    "Direction (v)"
+   ],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Audit Logs"
+   ],
+   "sebi-cscrf": [
+    "DE.CM"
+   ]
+  },
+  "LLM019": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [
+    "LLM05:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM020": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM021": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM022": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM04:2025",
+    "LLM08:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 10",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6",
+    "PI1.3"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM023": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM024": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM09:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 9",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": []
+  },
+  "LLM025": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM026": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM07:2025",
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM027": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [
+    "LLM01:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6",
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM028": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM029": {
+   "owasp": [
+    "A03:2021"
+   ],
+   "owasp-llm": [
+    "LLM01:2025",
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM030": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM01:2025",
+    "LLM02:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.7"
+   ],
+   "hipaa": [
+    "164.312(e)(1)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(f)",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "UI001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."
+  },
+  "UI002": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."
+  },
+  "UI003": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."
+  },
+  "UI004": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI005": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI006": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI007": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI008": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI009": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI010": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI011": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI012": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI013": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI014": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "UI015": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."
+  },
+  "UI016": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."
+  },
+  "UI017": {
+   "owasp": [
+    "A05:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "User-experience check: no control in these frameworks."
+  },
+  "API001": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "A functional defect between the frontend and the API: no control in these frameworks."
+  },
+  "API002": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "A functional defect between the frontend and the API: no control in these frameworks."
+  },
+  "MCP001": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "MCP002": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC8.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "MCP003": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "MCP004": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.1",
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.AA",
+    "PR.DS"
+   ]
+  },
+  "MCP005": {
+   "owasp": [
+    "A10:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "MCP006": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 25",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "MCP007": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 25",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "DATA025": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "REL025": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "REL026": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "AUTH025": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH027": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH028": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH029": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH030": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH031": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH032": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "AUTH026": {
+   "owasp": [
+    "A07:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [
+    "164.312(d)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Authentication Framework for Customers"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "DATA026": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "CC6.1"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32",
+    "Art. 25"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "REL027": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "DATA027": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "PI1.3"
+   ],
+   "hipaa": [
+    "164.312(c)(1)"
+   ],
+   "gdpr": [
+    "Art. 5(1)(f)"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Data Leak Prevention Strategy"
+   ],
+   "sebi-cscrf": [
+    "PR.DS"
+   ]
+  },
+  "REL028": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [
+    "LLM10:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "REL029": {
+   "owasp": [
+    "A04:2021"
+   ],
+   "owasp-llm": [],
+   "eu-ai-act": [],
+   "soc2": [
+    "A1.1"
+   ],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle"
+   ],
+   "sebi-cscrf": []
+  },
+  "LLM037": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3"
+   ],
+   "hipaa": [
+    "164.312(a)(1)"
+   ],
+   "gdpr": [
+    "Art. 25",
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(4)",
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "LLM038": {
+   "owasp": [
+    "A01:2021"
+   ],
+   "owasp-llm": [
+    "LLM06:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 14",
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.3",
+    "CC6.6"
+   ],
+   "hipaa": [],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)",
+    "Rules r. 6"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: User Access Control/Management"
+   ],
+   "sebi-cscrf": [
+    "PR.AA"
+   ]
+  },
+  "MCP008": {
+   "owasp": [
+    "A08:2021"
+   ],
+   "owasp-llm": [
+    "LLM03:2025"
+   ],
+   "eu-ai-act": [
+    "Art. 15"
+   ],
+   "soc2": [
+    "CC6.8",
+    "CC9.2"
+   ],
+   "hipaa": [
+    "164.308(a)(5)(ii)(B)"
+   ],
+   "gdpr": [
+    "Art. 32"
+   ],
+   "dpdp": [
+    "s. 8(5)"
+   ],
+   "cert-in": [],
+   "rbi": [
+    "Annex 1: Application Security Life Cycle",
+    "Annex 1: Patch/Vulnerability and Change Management",
+    "Annex 1: Vendor Risk Management"
+   ],
+   "sebi-cscrf": []
+  },
+  "AI001": {
+   "owasp": [],
+   "owasp-llm": [
+    "LLM09:2025"
+   ],
+   "eu-ai-act": [],
+   "soc2": [],
+   "hipaa": [],
+   "gdpr": [],
+   "dpdp": [],
+   "cert-in": [],
+   "rbi": [],
+   "sebi-cscrf": [],
+   "note": "An unverified issue from the LLM review: the controls depend on what it reports."
   }
  }
-},
-"rules": {
-  "SEC001": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "SEC002": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)", "164.312(a)(2)(iv)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "SEC003": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "SEC004": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)", "164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "SEC005": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "SEC006": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "SEC007": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "SEC008": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "SEC009": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "SEC010": {"owasp": ["A09:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["C1.1", "CC7.2"], "hipaa": ["164.312(a)(1)", "164.312(b)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6", "s. 8(6)", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Data Leak Prevention Strategy", "Annex 1: Audit Logs"], "sebi-cscrf": ["PR.DS", "DE.CM"]},
-  "SEC011": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "DEP001": {"owasp": ["A08:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP002": {"owasp": ["A06:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP003": {"owasp": ["A06:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP004": {"owasp": ["A06:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC7.1"], "hipaa": ["164.308(a)(1)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP005": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP006": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP007": {"owasp": ["A08:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP008": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP009": {"owasp": ["A06:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC7.1"], "hipaa": ["164.308(a)(1)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP010": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP011": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP012": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP013": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP014": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "DEP015": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "DEP016": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.8", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Patch/Vulnerability and Change Management", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "BE001": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)", "164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE002": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)", "164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE003": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE004": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE005": {"owasp": ["A10:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE006": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "BE007": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE008": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "BE009": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE010": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)", "164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE011": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "BE012": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "BE013": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.7"], "hipaa": ["164.312(e)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "BE014": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "BE015": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "BE016": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "BE017": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "C1.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "BE018": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "PI1.3"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE019": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE020": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE021": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "BE022": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "BE023": {"owasp": ["A06:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Patch/Vulnerability and Change Management"], "sebi-cscrf": []},
-  "FE001": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "FE002": {"owasp": [], "owasp-llm": ["LLM02:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "FE003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "FE004": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "FE005": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "FE006": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["C1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "FE007": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "A deployment defect (the app calls a developer machine): no control in these frameworks."},
-  "FE008": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "AUTH001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH002": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH019": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH004": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(c)(1)", "164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "AUTH005": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH006": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH007": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH008": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH009": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH010": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.6"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH011": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "AUTH012": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH013": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(c)(1)", "164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH014": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "AUTH015": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH016": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "AUTH017": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH018": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "JAVA001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "JAVA002": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC7.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "JAVA003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "JAVA004": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "CC7.1"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CSHARP001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "CSHARP002": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "CC7.1"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CSHARP003": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC7.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG001": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG002": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CFG003": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "CFG004": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1", "CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CFG005": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CFG006": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG007": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "CFG008": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG009": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "CFG010": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1", "CC9.2"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Vendor Risk Management"], "sebi-cscrf": []},
-  "CFG011": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3", "CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "CFG012": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG013": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "CFG014": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "CFG015": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG016": {"owasp": ["A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(2)(iv)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "CFG017": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "CFG018": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1", "CC6.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CFG019": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6", "CC7.1"], "hipaa": ["164.312(e)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "CFG020": {"owasp": ["A05:2021", "A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.6"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "LLM001": {"owasp": [], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM032": {"owasp": [], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM002": {"owasp": ["A03:2021"], "owasp-llm": ["LLM05:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM003": {"owasp": [], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM004": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["A1.1", "CC6.6"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM005": {"owasp": [], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM006": {"owasp": [], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.3", "CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM007": {"owasp": [], "owasp-llm": ["LLM07:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["C1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM008": {"owasp": ["A08:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.8"], "hipaa": ["164.308(a)(5)(ii)(B)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM009": {"owasp": [], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA003": {"owasp": ["A09:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC7.2"], "hipaa": [], "gdpr": [], "dpdp": ["s. 8(6)", "Rules r. 6", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Audit Logs"], "sebi-cscrf": ["DE.CM"]},
-  "QA004": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CLM001": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CTL001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "CTL002": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "CTL003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "CTL004": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "CTL005": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "TQ001": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "TQ002": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "TQ003": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "TQ004": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "QA005": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA006": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA007": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA008": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA009": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA010": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "QA011": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Maintainability check: no control in these frameworks."},
-  "GO001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "GO002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "GO003": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "GO004": {"owasp": ["A03:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "DATA001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA002": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.502(b)"], "gdpr": ["Art. 5(1)(c)", "Art. 25"], "dpdp": ["s. 6(1)", "s. 8(4)"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "DATA003": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1", "A1.2"], "hipaa": ["164.308(a)(7)(ii)(A)"], "gdpr": ["Art. 5(1)(f)", "Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "DATA004": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA005": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "DATA006": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA007": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA008": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA009": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.2"], "hipaa": ["164.308(a)(7)(ii)(A)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA010": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": ["164.312(c)(1)"], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA011": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1", "CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA012": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA013": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": ["Art. 5(1)(e)"], "dpdp": ["s. 8(7)"], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA014": {"owasp": [], "owasp-llm": ["LLM02:2025"], "eu-ai-act": ["Art. 10"], "soc2": ["C1.1"], "hipaa": ["164.502(b)"], "gdpr": ["Art. 5(1)(c)", "Art. 25", "Art. 32"], "dpdp": ["s. 6(1)", "s. 8(4)", "s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "DATA015": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "DATA016": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": ["164.312(c)(1)"], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL003": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL004": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL005": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "REL007": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "REL008": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "DATA017": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 5(1)(e)", "Art. 32"], "dpdp": ["s. 8(5)", "s. 8(7)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "API003": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "An architecture note (two implementations of one resource): no control in these frameworks."},
-  "CFG021": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.7"], "hipaa": ["164.312(e)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "AUTH020": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "QA015": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "TRUST001": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "TRUST002": {"owasp": ["A05:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration"], "sebi-cscrf": []},
-  "TRUST003": {"owasp": ["A04:2021", "A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "TRUST004": {"owasp": ["A05:2021", "A02:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC6.7"], "hipaa": ["164.312(e)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Secure Configuration", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "TRUST005": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1", "CC7.2"], "hipaa": ["164.312(b)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "s. 8(6)", "Rules r. 6", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Authentication Framework for Customers", "Annex 1: Audit Logs"], "sebi-cscrf": ["PR.AA", "DE.CM"]},
-  "VOICE001": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE002": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE003": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)", "164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE004": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE005": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 6(1)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE006": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "VOICE007": {"owasp": ["A01:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "A1.1"], "hipaa": [], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "VOICE008": {"owasp": ["A03:2021"], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": [], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "REL006": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC7.2", "A1.1"], "hipaa": [], "gdpr": [], "dpdp": ["s. 8(6)", "Rules r. 6", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Audit Logs"], "sebi-cscrf": ["DE.CM"]},
-  "LLM010": {"owasp": ["A01:2021"], "owasp-llm": ["LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "LLM031": {"owasp": ["A01:2021"], "owasp-llm": ["LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "LLM033": {"owasp": ["A01:2021"], "owasp-llm": ["LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "LLM034": {"owasp": ["A01:2021"], "owasp-llm": ["LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "LLM036": {"owasp": ["A01:2021"], "owasp-llm": ["LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.1", "CC6.3", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25", "Art. 5(1)(f)"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "LLM035": {"owasp": [], "owasp-llm": ["LLM04:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["PI1.3", "CC7.2"], "hipaa": [], "gdpr": ["Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6", "s. 8(6)", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Data Leak Prevention Strategy", "Annex 1: Audit Logs"], "sebi-cscrf": ["PR.DS", "DE.CM"]},
-  "LLM011": {"owasp": [], "owasp-llm": ["LLM05:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM012": {"owasp": [], "owasp-llm": [], "eu-ai-act": ["Art. 15"], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM013": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "LLM014": {"owasp": ["A07:2021"], "owasp-llm": ["LLM02:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "C1.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "LLM015": {"owasp": [], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3", "CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM016": {"owasp": [], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM017": {"owasp": [], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM018": {"owasp": ["A09:2021"], "owasp-llm": ["LLM02:2025"], "eu-ai-act": [], "soc2": ["C1.1"], "hipaa": ["164.502(b)"], "gdpr": ["Art. 5(1)(c)", "Art. 32"], "dpdp": ["s. 6(1)", "s. 8(5)", "s. 8(6)", "Rules r. 6", "Rules r. 7"], "cert-in": ["Direction (ii)", "Direction (v)"], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Audit Logs"], "sebi-cscrf": ["DE.CM"]},
-  "LLM019": {"owasp": ["A03:2021"], "owasp-llm": ["LLM05:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM020": {"owasp": [], "owasp-llm": ["LLM10:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM021": {"owasp": [], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM022": {"owasp": [], "owasp-llm": ["LLM04:2025", "LLM08:2025"], "eu-ai-act": ["Art. 10", "Art. 15"], "soc2": ["CC6.6", "PI1.3"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM023": {"owasp": [], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM024": {"owasp": [], "owasp-llm": ["LLM09:2025"], "eu-ai-act": ["Art. 9", "Art. 15"], "soc2": ["CC8.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": []},
-  "LLM025": {"owasp": [], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6", "CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM026": {"owasp": ["A01:2021"], "owasp-llm": ["LLM07:2025", "LLM01:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "LLM027": {"owasp": ["A03:2021"], "owasp-llm": ["LLM01:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.6", "CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM028": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3", "CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "LLM029": {"owasp": ["A03:2021"], "owasp-llm": ["LLM01:2025", "LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3", "CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "LLM030": {"owasp": ["A01:2021"], "owasp-llm": ["LLM01:2025", "LLM02:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC6.7"], "hipaa": ["164.312(e)(1)"], "gdpr": ["Art. 5(1)(f)", "Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "UI001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."},
-  "UI002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."},
-  "UI003": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."},
-  "UI004": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI005": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI006": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI007": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI008": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI009": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI010": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI011": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI012": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI013": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI014": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "UI015": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."},
-  "UI016": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "Accessibility check: outside these frameworks (accessibility is covered by WCAG 2.2 and EN 301 549)."},
-  "UI017": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "User-experience check: no control in these frameworks."},
-  "API001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "A functional defect between the frontend and the API: no control in these frameworks."},
-  "API002": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "A functional defect between the frontend and the API: no control in these frameworks."},
-  "MCP001": {"owasp": ["A07:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "MCP002": {"owasp": ["A08:2021"], "owasp-llm": ["LLM03:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC8.1"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "MCP003": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "MCP004": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.1", "CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.AA", "PR.DS"]},
-  "MCP005": {"owasp": ["A10:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 15"], "soc2": ["CC6.6"], "hipaa": [], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "MCP006": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 25", "Art. 32"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "MCP007": {"owasp": ["A01:2021"], "owasp-llm": ["LLM06:2025"], "eu-ai-act": ["Art. 14", "Art. 15"], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 25", "Art. 32"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "DATA025": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "REL025": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "REL026": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "AUTH025": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH027": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH028": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.3"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH029": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH030": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH031": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH032": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(a)(1)"], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "AUTH026": {"owasp": ["A07:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": ["164.312(d)"], "gdpr": ["Art. 32"], "dpdp": ["s. 8(5)"], "cert-in": [], "rbi": ["Annex 1: Authentication Framework for Customers"], "sebi-cscrf": ["PR.AA"]},
-  "DATA026": {"owasp": ["A01:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["CC6.1"], "hipaa": [], "gdpr": ["Art. 32", "Art. 25"], "dpdp": ["s. 8(4)", "s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: User Access Control/Management"], "sebi-cscrf": ["PR.AA"]},
-  "REL027": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "DATA027": {"owasp": ["A08:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["PI1.3"], "hipaa": ["164.312(c)(1)"], "gdpr": ["Art. 5(1)(f)"], "dpdp": ["s. 8(5)", "Rules r. 6"], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle", "Annex 1: Data Leak Prevention Strategy"], "sebi-cscrf": ["PR.DS"]},
-  "REL028": {"owasp": ["A04:2021"], "owasp-llm": ["LLM10:2025"], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "REL029": {"owasp": ["A04:2021"], "owasp-llm": [], "eu-ai-act": [], "soc2": ["A1.1"], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": ["Annex 1: Application Security Life Cycle"], "sebi-cscrf": []},
-  "AI001": {"owasp": [], "owasp-llm": [], "eu-ai-act": [], "soc2": [], "hipaa": [], "gdpr": [], "dpdp": [], "cert-in": [], "rbi": [], "sebi-cscrf": [], "note": "An unverified issue from the LLM review: the controls depend on what it reports."}
-}
 }

@@ -45,8 +45,11 @@ def kubernetes(sf, text: str, add: Add) -> None:
             add(sf, sf.line_at(start + m.start()), "CFG012",
                 "The container runs privileged." if what == "privileged" else f"The pod uses `{what}` from the node.")
         containers = re.search(r"(?m)^[ \t]*containers:", doc)
-        # Helm charts usually template the block: `resources: {{- toYaml .Values.resources | nindent 12 }}`
-        if containers and not re.search(r"\blimits:|\bresources:[ \t]*\{\{", doc):
+        # Helm charts usually template the block: `resources: {{- toYaml .Values.resources | nindent 12 }}` or multiline/with/include
+        if containers and not re.search(
+            r"\blimits:|\bresources:\s*\{\{|\{\{-?\s*with\s+[^}]*resources\b|\btoYaml\s+[^}]*resources\b|\binclude\s+[^}]*resources\b",
+            doc,
+        ):
             add(sf, sf.line_at(start + containers.start()), "CFG013", "No container in this workload sets resource limits.")
 
 

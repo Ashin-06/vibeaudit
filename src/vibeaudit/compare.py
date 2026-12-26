@@ -78,9 +78,9 @@ def edited_places(files: Dict[str, Tuple[str, str]]) -> Where:
 # ------------------------------------------------------------------ vibeaudit compare
 def read_report(path: str) -> List[Finding]:
     """The findings of a JSON report (`scan --report json`); ValueError when the file is not one."""
-    from .store import loads_json
+    from .store import loads_json, read_bounded_bytes
 
-    data = loads_json(Path(path).read_text(encoding="utf-8"))
+    data = loads_json(read_bounded_bytes(Path(path), 50 * 1024 * 1024).decode("utf-8"))
     rows = data.get("findings") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         raise ValueError("not a vibeaudit JSON report (no `findings` list)")

@@ -16,9 +16,12 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set
 
+from .guard import finditer
 from .model import Finding, evidence_summary
+from .report import printable
 
 MAX_DEPTH = 8
+MAX_TRACE_BYTES = 500_000
 ORIGINS = ("source", "parameter")
 RESPONSE_NAME = re.compile(r"(?i)r|res|resp|response|completion|chat_?completion|result|reply|answer|out(?:put)?|llm_\w+|model_\w+")
 
@@ -201,6 +204,8 @@ def _javascript(text: str, line: int) -> List[Step]:
     code, bare = views.code, views.bare
     starts = [0] + [m.end() for m in re.finditer("\n", text)]
     lines = text.split("\n")
+    if not 1 <= line <= len(lines) or len(text) > MAX_TRACE_BYTES:
+        return []
 
     def line_of(off: int) -> int:
         import bisect
@@ -231,7 +236,7 @@ def _javascript(text: str, line: int) -> List[Step]:
                 seen.add(name)
                 rx = re.compile(r"(?:\b(?:const|let|var)\s+(?:\{[^}=]*\b" + re.escape(name) + r"\b[^}=]*\}|" + re.escape(name)
                                 + r")\s*(?::[^=;\n]+)?|(?<![\w$.])" + re.escape(name) + r")\s*=(?![=>])")
-                hits = [m for m in rx.finditer(bare, 0, before)]
+                hits = list(finditer(rx, bare[:before]))
                 if not hits:
                     continue
                 m = hits[-1]
@@ -276,6 +281,8 @@ def _polyglot(text: str, line: int, source: "re.Pattern[str]") -> List[Step]:
     code, bare = views.code, views.bare
     starts = [0] + [m.end() for m in re.finditer("\n", text)]
     lines = text.split("\n")
+    if not 1 <= line <= len(lines) or len(text) > MAX_TRACE_BYTES:
+        return []
 
     def line_of(off: int) -> int:
         import bisect
@@ -301,7 +308,7 @@ def _polyglot(text: str, line: int, source: "re.Pattern[str]") -> List[Step]:
                 seen.add(name)
                 user = line_of(before) if before != a else line
                 rx = re.compile(r"(?<![\w.$])" + re.escape(name) + r"\s*(?::=|=(?![=>]))")
-                hits = list(rx.finditer(bare, 0, before))
+                hits = list(finditer(rx, bare[:before]))
                 if hits:
                     m = hits[-1]
                     rhs = code[m.end():stmt_end(bare, m.end())]
@@ -420,4 +427,4 @@ def render(e: dict) -> str:
     elif e["line"]:
         out += ["", "No data flow from request data or model output was traced to this line; the rule matched the code itself."]
     out.append(f"\nFingerprint: {e['fingerprint']}")
-    return "\n".join(out)
+    return "\n".join(printable(ln) for ln in "\n".join(out).splitlines())

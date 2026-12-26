@@ -11,17 +11,17 @@ import io
 import json
 import os
 import re
-import stat
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Optional
+from typing import IO, Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .store import loads_json
+from .store import loads_json, read_bounded_bytes, read_confined_bytes, verify_confined_path
 
 ECOSYSTEMS = ("PyPI", "npm", "Pub", "RubyGems", "Go", "Maven", "crates.io", "NuGet", "Packagist")
 
@@ -46,6 +46,8 @@ TOOLS = [
                 "path": {"type": "string", "description": "Project directory (absolute, or relative to the server's working directory)."},
                 "min_severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"], "default": "low"},
                 "offline": {"type": "boolean", "default": True, "description": "Skip package registry and vulnerability lookups."},
+                "no_config": {"type": "boolean", "default": False, "description": "Ignore repository config and feedback files (fail-closed for untrusted code)."},
+                "trust_repo_config": {"type": "boolean", "default": False, "description": "Opt in to reading repository config when running with --untrusted or VIBEAUDIT_MCP_UNTRUSTED=1."},
                 "changes": {"type": "string", "description": "Only report changed lines: 'staged', or a git revision such as 'origin/main'."},
             },
             "required": ["path"],
@@ -59,6 +61,8 @@ TOOLS = [
             "properties": {
                 "file": {"type": "string", "description": "The file to report on."},
                 "project": {"type": "string", "description": "Project root; defaults to the git repository containing the file."},
+                "no_config": {"type": "boolean", "default": False, "description": "Ignore repository config and feedback files."},
+                "trust_repo_config": {"type": "boolean", "default": False, "description": "Opt in to repository config in untrusted mode."},
             },
             "required": ["file"],
         },
@@ -66,7 +70,15 @@ TOOLS = [
     {
         "name": "list_routes",
         "description": "List every HTTP entry point with method, path, location and whether it has a visible auth check, writes data or calls a paid AI API.",
-        "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "no_config": {"type": "boolean", "default": False},
+                "trust_repo_config": {"type": "boolean", "default": False},
+            },
+            "required": ["path"],
+        },
     },
     {
         "name": "check_package",
@@ -263,6 +275,28 @@ _EXPLICIT_ROOTS: Optional[List[Path]] = None
 _SESSION_ROOTS: Optional[List[Path]] = None
 _CLIENT_SUPPORTS_ROOTS: bool = False
 _NEXT_SERVER_REQ_ID: int = 1
+_UNTRUSTED_MODE: bool = False
+_ALLOW_CLIENT_ROOTS: bool = False
+
+
+def set_allow_client_roots(enabled: bool) -> None:
+    """Allow client-supplied MCP workspace roots outside the server working directory (opt-in only)."""
+    global _ALLOW_CLIENT_ROOTS
+    _ALLOW_CLIENT_ROOTS = bool(enabled)
+
+
+def _client_roots_allowed() -> bool:
+    return _ALLOW_CLIENT_ROOTS or os.environ.get("VIBEAUDIT_MCP_ALLOW_CLIENT_ROOTS", "").strip().lower() in ("1", "true", "yes")
+
+
+def set_untrusted(enabled: bool) -> None:
+    """Configure fail-closed untrusted-project mode (ignore repo config/baselines/feedback by default)."""
+    global _UNTRUSTED_MODE
+    _UNTRUSTED_MODE = bool(enabled)
+
+
+def _is_untrusted() -> bool:
+    return _UNTRUSTED_MODE or os.environ.get("VIBEAUDIT_MCP_UNTRUSTED", "") in ("1", "true", "yes")
 
 
 def set_roots(roots: Optional[List[Path]]) -> None:
@@ -273,6 +307,8 @@ def set_roots(roots: Optional[List[Path]]) -> None:
         return
     resolved: List[Path] = []
     for root in roots:
+        if _remote(str(root)):
+            raise ToolError("network, device and NUL paths are not allowed")
         cand = Path(root).expanduser().resolve()
         if not cand.is_dir():
             raise ToolError(f"not a directory: {root}")
@@ -285,11 +321,13 @@ def set_roots(roots: Optional[List[Path]]) -> None:
 
 def reset_session() -> None:
     """Clear explicit and session-derived workspace roots (for clean test isolation and server teardown)."""
-    global _EXPLICIT_ROOTS, _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS, _NEXT_SERVER_REQ_ID
+    global _EXPLICIT_ROOTS, _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS, _NEXT_SERVER_REQ_ID, _UNTRUSTED_MODE, _ALLOW_CLIENT_ROOTS
     _EXPLICIT_ROOTS = None
     _SESSION_ROOTS = None
     _CLIENT_SUPPORTS_ROOTS = False
     _NEXT_SERVER_REQ_ID = 1
+    _UNTRUSTED_MODE = False
+    _ALLOW_CLIENT_ROOTS = False
 
 
 def _remote(text: str) -> bool:
@@ -347,8 +385,8 @@ def _allowed_roots() -> List[Path]:
     """Fail-closed allowlist of confined workspace roots.
 
     Precedence: explicit server `--root` / `set_roots()` > `VIBEAUDIT_MCP_ROOTS` env var >
-    client-provided roots (via `roots/list` or legacy `initialize` fields) > current working directory.
-    Never returns an unrestricted (`None`) boundary.
+    client-provided roots (only when `--allow-client-roots` / `VIBEAUDIT_MCP_ALLOW_CLIENT_ROOTS=1`) >
+    server working directory. Never returns an unrestricted (`None`) boundary.
     """
     if _EXPLICIT_ROOTS is not None:
         return list(_EXPLICIT_ROOTS)
@@ -357,7 +395,7 @@ def _allowed_roots() -> List[Path]:
         roots: List[Path] = []
         for item in raw.split(os.pathsep):
             part = item.strip()
-            if not part:
+            if not part or _remote(part):
                 continue
             try:
                 resolved = Path(part).expanduser().resolve()
@@ -368,7 +406,7 @@ def _allowed_roots() -> List[Path]:
         if not roots:
             raise ToolError("VIBEAUDIT_MCP_ROOTS contains no valid directory paths")
         return roots
-    if _SESSION_ROOTS:
+    if _client_roots_allowed() and _SESSION_ROOTS:
         return list(_SESSION_ROOTS)
     try:
         cwd = Path.cwd().resolve()
@@ -379,54 +417,131 @@ def _allowed_roots() -> List[Path]:
     raise ToolError("no safe workspace root established; pass --root or set VIBEAUDIT_MCP_ROOTS")
 
 
+_AUDIT_LOCK = threading.Lock()
+_AUDIT_EVENTS: List[Dict[str, Any]] = []
+_MAX_AUDIT_EVENTS = 500
+
+
+def record_audit_event(event: str, target: str, reason: str) -> None:
+    """Thread-safe ring buffer recording denied workspace access and execution budget events."""
+    entry: Dict[str, Any] = {
+        "timestamp": round(time.time(), 3),
+        "event": str(event),
+        "target": str(target)[:300],
+        "reason": str(reason)[:300],
+    }
+    with _AUDIT_LOCK:
+        _AUDIT_EVENTS.append(entry)
+        if len(_AUDIT_EVENTS) > _MAX_AUDIT_EVENTS:
+            del _AUDIT_EVENTS[:-_MAX_AUDIT_EVENTS]
+    if os.environ.get("VIBEAUDIT_MCP_AUDIT", "") in ("1", "true", "yes"):
+        try:
+            sys.stderr.write(json.dumps(entry) + "\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+
+
+def denied_audit_events() -> List[Dict[str, Any]]:
+    with _AUDIT_LOCK:
+        return [dict(e) for e in _AUDIT_EVENTS]
+
+
+def clear_audit_events() -> None:
+    with _AUDIT_LOCK:
+        _AUDIT_EVENTS.clear()
+
+
 def _check_allowed(target: Path, *, must_exist: bool = False) -> Path:
     """Resolve `target` (following symlinks) and verify it sits inside an allowed workspace root."""
     if _remote(str(target)):
+        record_audit_event("denied_workspace_access", str(target), "remote_or_nul_path")
         raise ToolError("network, device and NUL paths are not allowed")
     try:
         resolved = target.expanduser().resolve(strict=must_exist)
     except FileNotFoundError:
+        record_audit_event("denied_workspace_access", str(target), "path_not_found")
         raise ToolError(f"path not found: {target}") from None
     except (OSError, RuntimeError, ValueError) as e:  # ValueError: too long for the system, or not encodable
+        record_audit_event("denied_workspace_access", str(target), f"invalid_path:{type(e).__name__}")
         raise ToolError(f"invalid path: {e}") from None
     roots = _allowed_roots()
     if not any(resolved.is_relative_to(r) for r in roots):
+        record_audit_event("denied_workspace_access", str(target), "outside_allowed_roots")
         raise ToolError("path is outside allowed roots (set VIBEAUDIT_MCP_ROOTS or pass --root)")
     return resolved
 
 
+def _resolve_root_and_rel(path: Path, *, dir_err: str = "path must be an existing .sql file") -> Tuple[Path, Path]:
+    """Match `path` lexically to an allowed workspace root without resolving symlinks beneath that root."""
+    if _remote(str(path)):
+        record_audit_event("denied_workspace_access", str(path), "remote_or_nul_path")
+        raise ToolError("network, device and NUL paths are not allowed")
+    try:
+        p_abs = Path(os.path.abspath(os.path.expanduser(str(path))))
+    except (OSError, RuntimeError, ValueError) as e:
+        record_audit_event("denied_workspace_access", str(path), f"invalid_path:{type(e).__name__}")
+        raise ToolError(f"invalid path: {e}") from None
+    roots = _allowed_roots()
+    root_map = {r: r for r in roots}
+    try:
+        if p_abs.resolve(strict=False) in root_map:
+            record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+            raise ToolError(dir_err)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    for anc in (p_abs.parent, *p_abs.parent.parents):
+        try:
+            anc_res = anc.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if anc_res in root_map:
+            rel = p_abs.relative_to(anc)
+            if not rel.parts:
+                record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+                raise ToolError(dir_err)
+            return root_map[anc_res], rel
+    record_audit_event("denied_workspace_access", str(path), "outside_allowed_roots")
+    raise ToolError("path is outside allowed roots (set VIBEAUDIT_MCP_ROOTS or pass --root)")
+
+
+def _check_confined_file(path: Path, *, must_exist: bool = True) -> Path:
+    """Validate every path component to `path` sits inside an allowed root without symlinks or junctions."""
+    root, rel = _resolve_root_and_rel(path, dir_err=f"not a file: {path}")
+    try:
+        return verify_confined_path(root, rel, must_be_file=must_exist)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+        raise ToolError(f"not a file: {path}") from None
+    except PermissionError as e:
+        reason = str(e) or "symlink_or_parent_race_rejected"
+        record_audit_event("denied_workspace_access", str(path), reason)
+        raise ToolError("path is outside allowed roots or is a symlink (set VIBEAUDIT_MCP_ROOTS or pass --root)") from None
+    except (OSError, RuntimeError, ValueError) as e:
+        record_audit_event("denied_workspace_access", str(path), f"invalid_path:{type(e).__name__}")
+        raise ToolError(f"invalid path: {e}") from None
+
+
 def _read_confined_text(path: Path, max_bytes: int) -> str:
-    """Safely open and read a regular confined file without following last-minute symlink swaps."""
-    resolved = _check_allowed(path)
-    if not resolved.is_file():
-        raise ToolError("path must be an existing .sql file")
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    """Safely open and read a regular confined file using directory-pinned traversal."""
+    root, rel = _resolve_root_and_rel(path, dir_err="path must be an existing .sql file")
     try:
-        lst = os.lstat(resolved)
-        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
-            raise ToolError("path is outside allowed roots or is a symlink")
-        fd = os.open(resolved, os.O_RDONLY | nofollow)
-    except OSError as e:
+        raw = read_confined_bytes(root, rel, max_bytes)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        record_audit_event("denied_workspace_access", str(path), "not_regular_file")
+        raise ToolError("path must be an existing .sql file") from None
+    except PermissionError as e:
+        reason = str(e) or "symlink_or_parent_race_rejected"
+        record_audit_event("denied_workspace_access", str(path), reason)
+        raise ToolError("path is outside allowed roots or is a symlink (set VIBEAUDIT_MCP_ROOTS or pass --root)") from None
+    except ValueError as e:
+        if str(e) == "file_too_large":
+            raise ToolError(f"the migration is larger than {max_bytes} bytes") from None
         raise ToolError(f"cannot read file safely: {e}") from None
-    try:
-        fst = os.fstat(fd)
-        if (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino) or not stat.S_ISREG(fst.st_mode):
-            raise ToolError("file changed during open")
-        if fst.st_size > max_bytes:
-            raise ToolError(f"the migration is larger than {max_bytes} bytes")
-        chunks: List[bytes] = []
-        total = 0
-        while total <= max_bytes:
-            chunk = os.read(fd, min(65536, max_bytes - total + 1))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-        if total > max_bytes:
-            raise ToolError(f"the migration is larger than {max_bytes} bytes")
-        return b"".join(chunks).decode("utf-8", errors="replace")
-    finally:
-        os.close(fd)
+    except OSError as e:
+        record_audit_event("denied_workspace_access", str(path), f"io_error:{type(e).__name__}")
+        raise ToolError(f"cannot read file safely: {e}") from None
+    return raw.decode("utf-8", errors="replace")
 
 
 def _dir(path: Any) -> str:
@@ -443,16 +558,52 @@ def _summary(res, findings) -> Dict[str, Any]:
         "root": res.root, "files_scanned": res.meta.get("files_scanned"), "score": res.score, "grade": res.grade,
         "scan_coverage": ((res.meta.get("coverage") or {}).get("summary") or {}).get("headline"),
         "counts": res.counts, "notes": res.meta.get("notes", []), "coverage": res.meta.get("coverage"),
+        "policy": {
+            "untrusted_mode": _is_untrusted(),
+            "config_trusted": not bool(res.meta.get("no_config")),
+            "config_disabled": list(res.meta.get("config_disabled") or []),
+            "disabled": list(res.meta.get("disabled") or []),
+            "excluded_files": int(res.meta.get("excluded_count") or 0),
+            "feedback_hidden": int(res.meta.get("feedback_hidden") or 0),
+            "feedback_demoted": dict(res.meta.get("feedback_demoted") or {}),
+        },
         "findings": [{k: f.to_dict()[k] for k in ("rule_id", "severity", "title", "file", "line", "message", "snippet", "why", "fix", "fingerprint")}
                      for f in findings[:MAX_FINDINGS]],
         "truncated": len(findings) > MAX_FINDINGS,
     }
 
 
-def _options(root: str, **overrides: Any):
-    """The project's own settings (auth helpers, exclusions, disabled rules), with the tool's overrides."""
+def _bool_flag(args: Optional[Dict[str, Any]], key: str) -> Optional[bool]:
+    if not args or key not in args or args[key] is None:
+        return None
+    if not isinstance(args[key], bool):
+        raise ToolError(f"{key} must be true or false")
+    return args[key]
+
+
+def _options(root: str, *, args: Optional[Dict[str, Any]] = None, **overrides: Any):
+    """Build scan Options; ignore repository config/feedback in untrusted mode or when no_config=True."""
     from .config import ConfigError, project_options
 
+    explicit_no_config = _bool_flag(args, "no_config")
+    if explicit_no_config is None and "no_config" in overrides:
+        explicit_no_config = bool(overrides.pop("no_config"))
+    else:
+        overrides.pop("no_config", None)
+    trust_repo = _bool_flag(args, "trust_repo_config")
+    if trust_repo is None and "trust_repo_config" in overrides:
+        trust_repo = bool(overrides.pop("trust_repo_config"))
+    else:
+        overrides.pop("trust_repo_config", None)
+
+    fail_closed = True if explicit_no_config is True else (
+        False if (trust_repo is True or explicit_no_config is False) else _is_untrusted()
+    )
+    if fail_closed:
+        from .scanner import Options
+
+        overrides.pop("feedback", None)
+        return Options(no_config=True, feedback=False, **overrides)
     try:
         return project_options(root, **overrides)
     except ConfigError as e:
@@ -485,7 +636,8 @@ def tool_scan_project(args: Dict[str, Any]) -> Dict[str, Any]:
             changes = changed(Path(root), staged=changes_arg == "staged", base=None if changes_arg == "staged" else changes_arg)
         except DiffError as e:
             raise ToolError(f"cannot compute changes: {e}") from None
-    res = scan(root, _options(root, offline=offline, external="none", min_severity=severity, changes=changes))
+    opts = _options(root, args=args, offline=offline, external="none", min_severity=severity, changes=changes)
+    res = scan(root, opts)
     return _summary(res, res.findings)
 
 
@@ -495,15 +647,13 @@ def tool_scan_file(args: Dict[str, Any]) -> Dict[str, Any]:
     file = args.get("file")
     if not isinstance(file, str) or not file:
         raise ToolError(f"not a file: {file}")
-    target = _check_allowed(Path(file))
-    if not target.is_file():
-        raise ToolError(f"not a file: {file}")
+    target = _check_confined_file(Path(file), must_exist=True)
     root = _check_allowed(_root_for(target, args.get("project")))
     try:
         rel = target.relative_to(root).as_posix()
     except ValueError:
         raise ToolError("the file is not inside the project") from None
-    res = scan(str(root), _options(str(root), offline=True, external="none"))
+    res = scan(str(root), _options(str(root), args=args, offline=True, external="none"))
     return _summary(res, [f for f in res.findings if f.file == rel])
 
 
@@ -511,7 +661,7 @@ def tool_list_routes(args: Dict[str, Any]) -> Dict[str, Any]:
     from .scanner import scan
 
     root = _dir(args.get("path"))
-    res = scan(root, _options(root, offline=True, external="none"))
+    res = scan(root, _options(root, args=args, offline=True, external="none"))
     return {"routes": [r.to_dict() for r in sorted(res.routes, key=lambda r: (r.file, r.line))]}
 
 
@@ -580,12 +730,14 @@ def tool_fix_prompt(args: Dict[str, Any]) -> Dict[str, Any]:
     fp = args.get("fingerprint")
     if not (isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)):
         raise ToolError("fingerprint must be 32 hex characters (from scan_project or scan_file)")
-    res = scan(root, _options(root, offline=True, external="none"))
+    res = scan(root, _options(root, args=args, offline=True, external="none"))
     f = next((x for x in res.findings if x.fingerprint == fp), None)
     if f is None:
         raise ToolError("no such finding in the current scan (already fixed, or the file changed)")
-    sf = Path(root) / f.file
-    text = sf.read_text(encoding="utf-8", errors="replace") if sf.is_file() else ""
+    try:
+        text = read_confined_bytes(Path(root), Path(f.file), 2_000_000).decode("utf-8", errors="replace")
+    except (OSError, PermissionError, ValueError):
+        text = ""
     e = explain.explain(f, text)
     lines = [f"Fix vibeaudit finding {f.rule_id} ({f.severity}) in {f.file}:{f.line}: {e.get('title', f.title)}.",
              f"Problem: {f.message}", f"Why it matters: {e.get('why', f.why)}", f"How to fix: {e.get('fix', f.fix)}"]
@@ -619,16 +771,16 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
     from .feedback import relative_path
 
     rel = relative_path(Path(root), file)
-    if Path(rel).is_absolute() or ".." in Path(rel).parts or not _check_allowed(Path(root) / rel).is_relative_to(Path(root).resolve()):
+    if Path(rel).is_absolute() or ".." in Path(rel).parts or not _check_confined_file(Path(root) / rel, must_exist=False).is_relative_to(Path(root).resolve()):
         raise ToolError("file must be inside the project")
-    res = scan(root, _options(root, offline=True, external="none", feedback=False))
+    res = scan(root, _options(root, args=args, offline=True, external="none", feedback=False))
     in_file = [f for f in res.findings if f.file == rel]
     fp = args.get("fingerprint")
     still = [f for f in in_file if f.fingerprint == fp] if fp else [f for f in in_file if f.rule_id == rule]
     new = [f for f in in_file if before and f.fingerprint not in before and f not in still]
     # the same rule newly reported in another file: the code was moved or wrapped, not fixed
     moved = [f for f in res.findings if before and f.file != rel and f.rule_id == rule and f.fingerprint not in before]
-    syntax = _syntax_error(Path(root) / rel)
+    syntax = _syntax_error(Path(root) / rel, root=Path(root), rel=Path(rel))
     fixed = not still and not new and not moved and not syntax
     verdict = ("the file no longer parses: " + syntax if syntax else
                "not fixed: the finding is still reported" if still else
@@ -643,19 +795,21 @@ def tool_validate_fix(args: Dict[str, Any]) -> Dict[str, Any]:
             "moved_to": [f.to_dict() for f in moved]}
 
 
-def _syntax_error(path: Path) -> str:
+def _syntax_error(path: Path, *, root: Optional[Path] = None, rel: Optional[Path] = None) -> str:
     """Parse Python and JSON with the standard library; other languages are left to the project's own build."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        if root is not None and rel is not None:
+            text = read_confined_bytes(root, rel, 2_000_000).decode("utf-8")
+        else:
+            text = read_bounded_bytes(path, 2_000_000).decode("utf-8")
+    except (OSError, PermissionError, ValueError, UnicodeDecodeError):
         return ""
     try:
         if path.suffix == ".py":
             import ast
             ast.parse(text, filename=path.name)
         elif path.suffix == ".json":
-            import json
-            json.loads(text)
+            loads_json(text)
     except SyntaxError as e:
         return f"{path.name} line {e.lineno}: {e.msg}"
     except ValueError as e:
@@ -682,12 +836,12 @@ def tool_auto_repair(args: Dict[str, Any]) -> Dict[str, Any]:
 
         if not Path(only).is_absolute() and not_relative(only):  # `C:\x` on POSIX is not a name inside the project
             raise ToolError("the file is not inside the project")
-        target = _check_allowed(Path(only) if Path(only).is_absolute() else Path(root) / only)
+        target = _check_confined_file(Path(only) if Path(only).is_absolute() else Path(root) / only, must_exist=True)
         try:
             only = target.relative_to(Path(root).resolve()).as_posix()
         except ValueError:
             raise ToolError("the file is not inside the project") from None
-    plan = fix.plan(root, rules, _options(root, offline=True, external="none"))
+    plan = fix.plan(root, rules, _options(root, args=args, offline=True, external="none"))
     if only is not None:
         plan.changes = [c for c in plan.changes if c.file == only]
         plan.skipped = [(f, r) for f, r in plan.skipped if f.file == only]
@@ -723,17 +877,13 @@ def tool_audit_current_file(args: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError(f"content must be a string of at most {MAX_CONTENT} characters")
     if not isinstance(file, str) or not file:
         raise ToolError(f"not a file: {file}")
-    target = _check_allowed(Path(file))
-    if content is None and not target.is_file():
-        raise ToolError(f"not a file: {file}")
-    if target.exists() and not target.is_file():
-        raise ToolError(f"not a file: {file}")
+    target = _check_confined_file(Path(file), must_exist=(content is None))
     root = _check_allowed(_root_for(target, args.get("project")))
     try:
         rel = target.relative_to(root).as_posix()
     except ValueError:
         raise ToolError("the file is not inside the project") from None
-    opts = _options(str(root), offline=True, external="none")
+    opts = _options(str(root), args=args, offline=True, external="none")
     w = _WATCHERS.pop(str(root), None)
     if w is None or w.opts != opts:  # a changed configuration file changes the options: start again
         w = Watcher(str(root), opts)
@@ -851,7 +1001,7 @@ def tool_regression_test(args: Dict[str, Any]) -> Dict[str, Any]:
     fp = args.get("fingerprint")
     if not (isinstance(fp, str) and re.fullmatch(r"[0-9a-f]{32}", fp)):
         raise ToolError("fingerprint must be 32 hex characters (from scan_project or scan_file)")
-    res = scan(root, _options(root, offline=True, external="none", min_severity="info", include_preview=True))
+    res = scan(root, _options(root, args=args, offline=True, external="none", min_severity="info", include_preview=True))
     f = next((x for x in res.findings if x.fingerprint == fp), None)
     if f is None:
         raise ToolError("no such finding in the current scan (already fixed, or the file changed)")
@@ -880,7 +1030,7 @@ def _map(args: Dict[str, Any], *names: str) -> Dict[str, Any]:
     budget = args.get("budget", mapview.DEFAULT_BUDGET)
     if not isinstance(budget, int) or isinstance(budget, bool) or not mapview.MIN_BUDGET <= budget <= mapview.MAX_BUDGET:
         raise ToolError(f"budget must be a whole number from {mapview.MIN_BUDGET} to {mapview.MAX_BUDGET}")
-    view = mapview.View(repomap.build(root, _options(root, offline=True, external="none")))
+    view = mapview.View(repomap.build(root, _options(root, args=args, offline=True, external="none")))
     if not names:
         return {"status": "found", "map": view.overview(budget)}
     words = [str(w) for w in wanted]
@@ -892,7 +1042,7 @@ def _map(args: Dict[str, Any], *names: str) -> Dict[str, Any]:
             raise ToolError("file must stay inside path")
         root_p = Path(root).resolve()
         cand = Path(raw_file) if Path(raw_file).is_absolute() else root_p / raw_file
-        resolved_file = _check_allowed(cand)
+        resolved_file = _check_confined_file(cand, must_exist=False)
         if not resolved_file.is_relative_to(root_p):
             raise ToolError("file must stay inside path")
         if Path(raw_file).is_absolute():
@@ -912,6 +1062,15 @@ HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
 }
 
 
+def _maybe_adopt_init_roots(params: Dict[str, Any]) -> None:
+    global _SESSION_ROOTS
+    if not _client_roots_allowed():
+        return
+    init_roots = _extract_init_roots(params)
+    if init_roots:
+        _SESSION_ROOTS = init_roots
+
+
 def handle(msg: Any) -> Optional[Dict[str, Any]]:
     """Process one JSON-RPC message; return the response, or None for notifications."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
@@ -929,12 +1088,10 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     if method == "initialize":
-        global _SESSION_ROOTS, _CLIENT_SUPPORTS_ROOTS
+        global _CLIENT_SUPPORTS_ROOTS
         caps = params.get("capabilities")
         _CLIENT_SUPPORTS_ROOTS = isinstance(caps, dict) and isinstance(caps.get("roots"), dict)
-        init_roots = _extract_init_roots(params)
-        if init_roots:
-            _SESSION_ROOTS = init_roots
+        _maybe_adopt_init_roots(params)
         wanted = params.get("protocolVersion")
         return ok({
             "protocolVersion": wanted if wanted in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0],
@@ -960,11 +1117,18 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
         t0 = time.perf_counter()
         audit_enabled = os.environ.get("VIBEAUDIT_MCP_AUDIT", "") in ("1", "true", "yes")
         try:
+            budget_s = float(os.environ.get("VIBEAUDIT_MCP_TOOL_TIMEOUT", "0") or 0)
+        except ValueError:
+            budget_s = 0.0
+        try:
             data = handler(args)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            if budget_s > 0 and elapsed_ms > budget_s * 1000.0:
+                record_audit_event("tool_budget_exceeded", str(name), f"{elapsed_ms}ms > {budget_s * 1000.0}ms")
             if audit_enabled:
                 sys.stderr.write(json.dumps({
                     "event": "mcp_tool_call", "tool": name, "status": "ok",
-                    "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    "duration_ms": elapsed_ms,
                 }) + "\n")
                 sys.stderr.flush()
             return ok({"content": [{"type": "text", "text": json.dumps(data, indent=2)}], "structuredContent": data, "isError": False})
@@ -984,7 +1148,7 @@ def handle(msg: Any) -> Optional[Dict[str, Any]]:
                 }) + "\n")
                 sys.stderr.flush()
             traceback.print_exc(file=sys.stderr)
-            return ok({"content": [{"type": "text", "text": f"internal error: {type(e).__name__}: {e}"}], "isError": True})
+            return ok({"content": [{"type": "text", "text": f"internal error: {type(e).__name__}: {str(e)[:300]}"}], "isError": True})
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
@@ -1043,9 +1207,9 @@ def _too_large(stdout: IO[str]) -> None:
 
 
 def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
-    """Query workspace roots via standard MCP server-to-client `roots/list` when client supports it."""
+    """Query workspace roots via standard MCP server-to-client `roots/list` when client roots are opted in."""
     global _SESSION_ROOTS, _NEXT_SERVER_REQ_ID
-    if _EXPLICIT_ROOTS is not None or os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip():
+    if not _client_roots_allowed() or _EXPLICIT_ROOTS is not None or os.environ.get("VIBEAUDIT_MCP_ROOTS", "").strip():
         return
     req_id = f"vibeaudit-roots-{_NEXT_SERVER_REQ_ID}"
     _NEXT_SERVER_REQ_ID += 1
@@ -1083,10 +1247,15 @@ def _request_client_roots(stdin: IO[str], stdout: IO[str]) -> None:
         _dispatch_line(text, stdout)
 
 
-def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None) -> int:
+def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None,
+          untrusted: bool = False, allow_client_roots: bool = False) -> int:
     try:
         if roots is not None:
             set_roots(roots)
+        if untrusted:
+            set_untrusted(True)
+        if allow_client_roots:
+            set_allow_client_roots(True)
         while True:
             raw_line = _read_message(stdin)
             if not raw_line:
@@ -1098,17 +1267,18 @@ def serve(stdin: IO[str], stdout: IO[str], *, roots: Optional[List[Path]] = None
             if not line:
                 continue
             notif = _dispatch_line(line, stdout)
-            if notif in ("notifications/initialized", "notifications/roots/list_changed") and _CLIENT_SUPPORTS_ROOTS:
+            if (notif in ("notifications/initialized", "notifications/roots/list_changed")
+                    and _CLIENT_SUPPORTS_ROOTS and _client_roots_allowed()):
                 _request_client_roots(stdin, stdout)
         return 0
     finally:
         reset_session()
 
 
-def main(roots: Optional[List[str]] = None) -> int:
+def main(roots: Optional[List[str]] = None, *, untrusted: bool = False, allow_client_roots: bool = False) -> int:
     os.environ.setdefault("NO_COLOR", "1")
     explicit = [Path(r) for r in roots] if roots else None
     for stream in (sys.stdin, sys.stdout):  # MCP is UTF-8 whatever the locale says, and one bad byte is not the end
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    return serve(sys.stdin, sys.stdout, roots=explicit)
+    return serve(sys.stdin, sys.stdout, roots=explicit, untrusted=untrusted, allow_client_roots=allow_client_roots)

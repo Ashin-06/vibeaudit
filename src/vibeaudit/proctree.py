@@ -44,6 +44,8 @@ class _Job:
         self.k32.TerminateJobObject.argtypes = [ptr, u32]
         self.k32.CloseHandle.argtypes = [ptr]
         self.handle = self.k32.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError("CreateJobObjectW failed")
         self.assigned = False
         # JOBOBJECT_EXTENDED_LIMIT_INFORMATION: LimitFlags is the DWORD after two 64-bit times
         info = ctypes.create_string_buffer(144 if ctypes.sizeof(ptr) == 8 else 112)
@@ -60,7 +62,8 @@ class _Job:
     def pids(self) -> Set[int]:
         n, word = 1024, ctypes.sizeof(ctypes.c_void_p)
         buf = ctypes.create_string_buffer(8 + n * word)
-        self.k32.QueryInformationJobObject(self.handle, 3, buf, len(buf), None)  # 3: JobObjectBasicProcessIdList
+        if not self.k32.QueryInformationJobObject(self.handle, 3, buf, len(buf), None):  # 3: JobObjectBasicProcessIdList
+            return set()
         count = min(n, struct.unpack_from("<I", buf, 4)[0])
         return set(struct.unpack_from(f"<{count}{'Q' if word == 8 else 'I'}", buf, 8))
 
@@ -80,16 +83,16 @@ def _linux_pids(pgid: int, marker: str) -> Set[int]:
             continue
         try:
             with open(f"/proc/{name}/stat", "rb") as fh:
-                state, _ppid, pgrp = fh.read().rpartition(b")")[2].split()[:3]
+                state, _ppid, pgrp = fh.read(65536).rpartition(b")")[2].split()[:3]
             if state in (b"Z", b"X"):
                 continue
             if int(pgrp) == pgid:
                 out.add(int(name))
                 continue
             with open(f"/proc/{name}/environ", "rb") as fh:
-                if want in fh.read().split(b"\0"):
+                if want in fh.read(1_048_576).split(b"\0"):
                     out.add(int(name))
-        except (OSError, ValueError):
+        except (OSError, ValueError, IndexError):
             continue
     return out
 
@@ -125,8 +128,10 @@ def _linux_connections(pids: Set[int]) -> Set[Endpoint]:
                     rows = [ln.split() for ln in fh.readlines()[1:]]
             except OSError:
                 continue
-            listening = {r[1].rpartition(":")[2] for r in rows if r[3] == "0A"}
+            listening = {r[1].rpartition(":")[2] for r in rows if len(r) >= 10 and r[3] == "0A"}
             for r in rows:
+                if len(r) < 10:
+                    continue
                 ip, _, port = r[2].rpartition(":")
                 if r[9] in inodes and int(port, 16) and r[1].rpartition(":")[2] not in listening:
                     out.add((_hex_ip(ip), int(port, 16)))
@@ -144,6 +149,8 @@ def _windows_connections(pids: Set[int]) -> Set[Endpoint]:
         if table(buf, ctypes.byref(size), False, int(family), 5, 0) != 0:
             continue  # the table grew between the two calls; the next poll reads it
         count, step = struct.unpack_from("<I", buf, 0)[0], struct.calcsize(row)
+        max_rows = max(0, (len(buf) - 4) // step)
+        count = min(count, max_rows)
         rows = []
         for i in range(count):
             v = struct.unpack_from(row, buf, 4 + i * step)
@@ -213,7 +220,7 @@ class Tree:
         if LINUX:
             return _linux_connections(self.pids())
         out = subprocess.run(["lsof", "-nP", "-iTCP", "-a", "-g", str(self.proc.pid), "-Fn"],  # noqa: S603, S607
-                             capture_output=True, text=True, timeout=5, check=False).stdout
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False).stdout
         return {(_plain(m.group(1)), int(m.group(2))) for m in LSOF_REMOTE.finditer(out)}
 
     def _signal(self, force: bool) -> None:
@@ -283,7 +290,7 @@ class ConnectionWatch:
             phase = self.phase
             try:
                 found = self.tree.connections()
-            except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
+            except (OSError, subprocess.SubprocessError, ValueError, AttributeError, struct.error) as e:
                 self.unavailable = f"not observable on this system ({type(e).__name__})"
                 return
             self.polls += 1

@@ -12,6 +12,7 @@ Settings, inline `vibeaudit: ignore` comments, the baseline and feedback apply a
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import re
 import subprocess
@@ -22,8 +23,9 @@ from typing import Dict, List, Optional, Set, Tuple
 from .files import (BINARY_EXTS, LOCKFILES, SKIP_DIRS, SourceFile, _generated, _matches,
                     read_ignore_file)
 from .guard import GUARD
-from .model import SEVERITIES, SUPPRESS, TEST_FILE_RULES, Finding, at_least
-from .store import loads_json
+from .model import SEVERITIES, TEST_FILE_RULES, Finding, at_least, parse_suppression_meta
+from .report import printable
+from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, run_git, verify_confined_path
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 Staged = Dict[str, Tuple[str, Set[int]]]  # rel -> (staged text, added line numbers)
@@ -36,10 +38,11 @@ class HookError(Exception):
 def staged(root: Path) -> Staged:
     """Every added, copied, modified or renamed file in the index: its staged text and the added lines."""
     try:
-        out = subprocess.run(  # noqa: S603 - fixed git diff invocation
-            ["git", "-c", "core.quotePath=false", "-C", str(root), "diff", "--cached", "--no-color", "--no-ext-diff",  # noqa: S607
-             "--no-prefix", "--relative", "--diff-filter=ACMR", "-U2147483647"],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
+        out = run_git(
+            ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-prefix", "--relative", "--diff-filter=ACMR", "-U2147483647"],
+            repo=root,
+            timeout=120,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         raise HookError(f"git is not available: {e}") from None
     if out.returncode != 0:
@@ -97,6 +100,10 @@ class StagedProject:
                 for name in ("production.py", "prod.py", "live.py"):
                     rel = folder + name
                     if rel not in known and (root / rel).is_file():
+                        try:
+                            verify_confined_path(root, Path(rel), must_be_file=True)
+                        except (OSError, PermissionError):
+                            continue
                         self.files.append(SourceFile(root, rel))
                         known.add(rel)
         self._by_rel = {f.rel: f for f in self.files}
@@ -115,7 +122,7 @@ def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
     from .rules import RULES
     from .secretscan import SecretScanner
 
-    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore") + ["vibeaudit-report*"]
+    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore", root) + ["vibeaudit-report*"]
     sfs = []
     for rel, (text, _added) in sorted(changes.items()):
         if not _skipped(rel, excludes):
@@ -154,10 +161,22 @@ def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
     return sorted((f for f in out if f.fingerprint not in hidden), key=lambda f: (f.file, f.line, f.rule_id))
 
 
+def _is_expired_date(expires: str) -> bool:
+    try:
+        return dt.date.fromisoformat(expires) < dt.date.today()
+    except ValueError:
+        return True
+
+
 def _suppressed(sf: SourceFile, f: Finding) -> bool:
     for ln in (f.line, f.line - 1):
-        m = SUPPRESS.search(sf.line(ln))
-        if m and (not m.group(1) or f.rule_id.upper() in {x.strip().upper() for x in m.group(1).split(",")}):
+        parsed = parse_suppression_meta(sf.line(ln), (sf.line(ln + 1), sf.line(ln - 1)))
+        if parsed is None:
+            continue
+        rules, _reason, expires = parsed
+        if rules == "*" or (isinstance(rules, (set, frozenset)) and f.rule_id.upper() in rules):
+            if expires is not None and _is_expired_date(expires):
+                return False
             return True
     return False
 
@@ -169,9 +188,11 @@ def _known(root: Path, cfg: dict) -> Set[str]:
     hidden = set(false_positives(root))
     if cfg.get("baseline"):
         try:
-            data = loads_json((root / str(cfg["baseline"])).read_text(encoding="utf-8"))
-            hidden |= {f["fingerprint"] for f in data.get("findings", []) if isinstance(f, dict) and "fingerprint" in f}
-        except (OSError, ValueError, AttributeError, TypeError):
+            raw = read_confined_bytes(root, Path(str(cfg["baseline"])), MAX_JSON_FILE_BYTES)
+            data = loads_json(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                hidden |= {f["fingerprint"] for f in data.get("findings", []) if isinstance(f, dict) and "fingerprint" in f}
+        except (OSError, PermissionError, ValueError, AttributeError, TypeError):
             pass
     return hidden
 
@@ -196,7 +217,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     findings = check(root, changes, cfg)
     fail_on = a.fail_on or str(cfg.get("fail_on", "high"))
     for f in findings:
-        print(f"{f.file}:{f.line}: {f.severity} {f.rule_id} {f.title}: {f.message}")
+        print(f"{printable(f.file)}:{f.line}: {f.severity} {f.rule_id} {printable(f.title)}: {printable(f.message)}")
     # severe preview rules (injection, XSS, committed secrets) still block, as in `vibeaudit scan`
     blocking = [f for f in findings if fail_on != "none" and (not f.preview or f.gates_in_preview) and at_least(f.severity, fail_on)]
     if findings:

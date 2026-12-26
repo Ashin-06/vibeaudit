@@ -48,6 +48,10 @@ ADMIN_ROUTE = re.compile(r"(?i)/admin\b|/feature[-_]?(?:flags?|toggles?)\b|/flag
 # setting; `/accounts/toggle-enabled` and `/toggles` are switches
 OWN_TOGGLE = re.compile(r"(?i)\{[^}\n]{0,200}\}[^\n]{0,500}/toggles?\b"
                         r"|/(?:preferences|profile|me|my[-_]\w{1,40}|account)/(?:[^/\n]{1,100}/){0,8}toggle")
+CONTENT_FLAG = re.compile(
+    r"(?i)/(?:stories|story|posts?|comments?|replies|messages?|reviews?|questions?|answers?|issues?|threads?|topics?"
+    r"|items?|users?|profiles?|photos?|videos?|media|articles?|entries|listings?)/[^/\n]+/flag\b"
+)
 ROLE_CHECK = re.compile(
     r"(?i)admin|\brole|is_?staff|is_?superuser|superuser|permission|\bcan\s*\(|authori[sz]e|ability|polic(?:y|ies)|has_?perm"
     r"|requireRole|require_role|is_?owner|isOwner|owner_?only|staff_?member_required|user_passes_test|\bscopes?\b|\bclaims?\b")
@@ -72,6 +76,20 @@ RETURN_SECRET = re.compile(r"\breturn\b[^;\n]{0,200}?\bprocess\.env\.(?!NEXT_PUB
 INLINE_ACTION = re.compile(r"""\b(?:async\s+function\s+\w+\s*\([^)]{0,200}\)|=\s*async\s*\([^)]{0,200}\)\s*=>)\s*\{\s*['"]use server['"]""")
 
 
+def _is_admin_or_flag_route(path: str) -> bool:
+    admin = ADMIN_ROUTE.search(path)
+    if not admin:
+        return False
+    matched = admin.group(0).lower()
+    if "feature" in matched:
+        return True
+    if "toggle" in matched and OWN_TOGGLE.search(path):
+        return False
+    if "flag" in matched and CONTENT_FLAG.search(path):
+        return False
+    return True
+
+
 def run(project: Project, routes: List[Route], add: Add) -> None:
     files = [f for f in project.files if f.text is not None and not f.is_test and not f.is_example]
     GUARD.run("<project>", "password changes", _password_changes, project, routes, add)
@@ -79,10 +97,7 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     # no roles anywhere in the code: every signed-in user is the admin, so there is no role to check
     roles = any(H.ANY_ROLE.search(f.text or "") for f in files if f.kind in ("py", "js", "html") or f.rel.endswith(CODE_EXTS))
     for r in routes:
-        admin = ADMIN_ROUTE.search(r.path)
-        if admin and "toggle" in admin.group(0).lower() and not re.search(r"(?i)feature", admin.group(0)) and OWN_TOGGLE.search(r.path):
-            admin = None
-        if roles and admin and r.has_auth and not ROLE_CHECK.search(r.body) \
+        if roles and _is_admin_or_flag_route(r.path) and r.has_auth and not ROLE_CHECK.search(r.body) \
                 and set(m.upper() for m in r.methods) & {"POST", "PUT", "PATCH", "DELETE"}:
             add(r.file, r.line, "AUTH017", f"{r.path} changes admin or feature-flag state, and any signed-in user can call it: "
                                            "nothing checks a role.")

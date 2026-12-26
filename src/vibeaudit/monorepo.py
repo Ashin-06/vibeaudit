@@ -70,7 +70,7 @@ def scan(root: str, opts) -> Result:
         res.meta["notes"] = list(res.meta.get("notes", [])) + ["Monorepo mode: no package folders found; scanned as one project."]
         res.meta["packages"] = []
         return res
-    outer = list(opts.excludes) + ([] if opts.no_config else read_ignore_file(base / ".vibeauditignore"))
+    outer = list(opts.excludes) + ([] if opts.no_config else read_ignore_file(base / ".vibeauditignore", base))
     # each unit alone: the filters that need the whole repository's paths run once, after merging
     sub = dataclasses.replace(opts, baseline=None, changes=None, feedback=False, llm=None, llm_review=False)
     whole = scanner.scan(root, sub)
@@ -158,7 +158,7 @@ def scan(root: str, opts) -> Result:
     for a in attack_graph.get("associations") or []:
         if a.get("file"):
             a["package"] = unit_of(a["file"], units) or "."
-    first = next(iter(metas.values()))
+    first = _first_meta(metas)
     meta = dict(first)
     for drop in ("single_file", "suppressions", "expired_suppressions", "external_configs_detected"):
         meta.pop(drop, None)
@@ -200,6 +200,29 @@ def scan(root: str, opts) -> Result:
         if res.score is not None:
             meta["score_delta"] = res.score - baseline_score
     return res
+
+
+def _first_meta(metas: Dict[str, dict]) -> dict:
+    if metas:
+        return next(iter(metas.values()))
+    return {
+        "score_model": "diminishing-v2",
+        "stack": [],
+        "languages": {},
+        "parser_modes": {},
+        "external_tools": [],
+        "offline": False,
+        "notes": [],
+        "routes_found": 0,
+        "git": False,
+        "skipped": [],
+        "internal_errors": [],
+        "include_preview": False,
+        "no_config": False,
+        "gate_severe_preview": True,
+        "disabled": [],
+        "config_disabled": [],
+    }
 
 
 def _prefix_evidence(ev: Any, prefix: str) -> Any:

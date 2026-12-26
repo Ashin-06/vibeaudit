@@ -41,7 +41,7 @@ jobs:
             echo "healthy"; exit 0
           fi
           cat "$RUNNER_TEMP/problems.txt"
-          echo "reason=$kind run $RUN_ID: $(head -c 300 "$RUNNER_TEMP/problems.txt" | tr '\n' ';')" >> "$GITHUB_OUTPUT"
+          echo "reason=$kind run $RUN_ID: $(head -c 300 "$RUNNER_TEMP/problems.txt" | tr '\r\n' ' ;')" >> "$GITHUB_OUTPUT"
       - name: Hold and roll back
         if: steps.health.outputs.reason != ''
         env:
@@ -52,6 +52,7 @@ jobs:
           python tools/feed_channel.py hold "$RUNNER_TEMP/fb" --reason "$REASON"
           bash tools/feed_branch.sh push "$RUNNER_TEMP/fb" "Hold the threat feed"
           if ref=$(python tools/feed_channel.py rollback-ref "$RUNNER_TEMP/fb"); then
+            [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::invalid rollback ref: $ref"; exit 1; }
             gh workflow run feed.yml --ref main -f rollback_ref="$ref"
             echo "::warning::threat feed held and rolled back to the data of $ref: $REASON"
           else

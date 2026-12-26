@@ -13,10 +13,19 @@ MIGRATION = re.compile(r"(?i)(?:^|/)(?:migrations?|migrate|db/migrate|alembic|ve
 # migrations that run inside one transaction, where CREATE INDEX CONCURRENTLY is not allowed
 TRANSACTIONAL_RUNNER = re.compile(r"(?i)(?:^|/)(?:supabase/migrations|prisma/migrations)/")
 POSTGRES_HINT = re.compile(r"(?i)\b(?:postgres(?:ql)?|psycopg2?|asyncpg|supabase|pg_\w+|jsonb|serial|bigserial|timestamptz|uuid_generate_v4|gen_random_uuid)\b")
+OTHER_DIALECT = re.compile(r"(?i)mysql|maria|sqlite|(?:^|[/_.-])h2(?:[/_.-]|$)|mssql|sqlserver|oracle")
+OTHER_DIALECT_SQL = re.compile(
+    r"(?i)\bengine\s*=|\bauto_increment\b|\bautoincrement\b|\bpragma\b|`\w+`|\bidentity\s*\(\s*1|\bunsigned\b|\btinyint\b"
+)
 CREATE_TABLE = re.compile(r"(?i)\bcreate\s+(?:(?:temp|temporary|unlogged)\s+)?table\s+(?:if\s+not\s+exists\s+)?((?:\"?\w+\"?\.)?\"?\w+\"?)")
 CREATE_INDEX = re.compile(
     r"(?i)\bcreate\s+(?:unique\s+)?index\s+(concurrently\s+)?(?:if\s+not\s+exists\s+)?(?:\"?\w+\"?\s+)?on\s+(?:only\s+)?"
-    r"((?:\"?\w+\"?\.)?\"?\w+\"?)\s*(?:using\s+\w+\s*)?\(\s*\"?(\w+)")
+    r"((?:\"?\w+\"?\.)?\"?\w+\"?)\s*(?:using\s+\w+\s*)?\(\s*\(*\s*\"?(\w+)\"?")
+ALTER_INDEX_ADD = re.compile(
+    r"(?i)\balter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?((?:\"?\w+\"?\.)?\"?\w+\"?)\s+add\s+"
+    r"(?:constraint\s+\"?\w+\"?\s+)?(?:primary\s+key|unique)\s*\(\s*\"?(\w+)\"?"
+)
+EXPLICIT_TX = re.compile(r"(?i)\bbegin(?:\s+transaction)?\s*;[\s\S]*\bcommit(?:\s+transaction)?\s*;")
 # a column definition with an inline foreign key: `user_id uuid references users(id)`
 INLINE_FK = re.compile(r"(?im)^[ \t]*(?!(?:constraint|foreign|primary|unique|check|add|alter)\b)\"?(\w+)\"?[ \t]+[\w ()]{1,60}?\breferences\b[ \t]+((?:\"?\w+\"?\.)?\"?\w+\"?)")
 TABLE_FK = re.compile(r"(?i)\bforeign\s+key\s*\(\s*\"?(\w+)\"?\s*\)\s*references\s+((?:\"?\w+\"?\.)?\"?\w+\"?)")
@@ -63,12 +72,20 @@ def _sql_checks(project: Project, files: List[SourceFile], add: Add) -> None:
     if not POSTGRES_HINT.search(hints) and not any("supabase" in f.rel for f in files):
         return  # MySQL indexes foreign keys by itself, and SQLite has no lock problem to speak of
     cleaned: Dict[str, str] = {f.rel: _blank_comments(f.text or "") for f in files}
+    pg_files = [
+        f for f in files
+        if not OTHER_DIALECT.search(f.rel) and not OTHER_DIALECT_SQL.search(cleaned[f.rel])
+    ]
+    if not pg_files:
+        return
     indexed: Set[Tuple[str, str]] = set()
     created_in: Dict[str, str] = {}
-    for f in files:
+    for f in pg_files:
         text = cleaned[f.rel]
         for m in finditer(CREATE_INDEX, text):
             indexed.add((_norm(m.group(2)), m.group(3).lower()))
+        for m in finditer(ALTER_INDEX_ADD, text):
+            indexed.add((_norm(m.group(1)), m.group(2).lower()))
         for m in finditer(r"(?i)\b(?:primary\s+key|unique)\s*\(\s*\"?(\w+)", text):
             table = _table_before(text, m.start())
             if table:
@@ -76,10 +93,12 @@ def _sql_checks(project: Project, files: List[SourceFile], add: Add) -> None:
         for m in finditer(CREATE_TABLE, text):
             created_in.setdefault(_norm(m.group(1)), f.rel)
     # DATA011: CREATE INDEX on a table that already existed, in a migration that can use CONCURRENTLY
-    for f in files:
+    for f in pg_files:
         if not MIGRATION.search(f.rel) or TRANSACTIONAL_RUNNER.search(f.rel):
             continue
         text = cleaned[f.rel]
+        if EXPLICIT_TX.search(text):
+            continue  # Postgres forbids CREATE INDEX CONCURRENTLY inside an explicit BEGIN...COMMIT transaction
         here = {_norm(m.group(1)) for m in CREATE_TABLE.finditer(text)}
         for m in finditer(CREATE_INDEX, text):
             table = _norm(m.group(2))
@@ -87,7 +106,7 @@ def _sql_checks(project: Project, files: List[SourceFile], add: Add) -> None:
                 add(f, f.line_at(m.start()), "DATA011",
                     f"CREATE INDEX on existing table `{table}` without CONCURRENTLY blocks writes to it until the index is built.")
     # DATA012: a foreign key column with no index that starts with it
-    for f in files:
+    for f in pg_files:
         text = cleaned[f.rel]
         fks: List[Tuple[str, str, int]] = []
         for m in finditer(INLINE_FK, text):

@@ -503,6 +503,71 @@ def test_trust004_fail_closed_production_guard_downgrades_to_low(tmp_path):
     assert got == [("TRUST004", "low")]
 
 
+def test_trust004_broadened_fail_closed_variants(tmp_path):
+    strict_code = '''import os
+import secrets
+
+if not is_dev:
+    if not os.environ.get("JWT_SIGNING_SECRET"):
+        raise RuntimeError("missing JWT_SIGNING_SECRET")
+
+JWT_SIGNING_SECRET = os.environ.get("JWT_SIGNING_SECRET") or secrets.token_hex(32)
+'''
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a/cfg.py").write_text(strict_code, encoding="utf-8")
+    res_a = scan(str(tmp_path / "a"), Options(offline=True, external="none", min_severity="info", cache=False))
+    assert [(f.rule_id, f.severity) for f in res_a.findings if f.rule_id == "TRUST004"] == [("TRUST004", "low")]
+
+    collection_code = '''import os
+import secrets
+
+REQUIRED_PROD_VARS = ("SIGNING_KEY", "AUTH_HMAC")
+if env not in ("dev", "development"):
+    for name in REQUIRED_PROD_VARS:
+        if not os.environ.get(name):
+            raise SystemExit(name)
+
+SIGNING_KEY = os.environ.get("SIGNING_KEY") or secrets.token_hex(32)
+'''
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/cfg.py").write_text(collection_code, encoding="utf-8")
+    res_b = scan(str(tmp_path / "b"), Options(offline=True, external="none", min_severity="info", cache=False))
+    assert [(f.rule_id, f.severity) for f in res_b.findings if f.rule_id == "TRUST004"] == [("TRUST004", "low")]
+
+
+def test_trust003_vs04_header_and_bare_param_variants(tmp_path):
+    hdr_app = '''from fastapi import FastAPI, Request
+app = FastAPI()
+
+
+@app.post("/api/analyze")
+def analyze(request: Request):
+    return pipeline.route(request.headers.get("X-Channel"))
+'''
+    param_app = '''from fastapi import FastAPI
+app = FastAPI()
+
+
+@app.post("/api/analyze")
+def analyze(source_channel: str = "direct_mic"):
+    return pipeline.evaluate(source_channel)
+'''
+    log_only_app = '''import logging
+from fastapi import FastAPI
+logger = logging.getLogger(__name__)
+app = FastAPI()
+
+
+@app.post("/api/analyze")
+def analyze(source_channel: str = "direct_mic"):
+    logger.info("channel=%s", source_channel)
+    return {"ok": True}
+'''
+    assert found(tmp_path / "hdr", {"app/main.py": hdr_app}, ("TRUST003",)) == [("app/main.py", 7, "TRUST003")]
+    assert found(tmp_path / "param", {"app/main.py": param_app}, ("TRUST003",)) == [("app/main.py", 7, "TRUST003")]
+    assert found(tmp_path / "log", {"app/main.py": log_only_app}, ("TRUST003",)) == []
+
+
 def test_voice_fixed_commit_gate():
     sys.path.insert(0, str(ROOT / "tools"))
     import voice_recall

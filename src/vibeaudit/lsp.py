@@ -29,8 +29,16 @@ from .store import loads_json
 
 MAX_MESSAGE = 32 * 1024 * 1024  # bytes in one JSON-RPC message
 MAX_HEADER = 8192
+MAX_OPEN_DOCS = 500
+MAX_TOTAL_DOC_BYTES = 64 * 1024 * 1024
+MAX_INBOX_SIZE = 256
 DEBOUNCE = 0.25  # seconds without edits before a re-scan
 SEVERITY = {"critical": 1, "high": 1, "medium": 2, "low": 3, "info": 4}  # Error, Warning, Information, Hint
+
+
+def _is_remote_path(text: str) -> bool:
+    """True for UNC, device, //host, or NUL paths that could trigger remote auth or invalid resolution."""
+    return "\x00" in text or text.replace("\\", "/").startswith("//")
 
 
 class ProtocolError(Exception):
@@ -90,6 +98,7 @@ class Server:
         self.root: Optional[Path] = None
         self.watcher: Any = None
         self.docs: Dict[str, str] = {}  # rel -> buffer text of open documents
+        self._doc_bytes: Dict[str, int] = {}  # rel -> UTF-8 byte length of open buffer
         self.uris: Dict[str, str] = {}  # rel -> the URI the client used
         self.published: Dict[str, List[dict]] = {}
         self.findings: Dict[str, list] = {}  # rel -> findings of the last scan
@@ -104,13 +113,16 @@ class Server:
 
     def rel_of(self, uri: Any) -> Optional[str]:
         """The workspace-relative path of a file: URI inside the root, else None (never a path outside it)."""
-        if self.root is None or not isinstance(uri, str) or not uri.startswith("file:"):
+        if self.root is None or not isinstance(uri, str) or "\x00" in uri or not uri.startswith("file:"):
             return None
         parsed = urllib.parse.urlparse(uri)
         if parsed.netloc not in ("", "localhost"):
             return None  # UNC and remote hosts are not workspace files
         try:
-            path = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
+            raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+            if _is_remote_path(raw_path):
+                return None
+            path = Path(raw_path).resolve()
             rel = path.relative_to(self.root)
         except (ValueError, OSError):
             return None
@@ -147,17 +159,47 @@ class Server:
 
     def line_text(self, rel: str, n: int) -> str:
         sf = self.watcher.project.get(rel) if self.watcher else None
-        return sf.line(n) if sf is not None else ""
+        if sf is not None:
+            return sf.line(n)
+        doc = self.docs.get(rel)
+        if doc is not None and n >= 1:
+            lines = doc.split("\n")
+            if n <= len(lines):
+                return lines[n - 1]
+        return ""
 
     def diagnostic(self, rel: str, f) -> dict:
+        from .model import flow_trace
+
         line = max(f.line, 1) - 1
         text = self.line_text(rel, f.line) if f.line else ""
         start = len(text) - len(text.lstrip())
-        d = {"range": {"start": {"line": line, "character": utf16_col(text, start)},
-                       "end": {"line": line, "character": utf16_col(text, len(text))}},
-             "severity": SEVERITY.get(f.severity, 2), "code": f.rule_id, "source": "vibeaudit",
-             "message": f"{f.title}: {f.message}" + (" (preview)" if f.preview else "") + (f"\nFix: {f.fix}" if f.fix else ""),
-             "data": {"fingerprint": f.fingerprint}}
+        d: Dict[str, Any] = {
+            "range": {"start": {"line": line, "character": utf16_col(text, start)},
+                      "end": {"line": line, "character": utf16_col(text, len(text))}},
+            "severity": SEVERITY.get(f.severity, 2), "code": f.rule_id, "source": "vibeaudit",
+            "message": f"{f.title}: {f.message}" + (" (preview)" if f.preview else "") + (f"\nFix: {f.fix}" if f.fix else ""),
+            "data": {"fingerprint": f.fingerprint},
+        }
+        steps = [t for t in flow_trace(f.evidence) if t.get("file") and t.get("line")]
+        if len(steps) >= 2 and self.root is not None:
+            related: List[dict] = []
+            for t in steps:
+                sfile = str(t["file"])
+                sline = max(int(t["line"]), 1) - 1
+                stext = self.line_text(sfile, int(t["line"]))
+                sstart = len(stext) - len(stext.lstrip())
+                kind = str(t.get("kind") or "step")
+                note = str(t.get("note") or kind)
+                related.append({
+                    "location": {
+                        "uri": self.uri_of(sfile),
+                        "range": {"start": {"line": sline, "character": utf16_col(stext, sstart)},
+                                  "end": {"line": sline, "character": utf16_col(stext, len(stext))}},
+                    },
+                    "message": f"{kind}: {note}",
+                })
+            d["relatedInformation"] = related
         return d
 
     # ------------------------------------------------------------ code actions
@@ -240,15 +282,16 @@ class Server:
         return NotImplemented
 
     def hover(self, params: dict) -> Optional[dict]:
-        """Show discovered route metadata and auth_evidence on hover over a route line."""
+        """Show finding details/flow and discovered route metadata on hover."""
         rel = self.rel_of((params.get("textDocument") or {}).get("uri"))
-        if rel is None or self.watcher is None:
+        if rel is None:
             return None
         try:
             line = int((params.get("position") or {})["line"]) + 1
         except (KeyError, TypeError, ValueError):
             return None
-        routes = [r for r in getattr(self.watcher, "routes", []) if r.file == rel and r.line - 1 <= line <= r.line + 1]
+        all_routes = getattr(self.watcher, "routes", []) if self.watcher is not None else []
+        routes = [r for r in all_routes if r.file == rel and r.line - 1 <= line <= r.line + 1]
         parts = self._finding_hover(rel, line)
         if not routes and not parts:
             return None
@@ -264,37 +307,58 @@ class Server:
         return {"contents": {"kind": "markdown", "value": "\n\n".join(parts)}}
 
     def _finding_hover(self, rel: str, line: int) -> List[str]:
-        """Markdown for findings on this line: what, how to fix, and the data flow from source to sink."""
+        """Markdown for findings on this line: what, confidence/taxonomy, how to fix, and source-to-sink data flow."""
         from . import explain
 
         here = [f for f in self.findings.get(rel, []) if f.line == line]
-        if not here or self.watcher is None:
+        if not here:
             return []
-        sf = self.watcher.project._by_rel.get(rel)
-        text = sf.text if sf is not None and sf.text is not None else ""
+        sf = self.watcher.project._by_rel.get(rel) if self.watcher is not None else None
+        text = sf.text if sf is not None and sf.text is not None else self.docs.get(rel, "")
         out = []
         for f in here[:3]:
             e = explain.explain(f, text)
-            md = [f"**vibeaudit {f.rule_id}** ({f.severity}): {e.get('title', '')}", "", f.message, "", f"*Fix:* {e.get('fix', '')}"]
+            tags = [t for t in (getattr(f, "cwe", ""), getattr(f, "owasp", ""), getattr(f, "asi", "")) if t]
+            meta_bits = [f.severity, f"confidence: {getattr(f, 'confidence', 'high')}"] + tags
+            md = [f"**vibeaudit {f.rule_id}** ({', '.join(meta_bits)}): {e.get('title', '')}", "", f.message, "",
+                  f"*Fix:* {e.get('fix', '')}"]
             if e.get("flow"):
                 md += ["", "*Data flow:*"] + [f"{i}. line {s['line']}: `{s['code'].strip()[:80]}`" + (f" ({s['note']})" if s.get("note") else "")
                                               for i, s in enumerate(e["flow"], 1)]
             out.append("\n".join(md))
         return out
 
-    def initialize(self, params: dict) -> dict:
-        from .watch import Watcher, main_options
-
+    def _safe_init_root(self, params: dict) -> Optional[Path]:
         folders = params.get("workspaceFolders")
         uri = (folders[0].get("uri") if isinstance(folders, list) and folders and isinstance(folders[0], dict)
                else params.get("rootUri"))
-        path = None
+        raw_path: Optional[str] = None
         if isinstance(uri, str) and uri.startswith("file:"):
-            path = Path(urllib.request.url2pathname(urllib.parse.unquote(urllib.parse.urlparse(uri).path)))
+            if "\x00" in uri:
+                return None
+            try:
+                parsed = urllib.parse.urlparse(uri)
+                if parsed.netloc not in ("", "localhost"):
+                    return None
+                raw_path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+            except (OSError, ValueError):
+                return None
         elif isinstance(params.get("rootPath"), str):
-            path = Path(params["rootPath"])
-        if path is not None and path.is_dir():
-            self.root = path.resolve()
+            raw_path = params["rootPath"]
+        if not raw_path or _is_remote_path(raw_path):
+            return None
+        try:
+            path = Path(raw_path)
+            return path.resolve() if path.is_dir() else None
+        except (OSError, ValueError):
+            return None
+
+    def initialize(self, params: dict) -> dict:
+        from .watch import Watcher, main_options
+
+        resolved_root = self._safe_init_root(params)
+        if resolved_root is not None:
+            self.root = resolved_root
             try:
                 options = functools.partial(main_options, str(self.root), None, [], None)
                 self.watcher = Watcher(str(self.root), options(), options)
@@ -307,6 +371,25 @@ class Server:
                                  "hoverProvider": True},
                 "serverInfo": {"name": "vibeaudit", "version": __version__}}
 
+    def _store_doc(self, rel: str, text: str) -> bool:
+        if len(text) > MAX_MESSAGE:
+            self.log(f"ignored oversized buffer update for {rel}")
+            return False
+        size_bytes = len(text.encode("utf-8", "ignore"))
+        if size_bytes > MAX_MESSAGE:
+            self.log(f"ignored oversized buffer update for {rel}")
+            return False
+        if rel not in self.docs and len(self.docs) >= MAX_OPEN_DOCS:
+            self.log(f"ignored buffer for {rel}: too many open documents ({MAX_OPEN_DOCS})")
+            return False
+        used = sum(v for k, v in self._doc_bytes.items() if k != rel)
+        if used + size_bytes > MAX_TOTAL_DOC_BYTES:
+            self.log(f"ignored buffer for {rel}: total open document buffer limit reached")
+            return False
+        self.docs[rel] = text
+        self._doc_bytes[rel] = size_bytes
+        return True
+
     def document(self, method: str, params: dict) -> None:
         doc = params.get("textDocument") or {}
         rel = self.rel_of(doc.get("uri"))
@@ -315,15 +398,16 @@ class Server:
         self.uris[rel] = doc["uri"]
         if method == "textDocument/didOpen":
             text = doc.get("text")
-            if isinstance(text, str) and len(text) <= MAX_MESSAGE:
-                self.docs[rel] = text
+            if isinstance(text, str):
+                self._store_doc(rel, text)
         elif method == "textDocument/didChange":
             changes = params.get("contentChanges")
             if isinstance(changes, list) and changes and isinstance(changes[-1], dict) and isinstance(changes[-1].get("text"), str) \
                     and "range" not in changes[-1]:
-                self.docs[rel] = changes[-1]["text"]  # full sync: the last change is the whole document
+                self._store_doc(rel, changes[-1]["text"])  # full sync: the last change is the whole document
         elif method == "textDocument/didClose":
             self.docs.pop(rel, None)
+            self._doc_bytes.pop(rel, None)
         self.dirty = True
         return None
 
@@ -342,7 +426,7 @@ def text_edits(before: str, after: str) -> List[dict]:
 
 def serve(stdin: IO[bytes], stdout: IO[bytes], log: Callable[[str], None] = lambda s: None) -> int:
     server = Server(stdout, log)
-    inbox: "queue.Queue[Optional[dict]]" = queue.Queue()
+    inbox: "queue.Queue[Optional[dict]]" = queue.Queue(maxsize=MAX_INBOX_SIZE)
 
     def reader() -> None:
         while True:

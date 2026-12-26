@@ -68,7 +68,9 @@ def render() -> str:
            "(see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out "
            "findings, and the catalogue says how far each one is.", "",
            f"{sum(1 for r in RULES.values() if confidence(r.id)['evidence'] == 'legacy-evidence')} of the "
-           f"{sum(1 for r in RULES.values() if r.maturity == 'stable')} stable rules have legacy evidence.", "",
+           f"{sum(1 for r in RULES.values() if r.maturity == 'stable')} stable rules "
+           f"({sum(1 for r in RULES.values() if r.maturity == 'stable' and r.category != 'llm-review')} static + "
+           f"{sum(1 for r in RULES.values() if r.maturity == 'stable' and r.category == 'llm-review')} LLM review) have legacy evidence.", "",
            f"{sum(r.preview for r in RULES.values())} rules are experimental or in preview: they are reported but do not count toward "
            "`--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` "
            "(injection-class bugs), which count unless you pass `--no-gate-severe-preview`. "

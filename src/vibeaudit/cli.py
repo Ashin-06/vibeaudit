@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shlex
 import sys
 import urllib.parse
-from typing import List, Optional
+from typing import Any, List, Optional, Tuple
 
 from pathlib import Path
 
@@ -15,8 +16,45 @@ from . import __version__, compliance
 from .config import ConfigError
 from .config import load as load_config
 from .model import SEVERITIES, at_least
-from .report import EXTENSIONS, RENDERERS, Result, render_text, write_report
+from .report import EXTENSIONS, RENDERERS, Result, printable, render_text, write_report
 from .rules import CATEGORIES, RULES, confidence, known_limitations
+from .store import loads_json, read_bounded_bytes, read_confined_bytes, verify_confined_path, write_atomic
+
+
+def _md_cell(s: object) -> str:
+    return printable(str(s)).replace("|", "\\|").replace("`", "'")
+
+
+def _parse_positive_float(raw: Any, flag: str) -> Optional[float]:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        print(f"vibeaudit: {flag} must be a positive number of seconds", file=sys.stderr)
+        return None
+    val = float(raw)
+    if not math.isfinite(val) or val <= 0:
+        print(f"vibeaudit: {flag} must be a positive number of seconds", file=sys.stderr)
+        return None
+    return val
+
+
+def _write_output(path: str, content: str | bytes) -> None:
+    data = content if isinstance(content, bytes) else content.replace("\r\n", "\n").encode("utf-8")
+    if not write_atomic(Path(path), data, respect_umask=True):
+        raise OSError(f"cannot write {path}")
+
+
+def _write_regress_file(out_dir: str, name: str, text: str) -> Path:
+    from .files import not_relative
+
+    if not_relative(name):
+        raise ValueError(f"unsafe regression test path: {name!r}")
+    root = Path(out_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    verify_confined_path(root, Path(name), must_be_file=False)
+    dest = root / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not write_atomic(dest, text.encode("utf-8"), respect_umask=True):
+        raise OSError(f"cannot write regression test {name!r} inside {out_dir!r}")
+    return dest
 
 
 def _reconfigure_streams() -> None:
@@ -94,6 +132,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --base: exit with code 1 when there is any config drift (fail-closed CI)")
     s.add_argument("--no-config", action="store_true",
                    help="ignore configuration and feedback files in the scanned project")
+    s.add_argument("--no-feedback", action="store_true",
+                   help="ignore .vibeaudit/feedback.json verdicts and rule auto-demotion during this scan")
     s.add_argument("--no-cache", action="store_true", help="do not read or write cached registry, vulnerability and LLM answers")
     s.add_argument("--monorepo", action="store_true", default=None,
                    help="scan every package (a folder with its own package.json, pyproject.toml or requirements file) "
@@ -179,6 +219,10 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--max-comments", type=int, default=30, help="most severe findings to comment on (default: 30)")
     v.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip paths matching GLOB (repeatable)")
     v.add_argument("--config", metavar="FILE", help="read settings from this TOML file, as for scan")
+    v.add_argument("--base", metavar="REV",
+                   help="read .vibeaudit.toml and .vibeauditignore from git revision REV and call out config drift in the review")
+    v.add_argument("--fail-on-config-drift", action="store_true",
+                   help="with --base: exit with code 1 when there is any config drift")
 
     im = sub.add_parser("impact", help="PR security impact: controls weakened, new agent tools and capabilities, "
                                        "dependency changes, new and resolved findings (preview)",
@@ -235,6 +279,10 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_p = sub.add_parser("mcp", help="run a Model Context Protocol server on stdio for coding agents")
     mcp_p.add_argument("--root", action="append", default=[], metavar="DIR",
                        help="confine filesystem tools to DIR (repeatable; defaults to current working directory)")
+    mcp_p.add_argument("--untrusted", action="store_true",
+                       help="fail-closed untrusted-project mode: ignore repository config, .vibeauditignore, baselines and feedback unless opted in")
+    mcp_p.add_argument("--allow-client-roots", action="store_true",
+                       help="allow MCP client-supplied workspace roots outside the server working directory")
     mpin = sub.add_parser("mcp-pin", help="start stdio MCP servers (this runs their code; only tools/list is asked) and pin "
                                           "a SHA-256 of every tool definition in mcp-manifest.lock.json")
     mpin.add_argument("target", nargs="*", help="a server command (quoted, or after --), or with --config the server names "
@@ -592,7 +640,7 @@ def cmd_feedback(a: argparse.Namespace) -> int:
         if a.output == "-":
             write_raw(code)
         else:
-            Path(a.output).write_bytes(code.encode("utf-8"))
+            _write_output(a.output, code)
             print(f"vibeaudit: wrote feedback tests to {a.output}", file=sys.stderr)
         return 0
     if a.verdict == "suggest-helpers":
@@ -610,8 +658,8 @@ def cmd_feedback(a: argparse.Namespace) -> int:
         entries = feedback.load(root)
         noisy = feedback.noisy_rules(root)
         for e in entries:
-            note = f"  ({e.get('note')})" if e.get("note") else ""
-            print(f"{e['verdict']:15} {e.get('rule', '?'):8} {e.get('file', '?')}:{e.get('line', '?')}{note}")
+            note = f"  ({printable(str(e.get('note')))})" if e.get("note") else ""
+            print(f"{printable(str(e['verdict'])):15} {printable(str(e.get('rule', '?'))):8} {printable(str(e.get('file', '?')))}:{e.get('line', '?')}{note}")
         for rule, counts in feedback.summary(root).items():
             demoted = f"  [demoted to preview: {noisy[rule][2]:.0%} FP]" if rule in noisy else ""
             print(f"{rule}: {counts['false-positive']} false positive, {counts['confirmed']} confirmed{demoted}")
@@ -674,10 +722,9 @@ def cmd_explain(a: argparse.Namespace) -> int:
         return 1
     out = []
     for f in chosen[:10]:
-        sf_path = Path(res.root) / f.file
         try:
-            text = sf_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-        except OSError:
+            text = read_confined_bytes(Path(res.root), Path(f.file), 5 * 1024 * 1024).decode("utf-8", errors="replace").replace("\r\n", "\n")
+        except (OSError, PermissionError, ValueError):
             text = ""
         out.append(explain.explain(f, text))
     if a.format == "json":
@@ -745,13 +792,14 @@ def cmd_regress(a: argparse.Namespace) -> int:
         return 1
     for name, text in files.items():
         if a.out:
-            os.makedirs(a.out, exist_ok=True)
-            dest = os.path.join(a.out, name)
-            with open(dest, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
-            print(f"wrote {dest}")
+            try:
+                dest = _write_regress_file(a.out, name, text)
+            except (OSError, PermissionError, ValueError) as e:
+                print(f"vibeaudit: {printable(str(e))}", file=sys.stderr)
+                return 2
+            print(f"wrote {printable(str(dest))}")
         else:
-            print(f"# ---- {name}\n{text}")
+            print(f"# ---- {printable(name)}\n{text}")
     return 0
 
 
@@ -760,7 +808,7 @@ def cmd_attest(a: argparse.Namespace) -> int:
 
     try:
         if a.attest_cmd == "verify":
-            env = json.loads(Path(a.attestation).read_text(encoding="utf-8"))
+            env = loads_json(read_bounded_bytes(Path(a.attestation), attest.MAX_ATTESTATION_BYTES * 2).decode("utf-8"))
             stmt, checked = attest.verify(env, a.allowed_signers, a.identity, a.cert_identity, a.cert_oidc_issuer,
                                           a.key, a.allow_unsigned)
             pred = stmt["predicate"]
@@ -768,11 +816,11 @@ def cmd_attest(a: argparse.Namespace) -> int:
             if a.commit and not commit.startswith(a.commit):
                 raise attest.AttestError(f"the attestation covers commit {commit}, not {a.commit}")
             for line in checked:
-                print(f"verified: {line}")
-            print(f"{pred['verificationResult']}: {pred.get('resourceUri', '')} scanned by vibeaudit "
-                  f"{pred.get('verifier', {}).get('version', {}).get('vibeaudit', '?')} with fail_on="
-                  f"{pred.get('policy', {}).get('content', {}).get('fail_on', '?')} "
-                  f"(data bundle {str(pred.get('dataBundle', {}).get('sha256', ''))[:16]}...)")
+                print(f"verified: {printable(line)}")
+            print(f"{printable(pred['verificationResult'])}: {printable(str(pred.get('resourceUri', '')))} scanned by vibeaudit "
+                  f"{printable(str(pred.get('verifier', {}).get('version', {}).get('vibeaudit', '?')))} with fail_on="
+                  f"{printable(str(pred.get('policy', {}).get('content', {}).get('fail_on', '?')))} "
+                  f"(data bundle {printable(str(pred.get('dataBundle', {}).get('sha256', ''))[:16])}...)")
             return 1 if a.require_pass and pred["verificationResult"] != "PASSED" else 0
         stmt = attest.statement(Path(a.report), Path(a.repo), a.fail_on)
         sign = a.sign or os.environ.get("VIBEAUDIT_ATTEST_SIGN") or None
@@ -784,7 +832,7 @@ def cmd_attest(a: argparse.Namespace) -> int:
     if a.output == "-":
         sys.stdout.write(text)
     else:
-        Path(a.output).write_text(text, encoding="utf-8")
+        _write_output(a.output, text)
     result = stmt["predicate"]["verificationResult"]
     print(f"vibeaudit: wrote {a.output if a.output != '-' else 'attestation'}: {result} at "
           f"{stmt['predicate']['commit']['sha'][:12]}" + ("" if env["signatures"] else
@@ -904,16 +952,13 @@ def _probe_supabase(a: argparse.Namespace) -> int:
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         report.write_report(out, a.format, a.output)
     return 1 if any(f.severity in ("critical", "high") for f in found) else 0
 
 
 def cmd_agents(a: argparse.Namespace) -> int:
-    from typing import Any
-
     from . import agentmap, agentreport, attackgraph
     from .config import project_options
     from .files import Project
@@ -952,7 +997,7 @@ def cmd_agents(a: argparse.Namespace) -> int:
     if a.output == "-":
         sys.stdout.write(text)
     else:
-        Path(a.output).write_text(text, encoding="utf-8", newline="\n")
+        _write_output(a.output, text)
     return 1 if bad else 0
 
 
@@ -1005,13 +1050,12 @@ def cmd_probe(a: argparse.Namespace) -> int:
             lines = [
                 f"vibeaudit probe (mcp): {info['tools_count']} tools, {len(found)} findings, manifest_hash {info['manifest_hash']}"
             ]
-            lines += [f"  [{f.severity.upper()}] {f.rule_id} {f.file} - {f.message}" for f in found]
+            lines += [f"  [{f.severity.upper()}] {f.rule_id} {printable(f.file)} - {printable(f.message)}" for f in found]
             text = "\n".join(lines) + "\n"
             if a.output == "-":
                 sys.stdout.write(text)
             else:
-                with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(text)
+                _write_output(a.output, text)
         else:
             report.write_report(out, a.format, a.output)
         return 1 if found else 0
@@ -1041,7 +1085,7 @@ def cmd_probe(a: argparse.Namespace) -> int:
     try:
         from .files import Project
 
-        project = Project(Path(a.path))
+        project = Project(Path(a.path), opts.excludes, opts.max_file_bytes, ignore_file=not opts.no_config)
         routes = res.routes + probe.plain_php_routes(project, res.routes) + probe.openapi_routes(project, res.routes)
         prober = probe.Prober(target, routes, auth, auth2, probe.system_prompts(project))
         found = prober.run()
@@ -1076,13 +1120,12 @@ def cmd_probe(a: argparse.Namespace) -> int:
             lines.append(f"  WARNING: {target.tls_warning}")
         if prober.auth_failed:
             lines.append("  WARNING: authentication did not take effect; signed-in checks did not run as signed in")
-        lines += [f"  {f.rule_id} {f.file}:{f.line}  {f.confirmed}" for f in shown]
+        lines += [f"  {f.rule_id} {printable(f.file)}:{f.line}  {printable(str(f.confirmed))}" for f in shown]
         text = "\n".join(lines) + "\n"
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         report.write_report(out, a.format, a.output)
     return 1 if shown else 0
@@ -1129,8 +1172,7 @@ def cmd_verify(a: argparse.Namespace) -> int:
         if a.output == "-":
             sys.stdout.write(text)
         else:
-            with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            _write_output(a.output, text)
     else:
         write_report(out, a.format, a.output)
     return 1 if counts["dynamically_confirmed"] else 0
@@ -1176,18 +1218,18 @@ def cmd_routes(a: argparse.Namespace) -> int:
         print("| Method | Path | Auth | Rate limit | Validation | Owner check | Writes | AI call | Location | Anomalies |\n"
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for r in rows:
-            print(f"| {'/'.join(r['methods'])} | `{r['path']}` | {cell(r, 'auth')} | {cell(r, 'rate_limit')} | "
-                  f"{cell(r, 'validation')} | {cell(r, 'owner_check')} | {'yes' if r['writes_data'] else 'no'} | "
-                  f"{'yes' if r['calls_llm'] else 'no'} | {r['file']}:{r['line']} | {'; '.join(r['anomalies']) or ''} |")
+            print(f"| {'/'.join(r['methods'])} | `{_md_cell(r['path'])}` | {_md_cell(cell(r, 'auth'))} | {_md_cell(cell(r, 'rate_limit'))} | "
+                  f"{_md_cell(cell(r, 'validation'))} | {_md_cell(cell(r, 'owner_check'))} | {'yes' if r['writes_data'] else 'no'} | "
+                  f"{'yes' if r['calls_llm'] else 'no'} | {_md_cell(r['file'])}:{r['line']} | {_md_cell('; '.join(r['anomalies']) or '')} |")
         return code
     width = max([len(r["path"]) for r in rows] + [4])
     print(f"{'METHOD':10} {'PATH':{width}}  {'AUTH':11}  {'LIMIT':11}  {'VALID':11}  {'OWNER':11}  WRITES  AI   LOCATION")
     for r in rows:
-        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {r['path']:{width}}  {auth(r):11}  "
+        print(f"{'!' if r['anomalies'] else ' '}{'/'.join(r['methods']):9} {printable(r['path']):{width}}  {auth(r):11}  "
               f"{r['rate_limit']:11}  {r['validation']:11}  {r['owner_check']:11}  {'yes' if r['writes_data'] else 'no':6}  "
-              f"{'yes' if r['calls_llm'] else 'no':3}  {r['file']}:{r['line']}")
+              f"{'yes' if r['calls_llm'] else 'no':3}  {printable(r['file'])}:{r['line']}")
         for an in r["anomalies"]:
-            print(f"    ! {an}")
+            print(f"    ! {printable(an)}")
     print(f"\n{len(rows)} routes; {flagged} with anomalies (marked !).")
     return code
 
@@ -1216,7 +1258,7 @@ def cmd_map(a: argparse.Namespace) -> int:
         view = mapview.View(doc)
         text = view.overview(a.budget) if found is None else view.render(found, a.budget)
     if a.output:
-        Path(a.output).write_text(text, encoding="utf-8")
+        _write_output(a.output, text)
     else:
         sys.stdout.write(text)
     return 0 if found is None or found["status"] in ("found", "no_path") else 1
@@ -1244,7 +1286,7 @@ def cmd_impact(a: argparse.Namespace) -> int:
         return 2
     text = impact.to_json(rep) if a.format == "json" else impact.to_markdown(rep)
     if a.output:
-        Path(a.output).write_text(text + chr(10), encoding="utf-8")
+        _write_output(a.output, text + chr(10))
     else:
         print(text)
     return 1 if a.fail_on_weakened and impact.weakened(rep) else 0
@@ -1270,10 +1312,10 @@ def cmd_claims(a: argparse.Namespace) -> int:
         print(json.dumps([fd.as_dict() for fd in found], indent=2))
     else:
         for fd in found:
-            print(f"{fd.status.upper():<13} {fd.claim:<18} {fd.file}:{fd.line}  {fd.text}")
+            print(f"{fd.status.upper():<13} {fd.claim:<18} {printable(fd.file)}:{fd.line}  {printable(fd.text)}")
             for label, items in (("test", fd.tests), ("code", fd.code), ("contradicted by", fd.contradictions)):
                 for x in items or []:
-                    print(f"{'':<14}{label}: {x}")
+                    print(f"{'':<14}{label}: {printable(str(x))}")
         counts = {s: sum(fd.status == s for fd in found) for s in ("supported", "unsupported", "contradicted")}
         print(f"vibeaudit: {len(found)} claims: " + ", ".join(f"{n} {s}" for s, n in counts.items()), file=sys.stderr)
     bad = {"contradicted"} | ({"unsupported"} if a.fail_on == "unsupported" else set())
@@ -1318,7 +1360,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
             sys.stdout.write(text)
             return True
         try:
-            Path(a.report).write_text(text, encoding="utf-8")
+            _write_output(a.report, text)
         except OSError as e:
             print(f"vibeaudit: cannot write the report: {e}", file=sys.stderr)
             return False
@@ -1418,7 +1460,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
         text, n = fix.patches(Path(a.path), plan.skipped, provider, max(0, a.llm_max_requests),
                               lambda m: print(f"vibeaudit: {m}", file=sys.stderr))
         if n:
-            Path(a.patch).write_bytes(text.encode("utf-8"))
+            _write_output(a.patch, text)
             print(f"vibeaudit: wrote {n} model-generated patches to {a.patch}; review it, then `git apply {a.patch}`",
                   file=sys.stderr)
         else:
@@ -1509,9 +1551,9 @@ def cmd_policy(a: argparse.Namespace) -> int:
         rules = policy.load(Path(a.policy) if a.policy else (target if target.is_dir() else Path(".")) / policy.FILE)
         if target.is_dir():
             over = {"min_severity": "info", **({"offline": True} if a.offline else {})}
-            report = json.loads(render_json(scan(str(target), project_options(str(target), a.config, **over))))
+            report = loads_json(render_json(scan(str(target), project_options(str(target), a.config, **over))))
         else:
-            report = json.loads(target.read_text(encoding="utf-8"))
+            report = loads_json(read_bounded_bytes(target, 50 * 1024 * 1024).decode("utf-8"))
         broken = policy.check(rules or {}, report if isinstance(report, dict) else {})
     except (ConfigError, OSError, ValueError) as e:
         print(f"vibeaudit: {e}", file=sys.stderr)
@@ -1525,83 +1567,32 @@ def cmd_policy(a: argparse.Namespace) -> int:
     return 1 if broken else 0
 
 
-def cmd_scan(a: argparse.Namespace) -> int:
-    from .config import PROFILES
-    from .scanner import Options, scan
-
-    target = Path(a.path)
-    if not target.exists():
-        print(f"vibeaudit: path not found: {a.path} (give the folder or file to scan, for example `vibeaudit scan .`)",
-              file=sys.stderr)
-        return 2
-    is_single_file = target.is_file()
-    if not target.is_dir() and not is_single_file:
-        print(f"vibeaudit: not a file or directory: {a.path}", file=sys.stderr)
-        return 2
-    if is_single_file and a.monorepo:
-        print("vibeaudit: --monorepo requires a directory", file=sys.stderr)
-        return 2
-    cfg_dir = target.resolve().parent if is_single_file else target
+def _resolve_scan_config(a: argparse.Namespace, cfg_dir: Path) -> Tuple[dict, Optional[str], Optional[dict], Optional[List[str]]]:
+    cfg, cfg_path = ({}, None) if a.no_config else load_config(cfg_dir, a.config)
     drift = None
-    try:
-        cfg, cfg_path = ({}, None) if a.no_config else load_config(cfg_dir, a.config)
-        if a.base:
-            from .config import drift as config_drift
-            from .config import load_at
+    base_ignore: Optional[List[str]] = None
+    if a.base:
+        from .config import drift as config_drift
+        from .config import load_at, load_ignore_at
 
-            if a.config:
-                raise ConfigError("use --config or --base, not both")
-            head_cfg = cfg if not a.no_config else load_config(cfg_dir)[0]
-            base_cfg, base_path = load_at(cfg_dir, a.base)
-            drift = config_drift(cfg_dir, head_cfg, base_cfg, a.base)
-            if not a.no_config:  # scan with the base branch's settings: a pull request cannot loosen its own scan
-                cfg, cfg_path = base_cfg, base_path
-        elif a.fail_on_config_drift:
-            raise ConfigError("--fail-on-config-drift needs --base REV")
-    except ConfigError as e:
-        print(f"vibeaudit: {e}", file=sys.stderr)
-        return 2
+        if a.config:
+            raise ConfigError("use --config or --base, not both")
+        head_cfg = cfg if not a.no_config else load_config(cfg_dir)[0]
+        base_cfg, base_path = load_at(cfg_dir, a.base)
+        drift = config_drift(cfg_dir, head_cfg, base_cfg, a.base)
+        if not a.no_config:  # scan with the base branch's settings: a pull request cannot loosen its own scan
+            cfg, cfg_path = base_cfg, base_path
+            base_ignore = load_ignore_at(cfg_dir, a.base)
+    elif a.fail_on_config_drift:
+        raise ConfigError("--fail-on-config-drift needs --base REV")
+    return cfg, cfg_path, drift, base_ignore
 
-    def pick(flag, key, default):
-        return flag if flag is not None else cfg.get(key, default)
 
-    if (a.update_feed or os.environ.get("VIBEAUDIT_AUTO_UPDATE", "") in ("1", "true", "yes")) \
-            and not pick(a.offline, "offline", False):
-        from . import updater
-
-        updater.refresh_feed_for_scan(lambda msg: print(f"vibeaudit: {msg}", file=sys.stderr))
-
-    prof_name = pick(a.profile, "profile", None)
-    prof = PROFILES.get(str(prof_name), {}) if prof_name else {}
-
-    def pick_prof(flag, key, default):
-        if flag is not None:
-            return flag
-        if key in cfg:
-            return cfg[key]
-        if key in prof:
-            return prof[key]
-        return default
-
-    fail_on = pick_prof(a.fail_on, "fail_on", "high")
-    if not _load_plugins(a.plugin):
-        return 2
-    changes = None
-    if a.staged or a.diff:
-        if a.staged and a.diff:
-            print("vibeaudit: use either --staged or --diff, not both", file=sys.stderr)
-            return 2
-        from .gitdiff import DiffError, changed
-
-        try:
-            changes = changed(cfg_dir, staged=a.staged, base=a.diff)
-        except DiffError as e:
-            print(f"vibeaudit: cannot compute changes: {e}", file=sys.stderr)
-            return 2
+def _parse_report_specs(specs: List[str]) -> Optional[List[Tuple[str, str]]]:
     reports = []
-    for spec in a.report:
+    for spec in specs:
         fmt, _, path = spec.partition(":")
-        if len(fmt) == 1 and path.startswith(("\\", "/")):  # a bare Windows path like C:\x.json is not a format
+        if len(fmt) == 1 and path.startswith(("\\", "/")):
             fmt, path = "", spec
         fmt = fmt.lower()
         default = f"vibeaudit-report.{EXTENSIONS.get(fmt, '')}"
@@ -1610,97 +1601,82 @@ def cmd_scan(a: argparse.Namespace) -> int:
             fmt, default = f"compliance:{framework.lower()}", f"vibeaudit-compliance-{framework.lower()}.html"
             if fmt not in RENDERERS:
                 print(f"vibeaudit: unknown compliance framework {framework!r} (use {', '.join(compliance.FRAMEWORKS)})", file=sys.stderr)
-                return 2
+                return None
         if fmt not in RENDERERS:
             print(f"vibeaudit: unknown report format {fmt!r} (use json, sarif, md, html, txt, docx, pdf, prompt, badge, junit, codeclimate, aibom, compliance:FRAMEWORK)", file=sys.stderr)
-            return 2
+            return None
         reports.append((fmt, path or default))
-    disabled = {
-        x.strip()
-        for d in list(a.disable) + list(cfg.get("disable", [])) + list(prof.get("disable", ()))
-        for x in d.split(",") if x.strip()
-    }
+    return reports
+
+
+def _build_scan_options(
+    a: argparse.Namespace, cfg: dict, prof: dict, prof_name: Any, cfg_path: Optional[str],
+    cfg_dir: Path, base_ignore: Optional[List[str]], changes: Any, log: Any,
+) -> Optional[Any]:
+    from .scanner import Options
+
+    def pick(flag, key, default):
+        return flag if flag is not None else cfg.get(key, default)
+
+    def pick_prof(flag, key, default):
+        if flag is not None:
+            return flag
+        if key in cfg:
+            return cfg[key]
+        return prof.get(key, default)
+
+    disabled = {x.strip() for d in list(a.disable) + list(cfg.get("disable", [])) + list(prof.get("disable", ())) for x in d.split(",") if x.strip()}
     unknown = [d for d in disabled if d not in RULES and d not in CATEGORIES and ":" not in d]
     if unknown:
         print(f"vibeaudit: unknown rule or category: {', '.join(sorted(unknown))}", file=sys.stderr)
-        return 2
-    to_stdout = any(p == "-" for _f, p in reports)
-    log_stream = sys.stderr
-
-    def log(msg: str) -> None:
-        if not a.quiet:
-            print(f"vibeaudit: {msg}", file=log_stream)
-
+        return None
     baseline = a.baseline
     if baseline is None and cfg.get("baseline"):
         baseline = str((cfg_dir if a.base else Path(cfg_path).parent) / str(cfg["baseline"])) if cfg_path else str(cfg["baseline"])
     scan_timeout_raw = pick(a.scan_timeout, "scan_timeout", None)
     scan_timeout: Optional[float] = None
     if scan_timeout_raw is not None:
-        if isinstance(scan_timeout_raw, bool) or not isinstance(scan_timeout_raw, (int, float)) or float(scan_timeout_raw) <= 0:
-            print("vibeaudit: --scan-timeout must be a positive number of seconds", file=sys.stderr)
-            return 2
-        scan_timeout = float(scan_timeout_raw)
+        scan_timeout = _parse_positive_float(scan_timeout_raw, "--scan-timeout")
+        if scan_timeout is None:
+            return None
+    file_timeout = _parse_positive_float(pick(a.file_timeout, "file_timeout", 30.0), "--file-timeout")
+    if file_timeout is None:
+        return None
     jobs_raw = pick(a.jobs, "jobs", 0)
     if isinstance(jobs_raw, bool) or not isinstance(jobs_raw, int) or jobs_raw < 0:
         print("vibeaudit: --jobs must be a non-negative integer", file=sys.stderr)
-        return 2
+        return None
     cfg_disabled = sorted({x.strip() for d in cfg.get("disable", []) for x in str(d).split(",") if x.strip()}) if cfg_path else []
     if a.verify_secrets:
         from .secretverify import WARNING
 
         print(f"vibeaudit: warning: {WARNING}", file=sys.stderr)
-    opts = Options(offline=bool(pick(a.offline, "offline", False)), excludes=list(a.exclude) + list(cfg.get("exclude", [])),
-                   disabled=disabled, min_severity=pick_prof(a.min_severity, "min_severity", "low"),
-                   external=pick(a.external, "external", "auto"), baseline=baseline,
-                   max_file_bytes=pick(a.max_file_size, "max_file_size", 1_000_000), llm=pick(a.llm, "llm", None),
-                   llm_model=pick(a.llm_model, "llm_model", None), llm_review=a.llm_review,
-                   llm_max_requests=max(0, pick(a.llm_max_requests, "llm_max_requests", 10)),
-                   file_timeout=max(0.1, float(pick(a.file_timeout, "file_timeout", 30.0))),
-                   scan_timeout=scan_timeout,
-                   auth_helpers=list(cfg.get("auth_helpers", [])), sanitizers=list(cfg.get("sanitizers", [])),
-                   public_paths=list(cfg.get("public_paths", [])), changes=changes, log=log,
-                   feedback=not a.no_config,  # the feedback file lives in the repository, like the config
-                   cache=not a.no_cache, include_preview=bool(pick_prof(a.include_preview, "include_preview", False)),
-                   gate_severe_preview=False if a.no_gate_severe_preview else bool(cfg.get("gate_severe_preview", True)),
-                   history=bool(a.history), history_commits=max(1, int(a.history_commits)),
-                   verify_secrets=bool(a.verify_secrets),
-                   risk_signals=bool(a.risk_signals),
-                   no_config=bool(a.no_config),
-                   score_model=str(pick(a.score_model, "score_model", "diminishing-v2")),
-                   jobs=jobs_raw,
-                   profile=prof_name,
-                   config_path=cfg_path,
-                   config_disabled=cfg_disabled,
-                   require_ignore_reason=bool(pick(a.require_ignore_reason, "require_ignore_reason", False)))
-    if cfg_path:
-        log(f"using settings from {cfg_path}")
-    if cfg_disabled:
-        print(f"vibeaudit: warning: project config {cfg_path} disables {', '.join(cfg_disabled)} "
-              "(use --no-config to audit untrusted code)", file=sys.stderr)
-    regression = None
-    if a.fail_on_regression is not None:
-        from .scanner import read_baseline
+    return Options(
+        offline=bool(pick(a.offline, "offline", False)), excludes=list(a.exclude) + list(cfg.get("exclude", [])),
+        disabled=disabled, min_severity=pick_prof(a.min_severity, "min_severity", "low"),
+        external=pick(a.external, "external", "auto"), baseline=baseline,
+        max_file_bytes=pick(a.max_file_size, "max_file_size", 1_000_000), llm=pick(a.llm, "llm", None),
+        llm_model=pick(a.llm_model, "llm_model", None), llm_review=a.llm_review,
+        llm_max_requests=max(0, pick(a.llm_max_requests, "llm_max_requests", 10)),
+        file_timeout=max(0.1, file_timeout), scan_timeout=scan_timeout,
+        auth_helpers=list(cfg.get("auth_helpers", [])), sanitizers=list(cfg.get("sanitizers", [])),
+        public_paths=list(cfg.get("public_paths", [])), changes=changes, log=log,
+        feedback=not a.no_config and not a.no_feedback and not bool(a.base),
+        cache=not a.no_cache, include_preview=bool(pick_prof(a.include_preview, "include_preview", False)),
+        gate_severe_preview=False if a.no_gate_severe_preview else bool(cfg.get("gate_severe_preview", True)),
+        history=bool(a.history), history_commits=max(1, int(a.history_commits)),
+        verify_secrets=bool(a.verify_secrets), risk_signals=bool(a.risk_signals),
+        no_config=bool(a.no_config), ignore_lines=base_ignore,
+        score_model=str(pick(a.score_model, "score_model", "diminishing-v2")),
+        jobs=jobs_raw, profile=prof_name, config_path=cfg_path, config_disabled=cfg_disabled,
+        require_ignore_reason=bool(pick(a.require_ignore_reason, "require_ignore_reason", False)),
+    )
 
-        got = read_baseline(baseline) if baseline else None
-        if a.fail_on_regression < 0 or got is None or got[1] is None:
-            print("vibeaudit: --fail-on-regression needs N >= 0 and a --baseline JSON report with a score "
-                  "(write one with --write-baseline or --report json)", file=sys.stderr)
-            return 2
-        # the score is the whole project's: scan without hiding anything, then hide for the report
-        regression = (got[0], got[1], opts.changes)
-        opts.baseline, opts.changes = None, None
-    if getattr(a, "privacy_report", False):
-        opts.llm = None
-    try:
-        if not is_single_file and pick(a.monorepo, "monorepo", False):
-            from . import monorepo
 
-            res: Result = monorepo.scan(a.path, opts)
-        else:
-            res = scan(a.path, opts)
-    except KeyboardInterrupt:
-        return 130
+def _record_drift_and_privacy(
+    a: argparse.Namespace, opts: Any, res: Result, cfg_dir: Path, target: Path,
+    is_single_file: bool, drift: Optional[dict],
+) -> Optional[int]:
     if drift is not None:
         res.meta["config_drift"] = dict(drift, base=a.base)
         n_set, n_sup = len(drift["settings"]), len(drift["suppressions"])
@@ -1724,13 +1700,122 @@ def cmd_scan(a: argparse.Namespace) -> int:
         lines = [
             f"vibeaudit privacy-report: {len(pr['triage'])} finding snippets + {len(pr['review'])} full files "
             f"({pr['total_bytes']} bytes, {pr['redactions']} redacted secrets; nothing sent)"
+        ] + [
+            f"  triage {item['rule']} {item['file']}:{item['lines']} ({item['bytes']} bytes)" for item in pr["triage"]
+        ] + [
+            f"  review {item['file']}:{item['lines']} ({item['bytes']} bytes)" for item in pr["review"]
         ]
-        for item in pr["triage"]:
-            lines.append(f"  triage {item['rule']} {item['file']}:{item['lines']} ({item['bytes']} bytes)")
-        for item in pr["review"]:
-            lines.append(f"  review {item['file']}:{item['lines']} ({item['bytes']} bytes)")
         sys.stdout.write("\n".join(lines) + "\n")
         return 0
+    return None
+
+
+def _compute_scan_exit(
+    a: argparse.Namespace, res: Result, fail_on: str, regression: Any,
+    drift: Optional[dict], fail_on_partial: bool, allow_empty: bool, log: Any,
+) -> int:
+    if fail_on != "none" and any(at_least(f.severity, fail_on) for f in res.gating):
+        log(f"exit code 1: findings at or above {fail_on} (choose the level with --fail-on, or none to always exit 0)")
+        return 1
+    if regression is not None and res.meta["baseline_score"] - res.meta["score_whole_project"] > a.fail_on_regression:
+        return 1
+    if a.fail_on_config_drift and drift and (drift["settings"] or drift["suppressions"]):
+        print(f"vibeaudit: failing because the config or inline suppressions changed since {a.base} "
+              "(--fail-on-config-drift); a reviewer should approve each one", file=sys.stderr)
+        return 1
+    if fail_on_partial and res.meta.get("coverage", {}).get("overall_status") == "partial":
+        reasons = res.meta["coverage"].get("incomplete_reasons") or ["incomplete scan coverage"]
+        print(f"vibeaudit: failing because coverage is partial (--fail-on-partial): {'; '.join(reasons)}", file=sys.stderr)
+        return 1
+    if res.meta.get("files_scanned", 0) == 0 and not allow_empty:
+        print("vibeaudit: failing because 0 files were scanned (check path/--exclude, or pass --allow-empty)", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_scan(a: argparse.Namespace) -> int:
+    from .config import PROFILES
+    from .scanner import scan
+
+    target = Path(a.path)
+    if not target.exists():
+        print(f"vibeaudit: path not found: {a.path} (give the folder or file to scan, for example `vibeaudit scan .`)", file=sys.stderr)
+        return 2
+    is_single_file = target.is_file()
+    if not target.is_dir() and not is_single_file:
+        print(f"vibeaudit: not a file or directory: {a.path}", file=sys.stderr)
+        return 2
+    if is_single_file and a.monorepo:
+        print("vibeaudit: --monorepo requires a directory", file=sys.stderr)
+        return 2
+    cfg_dir = target.resolve().parent if is_single_file else target
+    try:
+        cfg, cfg_path, drift, base_ignore = _resolve_scan_config(a, cfg_dir)
+    except ConfigError as e:
+        print(f"vibeaudit: {e}", file=sys.stderr)
+        return 2
+
+    pick = lambda flag, key, default: flag if flag is not None else cfg.get(key, default)  # noqa: E731
+    if (a.update_feed or os.environ.get("VIBEAUDIT_AUTO_UPDATE", "") in ("1", "true", "yes")) and not pick(a.offline, "offline", False):
+        from . import updater
+
+        updater.refresh_feed_for_scan(lambda msg: print(f"vibeaudit: {msg}", file=sys.stderr))
+
+    prof_name = pick(a.profile, "profile", None)
+    prof = PROFILES.get(str(prof_name), {}) if prof_name else {}
+    pick_prof = lambda flag, key, default: flag if flag is not None else (cfg[key] if key in cfg else prof.get(key, default))  # noqa: E731
+    fail_on = str(pick_prof(a.fail_on, "fail_on", "high"))
+    if not _load_plugins(a.plugin):
+        return 2
+    changes = None
+    if a.staged or a.diff:
+        if a.staged and a.diff:
+            print("vibeaudit: use either --staged or --diff, not both", file=sys.stderr)
+            return 2
+        from .gitdiff import DiffError, changed
+
+        try:
+            changes = changed(cfg_dir, staged=a.staged, base=a.diff)
+        except DiffError as e:
+            print(f"vibeaudit: cannot compute changes: {e}", file=sys.stderr)
+            return 2
+    reports = _parse_report_specs(a.report)
+    if reports is None:
+        return 2
+    to_stdout = any(p == "-" for _f, p in reports)
+    log = lambda msg: (None if a.quiet else print(f"vibeaudit: {msg}", file=sys.stderr))  # noqa: E731
+    opts = _build_scan_options(a, cfg, prof, prof_name, cfg_path, cfg_dir, base_ignore, changes, log)
+    if opts is None:
+        return 2
+    if cfg_path:
+        log(f"using settings from {cfg_path}")
+    if opts.config_disabled:
+        print(f"vibeaudit: warning: project config {cfg_path} disables {', '.join(opts.config_disabled)} "
+              "(use --no-config to audit untrusted code)", file=sys.stderr)
+    regression = None
+    if a.fail_on_regression is not None:
+        from .scanner import read_baseline
+
+        got = read_baseline(opts.baseline) if opts.baseline else None
+        if a.fail_on_regression < 0 or got is None or got[1] is None:
+            print("vibeaudit: --fail-on-regression needs N >= 0 and a --baseline JSON report with a score "
+                  "(write one with --write-baseline or --report json)", file=sys.stderr)
+            return 2
+        regression = (got[0], got[1], opts.changes)
+        opts.baseline, opts.changes = None, None
+    if getattr(a, "privacy_report", False):
+        opts.llm = None
+    try:
+        if not is_single_file and pick(a.monorepo, "monorepo", False):
+            from . import monorepo
+
+            res: Result = monorepo.scan(a.path, opts)
+        else:
+            res = scan(a.path, opts)
+    except KeyboardInterrupt:
+        return 130
+    if (early := _record_drift_and_privacy(a, opts, res, cfg_dir, target, is_single_file, drift)) is not None:
+        return early
     if regression is not None:
         from .gitdiff import keep
 
@@ -1754,32 +1839,19 @@ def cmd_scan(a: argparse.Namespace) -> int:
             return 0
         for fmt, path in reports:
             write_report(res, fmt, path)
-    except OSError as e:  # a path that cannot be created (too long, a file in the way, no permission)
+    except OSError as e:
         print(f"vibeaudit: cannot write the report: {e}", file=sys.stderr)
         return 2
     color = not a.no_color and not os.environ.get("NO_COLOR") and (sys.stderr if to_stdout else sys.stdout).isatty()
-    text = render_text(res, color, verbose=not a.quiet, cli_path=a.path)
-    (sys.stderr if to_stdout else sys.stdout).write(text)
+    (sys.stderr if to_stdout else sys.stdout).write(render_text(res, color, verbose=not a.quiet, cli_path=a.path))
     for fmt, path in reports:
         if path != "-":
             print(f"vibeaudit: wrote {fmt} report to {path}", file=sys.stderr)
-    if fail_on != "none" and any(at_least(f.severity, fail_on) for f in res.gating):  # preview rules excluded
-        log(f"exit code 1: findings at or above {fail_on} (choose the level with --fail-on, or none to always exit 0)")
-        return 1
-    if regression is not None and res.meta["baseline_score"] - res.meta["score_whole_project"] > a.fail_on_regression:
-        return 1
-    if a.fail_on_config_drift and drift and (drift["settings"] or drift["suppressions"]):
-        print(f"vibeaudit: failing because the config or inline suppressions changed since {a.base} "
-              "(--fail-on-config-drift); a reviewer should approve each one", file=sys.stderr)
-        return 1
-    if pick_prof(a.fail_on_partial, "fail_on_partial", False) and res.meta.get("coverage", {}).get("overall_status") == "partial":
-        reasons = res.meta["coverage"].get("incomplete_reasons") or ["incomplete scan coverage"]
-        print(f"vibeaudit: failing because coverage is partial (--fail-on-partial): {'; '.join(reasons)}", file=sys.stderr)
-        return 1
-    if res.meta.get("files_scanned", 0) == 0 and not pick(a.allow_empty, "allow_empty", False):
-        print("vibeaudit: failing because 0 files were scanned (check path/--exclude, or pass --allow-empty)", file=sys.stderr)
-        return 1
-    return 0
+    return _compute_scan_exit(
+        a, res, fail_on, regression, drift,
+        bool(pick_prof(a.fail_on_partial, "fail_on_partial", False)),
+        bool(pick(a.allow_empty, "allow_empty", False)), log,
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1865,7 +1937,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not os.path.isdir(r):
                 print(f"vibeaudit: --root is not a directory: {r}", file=sys.stderr)
                 return 2
-        return mcp_main(roots=a.root or None)
+        return mcp_main(roots=a.root or None, untrusted=a.untrusted, allow_client_roots=a.allow_client_roots)
     if a.command == "scan":
         return cmd_scan(a)
     if a.command == "impact":
@@ -1882,19 +1954,53 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_policy(a)
     if a.command == "review":
         from . import review
-        from .config import project_options
+        from .config import drift as config_drift
+        from .config import load_at, load_ignore_at, project_options
 
         if not os.path.isdir(a.path):
             print(f"vibeaudit: not a directory: {a.path}", file=sys.stderr)
             return 2
         try:
-            opts = project_options(a.path, a.config, offline=True, external="none")
+            root_p = Path(a.path)
+            drift_info = None
+            if a.base:
+                if a.config:
+                    raise ConfigError("use --config or --base, not both")
+                head_cfg = load_config(root_p)[0]
+                base_cfg, base_path = load_at(root_p, a.base)
+                drift_info = dict(config_drift(root_p, head_cfg, base_cfg, a.base), base=a.base)
+                opts = project_options(a.path, offline=True, external="none", feedback=False,
+                                       ignore_lines=load_ignore_at(root_p, a.base))
+                if base_path is None:
+                    opts.no_config = True
+                    opts.excludes = []
+                    opts.disabled = set()
+                    opts.auth_helpers = []
+                    opts.sanitizers = []
+                    opts.public_paths = []
+                else:
+                    opts.excludes = list(base_cfg.get("exclude", []))
+                    opts.disabled = {x.strip() for d in base_cfg.get("disable", []) for x in str(d).split(",") if x.strip()}
+                    opts.auth_helpers = list(base_cfg.get("auth_helpers", []))
+                    opts.sanitizers = list(base_cfg.get("sanitizers", []))
+                    opts.public_paths = list(base_cfg.get("public_paths", []))
+            else:
+                if a.fail_on_config_drift:
+                    raise ConfigError("--fail-on-config-drift needs --base REV")
+                opts = project_options(a.path, a.config, offline=True, external="none")
         except ConfigError as e:
             print(f"vibeaudit: {e}", file=sys.stderr)
             return 2
         opts.excludes += a.exclude
-        return review.run(a.path, a.diff, opts, a.post, max(0, a.max_comments), print,
-                          lambda m: print(f"vibeaudit: {m}", file=sys.stderr))
+        rc = review.run(a.path, a.diff, opts, a.post, max(0, a.max_comments), print,
+                        lambda m: print(f"vibeaudit: {m}", file=sys.stderr), drift=drift_info)
+        if rc != 0:
+            return rc
+        if a.fail_on_config_drift and drift_info and (drift_info.get("settings") or drift_info.get("suppressions")):
+            print(f"vibeaudit: failing because the config or inline suppressions changed since {a.base} "
+                  "(--fail-on-config-drift); a reviewer should approve each one", file=sys.stderr)
+            return 1
+        return 0
     if a.command == "watch":
         from . import watch
 

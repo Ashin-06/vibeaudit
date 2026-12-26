@@ -18,9 +18,9 @@ inputs:
     required: false
     default: "false"
   fail-on-config-drift:
-    description: 'On pull requests, fail when the pull request adds excludes, disabled rules or other weakening settings, .vibeauditignore lines, feedback verdicts or inline "vibeaudit: ignore" comments ("true" or "false"; default false only warns).'
+    description: 'On pull requests, fail when the pull request adds excludes, disabled rules or other weakening settings, .vibeauditignore lines, feedback verdicts or inline "vibeaudit: ignore" comments ("true" or "false"; default true fails closed).'
     required: false
-    default: "false"
+    default: "true"
   args:
     description: Extra arguments for `vibeaudit scan`, for example "--offline --diff origin/main".
     default: ""
@@ -80,28 +80,29 @@ runs:
         VIBEAUDIT_FAIL_ON_DRIFT: ${{ inputs.fail-on-config-drift }}
       run: |
         set -f
-        cfg=""
+        git_safe=(git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c filter.lfs.smudge= -c filter.lfs.process=)
+        cfg=()
         # On a pull request the scan uses the base branch's .vibeaudit.toml, so the pull request cannot exclude
         # its own files or disable rules; changes to the config or to ignore comments are called out.
         if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$GITHUB_BASE_REF" ] && [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then
-          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
-          git fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+          if [ "$("${git_safe[@]}" rev-parse --is-shallow-repository)" = "true" ]; then "${git_safe[@]}" fetch --no-tags --quiet --unshallow origin; fi
+          "${git_safe[@]}" fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
           base="origin/$GITHUB_BASE_REF"
           # --base reads the settings from the base branch and reports config drift (new excludes, disabled
           # rules, .vibeauditignore lines, feedback verdicts and ignore comments on changed lines)
-          cfg="--base $base"
-          if ! git show "$base:.vibeaudit.toml" > /dev/null 2>&1 && ! git show "$base:pyproject.toml" 2>/dev/null | grep -q '^\[tool\.vibeaudit'; then
-            cfg="$cfg --no-config"  # no settings on the base branch: the pull request's .vibeauditignore and feedback do not apply either
+          cfg=(--base "$base")
+          if ! "${git_safe[@]}" show --no-textconv "$base:.vibeaudit.toml" > /dev/null 2>&1 && ! "${git_safe[@]}" show --no-textconv "$base:pyproject.toml" 2>/dev/null | grep -q '^\[tool\.vibeaudit'; then
+            cfg+=(--no-config)  # no settings on the base branch: the pull request's .vibeauditignore and feedback do not apply either
           fi
-          if [ "$VIBEAUDIT_FAIL_ON_DRIFT" = "true" ]; then cfg="$cfg --fail-on-config-drift"; fi
-          drift="$(git diff --name-only "$base...HEAD" -- .vibeaudit.toml .vibeauditignore .vibeaudit/feedback.json pyproject.toml || true)"
+          if [ "$VIBEAUDIT_FAIL_ON_DRIFT" = "true" ]; then cfg+=(--fail-on-config-drift); fi
+          drift="$("${git_safe[@]}" diff --no-ext-diff --no-textconv --name-only "$base...HEAD" -- .vibeaudit.toml .vibeauditignore .vibeaudit/feedback.json pyproject.toml || true)"
           if [ -n "$drift" ]; then
             echo "::warning::This pull request changes vibeaudit settings ($(echo $drift)); the scan used the base branch's config. Review the change."
           fi
-          cfg="$cfg --require-ignore-reason"
+          cfg+=(--require-ignore-reason)
         fi
         vibeaudit scan "$VIBEAUDIT_PATH" --fail-on "$VIBEAUDIT_FAIL_ON" --report "sarif:$VIBEAUDIT_SARIF" \
-          --report "md:$RUNNER_TEMP/vibeaudit.md" $cfg $VIBEAUDIT_ARGS
+          --report "md:$RUNNER_TEMP/vibeaudit.md" "${cfg[@]}" $VIBEAUDIT_ARGS
     - name: Write the job summary
       if: always() && inputs.summary == 'true'
       shell: bash
@@ -116,14 +117,23 @@ runs:
         VIBEAUDIT_ARGS: ${{ inputs.args }}
         VIBEAUDIT_BASE: ${{ github.base_ref }}
         VIBEAUDIT_PR: ${{ github.event.pull_request.number }}
+        VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
         set -f
-        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
-        git fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
+        git_safe=(git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c filter.lfs.smudge= -c filter.lfs.process=)
+        if [ "$("${git_safe[@]}" rev-parse --is-shallow-repository)" = "true" ]; then "${git_safe[@]}" fetch --no-tags --quiet --unshallow origin; fi
+        "${git_safe[@]}" fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
+        cfg=()
+        if [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then
+          cfg=(--base "origin/$VIBEAUDIT_BASE")
+          if ! "${git_safe[@]}" show --no-textconv "origin/$VIBEAUDIT_BASE:.vibeaudit.toml" > /dev/null 2>&1 && ! "${git_safe[@]}" show --no-textconv "origin/$VIBEAUDIT_BASE:pyproject.toml" 2>/dev/null | grep -q '^\[tool\.vibeaudit'; then
+            cfg+=(--no-config)
+          fi
+        fi
         md="$RUNNER_TEMP/vibeaudit-pr.md"
         # only what this pull request changed; the scan cache makes this second pass fast
-        vibeaudit scan "$VIBEAUDIT_PATH" $VIBEAUDIT_ARGS --diff "origin/$VIBEAUDIT_BASE" --fail-on none --report "md:$md" > /dev/null || true
+        vibeaudit scan "$VIBEAUDIT_PATH" "${cfg[@]}" $VIBEAUDIT_ARGS --diff "origin/$VIBEAUDIT_BASE" --fail-on none --report "md:$md" > /dev/null || true
         run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
         body="$RUNNER_TEMP/vibeaudit-comment.md"
         {
@@ -135,7 +145,7 @@ runs:
           echo "[Full report and SARIF]($run_url)"
         } > "$body"
         id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$VIBEAUDIT_PR/comments" --paginate \
-          --jq '.[] | select(.body | startswith("<!-- vibeaudit-summary -->")) | .id' | head -n 1)" || id=""
+          --jq '.[] | select((.user.type == "Bot" or .user.login == "github-actions[bot]") and (.body | startswith("<!-- vibeaudit-summary -->"))) | .id' | head -n 1)" || id=""
         warn="::warning::vibeaudit could not write its pull request comment (does the token have pull-requests: write?)"
         if [ -n "$id" ]; then
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" > /dev/null || echo "$warn"
@@ -149,9 +159,13 @@ runs:
       env:
         VIBEAUDIT_PATH: ${{ inputs.path }}
         VIBEAUDIT_BASE: ${{ github.base_ref }}
+        VIBEAUDIT_TRUST_PR_CONFIG: ${{ inputs.trust-pr-config }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
+        git_safe=(git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c filter.lfs.smudge= -c filter.lfs.process=)
         # the comments must sit on lines of the pull request's own diff (from the merge base), which needs history
-        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --no-tags --quiet --unshallow origin; fi
-        git fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
-        vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" --post
+        if [ "$("${git_safe[@]}" rev-parse --is-shallow-repository)" = "true" ]; then "${git_safe[@]}" fetch --no-tags --quiet --unshallow origin; fi
+        "${git_safe[@]}" fetch --no-tags --quiet origin "+refs/heads/$VIBEAUDIT_BASE:refs/remotes/origin/$VIBEAUDIT_BASE"
+        base_flag=()
+        if [ "$VIBEAUDIT_TRUST_PR_CONFIG" != "true" ]; then base_flag=(--base "origin/$VIBEAUDIT_BASE"); fi
+        vibeaudit review "$VIBEAUDIT_PATH" --diff "origin/$VIBEAUDIT_BASE" "${base_flag[@]}" --post

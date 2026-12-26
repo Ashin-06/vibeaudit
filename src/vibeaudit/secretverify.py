@@ -14,15 +14,16 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
-import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .files import Project
 from .model import Finding
 from .secretscan import AWS_SECRET, PROVIDER_KEYS
+from .store import NoRedirectHandler, loads_json, open_no_redirect, validate_http_url
 
 MAX_CHECKS = 20  # per scan
 MIN_INTERVAL = 1.0  # seconds between calls
@@ -51,24 +52,23 @@ HOSTS = {"github": "api.github.com", "openai": "api.openai.com", "stripe": "api.
 Fetch = Callable[[urllib.request.Request], Tuple[int, bytes]]
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # type: ignore[no-untyped-def, unused-ignore]
-        return None  # the secret never follows a redirect to another URL
+_NoRedirect = NoRedirectHandler
 
 
 def _fetch(req: urllib.request.Request) -> Tuple[int, bytes]:
-    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with opener.open(req, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https hosts only, checked in _request
+        with open_no_redirect(req, timeout=TIMEOUT, allow_private=False) as r:  # noqa: S310 - fixed https hosts only, checked in _request
             return r.status, r.read(65536)
     except urllib.error.HTTPError as e:
         return e.code, e.read(65536) if e.fp else b""
 
 
 def _request(provider: str, url: str, headers: Dict[str, str], data: Optional[bytes] = None) -> urllib.request.Request:
-    if not url.startswith(f"https://{HOSTS[provider]}/"):
+    safe_url = validate_http_url(url)
+    parts = urllib.parse.urlsplit(safe_url)
+    if parts.scheme.lower() != "https" or (parts.hostname or "").lower() != HOSTS[provider] or parts.port is not None:
         raise ValueError("refusing a non-official endpoint")
-    return urllib.request.Request(url, data=data,  # noqa: S310 - https to a fixed official host, checked above
+    return urllib.request.Request(safe_url, data=data,  # noqa: S310 - https to a fixed official host, checked above
                                   headers={"User-Agent": "vibeaudit-verify-secrets", **headers},
                                   method="POST" if data is not None else "GET")
 
@@ -95,6 +95,8 @@ def _sigv4(key_id: str, secret: str, now: dt.datetime) -> urllib.request.Request
 def check(provider: str, secret: str, fetch: Optional[Fetch] = None, aws_secret: str = "",
           now: Optional[dt.datetime] = None) -> Tuple[str, str]:
     """(active | inactive | unknown, what the provider said). Never includes the secret."""
+    if any(ch in secret or ch in aws_secret for ch in ("\r", "\n", "\x00")):
+        return "unknown", "malformed secret value"
     if provider == "aws":
         if not aws_secret:
             return "unknown", "no matching secret access key in the file, so the key id cannot be checked"
@@ -112,8 +114,10 @@ def check(provider: str, secret: str, fetch: Optional[Fetch] = None, aws_secret:
     where = f"{HOSTS[provider]} answered HTTP {status}"
     if provider == "slack" and status == 200:
         try:
-            doc = json.loads(body)
+            doc = loads_json(body)
         except ValueError:
+            return "unknown", where
+        if not isinstance(doc, dict):
             return "unknown", where
         if doc.get("ok") is True:
             return "active", "slack.com auth.test accepted it"

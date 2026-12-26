@@ -10,6 +10,10 @@ const os = require("os");
 const path = require("path");
 
 const VERSION = require("../package.json").version;
+if (!/^[0-9A-Za-z._+-]+$/.test(String(VERSION))) {
+  console.error("vibeaudit: invalid package version");
+  process.exit(2);
+}
 const SPEC = `vibeaudit==${VERSION}`;
 const args = process.argv.slice(2);
 const win = process.platform === "win32";
@@ -57,12 +61,31 @@ function main() {
   }
   const venv = cacheDir();
   const bin = path.join(venv, win ? "Scripts" : "bin");
+  const pip = path.join(bin, win ? "python.exe" : "python");
   const exe = path.join(bin, win ? "vibeaudit.exe" : "vibeaudit");
-  if (!fs.existsSync(exe)) {
+  const ready = path.join(venv, ".ready");
+  if (!fs.existsSync(ready) || !fs.existsSync(exe)) {
+    const parent = path.dirname(venv);
+    fs.mkdirSync(parent, win ? { recursive: true } : { recursive: true, mode: 0o700 });
     console.error(`vibeaudit: setting up ${SPEC} in ${venv} (once)`);
-    if (run(py[0], [...py.slice(1), "-m", "venv", venv]) !== 0) return 2;
-    const pip = path.join(bin, win ? "python.exe" : "python");
-    if (run(pip, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", SPEC]) !== 0) return 2;
+    let ok = false;
+    try {
+      fs.rmSync(venv, { recursive: true, force: true });
+      if (run(py[0], [...py.slice(1), "-m", "venv", venv]) !== 0) return 2;
+      if (run(pip, ["-m", "pip", "install", "--quiet", "--no-input", "--disable-pip-version-check", SPEC]) !== 0) return 2;
+      const readyTmp = `${ready}.tmp.${process.pid}`;
+      fs.writeFileSync(readyTmp, `${VERSION}\n`, "utf8");
+      fs.renameSync(readyTmp, ready);
+      ok = true;
+    } finally {
+      if (!ok) {
+        try {
+          fs.rmSync(venv, { recursive: true, force: true });
+        } catch (_err) {
+          // best-effort cleanup
+        }
+      }
+    }
   }
   const code = run(exe, args);
   return code === null ? 2 : code;

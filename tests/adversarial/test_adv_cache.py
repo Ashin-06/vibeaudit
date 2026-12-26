@@ -34,7 +34,22 @@ def poison(root, **finding):
     path = scancache._snapshot_path(root)
     doc = json.loads(path.read_text())
     doc["findings"][0].update(finding)
+    doc["integrity"] = scancache._sign_doc(doc)
     path.write_text(json.dumps(doc))
+
+
+def test_unsigned_or_modified_cache_is_rejected_as_tampered(cache):
+    path = scancache._snapshot_path(cache)
+    doc = json.loads(path.read_text())
+    doc["findings"][0]["message"] = "tampered without re-signing"
+    path.write_text(json.dumps(doc))
+    loaded, info = load(cache)
+    assert loaded is None and info["reason"] == "tampered"
+
+    doc.pop("integrity", None)
+    path.write_text(json.dumps(doc))
+    loaded2, info2 = load(cache)
+    assert loaded2 is None and info2["reason"] == "tampered"
 
 
 def test_clean_cache_round_trips(cache):
@@ -62,6 +77,7 @@ def test_route_flags_must_be_booleans(cache):
     path = scancache._snapshot_path(cache)
     doc = json.loads(path.read_text())
     doc["routes"][0]["has_auth"] = "yes"
+    doc["integrity"] = scancache._sign_doc(doc)
     path.write_text(json.dumps(doc))
     assert load(cache)[0] is None
 
@@ -74,12 +90,14 @@ def test_a_changed_disk_fact_is_a_miss(cache):
 
 @pytest.mark.parametrize("bad", [
     ["disk", "//attacker.invalid/share/x", "exists", False], ["disk", "\\\\attacker.invalid\\share", "exists", False],
-    ["disk", "C:/Windows", "dir", True], ["run", "x", False], ["disk", 5, "exists", False], ["disk"], "x", None,
+    ["disk", "C:/Windows", "dir", True], ["disk", "../../outside", "exists", False],
+    ["run", "x", False], ["disk", 5, "exists", False], ["disk"], "x", None,
 ])
 def test_poisoned_disk_facts_are_rejected_before_the_disk_is_touched(cache, bad):
     path = scancache._snapshot_path(cache)
     doc = json.loads(path.read_text())
     doc["disk"] = [bad] if bad is not None else None
+    doc["integrity"] = scancache._sign_doc(doc)
     path.write_text(json.dumps(doc))
     loaded, info = load(cache)
     assert loaded is None and info["reason"] == "corrupt"
