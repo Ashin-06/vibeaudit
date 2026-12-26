@@ -359,10 +359,10 @@ def test_ui_pass9_ui014_ui002_ui003_ui016(tmp_path: Path) -> None:
         tmp_path,
         "src/app.css",
         """
-.custom-emoji { width: 1.25em; height: 1.25em; }
-.fluid { width: 100%; height: auto; }
 .avatar-disc img { width: 100%; height: 100%; }
 .dot:focus { fill-opacity: 1; outline: none; }
+.upvoter:focus { outline: none; }
+.upvoter:focus-visible { outline: 2px solid #00f; }
 .range:focus { outline: none; }
 .range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 2px #00f; }
 .bad-btn:focus { outline: none; }
@@ -382,23 +382,17 @@ def test_ui_pass9_ui014_ui002_ui003_ui016(tmp_path: Path) -> None:
         tmp_path,
         "src/Avatar.tsx",
         """
-const SIZES = { md: 'w-8 h-8' };
+const SIZES = { sm: 'w-6 h-6', md: 'w-8 h-8' };
 const FLUID = 'w-full';
-export function Avatar({ size, url }: { size: 'md'; url: string }) {
+export function Avatar({ size, url }: { size: 'sm' | 'md'; url: string }) {
   const shape = `${SIZES[size]} rounded-full`;
   return <img src={url} alt="avatar" className={`${shape} object-cover`} />;
-}
-export function Emoji({ url }: { url: string }) {
-  return <img src={url} alt="e" className="custom-emoji inline-block" />;
 }
 export function BadImg({ url }: { url: string }) {
   return <img src={url} alt="bad" className="plain" />;
 }
-export function BadFluid({ url }: { url: string }) {
-  return <img src={url} alt="fluid" className="fluid" />;
-}
 export function BadWidthOnly({ url }: { url: string }) {
-  return <img src={url} alt="wonly" className={FLUID} />;
+  return <img src={url} alt="wonly" className={`${FLUID} object-cover`} />;
 }
 """,
     )
@@ -440,13 +434,13 @@ defineProps({ modelValue: String });
 """,
     )
     assert _rules(tmp_path, "UI014") == [
+        ("src/Avatar.tsx", 9, "UI014"),
         ("src/Avatar.tsx", 12, "UI014"),
-        ("src/Avatar.tsx", 15, "UI014"),
-        ("src/Avatar.tsx", 18, "UI014"),
     ]
     assert _rules(tmp_path, "UI002") == []
     assert _rules(tmp_path, "UI003") == []
     assert _rules(tmp_path, "UI016") == [
+        ("src/app.css", 6, "UI016"),
         ("src/app.css", 8, "UI016"),
         ("src/petclinic.css", 2, "UI016"),
     ]

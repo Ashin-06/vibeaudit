@@ -53,22 +53,11 @@ HREF = re.compile(r"""(?:\bhref\s*=\s*\{?\s*|\brouter\s*\.\s*(?:push|replace)\s*
 # an image whose box is fixed some other way: Tailwind size or aspect classes, inline style, fill layout
 CSS_SIZE = re.compile(r"(?i)(?:^|[;\s])(?:width|height|aspect-ratio)\s*:")
 IMG_IN_CLASS = re.compile(r"\.([\w-]{1,80})[ \t]{0,20}>?[ \t]{0,20}img\s{0,20}\Z")  # bounded: used on selector tails
-SELF_IMG_CLASS = re.compile(r"(?:\bimg)?\.([\w-]{1,80})\s{0,20}\Z")
 TEMPLATE_DIRECTIVE_RE = re.compile(r"\{[%#{][^}]{0,200}\}")
-_CSS_EXPLICIT_WIDTH = re.compile(
-    r"(?i)(?:^|[;\s])width[ \t]*:[ \t]*(?=\S)(?!auto\b|inherit\b|initial\b|unset\b|fit-content\b|max-content\b|min-content\b)[^;]{1,40}"
-)
-_CSS_EXPLICIT_HEIGHT = re.compile(
-    r"(?i)(?:^|[;\s])height[ \t]*:[ \t]*(?=\S)(?!auto\b|inherit\b|initial\b|unset\b|fit-content\b|max-content\b|min-content\b)[^;]{1,40}"
-)
-_CSS_ASPECT = re.compile(r"(?i)(?:^|[;\s])aspect-ratio\s*:")
 _TW_W_RE = re.compile(r"\bw-(?:\d|\[)")
 _TW_H_RE = re.compile(r"\bh-(?:\d|\[)")
 _TW_BOX_RE = re.compile(r"\b(?:size|aspect)-[\w\[/]")
-
-
-def _css_decl_fixes_box(decls: str) -> bool:
-    return bool((_CSS_EXPLICIT_WIDTH.search(decls) and _CSS_EXPLICIT_HEIGHT.search(decls)) or _CSS_ASPECT.search(decls))
+_MAP_STRING_VAL_RE = re.compile(r"""['"`]([^'"`\n]{1,120})['"`]""")
 
 
 def _tw_fixes_box(text: str) -> bool:
@@ -182,11 +171,25 @@ def _is_vue_single_root_input_component(sf: SourceFile, text: str) -> bool:
     return end > 0 and tpl[end:].strip() in ("", "</input>", "</select>", "</textarea>")
 
 
+def _rhs_unconditionally_fixes_box(rhs: str) -> bool:
+    if "?" in rhs or "||" in rhs or "??" in rhs:
+        return False
+    stripped = rhs.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        vals = _MAP_STRING_VAL_RE.findall(stripped)
+        return len(vals) >= 2 and all(_tw_fixes_box(v) for v in vals)
+    return _tw_fixes_box(stripped)
+
+
 def _jsx_var_sized(code: str, attrs: str, at: int) -> bool:
     cm = re.search(r"\bclassName\s*=\s*\{([^{}]{1,200}(?:\{[^{}]{0,200}\}[^{}]{0,200})?)\}", attrs)
     if not cm:
         return False
     expr = cm.group(1)
+    if "?" in expr or "||" in expr or "??" in expr:
+        return False
+    if "${" not in expr and not re.search(r"\b[A-Za-z_$][\w$]*\s*\[", expr):
+        return False
     if _tw_fixes_box(expr):
         return True
     before = code[:at]
@@ -200,13 +203,15 @@ def _jsx_var_sized(code: str, attrs: str, at: int) -> bool:
                 continue
             seen.add(name)
             dm = re.search(
-                r"\b(?:const|let|var)\s+" + re.escape(name) + r"(?:\s*:[^=\n]{1,60})?\s*=\s*(\{[\s\S]{0,1200}?\}|[^\n;]{1,400})",
+                r"\bconst\s+" + re.escape(name) + r"(?:\s*:[^=\n]{1,60})?\s*=\s*(\{[\s\S]{0,1200}?\}|[^\n;]{1,400})",
                 before,
             )
             if not dm:
                 continue
             rhs = dm.group(1)
-            if _tw_fixes_box(rhs):
+            if "?" in rhs or "||" in rhs or "??" in rhs:
+                continue
+            if _rhs_unconditionally_fixes_box(rhs):
                 return True
             nxt.extend(
                 r for r in re.findall(r"\b([A-Za-z_$][\w$]*)\b", rhs)
@@ -259,24 +264,16 @@ def _is_active_or_non_keyboard_focus(selector: str) -> bool:
 
 def _has_companion_focus_visible(text: str, selector: str, end_pos: int) -> bool:
     after = text[end_pos:end_pos + 700]
+    if ":focus-visible" not in after:
+        return False
     base = re.sub(r":focus\b.*$", "", selector.strip().split(",")[-1].strip()).strip()
     if not base:
         return False
-    if ":focus-visible" in after:
-        fv_re = re.compile(
-            re.escape(base)
-            + r":focus-visible[^{]{0,60}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)"
-        )
-        if fv_re.search(after):
-            return True
-    if "slider-thumb" in after or "ms-thumb" in after:
-        thumb_re = re.compile(
-            re.escape(base)
-            + r":focus::-(?:webkit-slider-thumb|moz-range-thumb|ms-thumb)[^{]{0,60}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)"
-        )
-        if thumb_re.search(after):
-            return True
-    return False
+    fv_re = re.compile(
+        re.escape(base)
+        + r":focus-visible[^{]{0,60}\{[^}]{0,400}\b(?:outline\s*:\s*(?!none\b|0\b)|box-shadow\s*:|border(?:-\w+)*\s*:|background(?:-color)?\s*:)"
+    )
+    return bool(fv_re.search(after))
 
 
 class UiScanner:
@@ -291,33 +288,16 @@ class UiScanner:
         if hasattr(self, "_img_parents"):
             return
         self._img_parents: Set[str] = set()
-        self._img_self_classes: Set[str] = set()
         for f in self.p.files:
             if f.rel.endswith((".css", ".scss", ".sass", ".less")) and f.text:
                 # split on braces instead of a regex: each `}`-separated chunk is `selectors { declarations`
                 for chunk in f.text.split("}"):
                     selectors, brace, decls = chunk.rpartition("{")
                     if brace and CSS_SIZE.search(decls):
-                        fixes_box = _css_decl_fixes_box(decls)
                         for sel in selectors[-2000:].split(","):
-                            tail = sel.strip()[-200:]
-                            m = IMG_IN_CLASS.search(tail)
+                            m = IMG_IN_CLASS.search(sel.strip()[-200:])
                             if m:
                                 self._img_parents.add(m.group(1))
-                            if fixes_box:
-                                sm = SELF_IMG_CLASS.search(tail)
-                                if sm:
-                                    self._img_self_classes.add(sm.group(1))
-
-    def _self_css_sized(self, attrs: str) -> bool:
-        self._ensure_css_size_classes()
-        if not self._img_self_classes:
-            return False
-        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["']([^"']{0,500})""", attrs)
-        if not cls:
-            return False
-        cleaned = TEMPLATE_DIRECTIVE_RE.sub(" ", cls.group(1))
-        return bool(self._img_self_classes.intersection(cleaned.split()))
 
     def parent_sized(self, text: str, start: int) -> bool:
         """The <img> sits directly in an element whose class the project's CSS uses to size its images
@@ -359,7 +339,6 @@ class UiScanner:
             name == "img"
             and not SIZED.search(attrs)
             and not self.parent_sized(code, start)
-            and not self._self_css_sized(attrs)
             and not _jsx_var_sized(code, attrs, start)
         )
 
