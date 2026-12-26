@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import AbstractSet, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import heuristics as H
 from .files import Project, SourceFile, production_overrides, py_tree, source_segment, walk
@@ -804,6 +804,39 @@ def _kwarg_name(fn: ast.AST) -> str:
     args = getattr(fn, "args", None)
     kwarg = getattr(args, "kwarg", None)
     return kwarg.arg if kwarg is not None else ""
+
+
+_OIDC_TOKEN_ENDPOINT_RE = re.compile(
+    r"https://oauth2\.googleapis\.com/token"
+    r"|https://login\.microsoftonline\.com/[^\s\"']+/oauth2/[^\s\"']*/token"
+    r"|\bfetch_token\s*\("
+)
+
+
+def _is_server_oidc_id_token_decode(
+    call: ast.Call, kws: Dict[str, ast.AST], t0: Dict[str, Any], file_text: str
+) -> bool:
+    if "user" in t0 or not _OIDC_TOKEN_ENDPOINT_RE.search(file_text):
+        return False
+    tok = kws.get("jwt") if "jwt" in kws else (call.args[0] if call.args else None)
+    if tok is None:
+        return False
+    tok_src = ast.unparse(tok).strip().lower()
+    return tok_src == "id_token" or tok_src.endswith(".id_token")
+
+
+def _is_unverified_jwt_decode(
+    call: ast.Call, kws: Dict[str, ast.AST], t0: Dict[str, Any], file_text: str
+) -> bool:
+    opts = ast.unparse(kws["options"]) if "options" in kws else ""
+    algs = ast.unparse(kws["algorithms"]) if "algorithms" in kws else ""
+    kw_ver = kws.get("verify")
+    unverified = (
+        (isinstance(kw_ver, ast.Constant) and kw_ver.value is False)
+        or bool(re.search(r"verify_signature['\"]\s*:\s*False", opts))
+        or bool(re.search(r"(?i)['\"]none['\"]", algs))
+    )
+    return unverified and not _is_server_oidc_id_token_decode(call, kws, t0, file_text)
 
 
 def _skip_mass_kw_unpack(call: ast.Call, kw: ast.keyword, ctx: "Ctx") -> bool:
@@ -2630,9 +2663,7 @@ class PyScanner:
         elif name == "load_model" and isinstance(kw_sm := kws.get("safe_mode"), ast.Constant) and kw_sm.value is False:
             self.add("LLM008", call, "Keras load_model with safe_mode=False can run code from the model file.")
         elif d.endswith("jwt.decode") or (name == "decode" and root_name(call.func) == "jwt"):
-            opts = ast.unparse(kws["options"]) if "options" in kws else ""
-            algs = ast.unparse(kws["algorithms"]) if "algorithms" in kws else ""
-            if (isinstance(kw_ver := kws.get("verify"), ast.Constant) and kw_ver.value is False) or re.search(r"verify_signature['\"]\s*:\s*False", opts) or re.search(r"(?i)['\"]none['\"]", algs):
+            if _is_unverified_jwt_decode(call, kws, t0, self.sf.text or ""):
                 self.add("BE016", call, "JWT decoded without verifying the signature.")
         elif d.startswith("hashlib.") and name in ("md5", "sha1", "sha256", "sha512", "sha224", "sha384", "new") and arg0 is not None:
             arg0_clean = ast.unparse(arg0).replace("surrogatepass", "")

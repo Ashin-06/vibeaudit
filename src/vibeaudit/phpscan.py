@@ -537,6 +537,14 @@ class _Sources:
         return bool(SOURCE.search(text)) or any(n in self.names for n in GLOBAL_CALL.findall(text))
 
 
+def _is_secret_webhook(path: str, args: List[str]) -> bool:
+    return bool(args and "webhook" in path.lower() and re.search(r"\b(?:config|env|getenv)\s*\(", args[0]))
+
+
+def _laravel_route_auth(mw_auth: bool, ctrl_auth: bool, path: str, args: List[str]) -> bool:
+    return mw_auth or ctrl_auth or _is_secret_webhook(path, args)
+
+
 class PhpScanner:
     def __init__(self, project: Project, emit: Emit):
         self.p = project
@@ -851,7 +859,8 @@ class PhpScanner:
             mw = scoped + " " + " ".join(re.findall(r"middleware\s*\(([^)]*)\)", head + tail))
             fn, ctrl_auth = self._laravel_handler(sf, code, bare, args[1:] if len(args) > 1 else [], m.end(), close)
             path = _join(prefix, paths[0])
-            self._route(sf, m.start(), path, verbs, fn, "laravel", mw, self._mw_auth(mw) or ctrl_auth)
+            self._route(sf, m.start(), path, verbs, fn, "laravel", mw,
+                        _laravel_route_auth(self._mw_auth(mw), ctrl_auth, path, args))
         for m in finditer(RESOURCE, bare):
             close = match_close(bare, m.end() - 1)
             if close < 0:
@@ -969,6 +978,7 @@ class PhpScanner:
         # in the constructor, or Laravel 11's `public static function middleware()`
         cls = self._class_of(fsf, a)
         if cls is not None:
+            body = f"// controller: {cls[0]}\n" + body
             for name in ("__construct", "middleware"):
                 for f, ca, _po, _pc, cb in self.funcs.get(name, []):
                     if f is fsf and cls[1] <= ca < cls[2] and "middleware" in code[ca:cb].lower():

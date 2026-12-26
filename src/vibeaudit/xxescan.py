@@ -26,6 +26,20 @@ JVM_XXE_SAFE = re.compile(
     r"IS_SUPPORTING_EXTERNAL_ENTITIES|SUPPORT_DTD|external-general-entities|"
     r"LOAD_EXTERNAL_DTD|setExpandEntityReferences\s*\(\s*false\s*\)"
 )
+_JVM_STATIC_LOCAL_XML_RE = re.compile(
+    r'\b(?:getRealPath|getResourceAsStream|getResource)\s*\(\s*"[^"\n]{1,200}"'
+)
+_JVM_REQUEST_XML_SOURCE_RE = re.compile(
+    r"\b(?:getInputStream|getReader|getParameter|getParts|getPart|MultipartFile"
+    r"|@RequestBody|StringReader|ByteArrayInputStream)\b"
+)
+
+
+def _is_jvm_static_local_xml(code: str, start: int) -> bool:
+    window = code[max(0, start - 500):start + 1000]
+    if not _JVM_STATIC_LOCAL_XML_RE.search(window):
+        return False
+    return not _JVM_REQUEST_XML_SOURCE_RE.search(window)
 
 CS_DTD_PARSE = re.compile(r"\bDtdProcessing\s*\.\s*Parse\b")
 CS_XML_RESOLVER = re.compile(r"\bXmlResolver\s*=\s*new\s+XmlUrlResolver\s*\(")
@@ -85,7 +99,7 @@ class XxeScanner:
         code = _strip_comments(text, _C_STR_OR_COMMENT)
         for m in finditer(JVM_XML_FACTORY, code):
             window = code[max(0, m.start() - 200):m.start() + 1400]
-            if not JVM_XXE_SAFE.search(window):
+            if not JVM_XXE_SAFE.search(window) and not _is_jvm_static_local_xml(code, m.start()):
                 self.add(sf, m.start(), f"{m.group(1)} created without disallowing DOCTYPE/external entities (XXE).")
 
     def _cs(self, sf: SourceFile) -> None:

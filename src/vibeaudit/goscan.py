@@ -567,7 +567,7 @@ class GoScanner:
                                                          "from users or a model this is command injection.", "medium")
                 elif rule == "BE001" and pick and not sf.is_test and not re.search(r"(?i)(?:^|/)dbtest/", sf.rel) and (
                         (SQL_BUILT.search(_unquoted(pick[0])) and not _constant(pick[0]))
-                        or built_at(pick[0].strip(), m.start())) and not _orm_scope_or_placeholders(pick[0], code, m.start()):
+                        or built_at(pick[0].strip(), m.start())) and not _orm_scope_or_placeholders(pick[0], code, m.start(), v.code):
                     self.add(sf, a + m.start(), "GO004", "SQL is built with string formatting; pass values as query parameters.")
         self._response_bodies(sf, v, a, b)
         open_paren = bare.find("(", bare.find(")") + 1 if bare.startswith("func (") or bare.startswith("func(") else 0)
@@ -795,7 +795,36 @@ def _go_fixed_host(expr: str, code: str, at: int, file_code: str = "") -> bool:
     return False
 
 
-def _orm_scope_or_placeholders(expr: str, code: str, at: int) -> bool:
+_GO_HELPER_CALL_RE = re.compile(r"\+\s*([A-Za-z_]\w*)\s*\(|\b([A-Za-z_]\w*)\s*\([^()\n]{0,120}\)\s*\+")
+_GO_PLACEHOLDER_UNSAFE_RE = re.compile(r"\bfmt\s*\.\s*Sprintf\b|\bstrconv\b|\brequest\b|\bc\s*\.\s*Query\b|\br\s*\.\s*URL\b")
+
+
+def _is_go_placeholder_helper_call(expr: str, file_code: str) -> bool:
+    if not file_code or "?" not in expr or "fmt.Sprintf" in expr or "'%" in expr:
+        return False
+    calls = [m.group(1) or m.group(2) for m in _GO_HELPER_CALL_RE.finditer(expr)]
+    if not calls:
+        return False
+    found_any = False
+    for fn_name in calls:
+        pat = re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?" + re.escape(fn_name) + r"\s*\([^)]*\)\s*string\s*\{")
+        hm = pat.search(file_code)
+        if hm is None:
+            continue
+        end = match_close(file_code, hm.end() - 1)
+        if end < 0:
+            continue
+        body = file_code[hm.end():end]
+        if _GO_PLACEHOLDER_UNSAFE_RE.search(body):
+            return False
+        lits = re.findall(r'"([^"\n]*)"', body)
+        if not lits or not any("?" in lit for lit in lits):
+            return False
+        found_any = True
+    return found_any
+
+
+def _orm_scope_or_placeholders(expr: str, code: str, at: int, file_code: str = "") -> bool:
     """True when formatted SQL text injects only ORM table/column names or placeholder tokens (not string-quoted values)."""
     text = expr.strip()
     if re.fullmatch(r"[A-Za-z_]\w*", text):
@@ -804,8 +833,10 @@ def _orm_scope_or_placeholders(expr: str, code: str, at: int) -> bool:
             text = assigns[-1].group(1).strip()
     if re.search(r"'%\s*[sv]|'%d", text):
         return False
-    return bool(re.search(r"\b(?:QuotedTableName|TableName|Statement\.Table|Quote)\s*\("
-                          r"|\bplaceholders\b|\bstrings\s*\.\s*Repeat\s*\(\s*\"[?, ]+\"", text, re.I))
+    if re.search(r"\b(?:QuotedTableName|TableName|Statement\.Table|Quote)\s*\("
+                 r"|\bplaceholders\b|\bstrings\s*\.\s*Repeat\s*\(\s*\"[?, ]+\"", text, re.I):
+        return True
+    return _is_go_placeholder_helper_call(text, file_code)
 
 
 GO_PATH_SANITIZER = re.compile(r"\b(?:filepath|path)\s*\.\s*Base\s*\(\s*[\w.]*(?:\([^()\n]{0,80}\))?\s*\)")

@@ -80,7 +80,7 @@ STATUS_WORD = re.compile(r"(?i)(?:fail(?:ed|ure)?|warn(?:ing)?|error|skip(?:ped)
                          r"|step_up|ok|success|danger|info|muted|green|red|orange|yellow|amber|gr[ae]y)$")
 DEFAULT_PASSWORD_VALUES = {
     "password", "passwd", "pwd", "pass", "required", "text", "string", "hidden", "new-password", "current-password",
-    "postgres", "mysql", "root", "test", "user", "dev", "local", "example", "guest",
+    "postgres", "mysql", "root", "test", "user", "dev", "local", "example", "guest", "demo",
 }
 PASSWORD_ASSIGN = re.compile(
     r"""(?i)\b((?:[a-z_]*_)?(?:password|passwd|pwd|pass)|(?:admin|db|root|master|default)_?pass(?:word)?)["']?\s*(?:[:=]|=>)\s*["'`]([^"'`\n]{4,64})["'`]"""
@@ -228,6 +228,18 @@ def _is_non_secret_generic_assign(name: str, val: str, text: str, start: int, en
     return False
 
 
+_TERNARY_BRANCH_PREFIX_RE = re.compile(r"\?\s*['\"`]\Z")
+
+
+def _is_ternary_password_label(code: str, m: re.Match) -> bool:
+    """True when PASSWORD_ASSIGN matched `'custom_password' : 'other'` inside a ternary expression."""
+    prefix = code[max(0, m.start() - 40):m.start()]
+    if not _TERNARY_BRANCH_PREFIX_RE.search(prefix):
+        return False
+    matched = m.group(0)
+    return ":" in matched and "=" not in matched
+
+
 def _is_ignored_password_value(name: str, val: str) -> bool:
     low = val.lower()
     same = re.sub(r"[\W_]", "", low) == re.sub(r"[\W_]", "", name.lower())
@@ -237,8 +249,8 @@ def _is_ignored_password_value(name: str, val: str) -> bool:
     if (name.lower() == "pass" and STATUS_WORD.match(val)) or re.fullmatch(r"[A-Z]{3,}(?:_[A-Z]+)*", val):
         return True
     return bool(
-        val.startswith("/")
-        or re.search(r"\\[swdSWD]|\(\?[imsx]|\[[^\]]+\][+*?]", val)
+        val.startswith(("/", "./", "../"))
+        or re.search(r"\\[swdSWD]|\(\?[imsx<=!=:]|\(\.\*\)|\[[^\]]+\][+*?]", val)
         or re.fullmatch(r"[a-z]+(?:_[a-z]+)*_(?:password|passwd|pass)", val)
     )
 
@@ -420,7 +432,9 @@ class SecretScanner:
         if sf.kind in ("py", "js") and not sf.is_one_off and not E2E_CONFIG_RE.search(sf.rel):
             for m in finditer(PASSWORD_ASSIGN, code):
                 name, val = m.group(1), m.group(2)
-                if not _is_ignored_password_value(name, val) and once(m.start()):
+                if _is_ternary_password_label(code, m) or _is_ignored_password_value(name, val):
+                    continue
+                if once(m.start()):
                     self.add(sf, "SEC011", m.start(), f"`{name}` is a hard-coded password.", val)
         translations = bool(re.search(r"(?:^|/)(?:lang|locales?|translations|i18n)/", sf.rel))
         openapi_spec = sf.kind in ("json", "yaml") and bool(OPENAPI_SPEC_RE.search(sf.rel))

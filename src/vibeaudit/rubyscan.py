@@ -278,6 +278,7 @@ class RubyScanner:
             if kind == "skip_before_action":
                 if any(RAILS_AUTH.search(n) for n in names[:1]):
                     auth = False
+                    text += "\n" + m.group(0).strip()
                 continue
             text += "\n" + m.group(0).strip()
             if kind in ("load_and_authorize_resource", "authorize_resource", "http_basic_authenticate_with") \

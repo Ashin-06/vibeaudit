@@ -151,6 +151,13 @@ def _exports_of(project: Project, rel: str) -> object:
 VALUES["js exports"] = _exports_of
 
 
+def _dynamic_import_has_catch(bare: str, m: re.Match[str]) -> bool:
+    if not m.group(6):
+        return False
+    close_imp = bare.find(")", m.start(6))
+    return close_imp >= 0 and bool(re.match(r"\s*\.\s*catch\s*\(", bare[close_imp + 1:close_imp + 40]))
+
+
 def _skip_import_match(match: re.Match[str], v: Any, code: str, kw_idx: int) -> bool:
     if v is not None and not v.bare[kw_idx:min(len(v.bare), kw_idx + 4)].strip():
         return True  # import/require inside a string literal or template string
@@ -694,6 +701,7 @@ class QualityScanner:
                                     break
                                 depth_b -= 1
                             pos_b -= 1
+                        in_try = in_try or _dynamic_import_has_catch(bare, m)
                     self._report_missing_js(sf, line, spec, bool(generated), in_try)
                 elif target and m.group(2) and not m.group(1):
                     self._check_js_names_if_included(sf, line, spec, target, m.group(2), bool(generated))

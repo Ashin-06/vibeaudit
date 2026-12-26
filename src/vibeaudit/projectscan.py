@@ -88,7 +88,44 @@ PRIVATE_MODEL_NAME = re.compile(r"(?i)" + _PRIVATE_MODEL + r"\Z")
 HAS_UPLOAD = re.compile(r"\brequest\s*\.\s*FILES\b")
 FILE_WRITE = re.compile(r"\bopen\s*\([^()\n]{1,200},\s*['\"][wax+]|\.\s*(?:write_bytes|write_text)\s*\(")
 LOGOUT_CONTROLLER = re.compile(r"(?i)\bLogout\w*Controller\b")
+_SETUP_CONTROLLER_RE = re.compile(r"(?i)\b(?:Setup|Installer|FirstRuns?)Controller\b")
 _SCIM_PATH_RE = re.compile(r"(?i)(?:^|/)scim(?:/|$)")
+_PUBLIC_ENV_KEY_RE = re.compile(
+    r"(?i)^(?:VITE|NEXT_PUBLIC|NUXT_PUBLIC|PUBLIC|REACT_APP|EXPO_PUBLIC)_.*(?:PUBLISHABLE_KEY|ANON_KEY|PUBLIC_KEY|PROJECT_ID|URL)$"
+)
+_RAILS_SIGNUP_SESSION_RE = re.compile(r"session\[:user_id\]\s*=|\bstart_new_session_for\b|\bsign_in\b")
+_RAILS_SKIP_AUTH_RE = re.compile(r"\b(?:skip_before_action|require_unauthenticated_access|allow_unauthenticated_access)\b")
+_PASSWORD_INPUT_RE = re.compile(r"(?i)\b(?:password|passwd|PasswordSignIn)\b")
+
+
+def _is_public_env_entry(key: str, value: str) -> bool:
+    if _PUBLIC_ENV_KEY_RE.match(key):
+        return True
+    if value.startswith("eyJ") and value.count(".") == 2:
+        from .secretscan import _jwt_role
+
+        return _jwt_role(value.split(".")[1]) == "anon"
+    return False
+
+
+def _is_rails_public_registration(r: Route) -> bool:
+    if r.lang != "ruby" or r.methods != ["POST"]:
+        return False
+    if not (r.file == "users_controller.rb" or r.file.endswith("/users_controller.rb")):
+        return False
+    return bool(
+        re.search(r"\bdef\s+create\b", r.body)
+        and _RAILS_SIGNUP_SESSION_RE.search(r.body)
+        and _RAILS_SKIP_AUTH_RE.search(r.body)
+    )
+
+
+def _is_protected_token_exchange(body: str) -> bool:
+    return bool(
+        re.search(r"\bCreateProtector\s*\(", body)
+        and re.search(r"\.\s*Unprotect\s*\(", body)
+        and not _PASSWORD_INPUT_RE.search(body)
+    )
 
 
 def strip_params(r: Route) -> str:
@@ -587,6 +624,8 @@ class ProjectScanner:
             if not m:
                 continue
             value = m.group(2).split(" #")[0].strip().strip("'\"")
+            if _is_public_env_entry(m.group(1), value):
+                continue
             if value and not H.PLACEHOLDER.search(value) and (H.SECRET_NAME.search(m.group(1)) or H.looks_random(value)):
                 if value.lower() not in ("true", "false", "localhost", "postgres", "password", "admin", "root"):
                     return True
@@ -765,7 +804,7 @@ class ProjectScanner:
             public = bool(H.PUBLIC_PATH.search(path) or (
                 r.framework in ("trpc", "graphql", "grpc")
                 and H.PUBLIC_PATH.search(re.sub(r"([a-z])([A-Z])", r"\1-\2", path))
-            ) or LOGOUT_CONTROLLER.search(r.body)) or H.CUSTOM.is_public(path)
+            ) or LOGOUT_CONTROLLER.search(r.body) or _SETUP_CONTROLLER_RE.search(r.body) or _is_rails_public_registration(r)) or H.CUSTOM.is_public(path)
             # PUT/PATCH/DELETE change state by definition; POST and catch-all handlers are often reads, so they
             # need evidence of a write (or a paid model call) before we call them state-changing.
             semantic = any(m in ("PUT", "PATCH", "DELETE") for m in r.methods) and r.framework not in ("next-server-action",)
@@ -808,6 +847,7 @@ class ProjectScanner:
             if H.LOGIN_PATH.search(path) and r.mutating and not rate_limited and not H.WEBHOOK_PATH.search(path) \
                     and (H.CREDENTIAL_PATH.search("/" + path.rstrip("/").rsplit("/", 1)[-1]) or H.CREDENTIAL_INPUT.search(r.body)) \
                     and not H.TOKEN_RESET.search(path + "\n" + r.body) \
+                    and not _is_protected_token_exchange(r.body) \
                     and not H.ADMIN_ROLE_EVIDENCE.search(r.body):
                 self.add(r.file, r.line, "AUTH010", f"{path} has no rate limiting.")
             if r.reads_body and r.lang in ("py", "js") and reads_body is None:
