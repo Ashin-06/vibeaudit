@@ -29,9 +29,11 @@ JVM_XXE_SAFE = re.compile(
 _JVM_STATIC_LOCAL_XML_RE = re.compile(
     r'\b(?:getRealPath|getResourceAsStream|getResource)\s*\(\s*"[^"\n]{1,200}"'
 )
-_JVM_REQUEST_XML_SOURCE_RE = re.compile(
-    r"\b(?:getInputStream|getReader|getParameter|getParts|getPart|MultipartFile"
-    r"|@RequestBody|StringReader|ByteArrayInputStream)\b"
+_JVM_STATIC_XML_VAR_RE = re.compile(
+    r'\b([A-Za-z_]\w*)\s*=\s*[^;\n]{0,120}\b(?:getRealPath|getResourceAsStream|getResource)\s*\(\s*"[^"\n]{1,200}"'
+)
+_JVM_REQUEST_PARSE_RE = re.compile(
+    r"\.parse\s*\([^()\n]{0,120}\b(?:getInputStream|getReader|getParameter|getParts|getPart|MultipartFile|StringReader|ByteArrayInputStream)\b"
 )
 
 
@@ -39,7 +41,15 @@ def _is_jvm_static_local_xml(code: str, start: int) -> bool:
     window = code[max(0, start - 500):start + 1000]
     if not _JVM_STATIC_LOCAL_XML_RE.search(window):
         return False
-    return not _JVM_REQUEST_XML_SOURCE_RE.search(window)
+    if _JVM_REQUEST_PARSE_RE.search(window):
+        return False
+    if re.search(r"\.parse\s*\([^;\n]{0,120}\b(?:getRealPath|getResourceAsStream|getResource)\s*\(", window):
+        return True
+    for vm in _JVM_STATIC_XML_VAR_RE.finditer(window):
+        var_name = re.escape(vm.group(1))
+        if re.search(r"\.parse\s*\(\s*" + var_name + r"\s*[,)]", window):
+            return True
+    return False
 
 CS_DTD_PARSE = re.compile(r"\bDtdProcessing\s*\.\s*Parse\b")
 CS_XML_RESOLVER = re.compile(r"\bXmlResolver\s*=\s*new\s+XmlUrlResolver\s*\(")

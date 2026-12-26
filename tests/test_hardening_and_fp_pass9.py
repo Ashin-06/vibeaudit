@@ -42,8 +42,10 @@ def test_be021_jvm_static_local_xml_vs_request_xml(tmp_path: Path) -> None:
         "src/main/java/app/LocalConfig.java",
         """
 import javax.xml.parsers.*;
+import javax.servlet.http.*;
 public class LocalConfig {
-    void load() throws Exception {
+    void load(HttpServletRequest request) throws Exception {
+        String user = request.getParameter("username");
         String xmlSource = getServletContext().getRealPath("/WEB-INF/users.xml");
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         DocumentBuilder builder = factory.newDocumentBuilder();
@@ -352,30 +354,24 @@ VITE_SUPABASE_PUBLISHABLE_KEY="eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig"
     assert _rules(tmp_path, "CFG017") == [("Dockerfile.bad", 2, "CFG017")]
 
 
-def test_data003_safe_varchar_widening_vs_int_change(tmp_path: Path) -> None:
-    _write(
-        tmp_path,
-        "migrations/001.sql",
-        """
-ALTER TABLE tasks ALTER COLUMN type TYPE VARCHAR(100);
-ALTER TABLE tasks ALTER COLUMN count TYPE INT;
-""",
-    )
-    assert _rules(tmp_path, "DATA003") == [("migrations/001.sql", 3, "DATA003")]
-
-
 def test_ui_pass9_ui014_ui002_ui003_ui016(tmp_path: Path) -> None:
     _write(
         tmp_path,
         "src/app.css",
         """
 .custom-emoji { width: 1.25em; height: 1.25em; }
+.fluid { width: 100%; height: auto; }
 .avatar-disc img { width: 100%; height: 100%; }
 .dot:focus { fill-opacity: 1; outline: none; }
 .range:focus { outline: none; }
 .range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 2px #00f; }
 .bad-btn:focus { outline: none; }
 """,
+    )
+    _write(
+        tmp_path,
+        "src/petclinic.css",
+        "/*! Bootstrap v5.1.3 */\n.btn:focus { outline: none; }\n",
     )
     _write(
         tmp_path,
@@ -387,6 +383,7 @@ def test_ui_pass9_ui014_ui002_ui003_ui016(tmp_path: Path) -> None:
         "src/Avatar.tsx",
         """
 const SIZES = { md: 'w-8 h-8' };
+const FLUID = 'w-full';
 export function Avatar({ size, url }: { size: 'md'; url: string }) {
   const shape = `${SIZES[size]} rounded-full`;
   return <img src={url} alt="avatar" className={`${shape} object-cover`} />;
@@ -396,6 +393,12 @@ export function Emoji({ url }: { url: string }) {
 }
 export function BadImg({ url }: { url: string }) {
   return <img src={url} alt="bad" className="plain" />;
+}
+export function BadFluid({ url }: { url: string }) {
+  return <img src={url} alt="fluid" className="fluid" />;
+}
+export function BadWidthOnly({ url }: { url: string }) {
+  return <img src={url} alt="wonly" className={FLUID} />;
 }
 """,
     )
@@ -436,7 +439,14 @@ defineProps({ modelValue: String });
 </template>
 """,
     )
-    assert _rules(tmp_path, "UI014") == [("src/Avatar.tsx", 11, "UI014")]
+    assert _rules(tmp_path, "UI014") == [
+        ("src/Avatar.tsx", 12, "UI014"),
+        ("src/Avatar.tsx", 15, "UI014"),
+        ("src/Avatar.tsx", 18, "UI014"),
+    ]
     assert _rules(tmp_path, "UI002") == []
     assert _rules(tmp_path, "UI003") == []
-    assert _rules(tmp_path, "UI016") == [("src/app.css", 7, "UI016")]
+    assert _rules(tmp_path, "UI016") == [
+        ("src/app.css", 8, "UI016"),
+        ("src/petclinic.css", 2, "UI016"),
+    ]

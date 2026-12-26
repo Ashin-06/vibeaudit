@@ -55,7 +55,24 @@ CSS_SIZE = re.compile(r"(?i)(?:^|[;\s])(?:width|height|aspect-ratio)\s*:")
 IMG_IN_CLASS = re.compile(r"\.([\w-]{1,80})[ \t]{0,20}>?[ \t]{0,20}img\s{0,20}\Z")  # bounded: used on selector tails
 SELF_IMG_CLASS = re.compile(r"(?:\bimg)?\.([\w-]{1,80})\s{0,20}\Z")
 TEMPLATE_DIRECTIVE_RE = re.compile(r"\{[%#{][^}]{0,200}\}")
-TW_SIZE_CLASS_RE = re.compile(r"\b(?:w|h|size|aspect)-[\w\[/]")
+_CSS_EXPLICIT_WIDTH = re.compile(
+    r"(?i)(?:^|[;\s])width[ \t]*:[ \t]*(?=\S)(?!auto\b|inherit\b|initial\b|unset\b|fit-content\b|max-content\b|min-content\b)[^;]{1,40}"
+)
+_CSS_EXPLICIT_HEIGHT = re.compile(
+    r"(?i)(?:^|[;\s])height[ \t]*:[ \t]*(?=\S)(?!auto\b|inherit\b|initial\b|unset\b|fit-content\b|max-content\b|min-content\b)[^;]{1,40}"
+)
+_CSS_ASPECT = re.compile(r"(?i)(?:^|[;\s])aspect-ratio\s*:")
+_TW_W_RE = re.compile(r"\bw-(?:\d|\[)")
+_TW_H_RE = re.compile(r"\bh-(?:\d|\[)")
+_TW_BOX_RE = re.compile(r"\b(?:size|aspect)-[\w\[/]")
+
+
+def _css_decl_fixes_box(decls: str) -> bool:
+    return bool((_CSS_EXPLICIT_WIDTH.search(decls) and _CSS_EXPLICIT_HEIGHT.search(decls)) or _CSS_ASPECT.search(decls))
+
+
+def _tw_fixes_box(text: str) -> bool:
+    return bool((_TW_W_RE.search(text) and _TW_H_RE.search(text)) or _TW_BOX_RE.search(text))
 _CLOSE_DROPDOWN_POS_RE = re.compile(r"\b(?:absolute|fixed)\b")
 _CLOSE_DROPDOWN_Z_RE = re.compile(r"\bz-\d+\b")
 _HOVER_TRIGGER_RE = re.compile(r"\bon(?:Pointer|Mouse)Enter\s*=")
@@ -170,7 +187,7 @@ def _jsx_var_sized(code: str, attrs: str, at: int) -> bool:
     if not cm:
         return False
     expr = cm.group(1)
-    if TW_SIZE_CLASS_RE.search(expr):
+    if _tw_fixes_box(expr):
         return True
     before = code[:at]
     refs = set(re.findall(r"\b([A-Za-z_$][\w$]*)\b", expr))
@@ -189,7 +206,7 @@ def _jsx_var_sized(code: str, attrs: str, at: int) -> bool:
             if not dm:
                 continue
             rhs = dm.group(1)
-            if TW_SIZE_CLASS_RE.search(rhs):
+            if _tw_fixes_box(rhs):
                 return True
             nxt.extend(
                 r for r in re.findall(r"\b([A-Za-z_$][\w$]*)\b", rhs)
@@ -281,14 +298,16 @@ class UiScanner:
                 for chunk in f.text.split("}"):
                     selectors, brace, decls = chunk.rpartition("{")
                     if brace and CSS_SIZE.search(decls):
+                        fixes_box = _css_decl_fixes_box(decls)
                         for sel in selectors[-2000:].split(","):
                             tail = sel.strip()[-200:]
                             m = IMG_IN_CLASS.search(tail)
                             if m:
                                 self._img_parents.add(m.group(1))
-                            sm = SELF_IMG_CLASS.search(tail)
-                            if sm:
-                                self._img_self_classes.add(sm.group(1))
+                            if fixes_box:
+                                sm = SELF_IMG_CLASS.search(tail)
+                                if sm:
+                                    self._img_self_classes.add(sm.group(1))
 
     def _self_css_sized(self, attrs: str) -> bool:
         self._ensure_css_size_classes()
@@ -422,7 +441,7 @@ class UiScanner:
         if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules|ckeditor)/|bootstrap|normalize", sf.rel):
             return  # vendored stylesheet library
         if re.search(
-            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template|Bootstrap\s+v?\d|CKSource|ckeditor\.com)\b",
+            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template|CKSource|ckeditor\.com)\b",
             (sf.text or "")[:800],
         ):
             return  # vendored UI theme stylesheet

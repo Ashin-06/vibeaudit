@@ -338,11 +338,8 @@ class DataScanner:
         migration = bool(re.search(r"(?i)(?:^|/)(?:migrations?|migrate|db/migrate|alembic|versions)(?:/|$)", sf.rel))
         for m in finditer(r"(?i)\b(drop\s+table|drop\s+column|truncate(?:\s+table)?|alter\s+column\s+\S+\s+(?:set\s+data\s+)?type)\b", clean):
             statement = clean[m.start():m.start() + 2000].split(";", 1)[0]  # bounded window: linear per file
-            if m.group(1).lower().startswith("alter") and (
-                re.search(r"(?i)\busing\b", statement)
-                or re.search(r"(?i)\btype\s+(?:varchar\s*\(\s*\d+\s*\)|character\s+varying(?:\s*\(\s*\d+\s*\)|\b)|text\b)", statement)
-            ):
-                continue  # ALTER COLUMN ... TYPE uuid USING ... or safe text widening converts/keeps values in place
+            if m.group(1).lower().startswith("alter") and re.search(r"(?i)\busing\b", statement):
+                continue  # ALTER COLUMN ... TYPE uuid USING id::uuid converts the values in place
             if migration and not re.search(r"(?i)\bdown\b|rollback|revert", sf.rel):
                 self.add(sf, "DATA003", sf.line_at(m.start()), f"Migration runs `{m.group(1).upper()}`, which destroys data irreversibly.")
         for m in finditer(r"(?i)\b(" + MONEY + r")\b\s+(float4?|float8|real|double\s+precision|double)\b", clean):
