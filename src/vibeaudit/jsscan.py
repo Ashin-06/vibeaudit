@@ -3296,7 +3296,7 @@ class JsScanner:
                 continue  # zero-arg getter/property stub (e.g. User.isAuthenticated())
             self.add(fs, "AUTH008", m.start(), f"`{stub_name}` always returns true.")
         # ReDoS nested quantifiers in regex literals or new RegExp("...")
-        if not fs.sf.is_vendored and not fs.sf.secrets_only and fs.sf.kind == "js":
+        if not fs.sf.is_vendored and not fs.sf.secrets_only and not fs.sf.rel.endswith(".min.js") and fs.sf.kind == "js":
             for m in finditer(r"\bnew\s+RegExp\s*\(\s*(['\"])((?:\\.|[^'\"\\]){4,300})\1", code):
                 if H.has_nested_quantifier(m.group(2)):
                     self.add(fs, "BE023", m.start(), "Regular expression contains a nested quantifier (ReDoS risk).")

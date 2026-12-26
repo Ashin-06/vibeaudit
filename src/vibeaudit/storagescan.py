@@ -54,7 +54,7 @@ def run(project: Project, add: Add) -> None:
         if sf.kind in ("py", "js"):
             GUARD.run(sf.rel, "redis ttl", _redis_ttl, sf, add)
         elif sf.kind == "docker":
-            GUARD.run(sf.rel, "docker secrets", _docker_secrets, sf, add)
+            GUARD.run(sf.rel, "docker secrets", _docker_secrets, project, sf, add)
 
 
 def _norm(name: str) -> str:
@@ -174,7 +174,39 @@ def _close_paren(bare: str, i: int) -> int:
     return -1
 
 
-def _docker_secrets(sf: SourceFile, add: Add) -> None:
+_ENV_COPY_RE = re.compile(r"(?i)(?:^|/)\.env(?:\.[\w.-]+)?$")
+
+
+def _env_text_has_secret(text: str) -> bool:
+    from . import heuristics as H
+    from .projectscan import _is_public_env_entry
+
+    for line in text.splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*(.*)", line)
+        if not m:
+            continue
+        value = m.group(2).split(" #")[0].strip().strip("'\"")
+        if _is_public_env_entry(m.group(1), value):
+            continue
+        if value and not H.PLACEHOLDER.search(value) and (H.SECRET_NAME.search(m.group(1)) or H.looks_random(value)):
+            return True
+    return False
+
+
+def _copied_env_has_no_secrets(project: Project, sources: List[str]) -> bool:
+    matched = [s.rstrip("/") for s in sources if SECRET_FILE.search(s.rstrip("/")) and not PUBLIC_CERT.search(s)]
+    if not matched:
+        return False
+    for s in matched:
+        if not _ENV_COPY_RE.search(s):
+            return False
+        env_sf = project.get(s.lstrip("./"))
+        if env_sf is None or env_sf.text is None or _env_text_has_secret(env_sf.text):
+            return False
+    return True
+
+
+def _docker_secrets(project: Project, sf: SourceFile, add: Add) -> None:
     stages: List[Dict] = []
     for i, raw in enumerate(sf.lines, 1):
         line = raw.strip()
@@ -192,7 +224,10 @@ def _docker_secrets(sf: SourceFile, add: Add) -> None:
             sources = rest[:-1] if len(rest) > 1 else []
             if src:
                 st["copies_from"].append((src.group(1).lower(), sources, i))
-            elif any(SECRET_FILE.search(s.rstrip("/")) and not PUBLIC_CERT.search(s) for s in sources):
+            elif (
+                any(SECRET_FILE.search(s.rstrip("/")) and not PUBLIC_CERT.search(s) for s in sources)
+                and not _copied_env_has_no_secrets(project, sources)
+            ):
                 st["secrets"].append(i)
         a = SECRET_ARG.match(line)
         if a:

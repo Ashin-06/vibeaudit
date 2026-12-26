@@ -50,7 +50,8 @@ CLEANING = re.compile(
 COST_EVIDENCE = re.compile(
     r"(?i)\busage\s*[\].]\s*\[?['\"]?(?:total_?tokens|input_?tokens|output_?tokens|prompt_?tokens|completion_?tokens|totalTokens|promptTokens)"
     r"|usage_?metadata|\bquota|\bcredits?\b|token_?budget|tokens_?used|tokensUsed|max_?cost|spend_?limit|cost_?limit"
-    r"|usage_?limit|daily_?limit|monthly_?limit|ratelimit\w*\s*\(\s*\w*user|\bbilling\b|stripe\.(?:subscriptions|billing)"
+    r"|usage_?limit|daily_?limit|monthly_?limit|ratelimit\w*\s*\(\s*\w*user"
+    r"|ratelimit\w*\s*\([^()\n]{0,120}(?:user|account)_?id|\bbilling\b|stripe\.(?:subscriptions|billing)"
     # gateways that enforce budgets and limits outside the app
     r"|portkey|helicone|max_?budget|budget_?duration|gateway\.ai\.cloudflare\.com|ai[-_]?gateway|\blitellm\b.{0,80}budget")
 # a token cap per call plus a rate limit on the endpoint bounds what one client can spend
@@ -136,15 +137,19 @@ def _ingestion(sf: SourceFile, v, add: Add) -> None:
             "them reach the model as trusted context.")
 
 
+def _is_backend_source(sf: SourceFile) -> bool:
+    return sf.kind in ("py", "js") or sf.rel.endswith((".go", ".java", ".kt", ".cs", ".rb", ".php"))
+
+
 def _cost_limits(project: Project, routes: List[Route], add: Add) -> None:
-    texts = {f.rel: f.text or "" for f in project.files if f.kind in ("py", "js") and not f.is_test}
+    texts = {f.rel: f.text or "" for f in project.files if _is_backend_source(f) and not f.is_test}
     llm_routes = [r for r in routes if r.calls_llm and r.has_auth
                   and not (H.RATE_LIMIT_EVIDENCE.search(r.body + texts.get(r.file, ""))
                            and TOKEN_CAP.search(r.body + texts.get(r.file, "")))]
     if not llm_routes:
         return
     for sf in project.files:
-        if sf.text is not None and not sf.is_test and sf.kind in ("py", "js") and (COST_EVIDENCE.search(sf.text) or BYOK.search(sf.text)):
+        if sf.text is not None and not sf.is_test and _is_backend_source(sf) and (COST_EVIDENCE.search(sf.text) or BYOK.search(sf.text)):
             return
     r = sorted(llm_routes, key=lambda r: (r.file, r.line))[0]
     add(r.file, r.line, "LLM023", f"{r.path} calls a model for signed-in users, but nothing in the project tracks "

@@ -64,7 +64,7 @@ Status summary: **9/12** code/CI gates implemented; **3/12** external human/vali
 | `docs/RULES.md` | 205152 | `87903a58b6d30660811c88682058ae27b1f1fc697885d2dee05688d1662c6a0e` |
 | `docs/PRECISION_DASHBOARD.md` | 6180 | `cd42b276c702c05c09c34e5e37e404d61a0a3c20705c6e1f2c67960d258aff29` |
 | `docs/VERIFY_COVERAGE.md` | 5025 | `462203f28cb015bb3073e6c6aa4e7d6335d6b99c4d0615f2d5741abddd3f8a85` |
-| `docs/PROJECT_OVERVIEW.md` | 21658 | `af60fa12aa2300b50d95505fdd192fd5ffaab4e7576f9588765c78f29ebabfae` |
+| `docs/PROJECT_OVERVIEW.md` | 21658 | `33ae2315e95a67d0d394d1a948a7bc66bfb64d2a1da9f6241b8db286e29c6900` |
 
 ## Offline Verification Commands
 

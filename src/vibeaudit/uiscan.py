@@ -53,6 +53,22 @@ HREF = re.compile(r"""(?:\bhref\s*=\s*\{?\s*|\brouter\s*\.\s*(?:push|replace)\s*
 # an image whose box is fixed some other way: Tailwind size or aspect classes, inline style, fill layout
 CSS_SIZE = re.compile(r"(?i)(?:^|[;\s])(?:width|height|aspect-ratio)\s*:")
 IMG_IN_CLASS = re.compile(r"\.([\w-]{1,80})[ \t]{0,20}>?[ \t]{0,20}img\s{0,20}\Z")  # bounded: used on selector tails
+TEMPLATE_DIRECTIVE_RE = re.compile(r"\{[%#{][^}]{0,200}\}")
+_TW_W_RE = re.compile(r"\bw-(?:\d|\[)")
+_TW_H_RE = re.compile(r"\bh-(?:\d|\[)")
+_TW_BOX_RE = re.compile(r"\b(?:size|aspect)-[\w\[/]")
+_MAP_STRING_VAL_RE = re.compile(r"""['"`]([^'"`\n]{1,120})['"`]""")
+
+
+def _tw_fixes_box(text: str) -> bool:
+    return bool((_TW_W_RE.search(text) and _TW_H_RE.search(text)) or _TW_BOX_RE.search(text))
+_CLOSE_DROPDOWN_POS_RE = re.compile(r"\b(?:absolute|fixed)\b")
+_CLOSE_DROPDOWN_Z_RE = re.compile(r"\bz-\d+\b")
+_HOVER_TRIGGER_RE = re.compile(r"\bon(?:Pointer|Mouse)Enter\s*=")
+_TOUCH_GUARD_RE = re.compile(r"\bisCoarsePointer\b|pointer:\s*coarse")
+_VUE_TEMPLATE_BLOCK_RE = re.compile(r"(?s)<template[^>]*>(.*)</template>")
+_VUE_SCRIPT_PROPS_RE = re.compile(r"\b(?:defineProps|defineEmits|props\s*:)")
+_VUE_INHERIT_FALSE_RE = re.compile(r"\binheritAttrs\s*:\s*false\b")
 OPEN_TAG = re.compile(r"<[A-Za-z][\w.-]{0,40}\b[^<>]{0,2000}(?<!/)>")
 SIZED = re.compile(r"\b(?:width|height)\s*=|\bfill\b|\bstyle\s*=|\b(?:w|h|size|aspect)-[\w\[/]|\bsizes\s*="
                    # a CSS-module class (className={styles.avatar}): the stylesheet sets the size
@@ -114,14 +130,105 @@ _SFC_CLOSE_CLICK = re.compile(
 _SLOT_WRAPPER_BODY = re.compile(r"^\s*<slot\b[^<>]*(?:/>|>\s*</slot>)\s*$", re.I)
 
 
+def _is_jsx_unaccessible_click(name: str, attrs: str, battrs: str) -> bool:
+    return (
+        name in NON_INTERACTIVE
+        and bool(re.search(r"\bonClick\s*=", battrs))
+        and not SWALLOW_ONLY.search(attrs)
+        and not _is_jsx_backdrop(attrs, battrs)
+        and not _is_close_dropdown_panel(attrs, False)
+        and not _is_touch_only_hover_handler(attrs)
+        and not re.search(r"\brole\s*=|\bonKey(?:Down|Up|Press)\s*=", battrs)
+    )
+
+
 def _is_jsx_backdrop(attrs: str, battrs: str) -> bool:
     return bool(BACKDROP.search(attrs) and (CLOSE_HANDLER.search(attrs) or re.search(r"\baria-hidden\b", battrs)))
+
+
+def _is_close_dropdown_panel(attrs: str, is_sfc: bool) -> bool:
+    if not (_CLOSE_DROPDOWN_POS_RE.search(attrs) and _CLOSE_DROPDOWN_Z_RE.search(attrs)):
+        return False
+    return bool(_SFC_CLOSE_CLICK.search(attrs) if is_sfc else CLOSE_HANDLER.search(attrs))
+
+
+def _is_touch_only_hover_handler(attrs: str) -> bool:
+    return bool(_HOVER_TRIGGER_RE.search(attrs) and _TOUCH_GUARD_RE.search(attrs))
+
+
+def _is_vue_single_root_input_component(sf: SourceFile, text: str) -> bool:
+    if not sf.rel.endswith(".vue") or _VUE_INHERIT_FALSE_RE.search(text):
+        return False
+    if not _VUE_SCRIPT_PROPS_RE.search(text):
+        return False
+    tm = _VUE_TEMPLATE_BLOCK_RE.search(text)
+    if not tm:
+        return False
+    tpl = tm.group(1).strip()
+    if not re.match(r"^<(?:input|select|textarea)\b", tpl):
+        return False
+    end = tag_end(tpl, 0)
+    return end > 0 and tpl[end:].strip() in ("", "</input>", "</select>", "</textarea>")
+
+
+def _rhs_unconditionally_fixes_box(rhs: str) -> bool:
+    if "?" in rhs or "||" in rhs or "??" in rhs:
+        return False
+    stripped = rhs.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        vals = _MAP_STRING_VAL_RE.findall(stripped)
+        return len(vals) >= 2 and all(_tw_fixes_box(v) for v in vals)
+    return _tw_fixes_box(stripped)
+
+
+def _jsx_var_sized(code: str, attrs: str, at: int) -> bool:
+    cm = re.search(r"\bclassName\s*=\s*\{([^{}]{1,200}(?:\{[^{}]{0,200}\}[^{}]{0,200})?)\}", attrs)
+    if not cm:
+        return False
+    expr = cm.group(1)
+    if "?" in expr or "||" in expr or "??" in expr:
+        return False
+    if "${" not in expr and not re.search(r"\b[A-Za-z_$][\w$]*\s*\[", expr):
+        return False
+    if _tw_fixes_box(expr):
+        return True
+    before = code[:at]
+    refs = set(re.findall(r"\b([A-Za-z_$][\w$]*)\b", expr))
+    seen: Set[str] = set()
+    frontier = [r for r in refs if len(r) >= 2 and r not in ("cn", "cx", "clsx", "twMerge", "cva", "classNames")]
+    for _ in range(2):
+        nxt: List[str] = []
+        for name in frontier:
+            if name in seen:
+                continue
+            seen.add(name)
+            dm = re.search(
+                r"\bconst\s+" + re.escape(name) + r"(?:\s*:[^=\n]{1,60})?\s*=\s*(\{[\s\S]{0,1200}?\}|[^\n;]{1,400})",
+                before,
+            )
+            if not dm:
+                continue
+            rhs = dm.group(1)
+            if "?" in rhs or "||" in rhs or "??" in rhs:
+                continue
+            if _rhs_unconditionally_fixes_box(rhs):
+                return True
+            nxt.extend(
+                r for r in re.findall(r"\b([A-Za-z_$][\w$]*)\b", rhs)
+                if len(r) >= 2 and r not in seen
+            )
+        frontier = nxt
+        if not frontier:
+            break
+    return False
 
 
 def _is_sfc_unaccessible_click(text: str, m: re.Match, name: str, attrs: str) -> bool:
     if name not in NON_INTERACTIVE or not SFC_CLICK.search(attrs) or SFC_KEYBOARD.search(attrs):
         return False
     if re.search(r"(?:@click|v-on:click|on:click)\.(?:self|stop)\b", attrs):
+        return False
+    if _is_close_dropdown_panel(attrs, True) or _is_touch_only_hover_handler(attrs):
         return False
     return not _is_sfc_backdrop_or_slot_wrapper(text, m, name, attrs)
 
@@ -147,7 +254,10 @@ def _is_active_or_non_keyboard_focus(selector: str) -> bool:
     if not focus_parts:
         return True
     return all(
-        ":focus:not(:focus-visible)" in part or bool(_FOCUS_ACTIVE_ONLY_RE.search(part))
+        ":focus:not(:focus-visible)" in part
+        or bool(_FOCUS_ACTIVE_ONLY_RE.search(part))
+        or bool(re.search(r":not\(\[href\]\):not\(\[tabindex\]\):focus\b", part))
+        or bool(re.search(r":focus\s+span\s*\Z", part.strip()))
         for part in focus_parts
     )
 
@@ -174,21 +284,25 @@ class UiScanner:
     def add(self, sf: SourceFile, rule: str, line: int, msg: str, sev: str = "") -> None:
         self.emit(Finding(rule, sf.rel, line, msg, sev, sf.line(line).strip()[:200]))
 
+    def _ensure_css_size_classes(self) -> None:
+        if hasattr(self, "_img_parents"):
+            return
+        self._img_parents: Set[str] = set()
+        for f in self.p.files:
+            if f.rel.endswith((".css", ".scss", ".sass", ".less")) and f.text:
+                # split on braces instead of a regex: each `}`-separated chunk is `selectors { declarations`
+                for chunk in f.text.split("}"):
+                    selectors, brace, decls = chunk.rpartition("{")
+                    if brace and CSS_SIZE.search(decls):
+                        for sel in selectors[-2000:].split(","):
+                            m = IMG_IN_CLASS.search(sel.strip()[-200:])
+                            if m:
+                                self._img_parents.add(m.group(1))
+
     def parent_sized(self, text: str, start: int) -> bool:
         """The <img> sits directly in an element whose class the project's CSS uses to size its images
         (`.user-avatar img { width: 100%; height: 100% }`): the box is reserved, nothing shifts."""
-        if not hasattr(self, "_img_parents"):
-            self._img_parents = set()
-            for f in self.p.files:
-                if f.rel.endswith((".css", ".scss", ".sass", ".less")) and f.text:
-                    # split on braces instead of a regex: each `}`-separated chunk is `selectors { declarations`
-                    for chunk in f.text.split("}"):
-                        selectors, brace, decls = chunk.rpartition("{")
-                        if brace and CSS_SIZE.search(decls):
-                            for sel in selectors[-2000:].split(","):
-                                m = IMG_IN_CLASS.search(sel.strip()[-200:])
-                                if m:
-                                    self._img_parents.add(m.group(1))
+        self._ensure_css_size_classes()
         tags = list(OPEN_TAG.finditer(text, max(0, start - 1500), start))
         if not tags:
             return False
@@ -199,8 +313,11 @@ class UiScanner:
             return True
         if not self._img_parents:
             return False
-        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", parent)
-        return bool(cls and self._img_parents.intersection(cls.group(1).split()))
+        parent_clean = TEMPLATE_DIRECTIVE_RE.sub(" ", parent)
+        cls = re.search(r"""\bclass(?:Name)?\s*=\s*["'{]([^"'}]{0,500})""", parent_clean)
+        if not cls:
+            return False
+        return bool(self._img_parents.intersection(cls.group(1).split()))
 
     def run(self) -> None:
         for sf in self.p.files:
@@ -216,6 +333,14 @@ class UiScanner:
                 GUARD.run(sf.rel, "UI checks", self._css, sf)
         GUARD.run("<project>", "asset links", self._assets)
         GUARD.run("<project>", "Next.js pages", self._next)
+
+    def _is_unsized_jsx_img(self, name: str, code: str, attrs: str, start: int) -> bool:
+        return (
+            name == "img"
+            and not SIZED.search(attrs)
+            and not self.parent_sized(code, start)
+            and not _jsx_var_sized(code, attrs, start)
+        )
 
     # ----------------------------------------------------------------- JSX
     def _jsx(self, sf: SourceFile) -> None:
@@ -234,11 +359,9 @@ class UiScanner:
             line = sf.line_at(m.start())
             if (name == "img" or (name == "Image" and next_image)) and not re.search(r"\balt\s*=", battrs):
                 self.add(sf, "UI001", line, f"<{name}> has no alt text; screen readers announce the file name or nothing.")
-            if name == "img" and not SIZED.search(attrs) and not self.parent_sized(code, m.start()):
+            if self._is_unsized_jsx_img(name, code, attrs, m.start()):
                 self.add(sf, "UI014", line, "<img> has no width and height, so the page jumps when the image loads.")
-            if (name in NON_INTERACTIVE and re.search(r"\bonClick\s*=", battrs) and not SWALLOW_ONLY.search(attrs)
-                    and not _is_jsx_backdrop(attrs, battrs)
-                    and not re.search(r"\brole\s*=|\bonKey(?:Down|Up|Press)\s*=", battrs)):
+            if _is_jsx_unaccessible_click(name, attrs, battrs):
                 self.add(sf, "UI002", line, f"<{name} onClick> cannot be reached or used with the keyboard.")
             if name in ("input", "select", "textarea") and self._unlabeled(attrs, battrs, bare, m.start()):
                 self.add(sf, "UI003", line, f"<{name}> has no label, aria-label or id that a <label> could point to.")
@@ -294,10 +417,10 @@ class UiScanner:
             self.add(sf, "UI016", line, "The focus outline is removed and no other focus style replaces it.")
 
     def _css(self, sf: SourceFile) -> None:
-        if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules)/|bootstrap|normalize", sf.rel):
+        if re.search(r"(?i)(?:^|/)(?:wwwroot/lib|vendor|node_modules|ckeditor)/|bootstrap|normalize", sf.rel):
             return  # vendored stylesheet library
         if re.search(
-            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template)\b",
+            r"(?is)/\*!?(?:[^*]|\*(?!/)){0,500}\b(?:Hope\s*UI|AdminLTE|Tabler|CoreUI|iqonic\.design|This file contains the styling for Template|CKSource|ckeditor\.com)\b",
             (sf.text or "")[:800],
         ):
             return  # vendored UI theme stylesheet
@@ -315,7 +438,7 @@ class UiScanner:
                 continue  # container or heading focused programmatically, not a tab stop
             body = m.group(1)
             if re.search(r"\boutline\s*:\s*(?:none|0)\b", body) and "@apply" not in body and not re.search(
-                    r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color)\s*:", body):
+                    r"\b(?:box-shadow|border(?:-\w+)*|background(?:-color)?|text-decoration|color|fill(?:-opacity)?|stroke(?:-width)?|opacity)\s*:", body):
                 if _has_companion_focus_visible(text, selector, m.end()):
                     continue
                 self.add(sf, "UI016", sf.line_at(m.start()), "The focus outline is removed and no other focus style replaces it.")
@@ -384,7 +507,8 @@ class UiScanner:
             line = sf.line_at(m.start())
             if _is_sfc_unaccessible_click(text, m, name, attrs):  # backdrop or slot wrapper
                 self.add(sf, "UI002", line, f"<{name}> with a click handler cannot be reached or used with the keyboard.")
-            if name in ("input", "select", "textarea") and self._unlabeled(attrs, attrs, text, m.start()):
+            if name in ("input", "select", "textarea") and self._unlabeled(attrs, attrs, text, m.start()) \
+                    and not _is_vue_single_root_input_component(sf, text):
                 self.add(sf, "UI003", line, f"<{name}> has no label, aria-label or id that a <label> could point to.")
             if name == "a" and re.search(r"""\bhref\s*=\s*["']#["']""", attrs) and not SFC_CLICK.search(attrs):
                 self.add(sf, "UI004", line, "Link with href=\"#\" and no click handler does nothing.")
