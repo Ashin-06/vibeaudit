@@ -58,7 +58,7 @@ PLATFORM_ENV = re.compile(
     r"KUBERNETES_\w+|POD_\w+|OTEL_\w+|LOG_LEVEL|APP_ENV|FLASK_ENV|DJANGO_SETTINGS_MODULE|RAILS_ENV|RUST_LOG|"
     r"HTTP_PROXY|HTTPS_PROXY|NO_PROXY|SSL_CERT_FILE|REQUESTS_CA_BUNDLE|TMPDIR|TEMP|TMP|XDG_\w+|USERPROFILE|"
     r"APPDATA|LOCALAPPDATA|NO_COLOR|FORCE_COLOR|EDITOR|PAGER|PYTEST_\w+|JEST_\w+|VITEST_\w+|PLAYWRIGHT_\w+|"
-    r"DOCKER_\w+|COMPOSE_\w+)$"
+    r"DOCKER_\w+|COMPOSE_\w+|BUILD_ID|GIT_SHA|GIT_COMMIT|COMMIT_SHA)$"
 )
 SEED_OR_CMD_PATH = re.compile(r"(?i)(?:^|/)(?:fixtures?|seeds?|factories|management/commands|console/commands|migrations?|demos?|samples?)(?:/|$)")
 RETRY_TARGET_RE = re.compile(r"(?i)^(?:attempt|retry|retries|_retry|_attempt)$")
@@ -538,6 +538,8 @@ class DataScanner:
         line_start = max(code.rfind("\n", 0, start) + 1, start - 200)
         before = code[line_start:start]
         if re.search(r"(?:\bif\s*\(?\s*|\bor\s+|\|\|\s*|\?\?\s*|\.\.\.\s*\()$", before):
+            return True
+        if re.search(r"\badd_argument\s*\([^()\n]{0,200}\bdefault\s*=\s*$", before):
             return True
         assigned = re.search(r"(?:\b(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w\[\]|, ]+)?=\s*$", before)
         if not assigned:

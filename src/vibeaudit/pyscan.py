@@ -848,6 +848,22 @@ def _block_exits(stmts: List[ast.stmt]) -> bool:
     return bool(stmts) and _is_exit_stmt(stmts[-1])
 
 
+def _is_fallthrough_exit(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        fn = last_name(stmt.value.func)
+        if fn in ("abort", "exit") or dotted(stmt.value.func) in ("sys.exit", "os._exit"):
+            return True
+    if isinstance(stmt, ast.If) and stmt.body and stmt.orelse:
+        return _block_stops_fallthrough(stmt.body) and _block_stops_fallthrough(stmt.orelse)
+    return False
+
+
+def _block_stops_fallthrough(stmts: List[ast.stmt]) -> bool:
+    return bool(stmts) and _is_fallthrough_exit(stmts[-1])
+
+
 def _merge_branch_ctxs(dst: Ctx, branches: List[Tuple[Ctx, bool]]) -> None:
     live = [b for b, ex in branches if not ex]
     if not live:
@@ -2034,8 +2050,8 @@ class PyScanner:
         checked = self._allowlisted(st.test)
         safe_pos, safe_neg = _redirect_guard(st.test)
         mod_a = self.mod_assigned.get(self.sf.rel, {}) if self.sf else {}
-        true_exits = _block_exits(st.body)
-        false_exits = _block_exits(st.orelse)
+        true_exits = _block_stops_fallthrough(st.body)
+        false_exits = _block_stops_fallthrough(st.orelse)
         true_ctx = ctx.clone()
         false_ctx = ctx.clone()
         for gname in safe_pos:
@@ -2071,7 +2087,7 @@ class PyScanner:
                 exhaustive = True
             case_ctx = ctx.clone()
             self.walk_block(case.body, case_ctx)
-            branches.append((case_ctx, _block_exits(case.body)))
+            branches.append((case_ctx, _block_stops_fallthrough(case.body)))
         if not exhaustive:
             branches.append((ctx.clone(), False))
         _merge_branch_ctxs(ctx, branches)

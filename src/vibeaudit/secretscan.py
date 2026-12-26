@@ -172,6 +172,20 @@ _DOC_PATH_VAL_RE = re.compile(r"\.(?:md|mdx|rst|adoc)$", re.I)
 _CLARK_QNAME_RE = re.compile(r"^\{[A-Za-z][A-Za-z0-9:._-]*\}[a-z0-9._-]+$")
 _ALGOLIA_CONTEXT_RE = re.compile(r"(?i)\balgolia\b")
 _ALGOLIA_PAIR_RE = re.compile(r"\b(?:appId|indexName)\b")
+_CF_BEACON_RE = re.compile(r"(?i)cloudflareinsights\.com|data-cf-beacon")
+_HASH_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#[^\n]*")
+
+
+def _blank_hash_comments(text: str) -> str:
+    return _HASH_COMMENT_LINE_RE.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def _is_in_py_docstring(sf: SourceFile, text: str, off: int) -> bool:
+    doc_blank = sf.cache.get("doc_blank")
+    if not isinstance(doc_blank, str):
+        doc_blank = _blank_docstrings(sf, text)
+        sf.cache["doc_blank"] = doc_blank
+    return len(doc_blank) == len(text) and off < len(doc_blank) and not doc_blank[off].strip()
 
 
 def _is_non_secret_generic_assign(name: str, val: str, text: str, start: int, end: int) -> bool:
@@ -187,6 +201,8 @@ def _is_non_secret_generic_assign(name: str, val: str, text: str, start: int, en
         window = text[max(0, start - 400): end + 400]
         if _ALGOLIA_CONTEXT_RE.search(window) and _ALGOLIA_PAIR_RE.search(window):
             return True
+    if name.lower() == "token" and _CF_BEACON_RE.search(text[max(0, start - 200): end + 100]):
+        return True
     if "#{" in val or val.startswith("%env(") or (re.search(r"(?i)_(?:column|col|field|attribute|attr|table|header|param)s?$", name) and re.fullmatch(r"[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*", val)) or re.fullmatch(r"[\w:,.]+(?:\|[\w:,.]+)+", val) \
             or re.fullmatch(r"crwdns\d+:\d+crwdne\d+:\d+", val):
         return True
@@ -284,6 +300,8 @@ class SecretScanner:
                 if label == "Twilio API key" and not re.search(r"(?i)twilio", text):
                     continue
                 if label == "Mailgun API key" and not re.search(r"(?i)mailgun", text):
+                    continue
+                if label == "AWS access key id" and not AWS_SECRET.search(text) and sf.kind == "py" and _is_in_py_docstring(sf, text, m.start()):
                     continue
                 if test_vector(sf, text, m.start()):
                     once(m.start())
@@ -389,9 +407,11 @@ class SecretScanner:
         openapi_spec = sf.kind in ("json", "yaml") and bool(OPENAPI_SPEC_RE.search(sf.rel))
         php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
         is_template = sf.rel.lower().endswith((".twig", ".blade.php", ".html", ".htm"))
+        is_conf = sf.rel.lower().endswith((".conf", ".cnf", ".ini"))
         src_for_generic = (
             blank_html_code_blocks(text) if is_template
-            else (code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text)
+            else (_blank_hash_comments(text) if is_conf
+                  else (code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text))
         )
         assigns = [] if (translations or openapi_spec) else list(finditer(GENERIC_ASSIGN, src_for_generic))
         counts: Dict[str, int] = {}

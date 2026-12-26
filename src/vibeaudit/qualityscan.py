@@ -341,7 +341,7 @@ class QualityScanner:
         for node in walk(tree):
             GUARD.tick()
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._python_stub(sf, node, tree)
+                self._maybe_python_stub(sf, node, tree)
             if id(node) in guarded:
                 continue
             if isinstance(node, ast.ImportFrom) and node.level:
@@ -462,6 +462,11 @@ class QualityScanner:
                     if isinstance(node, ast.ClassDef):
                         self._bases.update(ast.unparse(b).split(".")[-1].split("[")[0] for b in node.bases)
         return self._bases
+
+    def _maybe_python_stub(self, sf: SourceFile, fn: ast.AST, tree: ast.Module) -> None:
+        if sf.is_example or NOT_DEPLOYED.search(sf.rel):
+            return
+        self._python_stub(sf, fn, tree)
 
     def _python_stub(self, sf: SourceFile, fn: ast.AST, tree: ast.Module) -> None:
         body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))]  # type: ignore[attr-defined]

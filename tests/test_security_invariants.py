@@ -125,6 +125,39 @@ def test_no_raw_write_text_or_bytes_in_src():
     assert violations == []
 
 
+def test_no_raw_open_write_outside_store():
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        if path.name == "store.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            if not ((isinstance(fn, ast.Name) and fn.id == "open") or (isinstance(fn, ast.Attribute) and fn.attr == "open")):
+                continue
+            mode = None
+            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+                mode = node.args[1].value
+            for kw in node.keywords:
+                if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    mode = kw.value.value
+            if mode and any(ch in mode for ch in "wax+"):
+                violations.append(f"{path.name}:{node.lineno}: raw open with mode={mode!r} outside store.py")
+    assert violations == []
+
+
+def test_no_tempfile_mktemp():
+    violations: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "mktemp":
+                violations.append(f"{path.name}:{node.lineno}: forbidden tempfile.mktemp()")
+    assert violations == []
+
+
 def test_all_subprocess_calls_have_bounded_timeout_and_no_shell_true():
     timed_calls = frozenset({"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output"})
     popen_allow = frozenset({"proctree.py", "store.py"})
