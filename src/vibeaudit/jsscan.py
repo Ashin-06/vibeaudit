@@ -893,10 +893,15 @@ def _is_service_role_code_ref(code: str, bare: str, m: re.Match) -> bool:
     return True
 
 
-def _is_non_request_localhost(code: str, m: re.Match, line: str) -> bool:
+_HTML_ANCHOR_HREF_RE = re.compile(r"(?i)<a\b[^>]{0,200}\bhref\s*=\s*$")
+
+
+def _is_non_request_localhost(code: str, m: re.Match, line: str, is_html: bool = False) -> bool:
     """True when a localhost URL literal is used only for comparison, URL parsing base, or local host guard."""
     lo = max(0, m.start() - 160)
     before = code[lo:m.start()]
+    if is_html and _HTML_ANCHOR_HREF_RE.search(code[max(0, m.start() - 220):m.start()]):
+        return True
     if _LOCALHOST_CMP_BEFORE_RE.search(before) or _NEW_URL_BASE_BEFORE_RE.search(before):
         return True
     stmt_start = max(code.rfind(";", lo, m.start()) + 1, lo)
@@ -3185,7 +3190,7 @@ class JsScanner:
                 continue  # an example in an input: placeholder="http://localhost:9117/..."
             if re.search(r"typeof\s+window\s*===?\s*['\"]undefined['\"]", line):
                 continue
-            if _is_non_request_localhost(code, m, line):
+            if _is_non_request_localhost(code, m, line, is_html=sf.kind == "html"):
                 continue
             if not re.search(r"process\.env|import\.meta\.env|NODE_ENV|\bdev\b|__DEV__|isDev|development", line, re.I):
                 self.add(fs, "FE007", m.start(), "Hardcoded localhost URL in frontend code.")

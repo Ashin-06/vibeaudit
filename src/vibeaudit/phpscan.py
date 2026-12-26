@@ -149,7 +149,7 @@ ASSIGN = re.compile(r"(\$\w+)\s*(?:\[[^\]\n]{0,80}\]\s*)?(?:\.=|=)(?![=>])")
 SANITIZERS = re.compile(
     r"""(?i)\b(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr|strip_tags|intval|floatval|abs|count|md5|sha1|hash"""
     r"""|password_hash|basename|is_numeric|ctype_digit|ctype_alnum|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
-    r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean)\s*\(|\(\s*int\s*\)""")
+    r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean|str_slug|Str::slug)\s*\(|\(\s*int\s*\)""")
 def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
     """`$p = realpath(...)` and, before the sink, a prefix check of `$p` against a base with the separator appended
     (`strpos($p, $base . DIRECTORY_SEPARATOR) !== 0`, `!str_starts_with($p, $root . '/')`)."""
@@ -332,7 +332,7 @@ def _clean(value: str) -> bool:
     """A value that cannot carry request text: a sanitizer, a choice between constant strings
     (`$request->input('order') === 'asc' ? 'asc' : 'desc'`), or arithmetic on (int) casts."""
     v = value.strip().rstrip(";")
-    if SANITIZED.match(v) or CONST_CHOICE.search(v):
+    if SANITIZED.match(v) or CONST_CHOICE.search(v) or re.fullmatch(r"\$\w+\s*->\s*guessExtension\s*\(\s*\)", v):
         return True
     rest = CAST.sub("0", v)
     return rest != v and not re.search(r"\$\w|\brequest\s*\(", rest)
@@ -357,7 +357,41 @@ def _is_confinement_file_check(body_c: str, body_b: str, m: re.Match, close: int
                 and re.search(r"\breturn\b|\babort\s*\(|\bthrow\b", after))
 
 
-_UPLOADED_FILE_RHS_RE = re.compile(r"(?:\$request\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
+_UPLOADED_FILE_RHS_RE = re.compile(r"(?:\$(?:request|this)\s*->\s*file|request\s*\(\s*\)\s*->\s*file)\s*\(")
+_PARSE_URL_HOST_CMP_RE = r"{var}\s*\[\s*['\"]host['\"]\s*\](?:\s*\?\?[^)=!\n]{{0,40}})?\)?\s*(?:===|!==)"
+_PARSE_URL_SCHEME_CMP_RE = r"{var}\s*\[\s*['\"]scheme['\"]\s*\](?:\s*\?\?[^)=!\n]{{0,40}})?\)?\s*(?:===|!==)"
+_EARLY_EXIT_KW_RE = re.compile(r"\b(?:return|abort|throw)\b")
+
+
+def _parse_url_origin_checked(arg: str, body_c: str, before_pos: int) -> bool:
+    v = arg.strip()
+    if not re.fullmatch(r"\$\w+", v):
+        return False
+    before = body_c[max(0, before_pos - 1200):before_pos]
+    matches = list(re.finditer(rf"(\$\w+)\s*=\s*parse_url\s*\(\s*{re.escape(v)}\s*\)", before))
+    if not matches:
+        return False
+    tail = before[matches[-1].end():]
+    pvar = re.escape(matches[-1].group(1))
+    return bool(
+        re.search(_PARSE_URL_HOST_CMP_RE.format(var=pvar), tail)
+        and re.search(_PARSE_URL_SCHEME_CMP_RE.format(var=pvar), tail)
+        and _EARLY_EXIT_KW_RE.search(tail)
+    )
+
+
+def _is_vetted_local_target(expr: str, assigned: Dict[str, List[str]]) -> bool:
+    e = expr.strip()
+    if not e:
+        return False
+    if not e.startswith(("'", '"')) and LOCAL_TARGET.match(e):
+        return True
+    if re.fullmatch(r"\$\w+", e):
+        rhss = assigned.get(e)
+        if not rhss:
+            return False
+        return all(not r.lstrip().startswith(("'", '"')) and LOCAL_TARGET.match(r.lstrip()) for r in rhss)
+    return False
 _UNSAFE_UPLOAD_META_RE = re.compile(r"(?i)getClientOriginal(?:Name|Extension|MimeType)")
 _BLADE_PHP_BLK_RE = re.compile(r"(?is)@php\b([\s\S]*?)@endphp")
 _BLADE_ASSIGN_RE = re.compile(r"(\$\w+)\s*=\s*([^;\n]+);")
@@ -1179,10 +1213,14 @@ class PhpScanner:
             if _mentions(arg, live) and not self.src.search(arg) \
                     and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
                 return False
-        if rule == "BE008" and (LOCAL_TARGET.match(arg) or (
-            re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
-            and all(LOCAL_TARGET.match(r) for r in assigned[arg.strip()])
-        )):
+        if rule == "BE008" and (
+            _parse_url_origin_checked(arg, body_c, m.start())
+            or LOCAL_TARGET.match(arg)
+            or (
+                re.fullmatch(r"\s*\$\w+\s*", arg) and assigned.get(arg.strip())
+                and all(LOCAL_TARGET.match(r) for r in assigned[arg.strip()])
+            )
+        ):
             return False
         return True
 
@@ -1200,8 +1238,12 @@ class PhpScanner:
                 )
         live_names = tainted - cleaned
         if live_names or self.src.search(body_c):
-            self.follower.note(sf, body_c, body_b, pc, lambda x: (_mentions(x, live_names) or bool(self.src.search(x)))
-                               and not SANITIZED.match(x), self.depth, self.via)
+            self.follower.note(
+                sf, body_c, body_b, pc,
+                lambda x: (_mentions(x, live_names) or bool(self.src.search(x)))
+                and not SANITIZED.match(x) and not _is_vetted_local_target(x, assigned),
+                self.depth, self.via,
+            )
 
     @staticmethod
     def _interpolated_sql(arg: str, assigned: Dict[str, List[str]], cleaned: Set[str], rel: str = "") -> bool:

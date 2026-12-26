@@ -36,6 +36,19 @@ def _parse_positive_float(raw: Any, flag: str) -> Optional[float]:
     return val
 
 
+def _safe_unlink_confined(root: Path, rel: str) -> None:
+    try:
+        rel_p = Path(rel)
+        if rel_p.is_absolute():
+            return
+        target = verify_confined_path(root, rel_p, must_be_file=True)
+        if target.is_symlink():
+            return
+        target.unlink(missing_ok=True)
+    except (PermissionError, ValueError, OSError):
+        return
+
+
 def _write_output(path: str, content: str | bytes) -> None:
     data = content if isinstance(content, bytes) else content.replace("\r\n", "\n").encode("utf-8")
     if not write_atomic(Path(path), data, respect_umask=True):
@@ -1428,7 +1441,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
             ver = fix.verify_plan(root, plan, opts, test_cmd=a.test, proved=proved, allow_exec=a.allow_exec)
         except BaseException:
             for rel in tests_written:
-                Path(a.path, rel).unlink(missing_ok=True)
+                _safe_unlink_confined(root, rel)
             raise
         for r in ver["results"]:
             f = r["finding"]
@@ -1440,7 +1453,7 @@ def cmd_fix(a: argparse.Namespace) -> int:
                   file=sys.stderr)
         else:
             for rel in tests_written:  # the fix was rolled back, so its test would fail
-                Path(a.path, rel).unlink(missing_ok=True)
+                _safe_unlink_confined(root, rel)
             print(f"vibeaudit: verify failed ({len(ver['remaining'])} remaining, {len(ver['introduced'])} introduced, type check {ver['checks']['type check']}, tests {ver['checks']['tests']}); rolled back {len(ver['rolled_back_files'])} files.",
                   file=sys.stderr)
             for g in ver["introduced"][:10]:
