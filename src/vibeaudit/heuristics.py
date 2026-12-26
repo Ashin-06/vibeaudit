@@ -5,6 +5,7 @@ because a scanner that cries wolf gets switched off.
 """
 from __future__ import annotations
 
+import base64
 import math
 import re
 from typing import List, Tuple
@@ -187,8 +188,8 @@ JSON_MODE = re.compile(
 
 PLACEHOLDER = re.compile(
     r"(?i)your|example|xxx|\*\*\*|placeholder|changeme|change_me|change[-_]?this|replace[-_]?with|someRandomString|replace|dummy|fake|sample|redacted|insert|todo"
-    r"|<[^<>]{0,100}>|<%[=\-]?|\$\{|\{\{|%\(|^\$|process\.env|import\.meta|os\.environ|getenv|0000000000|1234567890|abcdef"
-    r"|lorem|test_?key|mock|not.?real|my_?(?:api|secret)|_here\b|\.\.\.|^sk-\.+$|^none$|^null$|^env\(|^\$\(|^vault:|changethis"
+    r"|<[^<>]{0,100}>|<%[=\-]?|\$\{|\{\{|%\(|^\$|process\.env|import\.meta|os\.environ|getenv|0000000000|1234567890|123456789|abcdef"
+    r"|lorem|test_?key|demo_?key|mock|not.?real|my_?(?:api|secret)|_here\b|\.\.\.|^sk-\.+$|^none$|^null$|^env\(|^\$\(|^vault:|changethis"
     r"|honeytoken|canarytoken"  # bait planted on purpose to catch exfiltration
 )
 
@@ -201,6 +202,71 @@ def entropy(s: str) -> float:
         counts[ch] = counts.get(ch, 0) + 1
     n = len(s)
     return -sum(c / n * math.log2(c / n) for c in counts.values())
+
+
+def _has_monotonic_run(s: str, min_len: int = 6) -> bool:
+    run = 1
+    direction = 0
+    for i in range(1, len(s)):
+        a, b = s[i - 1], s[i]
+        diff = ord(b) - ord(a) if a.isalnum() and b.isalnum() else 0
+        if diff in (1, -1) and ((a.isdigit() and b.isdigit()) or (a.isalpha() and b.isalpha())):
+            if diff == direction:
+                run += 1
+            else:
+                direction = diff
+                run = 2
+            if run >= min_len:
+                return True
+        else:
+            direction = 0
+            run = 1
+    return False
+
+
+def _is_strict_monotonic(s: str) -> bool:
+    if len(s) < 5:
+        return False
+    step = 0
+    for i in range(1, len(s)):
+        a, b = s[i - 1], s[i]
+        if not ((a.isdigit() and b.isdigit()) or (a.isalpha() and b.isalpha())):
+            return False
+        diff = ord(b) - ord(a)
+        if diff not in (1, -1) or (step and diff != step):
+            return False
+        step = diff
+    return True
+
+
+def _has_alternating_seq(s: str, min_len: int = 10) -> bool:
+    for part in re.split(r"[^a-z0-9]+", s):
+        if len(part) >= min_len and len(part) % 2 == 0 and _is_strict_monotonic(part[0::2]) and _is_strict_monotonic(part[1::2]):
+            return True
+    return False
+
+
+def _has_synthetic_sequence(value: str) -> bool:
+    low = value.lower()
+    return _has_monotonic_run(low, 6) or _has_alternating_seq(low, 10)
+
+
+_B64_CANDIDATE_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _is_trivial_base64(value: str) -> bool:
+    if len(value) < 12 or len(value) % 4 != 0 or not _B64_CANDIDATE_RE.fullmatch(value):
+        return False
+    if "=" not in value and len(value) < 16:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (ValueError, TypeError):
+        return False
+    if not raw or not all(32 <= b < 127 for b in raw):
+        return False
+    dec = raw.decode("ascii")
+    return bool(PLACEHOLDER.search(dec) or _has_synthetic_sequence(dec) or entropy(dec) < 3.4)
 
 
 def looks_random(value: str) -> bool:
@@ -217,6 +283,8 @@ def looks_random(value: str) -> bool:
     if re.fullmatch(r"[a-z]+(?:[._-][a-z]+)+", value):
         return False  # dotted.or-dashed words
     if re.fullmatch(r"\d+(?:\.\d+)*", value):
+        return False
+    if _has_synthetic_sequence(value) or _is_trivial_base64(value):
         return False
     has_alpha = bool(re.search(r"[A-Za-z]", value))
     has_digit = bool(re.search(r"\d", value))

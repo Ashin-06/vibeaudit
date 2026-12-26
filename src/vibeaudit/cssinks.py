@@ -130,22 +130,42 @@ def _params(params: str) -> Set[str]:
     return out
 
 
+_CS_SERVICE_LOOKUP_RE = re.compile(
+    r"await\s+(?!Request\b)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\.(?!(?:ReadAs\w*|ReadToEnd\w*|ReadFromJson\w*|GetStringAsync)\b)\w+Async\s*\("
+)
+
+
+def _is_cs_local_redirect(code: str) -> bool:
+    return (
+        "IsLocalUrl" in code
+        or ("UriKind.Relative" in code and "//" in code)
+        or "Host == Request.Host" in code
+        or "Host.Equals(Request.Host" in code
+    )
+
+
+def _propagate_cs_taint(decls: List[Tuple[str, str]], tainted: Set[str], is_tainted: Callable[[str], bool]) -> None:
+    for _ in range(4):
+        grew = False
+        for name, rhs in decls:
+            if _CS_SERVICE_LOOKUP_RE.match(rhs.lstrip()) and not SOURCE.search(rhs):
+                continue
+            if name not in tainted and is_tainted(rhs):
+                tainted.add(name)
+                grew = True
+        if not grew:
+            break
+
+
 def _method(code: str, bare: str, base: int, tainted: Set[str], report: Callable[..., None], clients: Set[str],
             note: Optional[Callable[[str, str, int, Callable[[str], bool]], None]] = None) -> None:
     def is_tainted(text: str) -> bool:
         return bool(SOURCE.search(text) or any(re.search(r"\b%s\b" % re.escape(t), text) for t in tainted))
 
     decls = [(m.group(1), code[m.start(2):m.end(2)]) for m in finditer(DECL, bare)]
-    for _ in range(4):
-        grew = False
-        for name, rhs in decls:
-            if name not in tainted and is_tainted(rhs):
-                tainted.add(name)
-                grew = True
-        if not grew:
-            break
+    _propagate_cs_taint(decls, tainted, is_tainted)
     built = {name for name, rhs in decls if BUILT.search(rhs) and SQL_WORD.search(rhs)}
-    local_check = "IsLocalUrl" in code
+    local_check = _is_cs_local_redirect(code)
     for rx, rule, what, sev, which in SINKS:
         if rule == "BE008" and local_check:
             continue

@@ -535,6 +535,50 @@ def _parent_eq_guarded(d: ast.AST, loc: Dict[str, ast.AST], mod: Dict[str, ast.A
     return set()
 
 
+def _safe_path_segment_pattern(pattern: str) -> bool:
+    """True when `pattern` matches safe single-segment ids and rejects separators, dots, and NUL."""
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return False
+    if not any(rx.fullmatch(s) for s in ("abc-123", "shadow_0123abcd", "v1_2", "12345")):
+        return False
+    bad = ("../a", "a/b", "a\\b", "..", ".", "a\x00b", "/etc/passwd")
+    return not any(rx.fullmatch(b) for b in bad)
+
+
+def _resolve_compiled_regex(node: ast.AST, loc: Dict[str, ast.AST], mod: Dict[str, ast.AST]) -> Optional[str]:
+    if isinstance(node, ast.Name):
+        node = loc.get(node.id) or mod.get(node.id) or node
+    if isinstance(node, ast.Call) and last_name(node.func) == "compile" and node.args:
+        arg0 = node.args[0]
+        if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+            return arg0.value
+    return None
+
+
+def _regex_path_guarded(d: ast.AST, loc: Dict[str, ast.AST], mod: Dict[str, ast.AST]) -> Set[str]:
+    if not (isinstance(d, ast.UnaryOp) and isinstance(d.op, ast.Not) and isinstance(d.operand, ast.Call)):
+        return set()
+    call = d.operand
+    fn = last_name(call.func)
+    if fn not in ("match", "fullmatch"):
+        return set()
+    if len(call.args) == 1 and isinstance(call.func, ast.Attribute) and isinstance(call.args[0], ast.Name):
+        pat = _resolve_compiled_regex(call.func.value, loc, mod)
+        target = call.args[0].id
+    elif len(call.args) >= 2 and isinstance(call.args[1], ast.Name):
+        pat_node = loc.get(call.args[0].id) or mod.get(call.args[0].id) or call.args[0] if isinstance(call.args[0], ast.Name) else call.args[0]
+        pat = pat_node.value if isinstance(pat_node, ast.Constant) and isinstance(pat_node.value, str) else None
+        target = call.args[1].id
+    else:
+        return set()
+    if not pat:
+        return set()
+    anchored = fn == "fullmatch" or (pat.startswith("^") and pat.endswith("$"))
+    return {target} if anchored and _safe_path_segment_pattern(pat) else set()
+
+
 def _path_guarded(test: ast.AST, assigned: Optional[Dict[str, ast.AST]] = None,
                   mod_assigned: Optional[Dict[str, ast.AST]] = None) -> Set[str]:
     """Names a traversal guard verifies with canonical path containment (`not resolved.is_relative_to(base)`
@@ -560,6 +604,7 @@ def _path_guarded(test: ast.AST, assigned: Optional[Dict[str, ast.AST]] = None,
                         and (ast.unparse(prefix.right) in ("os.sep", "os.path.sep", "'/'", '"/"', "'\\\\'"))\
                         and _is_resolved_path(ast.Name(id=name), loc, mod) and _is_resolved_path(prefix.left, loc, mod):
                     contained.add(name)
+            contained |= _regex_path_guarded(d, loc, mod)
         else:
             contained |= _commonpath_guarded(d, loc, mod)
             contained |= _parent_eq_guarded(d, loc, mod)

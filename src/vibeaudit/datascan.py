@@ -53,6 +53,7 @@ NAIVE_COLUMN = re.compile(r"(?i)\b(\w+_at|created|updated|deleted|timestamp)\s+t
 PLATFORM_ENV = re.compile(
     r"^(?:NODE_ENV|PORT|HOST|HOSTNAME|HOME|PATH|PWD|USER|SHELL|LANG|TZ|CI|DEBUG|VERCEL\w*|NETLIFY\w*|RENDER\w*|RAILWAY\w*|"
     r"FLY_\w+|HEROKU\w*|GITHUB_\w+|RUNNER_\w+|NEXT_RUNTIME|NEXT_PHASE|PYTHON\w*|VIRTUAL_ENV|AWS_REGION|AWS_LAMBDA_\w+|"
+    r"AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_PROFILE|"
     r"AWS_EXECUTION_ENV|LAMBDA_TASK_ROOT|K_SERVICE|K_REVISION|GOOGLE_CLOUD_PROJECT|WEBSITE_\w+|DENO_\w+|SUPABASE_URL|"
     r"SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_DB_URL|DYNO|TERM|MODE|BASE_URL|DEV|PROD|SSR|npm_\w+|"
     r"KUBERNETES_\w+|POD_\w+|OTEL_\w+|LOG_LEVEL|APP_ENV|FLASK_ENV|DJANGO_SETTINGS_MODULE|RAILS_ENV|RUST_LOG|"
@@ -433,11 +434,16 @@ class DataScanner:
     @classmethod
     def _guarded_env(cls, code: str, m: "re.Match[str]", name: str, present: Set[str]) -> bool:
         after = code[m.end():m.end() + 40]
-        if re.match(r"\s*,", after) or re.match(r"\s*[)\]]?\s*(?:==|!=|===|!==|\bor\b|\bin\b|\|\||\?\?|\?(?!\.))", after):
+        if re.match(r"\s*,", after) or re.match(r"\s*[)\]]?\s*(?:==|!=|===|!==|\bor\b|\band\b|\bin\b|\|\||&&|\?\?|\?(?!\.))", after):
             return True  # a default, a fallback, a comparison or a ternary: a missing value cannot crash the app
-        # `z.string().optional()` / `.default(...)` or `Boolean(process.env.X)` / `typeof process.env.X`
+        # `z.string().optional()` / `.default(...)` or `Boolean(process.env.X)` / `typeof process.env.X` / `process.env.X?.trim()`
+        if re.match(r"\s*\?\.", after):
+            return True
         before_short = code[max(0, m.start() - 32):m.start()]
         if re.search(r"\b(?:Boolean|typeof)\s*\(?\s*$", before_short) or re.match(r"\s*[)\]]?\s*\.\s*(?:optional|default)\s*\(", after):
+            return True
+        line_start = max(code.rfind("\n", 0, m.start()) + 1, m.start() - 120)
+        if re.search(r"\bif\b[^:\n]{0,80}:=\s*$", code[line_start:m.start()]):
             return True
         return cls._optional_env(code, m.start(), name, present)
 
@@ -543,15 +549,18 @@ class DataScanner:
             return True
         assigned = re.search(r"(?:\b(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w\[\]|, ]+)?=\s*$", before)
         if not assigned:
+            assigned = re.match(r"^[ \t]*(?:export[ \t]+)?(?:(?:const|let|var)[ \t]+)?([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]{1,40})?=(?!=)", before)
+        if not assigned:
             return False
         var = re.escape(assigned.group(1))
-        test = re.search(r"\bif\s*\(?\s*(!\s*|not\s+)?%s\b(?!\s*\.)" % var, code[start:start + 600])
-        if test is None:
-            return False
-        if not test.group(1):
-            return True
-        branch = code[start + test.end():start + test.end() + 120]
-        return bool(re.match(r"[\s):{]*%s\s*=(?!=)" % var, branch))
+        tail = code[start:start + 600]
+        test = re.search(r"\bif\s*\(?\s*(!\s*|not\s+)?%s\b(?!\s*\.)" % var, tail)
+        if test is not None:
+            if not test.group(1):
+                return True
+            branch = code[start + test.end():start + test.end() + 120]
+            return bool(re.match(r"[\s):{]*%s\s*=(?!=)" % var, branch))
+        return bool(re.search(r"\b%s\s*(?:\?(?!\.)|\?\?|\|\||\bor\b)" % var, tail))
 
     # ------------------------------------------------------- transactions
     def _transactions(self) -> None:

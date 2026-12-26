@@ -896,6 +896,36 @@ def _is_service_role_code_ref(code: str, bare: str, m: re.Match) -> bool:
 _HTML_ANCHOR_HREF_RE = re.compile(r"(?i)<a\b[^>]{0,200}\bhref\s*=\s*$")
 
 
+_JS_SAFE_NEW_URL_RE = re.compile(r"""new\s+URL\s*\(\s*['"`]/(?!/)""")
+_JS_URL_CLONE_RE = re.compile(
+    r"\A(?:(?:[\w$.]{1,80}\.)?nextUrl\s*\.\s*clone\s*\(\s*\)|new\s+URL\s*\(\s*(?:req|request)\s*\.\s*url\s*\))"
+)
+_JS_ORIGIN_CHECK_RE = re.compile(r"\.\s*origin\s*(?:===|!==)")
+_JS_REL_START_RE = re.compile(r"""\.startsWith\s*\(\s*['"]/(?!/)['"]\s*\)""")
+_JS_DOUBLE_SLASH_RE = re.compile(r"""\.startsWith\s*\(\s*['"]//['"]\s*\)""")
+_JS_SAFE_REL_RX_RE = re.compile(r"""/\^\\\/\[\^/\\\\\]""")
+
+
+def _is_safe_js_redirect_target(fs: FileState, code: str, t_code: str, off: int) -> bool:
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", t_code):
+        rhs = (fs.decl_rhs.get(t_code) or "").strip()
+        if _JS_SAFE_NEW_URL_RE.match(rhs):
+            return True
+        if _JS_URL_CLONE_RE.match(rhs):
+            win = code[max(0, off - 400):off]
+            if re.search(rf"\b{re.escape(t_code)}\s*\.\s*pathname\s*=\s*['\"`]/(?!/)[^$`'\"]*['\"`]", win):
+                return True
+    before = code[max(0, off - 600):off]
+    if _JS_ORIGIN_CHECK_RE.search(before):
+        return True
+    if _JS_REL_START_RE.search(before) and _JS_DOUBLE_SLASH_RE.search(before):
+        if "includes" in before and "\\" in before:
+            return True
+    if _JS_SAFE_REL_RX_RE.search(before):
+        return True
+    return False
+
+
 def _is_non_request_localhost(code: str, m: re.Match, line: str, is_html: bool = False) -> bool:
     """True when a localhost URL literal is used only for comparison, URL parsing base, or local host guard."""
     lo = max(0, m.start() - 160)
@@ -2908,7 +2938,7 @@ class JsScanner:
                     or (action_file and re.fullmatch(r"[A-Za-z_$][\w$]*", t_code) and self._from_param(fs, m.start(), t_code))):
                 continue
             k = fs.kinds(t_code, target[1], m.start(), sink="redirect")
-            if k & {"user", "llm"} and not self._api_result(fs, t_code, m.start()):
+            if k & {"user", "llm"} and not self._safe_redirect_sink(fs, code, t_code, m.start()):
                 self._report_sink(fs, "BE008", m.start(), k, "a redirect target", "medium")
 
     def check_sinks(self, fs: FileState) -> None:
@@ -2925,6 +2955,10 @@ class JsScanner:
         """`${getBackendOrigin()}/api/...`: the origin is a server setting, unless that value is itself request data."""
         mm = SERVER_ORIGIN.match(url)
         return mm is not None and not fs.kinds(mm.group(0), mm.group(0), at) & {"user", "llm"}
+
+    @classmethod
+    def _safe_redirect_sink(cls, fs: FileState, code: str, t_code: str, at: int) -> bool:
+        return cls._api_result(fs, t_code, at) or _is_safe_js_redirect_target(fs, code, t_code, at)
 
     @staticmethod
     def _api_result(fs: FileState, t_code: str, at: int) -> bool:

@@ -468,6 +468,22 @@ class QualityScanner:
             return
         self._python_stub(sf, fn, tree)
 
+    def _is_private_unsupported_method(self, fn: ast.AST, owner: Optional[ast.ClassDef], st: ast.stmt, is_route: bool) -> bool:
+        return (
+            owner is not None
+            and not is_route
+            and getattr(fn, "name", "").startswith("_")
+            and isinstance(st, ast.Raise)
+            and isinstance(st.exc, ast.Call)
+            and bool(st.exc.args)
+        )
+
+    def _report_python_stub(
+        self, sf: SourceFile, fn: ast.AST, owner: Optional[ast.ClassDef], st: ast.stmt, is_route: bool
+    ) -> None:
+        if not self._is_private_unsupported_method(fn, owner, st, is_route):
+            self.add(sf, "QA005", fn.lineno, f"`{fn.name}()` raises NotImplementedError.")  # type: ignore[attr-defined]
+
     def _python_stub(self, sf: SourceFile, fn: ast.AST, tree: ast.Module) -> None:
         body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))]  # type: ignore[attr-defined]
         if len(body) != 1:
@@ -493,8 +509,7 @@ class QualityScanner:
         if is_route:
             self.add(sf, "QA005", fn.lineno, f"Route handler `{fn.name}()` is an unfinished stub.")  # type: ignore[attr-defined]
         elif not_impl and (fn in tree.body or (owner is not None and not owner.bases)):
-            # an override in a subclass, or a nested function, raising it is a deliberate "unsupported here"
-            self.add(sf, "QA005", fn.lineno, f"`{fn.name}()` raises NotImplementedError.")  # type: ignore[attr-defined]
+            self._report_python_stub(sf, fn, owner, st, is_route)
 
 
     # --------------------------------------------------------- javascript
