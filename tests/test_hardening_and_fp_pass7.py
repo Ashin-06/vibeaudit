@@ -165,6 +165,15 @@ def test_sec001_aws_key_id_in_docstring_vs_real_code(tmp_path: Path) -> None:
         "    return True\n",
         encoding="utf-8",
     )
+    (tmp_path / "mid_comment.py").write_text(
+        "def sample():\n"
+        "    x = 1\n"
+        '    """TODO: sample response\n'
+        f"    'x-amz-credential': '{fake_id}/20220405/eu-central-1/s3/aws4_request'\n"
+        '    """\n'
+        "    return x\n",
+        encoding="utf-8",
+    )
     (tmp_path / "live_code.py").write_text(
         f'AWS_KEY = "{fake_id}"\n',
         encoding="utf-8",
@@ -179,6 +188,7 @@ def test_sec001_aws_key_id_in_docstring_vs_real_code(tmp_path: Path) -> None:
     hits = _scan_rules(tmp_path, "SEC001")
     hit_files = {(f, ln) for f, ln, _ in hits}
     assert all(f != "docs_only.py" for f, _ in hit_files)
+    assert all(f != "mid_comment.py" for f, _ in hit_files)
     assert ("live_code.py", 1) in hit_files
     assert ("paired_doc.py", 2) in hit_files
 
@@ -270,3 +280,26 @@ def test_qa005_skips_samples_dir_vs_app_code(tmp_path: Path) -> None:
     hit_files = {f for f, _, _ in hits}
     assert "samples/provider.py" not in hit_files
     assert "app/service.py" in hit_files
+
+
+def test_py_llm005_break_retains_post_loop_taint(tmp_path: Path) -> None:
+    (tmp_path / "read_tool.py").write_text(
+        "from pathlib import Path\n"
+        "from langchain_core.tools import tool\n\n"
+        "def _safe_path(p: str, root: Path) -> Path:\n"
+        "    return (root / p).resolve()\n\n"
+        "@tool\n"
+        "def read_file(file_path: str, roots: list[Path]) -> str:\n"
+        "    resolved = None\n"
+        "    for root in roots:\n"
+        "        candidate = _safe_path(file_path, root)\n"
+        "        if candidate.exists():\n"
+        "            resolved = candidate\n"
+        "            break\n"
+        "    if resolved is None:\n"
+        "        return ''\n"
+        "    return resolved.read_text(encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    hits = _scan_rules(tmp_path, "LLM005")
+    assert any(f == "read_tool.py" and ln == 17 for f, ln, _ in hits)

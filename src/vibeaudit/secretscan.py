@@ -180,11 +180,25 @@ def _blank_hash_comments(text: str) -> str:
     return _HASH_COMMENT_LINE_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
+def _blank_py_string_stmts(sf: SourceFile, code: str) -> str:
+    """`code` with standalone string-literal expression statements replaced by spaces (offsets and newlines kept)."""
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+    lines = code.split("\n")
+    for node in walk(tree):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for i in range(node.lineno - 1, min(len(lines), (node.end_lineno or node.lineno))):
+                lines[i] = " " * len(lines[i])
+    return "\n".join(lines)
+
+
 def _is_in_py_docstring(sf: SourceFile, text: str, off: int) -> bool:
-    doc_blank = sf.cache.get("doc_blank")
+    doc_blank = sf.cache.get("py_str_stmt_blank")
     if not isinstance(doc_blank, str):
-        doc_blank = _blank_docstrings(sf, text)
-        sf.cache["doc_blank"] = doc_blank
+        doc_blank = _blank_py_string_stmts(sf, text)
+        sf.cache["py_str_stmt_blank"] = doc_blank
     return len(doc_blank) == len(text) and off < len(doc_blank) and not doc_blank[off].strip()
 
 

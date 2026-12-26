@@ -849,7 +849,7 @@ def _block_exits(stmts: List[ast.stmt]) -> bool:
 
 
 def _is_fallthrough_exit(stmt: ast.stmt) -> bool:
-    if isinstance(stmt, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Continue)):
         return True
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
         fn = last_name(stmt.value.func)
