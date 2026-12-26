@@ -434,11 +434,9 @@ class DataScanner:
     @classmethod
     def _guarded_env(cls, code: str, m: "re.Match[str]", name: str, present: Set[str]) -> bool:
         after = code[m.end():m.end() + 40]
-        if re.match(r"\s*,", after) or re.match(r"\s*[)\]]?\s*(?:==|!=|===|!==|\bor\b|\band\b|\bin\b|\|\||&&|\?\?|\?(?!\.))", after):
+        if re.match(r"\s*,", after) or re.match(r"\s*[)\]]?\s*(?:==|!=|===|!==|\bor\b|\bin\b|\|\||\?\?|\?(?!\.))", after):
             return True  # a default, a fallback, a comparison or a ternary: a missing value cannot crash the app
-        # `z.string().optional()` / `.default(...)` or `Boolean(process.env.X)` / `typeof process.env.X` / `process.env.X?.trim()`
-        if re.match(r"\s*\?\.", after):
-            return True
+        # `z.string().optional()` / `.default(...)` or `Boolean(process.env.X)` / `typeof process.env.X`
         before_short = code[max(0, m.start() - 32):m.start()]
         if re.search(r"\b(?:Boolean|typeof)\s*\(?\s*$", before_short) or re.match(r"\s*[)\]]?\s*\.\s*(?:optional|default)\s*\(", after):
             return True

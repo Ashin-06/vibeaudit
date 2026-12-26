@@ -247,8 +247,7 @@ def _has_alternating_seq(s: str, min_len: int = 10) -> bool:
 
 
 def _has_synthetic_sequence(value: str) -> bool:
-    low = value.lower()
-    return _has_monotonic_run(low, 6) or _has_alternating_seq(low, 10)
+    return _has_alternating_seq(value.lower(), 10)
 
 
 _B64_CANDIDATE_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
@@ -266,7 +265,7 @@ def _is_trivial_base64(value: str) -> bool:
     if not raw or not all(32 <= b < 127 for b in raw):
         return False
     dec = raw.decode("ascii")
-    return bool(PLACEHOLDER.search(dec) or _has_synthetic_sequence(dec) or entropy(dec) < 3.4)
+    return bool(PLACEHOLDER.search(dec) or _has_monotonic_run(dec.lower(), 6) or _has_synthetic_sequence(dec) or entropy(dec) < 3.4)
 
 
 def looks_random(value: str) -> bool:

@@ -174,8 +174,8 @@ def test_data007_nested_fallback_aws_and_optional_chaining(tmp_path: Path) -> No
     assert ("settings.py", 3) not in hits
     assert ("settings.py", 6) not in hits
     assert ("settings.py", 8) in hits
-    assert ("client.ts", 1) not in hits
-    assert ("client.ts", 2) not in hits
+    assert ("client.ts", 1) in hits
+    assert ("client.ts", 2) in hits
     assert ("client.ts", 3) in hits
 
 
@@ -185,6 +185,7 @@ def test_sec003_synthetic_sequences_base64_unsplash_prototype_and_sh_comments(tm
     assert not H.looks_random("YWJjZGVmZ2hpamtsbW4=")
     assert not H.looks_random("sk-qwen-9f8e7d6c5b4a")
     assert not H.looks_random("sk-openai-1a2b3c4d5e6f")
+    assert H.looks_random("sk_live_123456")
     assert H.looks_random("sk9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4")
     assert H.looks_random("rK8xPz2mN9qL4wV7yT1cB5jF3hD6gS0a")
     assert H.looks_random("7pQm2vLx9nK4wR8sT1dF6hJ3cB5gY0zA")

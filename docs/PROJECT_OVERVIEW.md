@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.32.0`) |
 | --- | --- |
 | Package version | `0.32.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `117` modules in `src/vibeaudit/`, `59,188` lines total |
+| Core Python codebase | `117` modules in `src/vibeaudit/`, `59,185` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `253` rules (`94` stable static, `95` stable total incl. `AI001`, `158` preview, `7` severe-gating preview, `138` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -80,7 +80,7 @@ flowchart TD
 | `cssinks.py` | 192 | C# data flow: request data from ASP.NET Core action and endpoint parameters (and Request.Query / Form / Headers) followed through local a.... |
 | `ctlscan.py` | 296 | Security controls that only look real, and security tests that only look like tests (all preview). |
 | `dartscan.py` | 116 | Flutter and Dart checks (preview): TLS bypass (BE013), raw SQLite interpolation (BE001), secrets/tokens stored in SharedPreferences (FE00.... |
-| `datascan.py` | 618 | Data and database checks: N+1 queries, over-fetched records, destructive migrations, money stored as floats, world-readable private table.... |
+| `datascan.py` | 616 | Data and database checks: N+1 queries, over-fetched records, destructive migrations, money stored as floats, world-readable private table.... |
 | `deps.py` | 1,520 | Dependency checks: hallucinated packages (registry lookups), typosquats, new packages and known CVEs (OSV). |
 | `docexport.py` | 93 | Word (.docx) and PDF versions of the text report, written with the standard library only. |
 | `doctor.py` | 138 | Environment and readiness diagnostics for `vibeaudit doctor` and the MCP `doctor` tool. |
@@ -96,7 +96,7 @@ flowchart TD
 | `goscan.py` | 877 | Go support (Phase 5, 0.10.0): a linear lexer, route discovery for net/http, Gin, Echo, Fiber and Chi, a per-function data flow from reque.... |
 | `guard.py` | 284 | Per-file isolation and a cooperative time budget. |
 | `guardscan.py` | 155 | Guards that look right but let the attack through, in Python, JS/TS, PHP and Go. |
-| `heuristics.py` | 453 | Patterns shared by the language scanners: what counts as auth, an LLM call, a public path, and so on. |
+| `heuristics.py` | 452 | Patterns shared by the language scanners: what counts as auth, an LLM call, a public path, and so on. |
 | `hook.py` | 230 | `vibeaudit-hook`: the pre-commit fast path. |
 | `iacscan.py` | 269 | Infrastructure as code: Kubernetes manifests, Terraform (AWS, GCP, Azure) and CloudFormation (CFG012-CFG016, CFG020). |
 | `impact.py` | 415 | PR security impact: what a change did to the application's security boundaries. |
