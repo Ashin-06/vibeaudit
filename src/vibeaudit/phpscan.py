@@ -150,14 +150,26 @@ SANITIZERS = re.compile(
     r"""(?i)\b(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr|strip_tags|intval|floatval|abs|count|md5|sha1|hash"""
     r"""|password_hash|basename|is_numeric|ctype_digit|ctype_alnum|filter_var|escapeshellarg|escapeshellcmd|mysqli_real_escape_string"""
     r"""|real_escape_string|addslashes|quote|urlencode|rawurlencode|json_encode|clean|purify|Purifier::clean|str_slug|Str::slug)\s*\(|\(\s*int\s*\)""")
+_STR_POS_CHECK_RE = r"\b(?:stripos|strpos)\s*\(\s*%s\s*,[^;)]{0,160}\)\s*===\s*false"
+
+
 def _contained(name: str, assigned: Dict[str, List[str]], before: str) -> bool:
     """`$p = realpath(...)` and, before the sink, a prefix check of `$p` against a base with the separator appended
-    (`strpos($p, $base . DIRECTORY_SEPARATOR) !== 0`, `!str_starts_with($p, $root . '/')`)."""
+    (`strpos($p, $base . DIRECTORY_SEPARATOR) !== 0`, `!str_starts_with($p, $root . '/')`), or a `stripos($expr, $dir) === false`
+    throw/return guard on the realpath argument."""
     rhss = assigned.get(name, [])
     if not rhss or not all(re.match(r"\s*realpath\s*\(", r) for r in rhss):
         return False
     n = re.escape(name)
-    return bool(re.search(r"\b(?:strpos|str_starts_with)\s*\(\s*%s\s*,[^;)]{0,120}?\.\s*(?:DIRECTORY_SEPARATOR|['\"]/['\"])\s*\)" % n, before))
+    if re.search(r"\b(?:strpos|str_starts_with)\s*\(\s*%s\s*,[^;)]{0,120}?\.\s*(?:DIRECTORY_SEPARATOR|['\"]/['\"])\s*\)" % n, before):
+        return True
+    for r in rhss:
+        inner = re.match(r"\s*realpath\s*\(([^;]{1,160})\)", r)
+        if inner:
+            arg_esc = re.escape(inner.group(1).strip())
+            if re.search(_STR_POS_CHECK_RE % arg_esc, before) and re.search(r"\b(?:throw|return|abort)\b", before):
+                return True
+    return False
 
 
 SINKS = [
@@ -399,7 +411,72 @@ _BLADE_STATIC_STR_RE = re.compile(r"""^\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*
 _BLADE_STATIC_TERN_RE = re.compile(r"""^[^?;]+\?\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*:\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\$])*")\s*$""")
 
 
-def _is_uploaded_temp_file(body_b: str, m: re.Match, arg: str, live: Set[str], assigned: Dict[str, List[str]]) -> bool:
+_PHP_SAFE_SAN_CALL_RE = re.compile(
+    r"(?i)\b(?:basename|str_slug|Str::slug|intval|floatval|abs|md5|sha1|hash|ctype_alnum|ctype_digit|urlencode|rawurlencode)\s*\("
+)
+_PHP_IN_ARRAY_RE = re.compile(
+    r"\bin_array\s*\(\s*(\$\w+)\s*,\s*(?:\[|\$(?:[a-z_]*?(?:allow|valid|safe|white|ext|type|perm|list)\w*)\b)",
+    re.I,
+)
+_PHP_SERVER_BUILDER_RE = re.compile(
+    r"\$(?!request\b|this\b|_)\w+\s*->\s*(?:build|export|render|generate|create|compile|write|save)\w*\s*\(",
+    re.I,
+)
+_PHP_FINDBY_PATH_RE = re.compile(r"\b[A-Z]\w*\s*::\s*findBy\w*\s*\(")
+_PHP_UPLOADED_INSTANCE_RE = r"%s\s+instanceof\s+\\?UploadedFile\b"
+
+
+def _strip_php_sanitizers(rhs: str) -> str:
+    """Return `rhs` with balanced calls to value-safe PHP sanitizers blanked out."""
+    out: Optional[List[str]] = None
+    for m in _PHP_SAFE_SAN_CALL_RE.finditer(rhs):
+        close = match_close(rhs, m.end() - 1)
+        if close < 0:
+            continue
+        if out is None:
+            out = list(rhs)
+        for i in range(m.start(), close + 1):
+            out[i] = " "
+    return "".join(out) if out is not None else rhs
+
+
+def _php_in_array_cleaned(body_c: str) -> Set[str]:
+    """Return PHP variables allowlisted via `in_array($v, [...])` or `in_array($v, $allowed...)`."""
+    return {m.group(1) for m in _PHP_IN_ARRAY_RE.finditer(body_c)}
+
+
+def _is_non_taint_php_follower_arg(expr: str, assigned: Dict[str, List[str]]) -> bool:
+    if _is_vetted_local_target(expr, assigned):
+        return True
+    e = expr.strip()
+    if not re.fullmatch(r"\$\w+", e):
+        return False
+    rhss = assigned.get(e)
+    if not rhss:
+        return False
+    return all(_PHP_SERVER_BUILDER_RE.match(r.lstrip()) for r in rhss)
+
+
+def _is_find_by_path(arg: str, live: Set[str], assigned: Dict[str, List[str]]) -> bool:
+    vars_in_arg = [v for v in re.findall(r"\$\w+", arg) if v in live]
+    if not vars_in_arg:
+        return False
+    for v in vars_in_arg:
+        rhss = assigned.get(v)
+        if not rhss:
+            return False
+        for r in rhss:
+            if not re.match(r"base_path\s*\(", r.lstrip()):
+                return False
+            # Ensure every interpolated variable in base_path(...) came from a Class::findBy*(...) lookup
+            for ref in re.findall(r"\$\w+", r):
+                ref_rhss = assigned.get(ref)
+                if not ref_rhss or not all(_PHP_FINDBY_PATH_RE.search(rr) for rr in ref_rhss):
+                    return False
+    return True
+
+
+def _is_uploaded_temp_file(body_c: str, body_b: str, m: re.Match, arg: str, live: Set[str], assigned: Dict[str, List[str]]) -> bool:
     if not re.match(r"\s*(?:file_get_contents|fopen|copy)\s*\(", body_b[m.start():m.end()]):
         return False
     if _UNSAFE_UPLOAD_META_RE.search(arg):
@@ -407,10 +484,15 @@ def _is_uploaded_temp_file(body_b: str, m: re.Match, arg: str, live: Set[str], a
     vars_in_arg = [v for v in re.findall(r"\$\w+", arg) if v in live]
     if not vars_in_arg:
         return False
-    return all(
-        assigned.get(v) and all(_UPLOADED_FILE_RHS_RE.match(rhs.lstrip()) for rhs in assigned[v])
-        for v in vars_in_arg
-    )
+    before = body_c[:m.start()]
+    for v in vars_in_arg:
+        rhss = assigned.get(v)
+        if rhss and all(_UPLOADED_FILE_RHS_RE.match(rhs.lstrip()) for rhs in rhss):
+            continue
+        if re.search(_PHP_UPLOADED_INSTANCE_RE % re.escape(v), before):
+            continue
+        return False
+    return True
 
 
 def _blade_static_vars(text: str) -> Set[str]:
@@ -1073,6 +1155,26 @@ class PhpScanner:
         finally:
             self.depth, self.via = 0, None
 
+    def _propagate_php_taint(
+        self, assigned: Dict[str, List[str]], tainted: Set[str], always_clean: Set[str], allowlisted: Set[str]
+    ) -> None:
+        for name, rhss in assigned.items():
+            if name in always_clean or name in allowlisted:
+                continue
+            if any(self.src.search(_strip_php_sanitizers(r)) and not _clean(r) for r in rhss):
+                tainted.add(name)
+        for _ in range(4):
+            grew = False
+            live_prop = tainted - always_clean - allowlisted
+            for name, rhss in assigned.items():
+                if name in always_clean or name in allowlisted:
+                    continue
+                if name not in tainted and any(_mentions(_strip_php_sanitizers(r), live_prop) and not _clean(r) for r in rhss):
+                    tainted.add(name)
+                    grew = True
+            if not grew:
+                break
+
     def _collect_taint(
         self, body_c: str, body_b: str, tainted: Set[str]
     ) -> Tuple[Dict[str, List[str]], Set[str], Set[str]]:
@@ -1092,21 +1194,13 @@ class PhpScanner:
                                             and not any(method_call.search(r) and not self.src.search(r) for r in assigned[it]))
             if plain:
                 assigned.setdefault(fm.group(2), []).append(it)
-        for name, rhss in assigned.items():
-            if any(self.src.search(r) and not _clean(r) for r in rhss):
-                tainted.add(name)
-        for _ in range(4):
-            grew = False
-            for name, rhss in assigned.items():
-                if name not in tainted and any(_mentions(r, tainted) and not _clean(r) for r in rhss):
-                    tainted.add(name)
-                    grew = True
-            if not grew:
-                break
+        always_clean = {n for n, rhss in assigned.items() if rhss and all(_clean(r) for r in rhss)}
+        allowlisted = _php_in_array_cleaned(body_c)
+        self._propagate_php_taint(assigned, tainted, always_clean, allowlisted)
         cleaned = {n for n, rhss in assigned.items() if any(_clean(r) for r in rhss)}
         preg_cleaned = set(re.findall(r"\bpreg_match\s*\(\s*[^,;]{1,200},\s*(?:trim\s*\(\s*)?(\$\w+)\s*[,)]", body_c))
         shell_validated = _php_shell_validated(body_c, "")
-        return assigned, cleaned | preg_cleaned, shell_validated
+        return assigned, cleaned | preg_cleaned | allowlisted, shell_validated
 
     def _check_early_html(self, sf: SourceFile, body_c: str, body_b: str, pc: int, live_early: Set[str]) -> None:
         if self.via is not None:
@@ -1208,7 +1302,9 @@ class PhpScanner:
                 return False
             if _is_confinement_file_check(body_c, body_b, m, close, arg):
                 return False
-            if not self.src.search(arg) and _is_uploaded_temp_file(body_b, m, arg, live, assigned):
+            if not self.src.search(arg) and _is_uploaded_temp_file(body_c, body_b, m, arg, live, assigned):
+                return False
+            if not self.src.search(arg) and _is_find_by_path(arg, live, assigned):
                 return False
             if _mentions(arg, live) and not self.src.search(arg) \
                     and not _mentions(arg, {n for n in live if not _contained(n, assigned, body_c[:m.start()])}):
@@ -1241,7 +1337,7 @@ class PhpScanner:
             self.follower.note(
                 sf, body_c, body_b, pc,
                 lambda x: (_mentions(x, live_names) or bool(self.src.search(x)))
-                and not SANITIZED.match(x) and not _is_vetted_local_target(x, assigned),
+                and not SANITIZED.match(x) and not _is_non_taint_php_follower_arg(x, assigned),
                 self.depth, self.via,
             )
 

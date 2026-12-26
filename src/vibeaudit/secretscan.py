@@ -173,6 +173,9 @@ _CLARK_QNAME_RE = re.compile(r"^\{[A-Za-z][A-Za-z0-9:._-]*\}[a-z0-9._-]+$")
 _ALGOLIA_CONTEXT_RE = re.compile(r"(?i)\balgolia\b")
 _ALGOLIA_PAIR_RE = re.compile(r"\b(?:appId|indexName)\b")
 _CF_BEACON_RE = re.compile(r"(?i)cloudflareinsights\.com|data-cf-beacon")
+_UNSPLASH_CONTEXT_RE = re.compile(r"(?i)\bunsplash-js\b|unsplash\.com")
+_PROTOTYPE_HTML_RE = re.compile(r"(?i)(?:^|/)[^/]*prototypes?(?:/|$)")
+_HASH_COMMENT_EXTS = (".conf", ".cnf", ".ini", ".sh", ".bash", ".toml", ".yaml", ".yml")
 _HASH_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#[^\n]*")
 
 
@@ -216,6 +219,8 @@ def _is_non_secret_generic_assign(name: str, val: str, text: str, start: int, en
         if _ALGOLIA_CONTEXT_RE.search(window) and _ALGOLIA_PAIR_RE.search(window):
             return True
     if name.lower() == "token" and _CF_BEACON_RE.search(text[max(0, start - 200): end + 100]):
+        return True
+    if name.lower() in ("accesskey", "access_key") and _UNSPLASH_CONTEXT_RE.search(text[:2000]):
         return True
     if "#{" in val or val.startswith("%env(") or (re.search(r"(?i)_(?:column|col|field|attribute|attr|table|header|param)s?$", name) and re.fullmatch(r"[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*", val)) or re.fullmatch(r"[\w:,.]+(?:\|[\w:,.]+)+", val) \
             or re.fullmatch(r"crwdns\d+:\d+crwdne\d+:\d+", val):
@@ -421,13 +426,14 @@ class SecretScanner:
         openapi_spec = sf.kind in ("json", "yaml") and bool(OPENAPI_SPEC_RE.search(sf.rel))
         php = sf.rel.endswith(".php") and not sf.rel.endswith(".blade.php")
         is_template = sf.rel.lower().endswith((".twig", ".blade.php", ".html", ".htm"))
-        is_conf = sf.rel.lower().endswith((".conf", ".cnf", ".ini"))
+        is_prototype_html = sf.rel.lower().endswith((".html", ".htm")) and bool(_PROTOTYPE_HTML_RE.search(sf.rel))
+        is_conf = sf.rel.lower().endswith(_HASH_COMMENT_EXTS)
         src_for_generic = (
             blank_html_code_blocks(text) if is_template
             else (_blank_hash_comments(text) if is_conf
                   else (code if sf.kind in ("py", "js") or php or sf.rel.endswith((".rb", ".rs")) else text))
         )
-        assigns = [] if (translations or openapi_spec) else list(finditer(GENERIC_ASSIGN, src_for_generic))
+        assigns = [] if (translations or openapi_spec or is_prototype_html) else list(finditer(GENERIC_ASSIGN, src_for_generic))
         counts: Dict[str, int] = {}
         for m in assigns:
             if sf.kind == "json" and H.looks_random(m.group(2)):
