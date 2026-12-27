@@ -240,8 +240,8 @@ def test_feed_branch_script_checkout_and_push(tmp_path):
     git = shutil.which("git")
     if sys.platform == "win32" or not bash or not git:
         pytest.skip("POSIX bash checkout/push test runs on Linux/macOS")
-    if subprocess.run([bash, "-c", "command -v realpath >/dev/null"], check=False).returncode != 0:
-        pytest.skip("realpath not available in bash")
+    if subprocess.run([bash, "-c", "realpath -m /tmp >/dev/null 2>&1"], check=False).returncode != 0:
+        pytest.skip("GNU realpath -m not available in bash")
 
     origin = tmp_path / "origin.git"
     work = tmp_path / "work"
