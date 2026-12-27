@@ -228,6 +228,50 @@ def test_publish_cli_reads_bounded_feed(tmp_path, monkeypatch):
     assert feed_channel.main(["publish", str(d), str(oversized), "--commit", "abc1234"]) == 1
 
 
+def test_feed_branch_script_checkout_and_push(tmp_path):
+    import shutil
+    import subprocess
+
+    script = ROOT / "tools" / "feed_branch.sh"
+    src = script.read_text(encoding="utf-8")
+    assert "GIT_INDEX_FILE=$(mktemp " not in src
+
+    bash = shutil.which("bash")
+    git = shutil.which("git")
+    if sys.platform == "win32" or not bash or not git:
+        pytest.skip("POSIX bash checkout/push test runs on Linux/macOS")
+    if subprocess.run([bash, "-c", "realpath -m /tmp >/dev/null 2>&1"], check=False).returncode != 0:
+        pytest.skip("GNU realpath -m not available in bash")
+
+    origin = tmp_path / "origin.git"
+    work = tmp_path / "work"
+    fb = tmp_path / "fb"
+    subprocess.run([git, "init", "--bare", str(origin)], check=True)
+    subprocess.run([git, "init", str(work)], check=True)
+    subprocess.run([git, "-C", str(work), "config", "user.email", "t@example.invalid"], check=True)
+    subprocess.run([git, "-C", str(work), "config", "user.name", "Test"], check=True)
+    subprocess.run([git, "-C", str(work), "remote", "add", "origin", str(origin)], check=True)
+    (work / "README.md").write_text("init\n", encoding="utf-8")
+    subprocess.run([git, "-C", str(work), "add", "README.md"], check=True)
+    subprocess.run([git, "-C", str(work), "commit", "-m", "init"], check=True)
+
+    r1 = subprocess.run([bash, str(script), "checkout", str(fb)], cwd=work, capture_output=True, text=True, check=False)
+    if r1.returncode != 0 and "mktemp" in r1.stderr:
+        pytest.skip("mktemp unsupported in bash environment")
+    assert r1.returncode == 0, r1.stderr
+    (fb / "threat_feed.json").write_text('{"v": 1}\n', encoding="utf-8")
+    r2 = subprocess.run([bash, str(script), "push", str(fb), "test publish 1"], cwd=work, capture_output=True, text=True, check=False)
+    assert r2.returncode == 0, r2.stderr
+
+    fb2 = tmp_path / "fb2"
+    r3 = subprocess.run([bash, str(script), "checkout", str(fb2)], cwd=work, capture_output=True, text=True, check=False)
+    assert r3.returncode == 0, r3.stderr
+    assert (fb2 / "threat_feed.json").read_text(encoding="utf-8") == '{"v": 1}\n'
+    (fb2 / "threat_feed.json").write_text('{"v": 2}\n', encoding="utf-8")
+    r4 = subprocess.run([bash, str(script), "push", str(fb2), "test publish 2"], cwd=work, capture_output=True, text=True, check=False)
+    assert r4.returncode == 0, r4.stderr
+
+
 # ------------------------------------------------------------------ tier 2: proposals and the path check
 INPUTS = {
     "realworld": [{"repos": [{"name": "app", "failures": ["missed BE001 at src/db.py:12", "1 internal analyzer error(s)"]}]}],
