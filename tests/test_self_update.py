@@ -214,6 +214,20 @@ def test_health_detects_precision_drop_and_error_spike():
     assert feed_channel.health("realworld", {"repos": [{"name": "r", "failures": []}]}) == []
 
 
+def test_publish_cli_reads_bounded_feed(tmp_path, monkeypatch):
+    d = tmp_path / "fb"
+    signed_file = tmp_path / "threat_feed.json"
+    raw = signed(A)
+    signed_file.write_bytes(raw)
+    monkeypatch.setattr(feed, "public_key", lambda: PUBLIC)
+    assert feed_channel.main(["publish", str(d), str(signed_file), "--commit", "abc1234"]) == 0
+    assert (d / "canary" / feed_channel.FEED).read_bytes() == raw
+
+    oversized = tmp_path / "oversized.json"
+    oversized.write_bytes(b"x" * (feed.MAX_FEED_BYTES + 1))
+    assert feed_channel.main(["publish", str(d), str(oversized), "--commit", "abc1234"]) == 1
+
+
 # ------------------------------------------------------------------ tier 2: proposals and the path check
 INPUTS = {
     "realworld": [{"repos": [{"name": "app", "failures": ["missed BE001 at src/db.py:12", "1 internal analyzer error(s)"]}]}],
