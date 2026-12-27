@@ -121,7 +121,7 @@ def promote(d: Path, days: int = PROMOTE_DAYS, key: Optional[dict] = None, at: O
     path = d / "canary" / FEED
     if not path.is_file() or not st["canary"]:
         return "no canary bundle"
-    raw = path.read_bytes()
+    raw = store.read_bounded_bytes(path, feed.MAX_FEED_BYTES)
     info = describe(raw, key)  # refuses a bundle that does not verify or has expired
     if info["sha256"] != st["canary"]["sha256"]:
         raise feed.FeedError("canary/threat_feed.json is not the bundle channels.json records")
@@ -214,7 +214,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "publish":
-            print(publish(a.dir, store.read_bounded_bytes(a.signed, feed.MAX_BYTES), a.commit, a.rollback))
+            print(publish(a.dir, store.read_bounded_bytes(a.signed, feed.MAX_FEED_BYTES), a.commit, a.rollback))
         elif a.cmd == "promote":
             print(promote(a.dir, a.days))
         elif a.cmd == "hold":
