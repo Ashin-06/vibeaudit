@@ -8,9 +8,10 @@ cmd=$1
 dir=$(realpath -m "$2")
 GIT_DIR=$(git rev-parse --absolute-git-dir)
 export GIT_DIR
-GIT_INDEX_FILE=$(mktemp "${RUNNER_TEMP:-/tmp}/threat-feed.index.XXXXXX")
+INDEX_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/threat-feed.index.XXXXXX")
+GIT_INDEX_FILE="$INDEX_DIR/index"
 export GIT_INDEX_FILE
-trap 'rm -f "$GIT_INDEX_FILE"' EXIT
+trap 'rm -rf "$INDEX_DIR"' EXIT
 GIT_FLAGS=(-c core.fsmonitor=false -c core.hooksPath=/dev/null)
 case $cmd in
   checkout)
