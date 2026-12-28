@@ -13,7 +13,7 @@ This document is automatically generated from the repository source as of **`v0.
 | Dimension | Verified Count / Details (`v0.33.0`) |
 | --- | --- |
 | Package version | `0.33.0` (`src/vibeaudit/__init__.py`) |
-| Core Python codebase | `122` modules in `src/vibeaudit/`, `62,320` lines total |
+| Core Python codebase | `122` modules in `src/vibeaudit/`, `62,300` lines total |
 | Runtime dependencies | None (Python 3.11+); optional `vibeaudit[parse]` for tree-sitter (Go, Rust, Java, JavaScript and TypeScript) |
 | Security & quality rules | `268` rules (`94` stable static, `95` stable total incl. `AI001`, `173` preview, `7` severe-gating preview, `153` experimental, `77` legacy-evidence) across `13` static categories + `1` LLM review (`AI001`) |
 | Compliance frameworks | `10`: `owasp`, `owasp-llm`, `eu-ai-act`, `soc2`, `hipaa`, `gdpr`, `dpdp`, `cert-in`, `rbi`, `sebi-cscrf` (`data/compliance_map.json`) |
@@ -102,7 +102,7 @@ flowchart TD
 | `iacscan.py` | 269 | Infrastructure as code: Kubernetes manifests, Terraform (AWS, GCP, Azure) and CloudFormation (CFG012-CFG016, CFG020). |
 | `impact.py` | 415 | PR security impact: what a change did to the application's security boundaries. |
 | `init.py` | 180 | `vibeaudit init`: create starter configuration, pre-commit hook and CI workflow in one step. |
-| `ir.py` | 619 | Shared lightweight Python semantic IR: class/instance/annotation types, chained call resolution, and transitive effects. |
+| `ir.py` | 606 | Shared lightweight Python semantic IR: class/instance/annotation types, chained call resolution, and transitive effects. |
 | `jsscan.py` | 3,577 | JavaScript / TypeScript (and Vue, Svelte, HTML) analysis. |
 | `jvm.py` | 527 | Java and Kotlin: a lexer, Spring and JAX-RS (Quarkus) route discovery, and the security configuration that decides which routes need a login. |
 | `jvmconfig.py` | 79 | Java and Kotlin configuration checks (preview): JAVA002-JAVA004. |
@@ -135,7 +135,7 @@ flowchart TD
 | `projectscan.py` | 894 | Project-wide checks: config files, deployment, database rules, routes/auth and missing tests or CI. |
 | `promptscan.py` | 178 | Prompt, RAG and LLM-operations checks added in 0.8.6: LLM021-LLM024 (all preview). |
 | `prove.py` | 325 | `vibeaudit fix --prove`: a regression test for each deterministic fix, run against the code before and after it. |
-| `pyscan.py` | 3,203 | Python analysis on the real AST, with taint tracking inside functions and through calls. |
+| `pyscan.py` | 3,196 | Python analysis on the real AST, with taint tracking inside functions and through calls. |
 | `qualityscan.py` | 819 | Code completeness: unfinished stubs, imports of files or names that do not exist, and packages that are imported but never declared (they.... |
 | `racescan.py` | 172 | Concurrency, TOCTOU, and immutable-ledger overwrite checks (all preview). |
 | `regress.py` | 465 | Turn findings into permanent security regression tests (`vibeaudit regress`, MCP `regression_test`). |
