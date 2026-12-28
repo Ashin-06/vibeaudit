@@ -24,9 +24,9 @@ SECTIONS: Tuple[Tuple[str, str, str, frozenset], ...] = (
     ("permissions", "Permissions", "What may each agent do, and with which credentials?", frozenset((
         "LLM005", "LLM006", "LLM013", "LLM014", "LLM016", "MCP002", "MCP003", "MCP004", "MCP006", "MCP007", "MCP008"))),
     ("tool_execution", "Tool execution", "Where does a model's choice run as code, a command or a write?", frozenset((
-        "LLM002", "LLM009", "LLM015", "LLM019", "LLM020", "LLM028", "LLM029", "LLM038"))),
+        "LLM002", "LLM009", "LLM015", "LLM019", "LLM020", "LLM028", "LLM029", "LLM038", "MCP009"))),
     ("prompt_injection", "Prompt injection", "Where can outside text become instructions?", frozenset((
-        "LLM001", "LLM021", "LLM025", "LLM026", "LLM027", "LLM032"))),
+        "LLM001", "LLM021", "LLM025", "LLM026", "LLM027", "LLM032", "LLM039"))),
     ("memory_retrieval", "Memory and retrieval poisoning", "Can one user or document change what others' agents read?",
      frozenset(("LLM010", "LLM022", "LLM031", "LLM033", "LLM034", "LLM035", "LLM036"))),
     ("cross_agent", "Cross-agent trust", "Which agent can make another one act, or feed it content?", frozenset(("LLM037",))),

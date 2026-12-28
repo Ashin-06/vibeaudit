@@ -108,11 +108,99 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
             GUARD.run(sf.rel, "client-supplied role", _client_role, sf, add)
 
 
+def _client_role_signing_oracle(sf: SourceFile, add: Add) -> None:
+    """Flag signing/token-minting endpoints accepting a caller-supplied role (Pydantic model or dict)."""
+    import ast
+
+    from .files import py_tree
+
+    if sf.kind != "py":
+        return
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError):
+        return
+    sign_fn_re = re.compile(r"(?i)^(?:sign|seal|issue_token|mint|create_token|hmac|new)(?:_\w+)?$")
+    role_attr_re = re.compile(r"(?i)^(?:role|roles|caller_tier|trust_tier|tier|is_admin|admin|privilege|clearance)$")
+    admin_check_re = re.compile(r"(?i)(?:is_admin|require_role|has_role|require_admin|current_user\.role|session\.role|superuser|permission)")
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        fn_src = ast.unparse(fn)
+        if admin_check_re.search(fn_src):
+            continue
+        # Parameters representing client request payloads
+        params = {a.arg for a in (*fn.args.args, *fn.args.kwonlyargs) if a.arg not in ("self", "cls", "db", "session")}
+        role_vars: Set[str] = {p for p in params if role_attr_re.match(p)}
+        for st in ast.walk(fn):
+            if isinstance(st, (ast.Assign, ast.AnnAssign)) and st.value is not None:
+                tgt = st.targets[0] if isinstance(st, ast.Assign) and len(st.targets) == 1 else (st.target if isinstance(st, ast.AnnAssign) else None)
+                if isinstance(tgt, ast.Name) and _is_client_role_expr(st.value, params, role_attr_re):
+                    role_vars.add(tgt.id)
+        for call in ast.walk(fn):
+            if not isinstance(call, ast.Call):
+                continue
+            cname = call.func.attr if isinstance(call.func, ast.Attribute) else call.func.id if isinstance(call.func, ast.Name) else ""
+            if not sign_fn_re.match(cname):
+                continue
+            if _call_uses_client_role(call, params, role_vars, role_attr_re):
+                add(sf, call.lineno, "AUTH019",
+                    f"`{cname}()` signs or mints a token with a caller-supplied role in `{fn.name}` without verifying caller authority.")
+                return
+
+
+_CLIENT_RECEIVERS = frozenset({"request", "req", "body", "payload", "data", "json", "form"})
+
+
+def _root_name(node) -> str:
+    import ast
+
+    cur = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    if isinstance(cur, ast.Call):
+        return _root_name(cur.func)
+    return cur.id if isinstance(cur, ast.Name) else ""
+
+
+def _is_client_role_expr(expr, params: Set[str], role_attr_re: "re.Pattern[str]") -> bool:
+    import ast
+
+    allowed = params | _CLIENT_RECEIVERS
+    if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) and expr.value.id in params:
+        return bool(role_attr_re.match(expr.attr))
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "get" and expr.args:
+        if isinstance(expr.args[0], ast.Constant) and isinstance(expr.args[0].value, str) and role_attr_re.match(expr.args[0].value):
+            return _root_name(expr.func.value) in allowed
+    if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Constant) and isinstance(expr.slice.value, str):
+        if role_attr_re.match(expr.slice.value):
+            return _root_name(expr.value) in allowed
+    return False
+
+
+def _call_uses_client_role(call, params: Set[str], role_vars: Set[str], role_attr_re: "re.Pattern[str]") -> bool:
+    import ast
+
+    for kw in call.keywords:
+        if kw.arg and role_attr_re.match(kw.arg):
+            if isinstance(kw.value, ast.Name) and kw.value.id in role_vars:
+                return True
+            if _is_client_role_expr(kw.value, params, role_attr_re):
+                return True
+    for arg in call.args:
+        if isinstance(arg, ast.Name) and arg.id in role_vars:
+            return True
+        if _is_client_role_expr(arg, params, role_attr_re):
+            return True
+    return False
+
+
 def _client_role(sf: SourceFile, add: Add) -> None:
     v = sf.cache.get("views")
     code = v.code if v is not None else (sf.text or "")
-    if "role" not in code.lower() and "admin" not in code.lower():
+    if "role" not in code.lower() and "admin" not in code.lower() and "tier" not in code.lower():
         return
+    _client_role_signing_oracle(sf, add)
     hit = CLIENT_ROLE_CHECK.search(code)
     if hit is None:
         for m in finditer(CLIENT_ROLE_VAR, code):

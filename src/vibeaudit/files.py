@@ -527,6 +527,8 @@ class Project:
             if now != value:
                 self.disk[key] = now
                 changed.add(_display(Path(key[1]), self.root))
+        if changed:
+            self.__dict__.pop("_py_ir", None)
         if set(old) != set(self._by_rel):
             self.__dict__.pop("_deps", None)  # deps.collect() looks for manifests among the files
         if self.step_memo is not None and (set(old) != set(self._by_rel) or any(

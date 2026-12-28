@@ -339,6 +339,9 @@ class Route:
     reads_body: bool = False
     params: List[str] = field(default_factory=list)
     resolved: bool = True  # False: the handler's code was not found, so nothing is known about this route
+    effects: Dict[str, str] = field(default_factory=dict)
+    body_params: List[str] = field(default_factory=list)
+    writes_data: Optional[bool] = None
 
     def to_dict(self) -> dict:
         from .heuristics import AUTH_EVIDENCE, AUTH_MIDDLEWARE, MUTATION_EVIDENCE
@@ -347,12 +350,18 @@ class Route:
         if self.has_auth:  # name the code that made it count as authenticated, so a wrong guess is visible
             m = AUTH_MIDDLEWARE.search(self.body) or AUTH_EVIDENCE.search(self.body)
             why = " ".join(m.group(0).split())[:60] if m else "router, class or config level"
-        return {
+        writes = self.writes_data if self.writes_data is not None else bool(MUTATION_EVIDENCE.search(self.body))
+        d: Dict[str, object] = {
             "methods": self.methods, "path": self.path, "file": self.file, "line": self.line,
             "framework": self.framework, "authenticated": self.has_auth, "auth_evidence": why, "calls_llm": self.calls_llm,
-            "writes_data": bool(MUTATION_EVIDENCE.search(self.body)), "reads_body": self.reads_body,
+            "writes_data": writes, "reads_body": self.reads_body,
             "handler_resolved": self.resolved,
         }
+        if self.effects:
+            d["effects"] = dict(self.effects)
+        if self.body_params:
+            d["body_params"] = list(self.body_params)
+        return d
 
     @property
     def mutating(self) -> bool:

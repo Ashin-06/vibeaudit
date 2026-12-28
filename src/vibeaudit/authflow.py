@@ -817,6 +817,42 @@ def _mcp_auth_optional(project: Project, add: Add) -> None:
             _py_mcp_auth_optional(project, f, add)
 
 
+_CUSTOM_STORE_ATTR = re.compile(
+    r"(?i)^_?(?:branches|runs|sessions|stages|tasks|jobs|tokens|candidates|records|executions|pipelines|leases|entries)$"
+)
+_ANCESTOR_PARAM = re.compile(r"(?i)^(?:parent|ancestor|source_stage|prev_stage|upstream)_?id$")
+_RUN_SCOPE_PARAM = re.compile(r"(?i)^(?:run|session|tenant|org|workspace|pipeline)_?id$")
+
+
+def _check_cross_run_ancestry(idx: _PyIndex, add: Add) -> None:
+    """AUTH028: function accepts run/tenant scope + parent/ancestor id and loads parent without checking scope match."""
+    for rel, tree in idx.trees.items():
+        for fn in (n for n in walk(tree) if isinstance(n, FN)):
+            pnames = [a.arg for a in (*fn.args.args, *fn.args.kwonlyargs) if a.arg not in ("self", "cls")]
+            scopes = [p for p in pnames if _RUN_SCOPE_PARAM.match(p)]
+            ancestors = [p for p in pnames if _ANCESTOR_PARAM.match(p)]
+            if not scopes or not ancestors:
+                continue
+            scope, anc = scopes[0], ancestors[0]
+            fn_src = _src(fn)
+            # If the function compares loaded ancestor's scope attr against active scope, it is guarded.
+            if re.search(rf"\.\s*{re.escape(scope)}\s*[!=]=|{re.escape(scope)}\s*[!=]=\s*[\w.]+\.{re.escape(scope)}", fn_src):
+                continue
+            for n in _own(fn):
+                if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute) and _CUSTOM_STORE_ATTR.match(n.value.attr):
+                    if anc in _names(n.slice):
+                        add(rel, n.lineno, "AUTH028",
+                            f"Ancestor `{anc}` is loaded from `{n.value.attr}` without verifying its `{scope}` matches "
+                            f"the caller's active `{scope}` (cross-run ancestry bypass).")
+                        break
+                elif isinstance(n, ast.Call) and _name_of(n.func) in ("get", "get_stage", "get_node", "get_ancestor", "get_run"):
+                    if any(anc in _names(a) for a in (*n.args, *(k.value for k in n.keywords))):
+                        add(rel, n.lineno, "AUTH028",
+                            f"Ancestor `{anc}` is loaded via `{_name_of(n.func)}()` without verifying its `{scope}` matches "
+                            f"the caller's active `{scope}` (cross-run ancestry bypass).")
+                        break
+
+
 def run(project: Project, routes: List[Route], add: Add) -> None:
     from . import authzmodel
 
@@ -827,6 +863,7 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
         add(f, line, rule, *a, **k)
 
     _py_scan(project, routes, tracked)
+    _check_cross_run_ancestry(_PyIndex(project), tracked)
     _js_scan(project, tracked)
     authzmodel.run(project, routes, add, flow)
     _subapp_without_auth(project, add)

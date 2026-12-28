@@ -3,13 +3,13 @@
 Generated from `src/vibeaudit/rules.py` by `python tools/gen_rules_doc.py`; do not edit by hand.
 `vibeaudit rules` prints the same list, and `vibeaudit rules --format json` includes every field.
 
-253 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
+268 rules. Severity is the default; a finding can be reported lower (for example a pattern without user input reaching it) or higher (model output instead of user input).
 
 Maturity is one of experimental (preview, fewer than 5 labelled held-out findings), preview (measured, not yet promoted), stable or deprecated; held-out confidence is the measured precision of the findings that gate, on benchmark repositories never used for tuning, as of the last evidence snapshot, with its 95% Wilson interval once at least 5 findings are labelled. A stable rule marked **legacy evidence** was stable before promotion records were kept and has not yet shown 5 labelled held-out findings at 90% or more: it still gates, and is being revalidated on fresh held-out findings or moved to preview (see [STABILITY.md](../STABILITY.md#legacy-evidence)). Critical rules aim for 30 to 50 labelled held-out findings, and the catalogue says how far each one is.
 
 77 of the 95 stable rules (94 static + 1 LLM review) have legacy evidence.
 
-158 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
+173 rules are experimental or in preview: they are reported but do not count toward `--fail-on` or the score unless you pass `--include-preview`, except the severe ones marked `preview, gates` (injection-class bugs), which count unless you pass `--no-gate-severe-preview`. See [STABILITY.md](../STABILITY.md) for the policy and [benchmark/RESULTS.md](../benchmark/RESULTS.md) for the measured precision of every rule.
 
 ## Secrets
 
@@ -1180,18 +1180,25 @@ References: CWE-200, A02:2021
 | [AUTH030](#auth030) | high | experimental | unmeasured | Record reached by id without the owner scope its sibling handlers use |
 | [AUTH031](#auth031) | high | experimental | unmeasured | Ownership checked on one record, another record changed |
 | [AUTH032](#auth032) | high | experimental | unmeasured | Delete handler without the role check its sibling actions have |
+| [AUTH033](#auth033) | high | experimental | unmeasured | Caller-controlled authorization header forwarded |
+| [AUTH034](#auth034) | high | experimental | unmeasured | Capability token consumed without expiry check |
 | [CSHARP001](#csharp001) | high | experimental | unmeasured | ASP.NET Core endpoints with no authorization |
 | [CTL001](#ctl001) | high | experimental | unmeasured | Security check that always passes |
 | [CTL002](#ctl002) | high | experimental | unmeasured | Sanitizer that returns its input unchanged |
 | [CTL003](#ctl003) | high | experimental | unmeasured | Authorization flag hard-coded to true |
 | [CTL004](#ctl004) | high | experimental | unmeasured | Security check that can never run |
 | [CTL005](#ctl005) | medium | experimental | unmeasured | Auth middleware defined but never used |
+| [CTL006](#ctl006) | high | experimental | unmeasured | Fail-open security fallback path |
+| [CTL007](#ctl007) | medium | experimental | unmeasured | Security control initialized but bypassed |
 | [JAVA001](#java001) | high | preview | low, 3/5 (60%, 95% CI 23%-88%) | Spring controllers with no security configuration |
 | [JAVA003](#java003) | high | experimental | unmeasured | Security chain permits every request |
+| [REL031](#rel031) | high | experimental | unmeasured | Sibling transition skips required guards |
 | [TRUST001](#trust001) | high | experimental | unmeasured | Sensitive route without the auth check other routes have |
 | [TRUST002](#trust002) | high | experimental | unmeasured | Simulation or demo route on the production app |
 | [TRUST003](#trust003) | high | experimental | unmeasured | Client-controlled trust label decides policy |
 | [TRUST005](#trust005) | medium | experimental | unmeasured | Security state kept only in memory |
+| [TRUST006](#trust006) | high | experimental | unmeasured | Untrusted security context override |
+| [TRUST007](#trust007) | high | experimental | unmeasured | Weak HMAC binding or authority conflation |
 | [VOICE001](#voice001) | high | experimental | unmeasured | Speaker match used as authentication |
 | [VOICE002](#voice002) | high | experimental | unmeasured | Replayable voice authentication |
 | [VOICE003](#voice003) | high | experimental | unmeasured | Voice enrollment or replacement without auth |
@@ -1644,6 +1651,34 @@ How to fix: Add the same role or permission check the sibling actions use to the
 
 References: CWE-285, A01:2021
 
+### AUTH033
+
+**Caller-controlled authorization header forwarded** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An incoming request header containing credentials (such as X-Upstream-Authorization) is forwarded directly to an outbound HTTP request, letting callers hijack or relay credentials across origins.
+
+How to fix: Strip untrusted authorization headers at the gateway and attach server-managed credentials scoped to an allow-listed destination.
+
+References: CWE-918, A10:2021
+
+### AUTH034
+
+**Capability token consumed without expiry check** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A capability or finality token is verified or consumed without checking its expiration timestamp, allowing stale or leaked tokens to be accepted indefinitely.
+
+How to fix: Store an explicit expires_at timestamp on every capability token and reject tokens whose expiry has passed before marking them consumed.
+
+References: CWE-613, A07:2021
+
 ### CSHARP001
 
 **ASP.NET Core endpoints with no authorization** (high, experimental)
@@ -1728,6 +1763,34 @@ How to fix: Mount it (app.use, a router dependency or a decorator on each route)
 
 References: CWE-306, A07:2021
 
+### CTL006
+
+**Fail-open security fallback path** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An exception handler or fallback branch around a security, authorization, or tool-execution check returns success or grants access instead of failing closed.
+
+How to fix: Fail closed: log the error, deny access, and return an explicit error status when verification or execution fails.
+
+References: CWE-636, A01:2021
+
+### CTL007
+
+**Security control initialized but bypassed** (medium, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A security guard or trust-partitioned control is constructed or assigned on an object or module, but the sensitive execution path never calls into it.
+
+How to fix: Route every sensitive execution call through the initialized guard and add a regression test proving bypass attempts are rejected.
+
+References: CWE-863, A01:2021
+
 ### JAVA001
 
 **Spring controllers with no security configuration** (high, preview)
@@ -1761,6 +1824,20 @@ Why it matters: The Spring Security filter chain ends in `anyRequest().permitAll
 How to fix: End the chain with `anyRequest().authenticated()` and list the public paths explicitly before it.
 
 References: CWE-862, A01:2021
+
+### REL031
+
+**Sibling transition skips required guards** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An alternate or bulk state-transition path (such as commit_join_atomic or batch_commit) omits validation, lease, or ancestry checks enforced by the primary transition path.
+
+How to fix: Factor transition validation into a shared helper called by every entry point, or delegate batch transitions through the primary guarded method.
+
+References: CWE-863, A01:2021
 
 ### TRUST001
 
@@ -1817,6 +1894,34 @@ Why it matters: Revocations, consents, audit entries or issued tokens live in an
 How to fix: Keep security state in a durable shared store (a database file or server, Redis with a TTL) and prune expired entries.
 
 References: CWE-613, A07:2021
+
+### TRUST006
+
+**Untrusted security context override** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Caller-controlled metadata (such as _meta, headers, or request payload fields like caller_tier, run_id, branch_id, or taint_label) overrides a security tier, trust classification, or execution identity without server-side authentication or verification.
+
+How to fix: Derive caller tiers, trust labels, and run/branch identities from the verified server-side session or policy store; ignore or reject client-supplied security context fields.
+
+References: CWE-290, A01:2021
+
+### TRUST007
+
+**Weak HMAC binding or authority conflation** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A custom HMAC or signature path omits security-relevant fields from the signed payload, compares digests with == instead of hmac.compare_digest, omits nonce/expiry replay checks, or treats a shared symmetric secret as proof of sender role authority.
+
+How to fix: Sign and verify a canonical encoding of every security field (sender, role, session_id, nonce, expires_at), compare with hmac.compare_digest, enforce single-use nonces and expiry, and use per-principal keys.
+
+References: CWE-345, A02:2021
 
 ### VOICE001
 
@@ -2311,6 +2416,7 @@ References: CWE-215, A05:2021
 | [LLM036](#llm036) | high | experimental | unmeasured | Agent memory retrieved without user isolation |
 | [LLM037](#llm037) | high | experimental | unmeasured | Cross-agent privilege escalation without authorization boundary |
 | [LLM038](#llm038) | high | experimental | unmeasured | Irreversible agent action without human approval or confirmation gate |
+| [LLM039](#llm039) | medium | experimental | unmeasured | Approximate tokenizer fallback used |
 | [VOICE008](#voice008) | high | experimental | unmeasured | Audio prompt injection |
 
 ### LLM001
@@ -2867,6 +2973,20 @@ How to fix: Require an explicit human approval step (for example needs_approval=
 
 References: CWE-862, LLM06:2025
 
+### LLM039
+
+**Approximate tokenizer fallback used** (medium, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A token-counting or encoding helper falls back to whitespace splitting, regex word counts, or length division (// 4), which can undercount special tokens, Unicode, or adversarial prompts.
+
+How to fix: Fail closed or require the exact model tokenizer dependency instead of approximating token counts with string splitting or division.
+
+References: CWE-682, LLM01:2025
+
 ### VOICE008
 
 **Audio prompt injection** (high, experimental)
@@ -2893,6 +3013,7 @@ References: CWE-77, A03:2021
 | [MCP006](#mcp006) | medium | experimental | unmeasured | MCP server with excessive capability |
 | [MCP007](#mcp007) | high | experimental | unmeasured | MCP server on all interfaces with auth off by default |
 | [MCP008](#mcp008) | high | experimental | unmeasured | MCP lockfile trust drift or unpinned server configuration |
+| [MCP009](#mcp009) | high | experimental | unmeasured | MCP tool fallback fabricates success |
 
 ### MCP001
 
@@ -3005,6 +3126,20 @@ Why it matters: An MCP client configuration adds an unpinned server outside mcp-
 How to fix: Re-audit the MCP server manifest and update the lockfile with `vibeaudit mcp-pin` before running the server.
 
 References: CWE-494, LLM03:2025
+
+### MCP009
+
+**MCP tool fallback fabricates success** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An MCP or JSON-RPC gateway fallback handles a missing, disabled, or failing tool by returning a synthetic success payload instead of an error response.
+
+How to fix: Return a JSON-RPC error object (with an error code and message) whenever a tool is unavailable or fails to execute.
+
+References: CWE-636, A01:2021
 
 ## Code quality and tests
 
@@ -3346,6 +3481,8 @@ References: CWE-710, LLM09:2025
 | [DATA025](#data025) | high | experimental | unmeasured | Route returns a secret or expected value |
 | [DATA026](#data026) | medium | experimental | unmeasured | Health endpoint lists users or ids |
 | [DATA027](#data027) | medium | experimental | unmeasured | Evidence hash computed over decoded data |
+| [DATA028](#data028) | medium | experimental | unmeasured | Immutable ledger entry overwritten silently |
+| [DATA029](#data029) | low | experimental | unmeasured | SSD overwrite-shredding claim is unreliable |
 | [VOICE006](#voice006) | high | experimental | unmeasured | Cross-user voice data exposure |
 
 ### DATA001
@@ -3672,6 +3809,34 @@ How to fix: Hash the original upload bytes and store that digest; hash decoded d
 
 References: CWE-345, A08:2021
 
+### DATA028
+
+**Immutable ledger entry overwritten silently** (medium, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: An append-only ledger, factor, or chunk store assigns directly by key without checking whether the ID already exists, allowing duplicate IDs to overwrite prior evidence.
+
+How to fix: Reject duplicate IDs explicitly before insertion, or use an append-only store with unique constraints and content-addressed IDs.
+
+References: CWE-362, A08:2021
+
+### DATA029
+
+**SSD overwrite-shredding claim is unreliable** (low, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A deletion helper overwrites a file with random bytes or zeros and unlinks it. On modern copy-on-write filesystems and wear-levelled SSDs, overwrites do not guarantee physical erasure of prior blocks.
+
+How to fix: Use envelope encryption and destroy the per-file key (crypto-shredding), or document deletion as logical removal rather than guaranteed physical erasure.
+
+References: CWE-459, A02:2021
+
 ### VOICE006
 
 **Cross-user voice data exposure** (high, experimental)
@@ -3706,6 +3871,10 @@ References: CWE-639, A01:2021
 | [REL027](#rel027) | low | experimental | unmeasured | Request input parsed without error handling |
 | [REL028](#rel028) | medium | experimental | unmeasured | Model loaded on every request |
 | [REL029](#rel029) | medium | experimental | unmeasured | Per-client map that only grows |
+| [REL030](#rel030) | high | experimental | unmeasured | Unverified aggregate commit status |
+| [REL032](#rel032) | medium | experimental | unmeasured | DAG edge builder lacks cycle detection |
+| [REL033](#rel033) | medium | experimental | unmeasured | Stale recovery snapshot or alert state |
+| [TRUST008](#trust008) | high | experimental | unmeasured | Check-then-mutate race on shared state |
 
 ### GO001
 
@@ -3940,6 +4109,62 @@ Why it matters: A rate limiter, failed-attempt counter or other per-client dict 
 How to fix: Evict idle keys (drop empty buckets, prune entries past the window), cap the number of keys, or use a TTL cache or Redis with expiry.
 
 References: CWE-770, A04:2021
+
+### REL030
+
+**Unverified aggregate commit status** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A coordinator loops over commit or apply calls, collects their outcomes, and returns a terminal success status (such as COMMITTED) without verifying that every required operation succeeded.
+
+How to fix: Check all collected outcomes before returning COMMITTED, and return a failure/partial/aborted status with rollback or compensation when any step fails.
+
+References: CWE-755, A04:2021
+
+### REL032
+
+**DAG edge builder lacks cycle detection** (medium, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A dependency or ancestry graph builder adds parent/edge relationships without checking for self-loops, cycles, or invalid ancestry.
+
+How to fix: Run cycle detection (for example graphlib.TopologicalSorter or DFS in-stack tracking) before accepting new edges and validate that every ancestor belongs to the same run.
+
+References: CWE-835, A04:2021
+
+### REL033
+
+**Stale recovery snapshot or alert state** (medium, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: A recovery or rollback path completes without updating the clean/baseline snapshot or emits an alert status derived from pre-recovery state.
+
+How to fix: Refresh the clean snapshot atomically after verified recovery and compute emitted alert telemetry from the post-recovery state.
+
+References: CWE-755, A04:2021
+
+### TRUST008
+
+**Check-then-mutate race on shared state** (high, experimental)
+
+Experimental: New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos.
+
+Held-out confidence: unmeasured.
+
+Why it matters: Shared security or budget state (tokens, spend, balance, leases, nonces) is checked and then mutated across an await boundary or without a lock or atomic database transaction, allowing concurrent requests to double-spend or double-consume single-use capabilities.
+
+How to fix: Guard check-and-mutate with asyncio.Lock or threading.Lock for single-process state, or use atomic conditional updates / SELECT ... FOR UPDATE / serializable transactions for durable state.
+
+References: CWE-362, A04:2021
 
 ## UI, UX and accessibility
 

@@ -43,7 +43,7 @@ DB_ONLY_METHODS = {"query", "query_ex", "fetch", "fetch_all", "fetch_one", "fetc
 DB_RECEIVER = re.compile(r"(?i)^(?:\w*_)?(?:db|database|conn|connection|connector|cursor|cur|engine|dbo|pool|spark|duckdb|sqlite|pg|"
                          r"mysql|postgres|psql|clickhouse|ch_client|snowflake|bq|bigquery)(?:_\w*)?$|^(?:db|conn)\w*$")
 CONTAINER_ADDS = {"append", "extend", "insert", "add", "appendleft"}
-CALL_DEPTH = 3  # calls followed from a route, tool or model output to a sink
+CALL_DEPTH = 6  # calls followed from a route, tool or model output to a sink
 Taint = Dict[str, int]  # kind -> line where it entered
 Step = Tuple[str, int, str]  # (file, line, note): one propagation step of a flow trace
 MAX_STEPS = 24
@@ -839,10 +839,26 @@ def _is_unverified_jwt_decode(
     return unverified and not _is_server_oidc_id_token_decode(call, kws, t0, file_text)
 
 
+_DB_READ_FN_RE = re.compile(r"^(?:get|fetch|find|load|select|read|query)_")
+
+
+def _is_db_read_row(val: ast.AST, ctx: "Ctx") -> bool:
+    if not isinstance(val, ast.Name):
+        return False
+    assigned = ctx.assigned.get(val.id)
+    if isinstance(assigned, ast.Await):
+        assigned = assigned.value
+    if not isinstance(assigned, ast.Call):
+        return False
+    return bool(_DB_READ_FN_RE.match(last_name(assigned.func)))
+
+
 def _skip_mass_kw_unpack(call: ast.Call, kw: ast.keyword, ctx: "Ctx") -> bool:
     if kw.arg is not None:
         return True
     if _is_cbv_kwarg_forward(call, kw.value, ctx):
+        return True
+    if _is_db_read_row(kw.value, ctx):
         return True
     return isinstance(kw.value, ast.Call) and last_name(kw.value.func) in ("dict", "model_dump", "dump", "validated_data")
 
@@ -1032,6 +1048,10 @@ class PyScanner:
         self.consts: Dict[str, Dict[str, str]] = {}  # per file: module-level NAME = "string"
         self.mod_assigned: Dict[str, Dict[str, ast.AST]] = {}  # per file: module-level NAME = expr
         self.calls: List[tuple] = []
+        self.calls_resolved = 0
+        self.calls_unresolved = 0
+        self.py_ir: Any = None
+        self.cur_fn: Optional[ast.AST] = None
         self.via: Optional[str] = None  # set while a callee is walked: how the tainted value got there
         self.flow_hops: List[str] = []  # full multi-hop call chain stored in Finding.evidence
         self.flow_steps: Tuple[Step, ...] = ()  # assignments and calls before the current callee (Finding trace)
@@ -1063,6 +1083,7 @@ class PyScanner:
             self.sf = sf
             GUARD.run(sf.rel, "Python checks", self._check_file, sf, tree)
         GUARD.run("<project>", "Python calls", self.follow_calls)
+        self.p.call_stats = {"resolved": self.calls_resolved, "unresolved": self.calls_unresolved}  # type: ignore[attr-defined]
         GUARD.run("<project>", "Python router prefixes", self.resolve_prefixes)
         return self.routes
 
@@ -1481,21 +1502,105 @@ class PyScanner:
                     return (got2[0], got2[1], False)
         return None
 
+    def _ensure_ir(self) -> Any:
+        if self.py_ir is None:
+            from .ir import build_py_ir
+
+            self.py_ir = build_py_ir(self.p)
+        return self.py_ir
+
+    def _ir_callee_spec(self, call: ast.Call, ctx: Ctx) -> Optional[tuple]:
+        f = call.func
+        if isinstance(f, ast.Attribute) and not isinstance(f.value, (ast.Name, ast.Call)):
+            ir = self._ensure_ir()
+            got = ir.resolve_call(self.sf.rel, self.cur_fn, call)
+            if got is not None:
+                return ("ir", got[0], got[1], got[2])
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            if f.value.id not in ("self", "cls"):
+                ir = self._ensure_ir()
+                got = ir.resolve_call(self.sf.rel, self.cur_fn, call)
+                if got is not None:
+                    return ("ir", got[0], got[1], got[2])
+        return None
+
+    def _collect_kwarg_unpack(self, call: ast.Call, ctx: Ctx, args: Dict[object, Taint], san_args: Dict[object, Set[str]]) -> None:
+        for k in call.keywords:
+            if k.arg is None:
+                t = self.taint(k.value, ctx)
+                if t:
+                    args["**kwargs"] = merge(args.get("**kwargs", {}), t)
+                    sc = self._safe_contexts(k.value, t, ctx)
+                    if sc:
+                        san_args["**kwargs"] = san_args.get("**kwargs", set()) | sc
+
+    def _resolve_spec_via_ir(self, caller: str, spec: tuple) -> Optional[Tuple[str, ast.AST, bool]]:
+        if spec[0] == "ir":
+            return (spec[1], spec[2], spec[3])
+        return self._callee(caller, spec)
+
+    def _map_call_args_to_env(self, fn: ast.AST, method: bool, args: Dict[object, Taint], san_args: Dict[object, Set[str]]) -> Tuple[List[str], Dict[str, Taint], Dict[str, Set[str]]]:
+        params = [a.arg for a in fn.args.posonlyargs + fn.args.args]  # type: ignore[attr-defined]
+        if method and params and params[0] in ("self", "cls"):
+            params = params[1:]
+        kwonly = [a.arg for a in fn.args.kwonlyargs]  # type: ignore[attr-defined]
+        kwarg_node = getattr(fn.args, "kwarg", None)  # type: ignore[attr-defined]
+        env: Dict[str, Taint] = {}
+        san_env: Dict[str, Set[str]] = {}
+        for key, t in args.items():
+            if key == "**kwargs" and kwarg_node is not None:
+                name = kwarg_node.arg
+            elif isinstance(key, int) and key < len(params):
+                name = params[key]
+            elif isinstance(key, str) and (key in params or key in kwonly):
+                name = key
+            else:
+                continue
+            env[name] = merge(env.get(name, {}), t)
+            if key in san_args:
+                san_env[name] = san_env.get(name, set()) | san_args[key]
+        return params, env, san_env
+
+    def _is_external_spec(self, caller: str, spec: tuple) -> bool:
+        if spec[0] == "ir":
+            return False
+        if spec[0] == "name":
+            name = spec[1]
+            if name in self.defs.get(caller, {}):
+                return False
+            imp = self.imports.get(caller, {}).get(name)
+            return imp is None or self._module_file(caller, imp[0], imp[2]) is None
+        if spec[0] == "attr":
+            base = spec[1]
+            if base in self.class_methods.get(caller, {}):
+                return False
+            imp = self.imports.get(caller, {}).get(base)
+            return imp is None or self._module_file(caller, imp[0], imp[2]) is None
+        return False
+
+    def _resolve_call_spec(self, call: ast.Call, ctx: Ctx) -> Optional[tuple]:
+        ir_spec = self._ir_callee_spec(call, ctx)
+        if ir_spec is not None:
+            return ir_spec
+        f = call.func
+        if isinstance(f, ast.Name):
+            return ("name", f.id)
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+            spec: tuple = ("self", f.attr) if f.value.id in ("self", "cls") else ("attr", f.value.id, f.attr)
+            bound = ctx.assigned.get(f.value.id)  # `runner = Runner(...)` then `runner.run(x)`
+            if spec[0] == "attr" and isinstance(bound, ast.Call) and isinstance(bound.func, ast.Name) and self._is_class(bound.func.id):
+                spec = ("attr", bound.func.id, f.attr)
+            return spec
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Call) and isinstance(f.value.func, ast.Name) and self._is_class(f.value.func.id):
+            return ("attr", f.value.func.id, f.attr)  # `Runner(...).run(x)`
+        return None
+
     def _note_call(self, call: ast.Call, ctx: Ctx) -> None:
         """Record a call that passes tainted values, to follow into the callee after every file is checked."""
         if ctx.depth >= CALL_DEPTH or ctx.kind == "module":
             return
-        f = call.func
-        if isinstance(f, ast.Name):
-            spec: tuple = ("name", f.id)
-        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
-            spec = ("self", f.attr) if f.value.id in ("self", "cls") else ("attr", f.value.id, f.attr)
-            bound = ctx.assigned.get(f.value.id)  # `runner = Runner(...)` then `runner.run(x)`
-            if spec[0] == "attr" and isinstance(bound, ast.Call) and isinstance(bound.func, ast.Name)                     and self._is_class(bound.func.id):
-                spec = ("attr", bound.func.id, f.attr)
-        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Call) and isinstance(f.value.func, ast.Name)                 and self._is_class(f.value.func.id):
-            spec = ("attr", f.value.func.id, f.attr)  # `Runner(...).run(x)`
-        else:
+        spec = self._resolve_call_spec(call, ctx)
+        if spec is None:
             return
         args: Dict[object, Taint] = {}
         san_args: Dict[object, Set[str]] = {}
@@ -1523,6 +1628,7 @@ class PyScanner:
                     sc = self._safe_contexts(k.value, t, ctx)
                     if sc:
                         san_args[k.arg] = sc
+        self._collect_kwarg_unpack(call, ctx, args, san_args)
         if args:
             hop = f"{self.sf.rel}:{call.lineno}"
             via = self.via or hop
@@ -1553,22 +1659,14 @@ class PyScanner:
             steps = entry[7] if len(entry) > 7 else ()
             i += 1
             GUARD.tick()
-            got = self._callee(caller, spec)
+            got = self._resolve_spec_via_ir(caller, spec)
             if got is None:
+                if not self._is_external_spec(caller, spec):
+                    self.calls_unresolved += 1
                 continue
+            self.calls_resolved += 1
             rel, fn, method = got
-            params = [a.arg for a in fn.args.posonlyargs + fn.args.args]  # type: ignore[attr-defined]
-            if method and params and params[0] in ("self", "cls"):
-                params = params[1:]
-            env: Dict[str, Taint] = {}
-            san_env: Dict[str, Set[str]] = {}
-            kwonly = [a.arg for a in fn.args.kwonlyargs]  # type: ignore[attr-defined]
-            for key, t in args.items():
-                name = params[key] if isinstance(key, int) and key < len(params) else key if isinstance(key, str) else None
-                if name is not None and (name in params or (isinstance(key, str) and name in kwonly)):
-                    env[name] = merge(env.get(name, {}), t)
-                    if key in san_args:
-                        san_env[name] = san_env.get(name, set()) | san_args[key]
+            params, env, san_env = self._map_call_args_to_env(fn, method, args, san_args)
             fn_line = getattr(fn, "lineno", 1)
             seen_key = (rel, fn_line, tuple(sorted((k, tuple(sorted(v))) for k, v in env.items())),
                         tuple(sorted((k, tuple(sorted(v))) for k, v in san_env.items())))
@@ -1582,12 +1680,12 @@ class PyScanner:
             ctx.env.update(env)
             ctx.sanitized.update(san_env)
             ctx.depth = depth
-            prev_via, prev_hops, prev_steps = self.via, self.flow_hops, self.flow_steps
-            self.sf, self.via, self.flow_hops, self.flow_steps = sf, via, list(hops), steps
+            prev_via, prev_hops, prev_steps, prev_fn = self.via, self.flow_hops, self.flow_steps, self.cur_fn
+            self.sf, self.via, self.flow_hops, self.flow_steps, self.cur_fn = sf, via, list(hops), steps, fn
             try:
                 self.walk_block(fn.body, ctx)  # type: ignore[attr-defined]
             finally:
-                self.via, self.flow_hops, self.flow_steps = prev_via, prev_hops, prev_steps
+                self.via, self.flow_hops, self.flow_steps, self.cur_fn = prev_via, prev_hops, prev_steps, prev_fn
 
     def _is_source(self, fn: ast.AST) -> bool:
         """Routes and agent tools taint their own parameters already."""
@@ -1736,8 +1834,13 @@ class PyScanner:
         if id(fn) in self.http_methods:  # http.server: the request line, headers and body are the client's
             for attr in ("path", "headers", "rfile", "requestline"):
                 ctx.env["self." + attr] = {"user": fn.lineno}
-        self.check_stub(fn)
-        self.walk_block(fn.body, ctx)
+        prev_fn = self.cur_fn
+        self.cur_fn = fn
+        try:
+            self.check_stub(fn)
+            self.walk_block(fn.body, ctx)
+        finally:
+            self.cur_fn = prev_fn
         if route:
             self.add_route(fn, route)
         elif id(fn) in self.cbv_routes:
@@ -1767,6 +1870,45 @@ class PyScanner:
                 methods = [name.upper()]
             return (path, methods or ["GET"], "python")
         return None
+
+    def _detect_body_params(self, fn: ast.AST, methods: List[str], path: str, body: str) -> Tuple[bool, List[str]]:
+        reads_body = bool(re.search(r"\brequest\s*\.\s*(?:json|get_json|form|data|values|POST|body)\b", body))
+        body_params: List[str] = []
+        if not any(m in ("POST", "PUT", "PATCH") for m in methods):
+            return reads_body, body_params
+        path_vars = {a or b for a, b in re.findall(r"<(?:\w+:)?(\w+)>|\{(\w+)\}", path)}
+        skip_names = {"self", "cls", "request", "req", "response", "res", "db", "session", "user", "current_user", "background_tasks"}
+        skip_types = re.compile(r"\b(?:Request|WebSocket|Session|AsyncSession|BackgroundTasks|Response|HttpRequest|Header|Query|Path|Cookie)\b")
+        body_types = re.compile(r"\b(?:BaseModel|Schema|TypedDict|Body|Form|File|UploadFile|dict|list|Dict|List|Mapping|Any)\b")
+        fn_args = fn.args.args + fn.args.kwonlyargs  # type: ignore[attr-defined]
+        defaults = dict(zip([a.arg for a in fn.args.args][::-1], fn.args.defaults[::-1], strict=False))  # type: ignore[attr-defined]
+        defaults.update({a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True) if d is not None})  # type: ignore[attr-defined]
+        ir = self._ensure_ir()
+        for a in fn_args:
+            if a.arg in skip_names or a.arg in path_vars:
+                continue
+            dflt = defaults.get(a.arg)
+            if isinstance(dflt, ast.Call) and last_name(dflt.func) in ("Depends", "Security", "Header", "Query", "Path", "Cookie"):
+                continue
+            if isinstance(dflt, ast.Call) and last_name(dflt.func) in ("Body", "Form", "File"):
+                body_params.append(a.arg)
+                continue
+            ann = ast.unparse(a.annotation) if a.annotation is not None else ""
+            if ann and skip_types.search(ann):
+                continue
+            if ann and (body_types.search(ann) or ir.resolve_class_key(self.sf.rel, ann.split("[", 1)[0].split(".", 1)[-1]) is not None):
+                body_params.append(a.arg)
+        return (reads_body or bool(body_params)), body_params
+
+    def _compute_route_writes_and_effects(self, fn: ast.AST, body: str) -> Tuple[bool, Dict[str, str]]:
+        from .ir import compute_route_effects
+
+        ir = self._ensure_ir()
+        writes_data, effects = compute_route_effects(ir, self.sf.rel, fn)
+        if not writes_data and H.MUTATION_EVIDENCE.search(body):
+            writes_data = True
+            effects["database_write"] = "yes"
+        return writes_data, effects
 
     def add_route(self, fn: ast.AST, info: Tuple[str, List[str], str], extra_body: str = "") -> None:
         path, methods, framework = info
@@ -1801,11 +1943,16 @@ class PyScanner:
                     continue
                 if re.search(r"(?i)(?:^|_)id$|^pk$", a.arg):
                     params.append(a.arg)
+        reads_body, body_params = self._detect_body_params(fn, methods, path, body)
+        writes_data, effects = self._compute_route_writes_and_effects(fn, body)
         GUARD.publish("py routes", self.routes, Route(
             file=self.sf.rel, line=fn.lineno, path=path, methods=methods, body=body,  # type: ignore[attr-defined]
             framework=framework, lang="py", has_auth=auth, calls_llm=calls_llm,
-            reads_body=bool(re.search(r"\brequest\s*\.\s*(?:json|get_json|form|data|values|POST|body)\b", body)),
+            reads_body=reads_body,
             params=params,
+            effects=effects,
+            body_params=body_params,
+            writes_data=writes_data,
         ))
 
     def is_tool(self, fn: ast.AST) -> bool:
@@ -2580,8 +2727,55 @@ class PyScanner:
                     self.sink(call, tt, "BE005", "an outbound HTTP request URL", "high", False)
             if isinstance(kw_v := kws.get("verify"), ast.Constant) and kw_v.value is False:
                 self.add("BE013", call, "TLS certificate verification disabled (verify=False).")
+            self._check_forwarded_auth_headers(call, kws, ctx)
             return True
         return False
+
+    def _check_forwarded_auth_headers(self, call: ast.Call, kws: Dict[str, ast.AST], ctx: Ctx) -> None:
+        headers = kws.get("headers")
+        if headers is None:
+            return
+        file_text = self.sf.text or ""
+        if re.search(r"\bFastMCP\s*\(|\bmcp\.server\b|\bfrom[ \t]+fastmcp\b|\bimport[ \t]+fastmcp\b", file_text):
+            return  # MCP servers are covered by MCP001
+        resolved = self.resolve(headers, ctx)
+        if not isinstance(resolved, ast.Dict):
+            return
+        auth_key_re = re.compile(r"(?i)^(?:authorization|proxy-authorization|x-upstream-authorization|x-api-key|api-key|x-auth-token)$")
+        for k_node, v_node in zip(resolved.keys, resolved.values, strict=False):
+            key_name = const_str(k_node)
+            if not key_name or not auth_key_re.match(key_name.strip()):
+                continue
+            vt = self.taint(v_node, ctx)
+            if "user" in vt:
+                self._emit_finding(
+                    "AUTH033",
+                    call,
+                    f"Caller-controlled input flows into outbound `{key_name}` header: an untrusted client can supply upstream credentials.",
+                    "high",
+                    reachable="external",
+                    evidence=self._evidence("user", vt, "AUTH033", call),
+                )
+                return
+
+    def _check_messages_role_taint(self, call: ast.Call, kws: Dict[str, ast.AST], ctx: Ctx) -> None:
+        msgs = kws.get("messages")
+        if msgs is None:
+            return
+        resolved = self.resolve(msgs, ctx)
+        # Literal list of dicts constructed with server-fixed roles is already checked by check_system_dict
+        if isinstance(resolved, ast.List) and all(isinstance(el, ast.Dict) for el in resolved.elts):
+            return
+        mt = self.taint(msgs, ctx)
+        if "user" in mt:
+            self._emit_finding(
+                "LLM001",
+                call,
+                "Request-controlled `messages` array is passed to a model call: a client can supply privileged `system` or `developer` roles.",
+                "high",
+                reachable="external",
+                evidence=self._evidence("user", mt, "LLM001", call),
+            )
 
     def _is_safe_redirect_call(self, arg0: ast.AST, ctx: Ctx) -> bool:
         r_target = self.resolve(arg0, ctx)
@@ -2779,6 +2973,7 @@ class PyScanner:
             for el in call.args[0].elts:
                 if isinstance(el, ast.Tuple) and len(el.elts) == 2 and const_str(el.elts[0]) == "system":
                     self.check_system_value(el.elts[1], el, ctx)
+        self._check_messages_role_taint(call, kws, ctx)
 
     def _model_has_limit(self, call: ast.Call, ctx: Ctx) -> bool:
         src = self.sf.text or ""

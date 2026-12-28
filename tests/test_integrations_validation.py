@@ -75,9 +75,151 @@ def test_vscode_manifest_security_and_syntax():
     assert props["vibeaudit.serverArgs"]["scope"] == "machine"
     node = shutil.which("node")
     if node:
-        ext = REPO_ROOT / "editors" / "vscode" / "extension.js"
-        proc = subprocess.run([node, "--check", str(ext)], capture_output=True, text=True, timeout=15, check=False)
-        assert proc.returncode == 0, proc.stderr
+        for script in ("extension.js", "server.js"):
+            ext = REPO_ROOT / "editors" / "vscode" / script
+            proc = subprocess.run([node, "--check", str(ext)], capture_output=True, text=True, timeout=15, check=False)
+            assert proc.returncode == 0, proc.stderr
+
+
+def test_vscode_server_resolution_fallbacks():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    server_js = str(REPO_ROOT / "editors" / "vscode" / "server.js")
+    script = r"""
+const assert = require("assert");
+const srv = require(process.argv[1]);
+
+(async () => {
+  // 1. Custom serverCommand returns configured directly without probing.
+  let probed = false;
+  const custom = await srv.resolveServer(
+    { rawCommand: "/opt/custom/vibeaudit", rawArgs: ["lsp", "--foo"] },
+    { probe: async () => { probed = true; return false; } }
+  );
+  assert.deepStrictEqual(custom, { command: "/opt/custom/vibeaudit", args: ["lsp", "--foo"], source: "configured" });
+  assert.strictEqual(probed, false);
+
+  // 2. Default returns source "path" when vibeaudit --version succeeds.
+  const onPath = await srv.resolveServer(
+    {},
+    {
+      platform: "linux",
+      homeDir: "/home/u",
+      env: {},
+      isFile: () => false,
+      readdir: () => [],
+      probe: async (cmd, args) => cmd === "vibeaudit" && args[0] === "--version",
+    }
+  );
+  assert.deepStrictEqual(onPath, { command: "vibeaudit", args: ["lsp"], source: "path" });
+
+  // 3a. Windows user scripts: picks Python312 over Python39.
+  const winPy39 = "C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python39\\Scripts\\vibeaudit.exe";
+  const winPy312 = "C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\vibeaudit.exe";
+  const winCalls = [];
+  const winScript = await srv.resolveServer(
+    {},
+    {
+      platform: "win32",
+      homeDir: "C:\\Users\\u",
+      env: { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local", APPDATA: "C:\\Users\\u\\AppData\\Roaming" },
+      readdir: (d) => (d.endsWith("Programs\\Python") ? ["Python39", "Python312", "Other"] : []),
+      isFile: (p) => p === winPy39 || p === winPy312,
+      probe: async (cmd) => { winCalls.push(cmd); return cmd === winPy312 || cmd === winPy39; },
+    }
+  );
+  assert.deepStrictEqual(winScript, { command: winPy312, args: ["lsp"], source: "user-scripts" });
+  assert.strictEqual(winCalls[0], "vibeaudit");
+  assert.strictEqual(winCalls[1], winPy312);
+
+  // 3b. POSIX user scripts: finds ~/.local/bin/vibeaudit.
+  const posixBin = "/home/u/.local/bin/vibeaudit";
+  const posixScript = await srv.resolveServer(
+    {},
+    {
+      platform: "linux",
+      homeDir: "/home/u",
+      env: {},
+      readdir: () => [],
+      isFile: (p) => p === posixBin,
+      probe: async (cmd) => cmd === posixBin,
+    }
+  );
+  assert.deepStrictEqual(posixScript, { command: posixBin, args: ["lsp"], source: "user-scripts" });
+
+  // 4a. Windows python fallback: python then py -3.
+  const winPy = await srv.resolveServer(
+    {},
+    {
+      platform: "win32",
+      homeDir: "C:\\Users\\u",
+      env: {},
+      readdir: () => [],
+      isFile: () => false,
+      probe: async (cmd, args) => cmd === "python" && args.join(" ") === "-m vibeaudit --version",
+    }
+  );
+  assert.deepStrictEqual(winPy, { command: "python", args: ["-m", "vibeaudit", "lsp"], source: "python-module" });
+
+  const winPyLauncher = await srv.resolveServer(
+    {},
+    {
+      platform: "win32",
+      homeDir: "C:\\Users\\u",
+      env: {},
+      readdir: () => [],
+      isFile: () => false,
+      probe: async (cmd, args) => cmd === "py" && args.join(" ") === "-3 -m vibeaudit --version",
+    }
+  );
+  assert.deepStrictEqual(winPyLauncher, { command: "py", args: ["-3", "-m", "vibeaudit", "lsp"], source: "python-module" });
+
+  // 4b. POSIX python fallback: python3 -m vibeaudit lsp.
+  const posixPy = await srv.resolveServer(
+    {},
+    {
+      platform: "linux",
+      homeDir: "/home/u",
+      env: {},
+      readdir: () => [],
+      isFile: () => false,
+      probe: async (cmd, args) => cmd === "python3" && args.join(" ") === "-m vibeaudit --version",
+    }
+  );
+  assert.deepStrictEqual(posixPy, { command: "python3", args: ["-m", "vibeaudit", "lsp"], source: "python-module" });
+
+  // 5. Nothing succeeds -> null.
+  const missing = await srv.resolveServer(
+    {},
+    {
+      platform: "linux",
+      homeDir: "/home/u",
+      env: {},
+      readdir: () => [],
+      isFile: () => false,
+      probe: async () => false,
+    }
+  );
+  assert.strictEqual(missing, null);
+
+  // 6. DOCUMENT_SELECTOR has all 17 language IDs plus glob fallback.
+  assert.strictEqual(srv.LANGUAGES.length, 17);
+  for (const lang of srv.LANGUAGES) {
+    assert.ok(srv.DOCUMENT_SELECTOR.some((s) => s.scheme === "file" && s.language === lang), `missing ${lang}`);
+  }
+  const glob = srv.DOCUMENT_SELECTOR.find((s) => s.scheme === "file" && typeof s.pattern === "string");
+  assert.ok(glob, "missing glob selector");
+  for (const ext of ["vue", "svelte", "kt", "kts", "ex", "exs"]) {
+    assert.ok(glob.pattern.includes(ext), `glob missing ${ext}`);
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run([node, "-e", script, server_js], capture_output=True, text=True, timeout=15, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 def _lsp_frames(buf: io.BytesIO) -> list[dict]:

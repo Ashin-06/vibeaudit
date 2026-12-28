@@ -353,10 +353,93 @@ def _run_external_scanners(
     return ext_configs, ext_coverage
 
 
+def _unpack_call_stats(raw: object) -> Dict[str, int]:
+    if not isinstance(raw, dict):
+        return {"resolved": 0, "unresolved": 0}
+    return {"resolved": int(raw.get("resolved", 0) or 0), "unresolved": int(raw.get("unresolved", 0) or 0)}
+
+
+def _unpack_cached_meta(cache_info: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    raw_an = cache_info.get("analyzers")
+    analyzers = list(raw_an) if isinstance(raw_an, list) else []
+    return analyzers, _unpack_call_stats(cache_info.get("call_stats"))
+
+
+def _run_sequential_scanners(
+    project: Project, clock: _Deadline, raw: List[Finding], emit: Callable[[Finding], None],
+) -> Tuple[list, List[Dict[str, Any]], Dict[str, int]]:
+    project.preload()
+    js_routes, py_routes, go_routes, poly_routes = [], [], [], []
+    all_routes: list = []
+    ps_holder: List[ProjectScanner] = []
+
+    def _run_ps() -> None:
+        ps = ProjectScanner(project, emit, all_routes)
+        ps_holder.append(ps)
+        ps.run()
+
+    stages = [
+        lambda: js_routes.extend(JsScanner(project, emit).run()),
+        lambda: py_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run()),
+        lambda: go_routes.extend(GoScanner(project, emit).run()),
+        lambda: go_routes.extend(RustScanner(project, emit).run()),
+        lambda: go_routes.extend(CsScanner(project, emit).run()),
+        lambda: go_routes.extend(PhpScanner(project, emit).run()),
+        lambda: go_routes.extend(RubyScanner(project, emit).run()),
+        lambda: go_routes.extend(SwiftScanner(project, emit).run()),
+        lambda: go_routes.extend(ElixirScanner(project, emit).run()),
+        lambda: DartScanner(project, emit).run(),
+        lambda: XxeScanner(project, emit).run(),
+        lambda: GuardScanner(project, emit).run(),
+        lambda: poly_routes.extend(PolyScanner(project, emit).run()),
+        lambda: all_routes.extend(js_routes + py_routes + go_routes + poly_routes + rpcscan.routes(project)),
+        lambda: SecretScanner(project, emit).run(),
+    ]
+    for stage in stages:
+        if clock.expired():
+            break
+        stage()
+    if not all_routes and (js_routes or py_routes or go_routes or poly_routes):
+        all_routes = js_routes + py_routes + go_routes + poly_routes
+    post_route_builtin = [
+        _run_ps,
+        lambda: QualityScanner(project, emit).run(),
+        lambda: DataScanner(project, emit, all_routes).run(),
+        lambda: ReliabilityScanner(project, emit, all_routes).run(),
+        lambda: AiScanner(project, emit, all_routes).run(),
+        lambda: GUARD.run("<project>", "agent chains", agentmap.run, project, emit),
+        lambda: UiScanner(project, emit).run(),
+        lambda: ContractScanner(project, emit, all_routes).run(),
+    ]
+    for stage in post_route_builtin:
+        if clock.expired():
+            break
+        stage()
+    analyzers = sorted(getattr(ps_holder[0], "analyzer_ledger", ()), key=lambda a: str(a.get("analyzer", ""))) if ps_holder else []
+    call_stats = _unpack_call_stats(getattr(project, "call_stats", None))
+    return all_routes, analyzers, call_stats
+
+
+def _build_verification_meta(
+    cov: Dict[str, Any], res: Result, suppression_log: list, expired_log: list,
+    analyzers: List[Dict[str, Any]], call_stats: Dict[str, int],
+) -> Dict[str, Any]:
+    return {
+        "coverage_status": cov["overall_status"], "gating_findings": len(res.gating),
+        "non_gating_findings": len(res.findings) - len(res.gating),
+        "suppressed_findings": len(suppression_log), "expired_suppressions": len(expired_log),
+        "analyzers_active": sorted(k for k, v in cov["scanners"].items() if v.get("status") != "not_applicable"),
+        "analyzers_executed": sum(1 for a in analyzers if a.get("status") == "executed"),
+        "analyzers_failed": sum(1 for a in analyzers if a.get("status") == "failed"),
+        "calls_resolved": int(call_stats.get("resolved", 0) or 0),
+        "calls_unresolved": int(call_stats.get("unresolved", 0) or 0),
+    }
+
+
 def _run_code_scanners(
     opts: Options, project: Project, clock: _Deadline, parser_modes: Dict[str, str],
     effective_jobs: int, raw: List[Finding], emit: Callable[[Finding], None], notes: List[str],
-) -> Tuple[list, bool, bool, Optional[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]:
+) -> Tuple[list, bool, bool, Optional[Dict[str, Any]], Dict[str, Any], Dict[str, Any], List[Dict[str, Any]], Dict[str, int]]:
     has_overlays = bool(getattr(project, "overlays", None))
     single_rel = getattr(project, "single_file", None)
     can_cache = opts.cache and store.ENABLED and project.step_memo is None and clock.limit is None and not has_overlays and single_rel is None
@@ -366,6 +449,8 @@ def _run_code_scanners(
     parallel_used = False
     parallel_fallback: Optional[Dict[str, Any]] = None
     save_info: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
+    analyzers: List[Dict[str, Any]] = []
+    call_stats: Dict[str, int] = {"resolved": 0, "unresolved": 0}
     loaded, cache_info = (
         scancache.load_snapshot_info(project, snap_fp) if can_cache
         else (None, {"hit": False, "reason": "disabled", "read_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0})
@@ -375,7 +460,8 @@ def _run_code_scanners(
         c_raw, c_routes = loaded
         raw.extend(c_raw)
         all_routes.extend(c_routes)
-        return all_routes, True, False, None, cache_info, save_info
+        analyzers, call_stats = _unpack_cached_meta(cache_info)
+        return all_routes, True, False, None, cache_info, save_info, analyzers, call_stats
 
     if effective_jobs > 1 and len(project.files) >= parallel.PARALLEL_MIN_FILES and project.step_memo is None and clock.limit is None and not has_overlays:
         par_out = parallel.run_parallel(project, opts, effective_jobs)
@@ -388,6 +474,8 @@ def _run_code_scanners(
             for rel in par_out.generated:
                 if (gen := project.get(rel)) is not None:
                     gen.skip_reason = "generated_bundle"
+            analyzers = list(par_out.analyzers)
+            call_stats = _unpack_call_stats(par_out.call_stats)
             parallel_used = True
         elif par_out.error:
             opts.log(f"warning: {par_out.error}")
@@ -395,48 +483,12 @@ def _run_code_scanners(
             parallel_fallback = {"reason": par_out.fallback_reason, "task": par_out.failed_task, "error": par_out.error}
 
     if not parallel_used:
-        project.preload()
-        js_routes, py_routes, go_routes, poly_routes = [], [], [], []
-        stages = [
-            lambda: js_routes.extend(JsScanner(project, emit).run()),
-            lambda: py_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run()),
-            lambda: go_routes.extend(GoScanner(project, emit).run()),
-            lambda: go_routes.extend(RustScanner(project, emit).run()),
-            lambda: go_routes.extend(CsScanner(project, emit).run()),
-            lambda: go_routes.extend(PhpScanner(project, emit).run()),
-            lambda: go_routes.extend(RubyScanner(project, emit).run()),
-            lambda: go_routes.extend(SwiftScanner(project, emit).run()),
-            lambda: go_routes.extend(ElixirScanner(project, emit).run()),
-            lambda: DartScanner(project, emit).run(),
-            lambda: XxeScanner(project, emit).run(),
-            lambda: GuardScanner(project, emit).run(),
-            lambda: poly_routes.extend(PolyScanner(project, emit).run()),
-            lambda: all_routes.extend(js_routes + py_routes + go_routes + poly_routes + rpcscan.routes(project)),
-            lambda: SecretScanner(project, emit).run(),
-        ]
-        for stage in stages:
-            if clock.expired():
-                break
-            stage()
-        if not all_routes and (js_routes or py_routes or go_routes or poly_routes):
-            all_routes = js_routes + py_routes + go_routes + poly_routes
-        post_route_builtin = [
-            lambda: ProjectScanner(project, emit, all_routes).run(),
-            lambda: QualityScanner(project, emit).run(),
-            lambda: DataScanner(project, emit, all_routes).run(),
-            lambda: ReliabilityScanner(project, emit, all_routes).run(),
-            lambda: AiScanner(project, emit, all_routes).run(),
-            lambda: GUARD.run("<project>", "agent chains", agentmap.run, project, emit),
-            lambda: UiScanner(project, emit).run(),
-            lambda: ContractScanner(project, emit, all_routes).run(),
-        ]
-        for stage in post_route_builtin:
-            if clock.expired():
-                break
-            stage()
+        all_routes, analyzers, call_stats = _run_sequential_scanners(project, clock, raw, emit)
     if can_cache and not clock.timed_out and not GUARD.skipped and not GUARD.internal_errors:
-        save_info = scancache.save_snapshot_info(project, snap_fp, list(raw), list(all_routes))
-    return all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info
+        save_info = scancache.save_snapshot_info(
+            project, snap_fp, list(raw), list(all_routes), analyzers=analyzers, call_stats=call_stats
+        )
+    return all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info, analyzers, call_stats
 
 
 def _apply_feedback_and_notes(
@@ -536,7 +588,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     effective_jobs = parallel.resolve_jobs(opts.jobs)
     single_rel = getattr(project, "single_file", None)
 
-    all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info = _run_code_scanners(
+    all_routes, cached_hit, parallel_used, parallel_fallback, cache_info, save_info, analyzers, call_stats = _run_code_scanners(
         opts, project, clock, parser_modes, effective_jobs, raw, emit, notes,
     )
     code_checked = not clock.timed_out
@@ -593,7 +645,8 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
             notes.append(f"{mw.rel} uses clerkMiddleware() without protect(): Clerk protects no route by default, so "
                          "every page and API route is public unless it checks auth() itself.")
     cov = coverage.build(project, opts, GUARD.skipped, GUARD.internal_errors, parser_modes, history_info,
-                         scan_timed_out=clock.timed_out, external_status=ext_coverage, routes=all_routes, code_checked=code_checked)
+                         scan_timed_out=clock.timed_out, external_status=ext_coverage, routes=all_routes,
+                         code_checked=code_checked, analyzers=analyzers, call_stats=call_stats)
     scan_cache_meta: Dict[str, Any] = {
         "hit": cached_hit, "reason": cache_info["reason"], "jobs": effective_jobs, "parallel_used": parallel_used,
         "read_ms": cache_info["read_ms"], "write_ms": save_info["write_ms"],
@@ -636,12 +689,7 @@ def _scan_project(root: str, opts: Options, project: Project, raw: List[Finding]
     if opts.changes is not None:
         meta["changed_files"] = len(opts.changes)
     res = Result(str(project.root), findings, meta, all_routes)
-    meta["verification"] = {
-        "coverage_status": cov["overall_status"], "gating_findings": len(res.gating),
-        "non_gating_findings": len(res.findings) - len(res.gating),
-        "suppressed_findings": len(suppression_log), "expired_suppressions": len(expired_log),
-        "analyzers_active": sorted(k for k, v in cov["scanners"].items() if v.get("status") != "not_applicable"),
-    }
+    meta["verification"] = _build_verification_meta(cov, res, suppression_log, expired_log, analyzers, call_stats)
     if opts.baseline:
         base_info = read_baseline(opts.baseline)
         if base_info is not None and base_info[1] is not None:

@@ -261,6 +261,20 @@
    0
   ]
  },
+ "AUTH033": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "AUTH034": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "BE001": {
   "evidence": "held-out",
   "false_positive_causes": [
@@ -680,6 +694,20 @@
    0
   ]
  },
+ "CTL006": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "CTL007": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "DATA001": {
   "false_positive_causes": [
    "Test setup creating fixture rows in a loop.",
@@ -841,6 +869,20 @@
   ]
  },
  "DATA027": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DATA028": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "DATA029": {
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1393,6 +1435,13 @@
    0
   ]
  },
+ "LLM039": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "MCP001": {
   "false_positive_causes": [],
   "heldout": [
@@ -1436,6 +1485,13 @@
   ]
  },
  "MCP007": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "MCP009": {
   "false_positive_causes": [],
   "heldout": [
    0,
@@ -1637,6 +1693,34 @@
    0
   ]
  },
+ "REL030": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "REL031": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "REL032": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "REL033": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
  "SEC001": {
   "false_positive_causes": [
    "Test vectors for the secret-redaction feature, not real credentials.",
@@ -1786,6 +1870,27 @@
   ]
  },
  "TRUST005": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST006": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST007": {
+  "false_positive_causes": [],
+  "heldout": [
+   0,
+   0
+  ]
+ },
+ "TRUST008": {
   "false_positive_causes": [],
   "heldout": [
    0,

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "package_version": "0.32.0",
+  "package_version": "0.33.0",
   "corpus_repos": 142,
   "heldout_repos": 46,
   "datasets": {
@@ -307,8 +307,8 @@
     },
     {
       "path": "docs/RULES.md",
-      "sha256": "87903a58b6d30660811c88682058ae27b1f1fc697885d2dee05688d1662c6a0e",
-      "bytes": 205152
+      "sha256": "a4d5f99cfb3cce213c6e7087d4d6ec4b4854c0451d6a2eabc678d2b1f7b4b964",
+      "bytes": 216275
     },
     {
       "path": "docs/PRECISION_DASHBOARD.md",
@@ -322,8 +322,8 @@
     },
     {
       "path": "docs/PROJECT_OVERVIEW.md",
-      "sha256": "33ae2315e95a67d0d394d1a948a7bc66bfb64d2a1da9f6241b8db286e29c6900",
-      "bytes": 21658
+      "sha256": "11f1eca51919cdbe621a24e641c2194f214633ce227a84adba05e8e084f30964",
+      "bytes": 22244
     }
   ]
 }

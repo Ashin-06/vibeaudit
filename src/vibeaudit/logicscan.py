@@ -688,15 +688,41 @@ def model_per_request(py: _Py, routes: List[Route], add: Add) -> None:
                 "hundreds of MB, so a few concurrent requests exhaust memory. Load it once at startup or cache it.")
 
 
+# ------------------------------------------------------------------ AUTH034
+_CAP_TOKEN_RE = re.compile(r"(?i)(?:finality|capability|approval|grant|commit|promotion)_?token")
+_EXPIRY_FIELD_RE = re.compile(r"(?i)\b(?:expires_at|exp|ttl|valid_until|deadline|expiration)\b")
+_TIME_CALL_RE = re.compile(r"\b(?:time\.time|monotonic|datetime\.now|utcnow|now)\s*\(")
+_CONSUME_FN_RE = re.compile(r"(?i)^_?(?:consume|redeem|verify|use|promote|apply)_?(?:finality|capability|approval|grant|commit)?_?token")
+
+
+def capability_token_lifecycle(py: _Py, add: Add) -> None:
+    """AUTH034: custom capability/finality token missing expiry enforcement on consume/verify."""
+    for rel, tree in py.trees.items():
+        if not any(_CAP_TOKEN_RE.search(py.files[rel].text or "") for _ in (1,)):
+            continue
+        for node in walk(tree):
+            if isinstance(node, FN) and _CONSUME_FN_RE.search(node.name):
+                src = py.src(rel, node)
+                if _CAP_TOKEN_RE.search(src) or _CAP_TOKEN_RE.search(node.name):
+                    has_exp = bool(_EXPIRY_FIELD_RE.search(src) and _TIME_CALL_RE.search(src))
+                    if not has_exp:
+                        add(rel, node.lineno, "AUTH034",
+                            f"`{node.name}` consumes or verifies a capability/finality token without checking expiration "
+                            "against the current time: leaked or stale tokens stay valid indefinitely.")
+
+
 def run(project: Project, routes: List[Route], add: Add) -> None:
     cross_owner_mutation(routes, add)
     short_capability_ids(project, routes, add)
     py_routes = [r for r in routes if r.lang == "py"]
     has_evidence_py = any(f.kind == "py" and not f.is_test and f.text and EVIDENCE.search(f.text) for f in project.files)
-    if not py_routes and not any(r.lang == "js" for r in routes) and not has_evidence_py:
+    has_cap_py = any(f.kind == "py" and not f.is_test and f.text and _CAP_TOKEN_RE.search(f.text) for f in project.files)
+    if not py_routes and not any(r.lang == "js" for r in routes) and not has_evidence_py and not has_cap_py:
         return
     py = _Py(project)
     evidence_hash_decoded(py, add)
+    if has_cap_py:
+        capability_token_lifecycle(py, add)
     if not py_routes and not any(r.lang == "js" for r in routes):
         return
     health_leak(py, routes, add)

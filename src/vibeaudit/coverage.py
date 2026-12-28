@@ -238,6 +238,18 @@ def _history_status_label(raw: Any) -> str:
     return "unknown"
 
 
+def _attach_analyzers_and_calls(
+    out: Dict[str, Any], analyzers: Optional[List[Dict[str, Any]]], call_stats: Optional[Dict[str, int]],
+) -> None:
+    if analyzers is not None:
+        out["analyzers"] = list(analyzers)
+    if call_stats is not None:
+        out["call_graph"] = {
+            "resolved": int(call_stats.get("resolved", 0) or 0),
+            "unresolved": int(call_stats.get("unresolved", 0) or 0),
+        }
+
+
 def build(
     project: Project,
     opts: Any,
@@ -249,6 +261,8 @@ def build(
     external_status: Optional[Dict[str, Dict[str, str]]] = None,
     routes: Optional[list] = None,
     code_checked: bool = True,
+    analyzers: Optional[List[Dict[str, Any]]] = None,
+    call_stats: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
     """Summarize exact analyzer coverage, skipped inputs, errors, and incomplete reasons."""
     skipped_size = [sf.rel for sf in project.files if sf.skip_reason == "size_limit"]
@@ -354,7 +368,7 @@ def build(
             incomplete_reasons.append(f"{tool_name} {info.get('detail') or 'failed'}")
 
     unknown = _unknown_files(project, scan_timed_out, guard_skipped)
-    return {
+    out: Dict[str, Any] = {
         "summary": summarize(project, unknown, [*guard_skipped, *guard_errors], routes or [], incomplete_reasons, code_checked),
         "overall_status": "partial" if incomplete_reasons else "complete",
         "config_mode": "ignored (--no-config)" if getattr(opts, "no_config", False) else "project",
@@ -372,3 +386,5 @@ def build(
         "external": ext_map,
         "unknown_surface": {"count": len(unknown), "files": unknown[:UNKNOWN_LISTED]},
     }
+    _attach_analyzers_and_calls(out, analyzers, call_stats)
+    return out

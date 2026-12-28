@@ -4,40 +4,47 @@
 
 const vscode = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
+const { DOCUMENT_SELECTOR, resolveServer } = require("./server");
 
 let client;
 
-function serverOptions() {
-  const config = vscode.workspace.getConfiguration("vibeaudit");
-  // machine-scoped settings: a cloned repository's .vscode/settings.json cannot change the program run here
-  const rawCommand = config.get("serverCommand", "vibeaudit");
-  const rawArgs = config.get("serverArgs", ["lsp"]);
-  const command = typeof rawCommand === "string" && rawCommand.trim() ? rawCommand : "vibeaudit";
-  const args = Array.isArray(rawArgs) && rawArgs.every((a) => typeof a === "string") ? rawArgs : ["lsp"];
-  return { command, args, transport: TransportKind.stdio };
+async function notifyMissingServer(detail) {
+  const message = detail
+    ? `vibeaudit: could not start the language server (${detail}). Install it with \`pip install vibeaudit\` or set vibeaudit.serverCommand.`
+    : "vibeaudit: could not find the vibeaudit language server on PATH, in standard user script directories, or via `python -m vibeaudit`. Install it with `pip install vibeaudit` or set vibeaudit.serverCommand.";
+  const choice = await vscode.window.showErrorMessage(message, "Retry", "Open Settings");
+  if (choice === "Retry") {
+    await vscode.commands.executeCommand("vibeaudit.restart");
+  } else if (choice === "Open Settings") {
+    await vscode.commands.executeCommand("workbench.action.openSettings", "vibeaudit.serverCommand");
+  }
 }
 
 async function start(context) {
   if (vscode.workspace.isTrusted === false) {
     return;
   }
-  const languages = [
-    "python", "javascript", "javascriptreact", "typescript", "typescriptreact", "vue", "svelte",
-    "go", "java", "kotlin", "csharp", "rust", "php", "ruby", "dart", "swift", "elixir",
-  ];
+  const config = vscode.workspace.getConfiguration("vibeaudit");
+  // machine-scoped settings: a cloned repository's .vscode/settings.json cannot change the program run here
+  const rawCommand = config.get("serverCommand", "vibeaudit");
+  const rawArgs = config.get("serverArgs", ["lsp"]);
+  const resolved = await resolveServer({ rawCommand, rawArgs });
+  if (!resolved) {
+    client = undefined;
+    await notifyMissingServer("");
+    return;
+  }
   client = new LanguageClient(
     "vibeaudit",
     "vibeaudit",
-    serverOptions(),
-    { documentSelector: languages.map((language) => ({ scheme: "file", language })) }
+    { command: resolved.command, args: resolved.args, transport: TransportKind.stdio },
+    { documentSelector: DOCUMENT_SELECTOR }
   );
   try {
     await client.start();
   } catch (err) {
-    vscode.window.showErrorMessage(
-      "vibeaudit: could not start the language server (" + err.message + "). " +
-      "Install it with `pip install vibeaudit` or set vibeaudit.serverCommand."
-    );
+    client = undefined;
+    await notifyMissingServer(err && err.message ? err.message : String(err));
   }
 }
 
@@ -46,6 +53,7 @@ async function activate(context) {
     vscode.commands.registerCommand("vibeaudit.restart", async () => {
       if (client) {
         await client.stop();
+        client = undefined;
       }
       await start(context);
     })

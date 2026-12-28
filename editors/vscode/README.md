@@ -7,7 +7,7 @@ This extension is a thin client: it starts `vibeaudit lsp`, the language server 
 `vibeaudit` Python package. Install that first:
 
 ```bash
-pip install vibeaudit==0.32.0
+pip install vibeaudit==0.33.0
 ```
 
 ## Settings
@@ -19,6 +19,10 @@ pip install vibeaudit==0.32.0
 
 Both settings are machine-scoped, and the extension does not run in untrusted workspaces: a cloned
 repository cannot make it start a different program.
+
+When `vibeaudit.serverCommand` is left at the default `vibeaudit`, the extension automatically checks
+`PATH`, standard user script directories (`~/.local/bin`, Python `Scripts`, `pipx`/`uv` tool bins),
+and `python -m vibeaudit lsp` (or `python3` / `py -3`) before asking you to install or configure it.
 
 ## What it does
 

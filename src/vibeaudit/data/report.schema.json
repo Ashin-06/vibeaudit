@@ -51,6 +51,7 @@
         "total": { "type": "integer", "minimum": 0 },
         "score_model": { "type": "string", "enum": ["diminishing-v2", "linear-v1"] },
         "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "finding_score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "normalized_score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "linear_score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
         "raw_penalty": { "type": "integer", "minimum": 0 },
@@ -59,7 +60,27 @@
         "domains": {
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 100 }
-        }
+        },
+        "analysis_coverage": {
+          "type": "object",
+          "properties": {
+            "percent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "complete": { "type": "boolean" },
+            "calls_resolved": { "type": "integer", "minimum": 0 },
+            "calls_unresolved": { "type": "integer", "minimum": 0 },
+            "analyzers_executed": { "type": "integer", "minimum": 0 },
+            "analyzers_failed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "verification_confidence": {
+          "type": "object",
+          "required": ["level", "basis"],
+          "properties": {
+            "level": { "type": "string", "enum": ["high", "medium", "limited", "low", "unknown"] },
+            "basis": { "type": "string", "minLength": 1 }
+          }
+        },
+        "assessment_status": { "type": "string", "enum": ["verified", "partial", "provisional", "failed"] }
       }
     },
     "meta": {
@@ -120,7 +141,11 @@
             "non_gating_findings": { "type": "integer", "minimum": 0 },
             "suppressed_findings": { "type": "integer", "minimum": 0 },
             "expired_suppressions": { "type": "integer", "minimum": 0 },
-            "analyzers_active": { "type": "array", "items": { "type": "string" } }
+            "analyzers_active": { "type": "array", "items": { "type": "string" } },
+            "analyzers_executed": { "type": "integer", "minimum": 0 },
+            "analyzers_failed": { "type": "integer", "minimum": 0 },
+            "calls_resolved": { "type": "integer", "minimum": 0 },
+            "calls_unresolved": { "type": "integer", "minimum": 0 }
           }
         }
       }
@@ -184,6 +209,29 @@
               "isolation": { "type": "string", "enum": ["full", "partial", "none"] },
               "detail": { "type": "string" }
             }
+          }
+        },
+        "analyzers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["analyzer", "status", "files_considered", "routes_considered", "findings", "skipped", "errors"],
+            "properties": {
+              "analyzer": { "type": "string" },
+              "status": { "type": "string", "enum": ["executed", "not_applicable", "disabled", "skipped", "failed", "partial", "timed_out"] },
+              "files_considered": { "type": "integer", "minimum": 0 },
+              "routes_considered": { "type": "integer", "minimum": 0 },
+              "findings": { "type": "integer", "minimum": 0 },
+              "skipped": { "type": "integer", "minimum": 0 },
+              "errors": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "call_graph": {
+          "type": "object",
+          "properties": {
+            "resolved": { "type": "integer", "minimum": 0 },
+            "unresolved": { "type": "integer", "minimum": 0 }
           }
         }
       }
