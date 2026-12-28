@@ -138,11 +138,51 @@ def _is_fs_write_call(call: ast.Call) -> bool:
     return name in FS_WRITE_CALLS
 
 
-def _is_db_write_call(call: ast.Call) -> bool:
+_MUTATING_SQL_RE = re.compile(r"(?i)\b(?:INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPLACE|MERGE|UPSERT)\b")
+_SELECT_SQL_RE = re.compile(r"(?i)\bSELECT\b")
+_INTERPROC_DB_WRITE_METHODS = frozenset({
+    "insert", "insert_many", "insert_one", "update", "update_many", "update_one",
+    "update_or_create", "delete", "delete_many", "delete_one", "save", "create",
+    "upsert", "persist", "bulk_create", "bulk_update", "replace_one",
+})
+
+
+def _sql_arg_text(call: ast.Call, fn_node: Optional[ast.AST]) -> str:
+    if not call.args:
+        return ""
+    arg0 = call.args[0]
+    parts = [ast.unparse(arg0)]
+    if isinstance(arg0, ast.Name) and fn_node is not None:
+        for st in ast.walk(fn_node):
+            if isinstance(st, (ast.Assign, ast.AnnAssign)) and st.value is not None:
+                tgts = st.targets if isinstance(st, ast.Assign) else [st.target]
+                if any(isinstance(t, ast.Name) and t.id == arg0.id for t in tgts):
+                    parts.append(ast.unparse(st.value))
+    return " ".join(parts)
+
+
+def _is_select_only_execute(call: ast.Call, fn_node: Optional[ast.AST]) -> bool:
+    sql_txt = _sql_arg_text(call, fn_node)
+    return bool(sql_txt and _SELECT_SQL_RE.search(sql_txt) and not _MUTATING_SQL_RE.search(sql_txt))
+
+
+def _is_explicit_interproc_write(call: ast.Call, fn_node: Optional[ast.AST]) -> bool:
+    name = _last_name(call.func)
+    if name in _INTERPROC_DB_WRITE_METHODS:
+        return True
+    if name in ("execute", "executemany", "executescript"):
+        sql_txt = _sql_arg_text(call, fn_node)
+        return bool(sql_txt and _MUTATING_SQL_RE.search(sql_txt))
+    return False
+
+
+def _is_db_write_call(call: ast.Call, fn_node: Optional[ast.AST] = None) -> bool:
     name = _last_name(call.func)
     if name not in DB_WRITE_METHODS:
         return False
     if not isinstance(call.func, ast.Attribute):
+        return False
+    if name in ("execute", "executemany", "executescript") and _is_select_only_execute(call, fn_node):
         return False
     d = _dotted(call.func.value).lower()
     if any(tok in d for tok in ("session", "db", "conn", "cursor", "objects", "tx", "repo", "store", "collection")):
@@ -193,7 +233,7 @@ def _scan_direct_effects(fn_node: ast.AST) -> Tuple[Dict[str, str], List[ast.Cal
         if isinstance(n, ast.Call):
             calls.append(n)
             cname = _last_name(n.func)
-            if _is_db_write_call(n):
+            if _is_db_write_call(n, fn_node):
                 eff["database_write"] = _merge_effect(eff["database_write"], "yes")
             if SEC_WRITE_METHODS.match(cname):
                 eff["security_state_write"] = _merge_effect(eff["security_state_write"], "yes")
@@ -537,6 +577,8 @@ def compute_route_effects(ir: PyIR, rel: str, fn_node: ast.AST, max_depth: int =
         local_eff, calls = _scan_direct_effects(cur_fn)
         for k, v in local_eff.items():
             eff[k] = _merge_effect(eff[k], v)
+        if depth > 0 and any(_is_explicit_interproc_write(c, cur_fn) for c in calls):
+            eff["interproc_db_write"] = "yes"
         if depth >= max_depth:
             continue
         ltypes = _local_var_types(ir, cur_rel, cur_fn)

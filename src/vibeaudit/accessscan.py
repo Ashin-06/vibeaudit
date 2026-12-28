@@ -149,17 +149,32 @@ def _client_role_signing_oracle(sf: SourceFile, add: Add) -> None:
                 return
 
 
+_CLIENT_RECEIVERS = frozenset({"request", "req", "body", "payload", "data", "json", "form"})
+
+
+def _root_name(node) -> str:
+    import ast
+
+    cur = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    if isinstance(cur, ast.Call):
+        return _root_name(cur.func)
+    return cur.id if isinstance(cur, ast.Name) else ""
+
+
 def _is_client_role_expr(expr, params: Set[str], role_attr_re: "re.Pattern[str]") -> bool:
     import ast
 
+    allowed = params | _CLIENT_RECEIVERS
     if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) and expr.value.id in params:
         return bool(role_attr_re.match(expr.attr))
     if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "get" and expr.args:
         if isinstance(expr.args[0], ast.Constant) and isinstance(expr.args[0].value, str) and role_attr_re.match(expr.args[0].value):
-            return True
+            return _root_name(expr.func.value) in allowed
     if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Constant) and isinstance(expr.slice.value, str):
         if role_attr_re.match(expr.slice.value):
-            return True
+            return _root_name(expr.value) in allowed
     return False
 
 

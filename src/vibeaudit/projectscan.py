@@ -844,7 +844,7 @@ class ProjectScanner:
                 r.body)) or (r.lang == "ruby" and bool(re.search(  # ActiveRecord calls without parentheses: `@post.save`
                     r"\.\s*(?:save|destroy|delete|update|create|update_columns?|update_all|delete_all|destroy_all|"
                     r"insert_all|upsert_all|increment|decrement|toggle|touch)!?(?![\w?=])", r.body)))
-            writes = semantic or bool(r.writes_data) or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes \
+            writes = semantic or r.effects.get("interproc_db_write") == "yes" or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes \
                 or (bool(HAS_UPLOAD.search(r.body)) and bool(FILE_WRITE.search(r.body)))
             mutating = r.mutating and (writes or r.calls_llm)
             is_admin = bool(re.search(r"(?i)(?:^|/)admin(?:/|$|[-_])", path) or re.search(r"(?i)(?:^|/)admin(?:/|\.|$)", r.file))

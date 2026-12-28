@@ -2288,6 +2288,30 @@
    "line": 98,
    "verdict": "tp",
    "reason": "SurrealQL written by the model from the user's question is executed by conn.query in _safe_query."
+  },
+  {
+   "rule": "AUTH001",
+   "file": "flexible-graphrag/main.py",
+   "line": 1900,
+   "fingerprint": "b97402cc32268daa00f5ee4c900d75e5",
+   "verdict": "tp",
+   "reason": "The API has no authentication; the route starts ingestion through an internal helper."
+  },
+  {
+   "rule": "AUTH001",
+   "file": "flexible-graphrag/main.py",
+   "line": 2244,
+   "fingerprint": "c4d8fe96e1fc985f0cd9e17c447915b7",
+   "verdict": "tp",
+   "reason": "The API has no authentication; the route starts ingestion through an internal helper."
+  },
+  {
+   "rule": "AUTH001",
+   "file": "flexible-graphrag/main.py",
+   "line": 2269,
+   "fingerprint": "494a45a7bfb88a944089b228315f9800",
+   "verdict": "tp",
+   "reason": "The API has no authentication; the route starts ingestion through an internal helper."
   }
  ]
 }

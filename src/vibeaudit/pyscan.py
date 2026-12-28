@@ -839,10 +839,26 @@ def _is_unverified_jwt_decode(
     return unverified and not _is_server_oidc_id_token_decode(call, kws, t0, file_text)
 
 
+_DB_READ_FN_RE = re.compile(r"^(?:get|fetch|find|load|select|read|query)_")
+
+
+def _is_db_read_row(val: ast.AST, ctx: "Ctx") -> bool:
+    if not isinstance(val, ast.Name):
+        return False
+    assigned = ctx.assigned.get(val.id)
+    if isinstance(assigned, ast.Await):
+        assigned = assigned.value
+    if not isinstance(assigned, ast.Call):
+        return False
+    return bool(_DB_READ_FN_RE.match(last_name(assigned.func)))
+
+
 def _skip_mass_kw_unpack(call: ast.Call, kw: ast.keyword, ctx: "Ctx") -> bool:
     if kw.arg is not None:
         return True
     if _is_cbv_kwarg_forward(call, kw.value, ctx):
+        return True
+    if _is_db_read_row(kw.value, ctx):
         return True
     return isinstance(kw.value, ast.Call) and last_name(kw.value.func) in ("dict", "model_dump", "dump", "validated_data")
 
