@@ -98,6 +98,7 @@ All notable changes to this project are documented here. The format follows
   that passes request data sanitizes it first; and AUTH001 stays quiet on a Next.js route when the app's middleware covers
   the path and turns every caller without a session away.
 - Commands suggested by a scan work for people who run vibeaudit through `npx`.
+- VS Code extension auto-resolves the `vibeaudit` language server (`PATH`, standard user script directories, and `python -m vibeaudit lsp`) instead of failing with `spawn vibeaudit ENOENT`, prompts with Retry/Open Settings when missing, and adds a glob selector fallback for `.vue`, `.svelte`, `.kt`, `.kts`, `.ex`, and `.exs` files when third-party language extensions are absent.
 - The scan cache returned old findings when only something outside the listed files changed: a `.env` added to or removed
   from git, a git-ignored `.env` copied into a Docker image, a binary or excluded lockfile, an excluded file an import
   resolves to, refreshed package or model lists.

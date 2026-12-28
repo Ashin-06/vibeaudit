@@ -1,6 +1,7 @@
 # only dist/extension.js (the bundle), package.json, README, CHANGELOG, LICENSE and the icon ship
 node_modules/**
 extension.js
+server.js
 package-lock.json
 .gitignore
 *.vsix

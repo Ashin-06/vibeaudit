@@ -20,6 +20,10 @@ pip install vibeaudit==0.33.0
 Both settings are machine-scoped, and the extension does not run in untrusted workspaces: a cloned
 repository cannot make it start a different program.
 
+When `vibeaudit.serverCommand` is left at the default `vibeaudit`, the extension automatically checks
+`PATH`, standard user script directories (`~/.local/bin`, Python `Scripts`, `pipx`/`uv` tool bins),
+and `python -m vibeaudit lsp` (or `python3` / `py -3`) before asking you to install or configure it.
+
 ## What it does
 
 - Diagnostics for every file in the workspace, also for unsaved changes, matching `vibeaudit scan`.
