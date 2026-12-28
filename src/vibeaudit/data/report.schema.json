@@ -72,7 +72,14 @@
             "analyzers_failed": { "type": "integer", "minimum": 0 }
           }
         },
-        "verification_confidence": { "$ref": "#/$defs/confidence" },
+        "verification_confidence": {
+          "type": "object",
+          "required": ["level", "basis"],
+          "properties": {
+            "level": { "type": "string", "enum": ["high", "medium", "limited", "low", "unknown"] },
+            "basis": { "type": "string", "minLength": 1 }
+          }
+        },
         "assessment_status": { "type": "string", "enum": ["verified", "partial", "provisional", "failed"] }
       }
     },
