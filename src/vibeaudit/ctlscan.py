@@ -106,6 +106,109 @@ def _calls_check(node: ast.AST) -> Optional[ast.Call]:
     return None
 
 
+_FALLBACK_FN_RE = re.compile(
+    r"(?i)(?:auth|verify|check|execute|dispatch|commit|tool|invoke|validate|authorize|mcp|submit)"
+)
+_FALLBACK_GUARD_RE = re.compile(r"(?i)(?:executor|backend|runtime|client|handler|tool|server|verifier|registry)")
+_SECURITY_ATTR_RE = re.compile(
+    r"(?i)^_?(?:result_pool|trust_pool|partitioned_pool|policy_guard|revocation_store|revoked|denylist|allowlist|verifier|rate_limiter|trust_partitioned_pool|acl|guard)$"
+)
+_SECURITY_CLS_RE = re.compile(r"(?i)(?:Trust|Policy|Security|Auth|Partitioned|Revocation|Guard|Verifier)\w*(?:Pool|Guard|Verifier|Policy|Store|Checker)?$")
+_EXEC_METHOD_RE = re.compile(
+    r"(?i)^_?(?:submit_tool_call|execute_tool|run_tool|call_tool|commit|try_commit|dispatch|invoke|process_request|handle_request|execute)$"
+)
+
+
+def _is_fabricated_success(val: Optional[ast.AST]) -> bool:
+    if isinstance(val, ast.Constant) and val.value is True:
+        return True
+    if isinstance(val, ast.Dict):
+        for k, v in zip(val.keys, val.values, strict=False):
+            if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                continue
+            lk = k.value.lower()
+            if lk in ("ok", "success", "allowed", "executed", "verified") and isinstance(v, ast.Constant) and v.value is True:
+                return True
+            if lk == "status" and isinstance(v, ast.Constant) and isinstance(v.value, str) and v.value.lower() in ("ok", "success", "committed", "allowed", "executed"):
+                return True
+    return False
+
+
+def _stmts_execute_or_raise(stmts: List[ast.stmt]) -> bool:
+    for s in stmts:
+        for n in ast.walk(s):
+            if isinstance(n, ast.Raise):
+                return True
+            if isinstance(n, ast.Call):
+                cname = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) else ""
+                if re.search(r"(?i)^(?:execute|invoke|dispatch|run_tool|call_tool|verify|fallback_exec)", cname):
+                    return True
+    return False
+
+
+def _check_fail_open_fallback(sf: SourceFile, fn: ast.AST, add: Add) -> None:
+    if not _FALLBACK_FN_RE.search(getattr(fn, "name", "")):
+        return
+    for n in ast.walk(fn):
+        if isinstance(n, ast.ExceptHandler):
+            if _stmts_execute_or_raise(n.body):
+                continue
+            for st in ast.walk(ast.Module(body=n.body, type_ignores=[])):
+                if isinstance(st, ast.Return) and _is_fabricated_success(st.value):
+                    add(sf, st.lineno, "CTL006",
+                        f"`{getattr(fn, 'name', '')}` catches an exception and returns a success indicator without raising or executing a fallback.")
+                    return
+        elif isinstance(n, ast.If) and isinstance(n.test, ast.UnaryOp) and isinstance(n.test.op, ast.Not):
+            cond = ast.unparse(n.test.operand)
+            if _FALLBACK_GUARD_RE.search(cond) and not _stmts_execute_or_raise(n.body):
+                for st in ast.walk(ast.Module(body=n.body, type_ignores=[])):
+                    if isinstance(st, ast.Return) and _is_fabricated_success(st.value):
+                        add(sf, st.lineno, "CTL006",
+                            f"`{getattr(fn, 'name', '')}` returns fabricated success when `{cond}` is missing (fail-open fallback).")
+                        return
+
+
+def _collect_security_attrs(init_fn: ast.AST) -> List[Tuple[str, int]]:
+    sec_attrs: List[Tuple[str, int]] = []
+    for n in ast.walk(init_fn):
+        if not (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Attribute)):
+            continue
+        t = n.targets[0]
+        if not (isinstance(t.value, ast.Name) and t.value.id == "self"):
+            continue
+        ctor = ""
+        if isinstance(n.value, ast.Call):
+            if isinstance(n.value.func, ast.Name):
+                ctor = n.value.func.id
+            elif isinstance(n.value.func, ast.Attribute):
+                ctor = n.value.func.attr
+        if _SECURITY_ATTR_RE.match(t.attr) or (ctor and _SECURITY_CLS_RE.search(ctor)):
+            sec_attrs.append((t.attr, n.lineno))
+    return sec_attrs
+
+
+def _attr_used_in_methods(attr: str, methods: List[ast.FunctionDef | ast.AsyncFunctionDef]) -> bool:
+    for m in methods:
+        for n in ast.walk(m):
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" and n.attr == attr:
+                return True
+    return False
+
+
+def _check_unused_security_control(sf: SourceFile, cls_node: ast.ClassDef, add: Add) -> None:
+    init_fn = next((m for m in cls_node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name == "__init__"), None)
+    if init_fn is None:
+        return
+    exec_methods = [m for m in cls_node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and _EXEC_METHOD_RE.match(m.name)]
+    if not exec_methods:
+        return
+    for attr, lineno in _collect_security_attrs(init_fn):
+        if not _attr_used_in_methods(attr, exec_methods):
+            add(sf, lineno, "CTL007",
+                f"`self.{attr}` is initialized in `{cls_node.name}.__init__` but never consulted in privileged execution method(s): "
+                "the security control is declared but bypassed.")
+
+
 def _py_controls(sf: SourceFile, corpus: str, add: Add) -> None:
     try:
         tree = py_tree(sf)
@@ -115,6 +218,9 @@ def _py_controls(sf: SourceFile, corpus: str, add: Add) -> None:
     for node in walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _py_function(sf, node, parents.get(node), corpus, add)
+            _check_fail_open_fallback(sf, node, add)
+        elif isinstance(node, ast.ClassDef):
+            _check_unused_security_control(sf, node, add)
         elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant) and not node.test.value:
             call = _calls_check(ast.Module(body=node.body, type_ignores=[]))
             if call is not None:

@@ -68,20 +68,29 @@ class RpcScanner:
             if f.rel.endswith(".go"):
                 go_services.update(re.findall(r"type\s+(\w+)\s+struct\s*\{[^}]{0,2000}?\bUnimplemented\w*Server\b", f.text or ""))
         for f in files:
-            text = f.text or ""
-            if f in trpc and re.search(r"\.\s*(?:mutation|query)\s*\(", text):
-                GUARD.run(f.rel, "rpc routes", self.trpc, f)
-            if f.kind == "js" and re.search(r"\bMutation\s*:\s*\{", text):
-                GUARD.run(f.rel, "rpc routes", self.gql_js, f, gql_auth)
-            if f.kind == "js" and ".addService" in text:
-                GUARD.run(f.rel, "rpc routes", self.grpc_node, f, grpc_auth["js"])
-            if f.kind == "py" and re.search(r"strawberry|graphene|Servicer\b", text):
-                GUARD.run(f.rel, "rpc routes", self.python, f, gql_auth, grpc_auth["py"])
-            if f.rel.endswith(".go") and go_services:
-                GUARD.run(f.rel, "rpc routes", self.grpc_go, f, go_services, grpc_auth["go"])
-            if f.rel.endswith((".java", ".kt")) and "ImplBase" in text:
-                GUARD.run(f.rel, "rpc routes", self.grpc_java, f, grpc_auth["jvm"])
+            self._run_file(f, trpc, gql_auth, grpc_auth, go_services)
         return self.routes
+
+    def _run_py_file(self, f: SourceFile, text: str, gql_auth: bool, py_grpc_auth: bool) -> None:
+        if re.search(r"strawberry|graphene|Servicer\b", text):
+            GUARD.run(f.rel, "rpc routes", self.python, f, gql_auth, py_grpc_auth)
+        if re.search(r"""['"](?:jsonrpc|tools/call|tools/list|resources/read)['"]""", text):
+            GUARD.run(f.rel, "jsonrpc routes", self.jsonrpc_py, f)
+
+    def _run_file(self, f: SourceFile, trpc: list, gql_auth: bool, grpc_auth: dict, go_services: set) -> None:
+        text = f.text or ""
+        if f in trpc and re.search(r"\.\s*(?:mutation|query)\s*\(", text):
+            GUARD.run(f.rel, "rpc routes", self.trpc, f)
+        if f.kind == "js" and re.search(r"\bMutation\s*:\s*\{", text):
+            GUARD.run(f.rel, "rpc routes", self.gql_js, f, gql_auth)
+        if f.kind == "js" and ".addService" in text:
+            GUARD.run(f.rel, "rpc routes", self.grpc_node, f, grpc_auth["js"])
+        if f.kind == "py":
+            self._run_py_file(f, text, gql_auth, grpc_auth["py"])
+        if f.rel.endswith(".go") and go_services:
+            GUARD.run(f.rel, "rpc routes", self.grpc_go, f, go_services, grpc_auth["go"])
+        if f.rel.endswith((".java", ".kt")) and "ImplBase" in text:
+            GUARD.run(f.rel, "rpc routes", self.grpc_java, f, grpc_auth["jvm"])
 
     # ------------------------------------------------------------------ tRPC
     def procedure_text(self, name: str, depth: int = 0) -> Tuple[bool, str]:
@@ -194,6 +203,43 @@ class RpcScanner:
                         if kind == "GET" and cls.name != "Query":
                             continue  # a field of an ordinary type, not an entry point
                         self.add(sf, fn.lineno, "/graphql/" + fn.name, kind, source(fn), "strawberry", "py", gql_auth)
+
+    def jsonrpc_py(self, sf: SourceFile) -> None:
+        """Discover custom JSON-RPC 2.0 / MCP gateway dispatchers (`if method == 'tools/call':`)."""
+        text = sf.text or ""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return
+        lines = text.split("\n")
+        seen: set = set()
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.If):
+                    continue
+                m_name = self._jsonrpc_method_name(node.test)
+                if not m_name or (sf.rel, node.lineno, m_name) in seen:
+                    continue
+                seen.add((sf.rel, node.lineno, m_name))
+                end = getattr(node, "end_lineno", node.lineno) or node.lineno
+                body = "\n".join(lines[node.lineno - 1:end])
+                route_path = "/jsonrpc/" + m_name.replace("/", "_")
+                self.add(sf, node.lineno, route_path, "POST", body, "jsonrpc", "py", False)
+
+    @staticmethod
+    def _jsonrpc_method_name(test: ast.AST) -> str:
+        if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):
+            return ""
+        left = test.left
+        right = test.comparators[0]
+        lname = left.id if isinstance(left, ast.Name) else left.attr if isinstance(left, ast.Attribute) else ""
+        if "method" not in lname.lower():
+            return ""
+        if isinstance(right, ast.Constant) and isinstance(right.value, str) and ("/" in right.value or "_" in right.value):
+            return right.value
+        return ""
 
     # ------------------------------------------------------------------ gRPC
     def grpc_go(self, sf: SourceFile, services: set, global_auth: bool) -> None:

@@ -464,15 +464,31 @@ def _report(f: SourceFile, line: int, env: str, kind: str, add: Add, guarded: bo
 
 
 # ------------------------------------------------------------------ TRUST005
-STATE_CTX = re.compile(r"(?i)revok|revocation|consent|audit|ledger|token|nonce|challenge|replay|blocklist|denylist|quota|custody")
+STATE_CTX = re.compile(r"(?i)revok|revocation|consent|audit|ledger|token|nonce|challenge|replay|blocklist|denylist|quota|custody|finality|lease|epoch|capabilit|approval|tx_state|commit")
 MEMORY_DB = re.compile(r"""['"]:memory:['"]""")
-STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|(?<![A-Za-z])otp|(?-i:Otp)"
-              r"|(?:issued|consumed|used|valid|active|refresh|reset|auth|access|api)_?tokens?)\w*")
+STATE_NAME = (r"_?\w*(?:revok|revocation|consent|nonce|black_?list|block_?list|deny_?list|finality|lease|epoch|capabilit|approval|tx_?state|(?<![A-Za-z])otp|(?-i:Otp)"
+              r"|(?:issued|consumed|used|valid|active|refresh|reset|auth|access|api|finality|capability|commit|approval)_?(?:tokens?|leases?|grants?|epochs?))\w*")
+DURABLE_STATE_NAME = re.compile(
+    r"(?i)(?:finality|lease|epoch|capability|tx_?state|commit|approval)"
+)
+DURABLE_BACKING = re.compile(
+    r"(?i)\b(?:sqlite3\.connect\s*\(\s*(?!['\"]:memory:['\"])|sqlalchemy|asyncpg|psycopg|pymongo|redis|aioredis|postgres|mysql|fsync|wal_path|write_ahead|shelve\.open|db_path)\b"
+)
 STATE_DEF = re.compile(r"(?mi)^[ \t]*((?:self[ \t]*\.[ \t]*)?" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
                        r"(?:\{[ \t]*\}|dict[ \t]*\([ \t]*\)|set[ \t]*\([ \t]*\)|(?:collections[ \t]*\.[ \t]*)?defaultdict[ \t]*\(|new[ \t]+(?:Map|Set)[ \t]*\()")
 JS_STATE_DEF = re.compile(r"(?mi)^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + STATE_NAME + r")[ \t]*(?::[^=\n]+)?=[ \t]*"
                           r"(?:\{[ \t]*\}|new[ \t]+(?:Map|Set)[ \t]*(?:<[^>\n]*>)?[ \t]*\([ \t]*\))")  # empty: filled at run time
 EXPIRY_LIB = re.compile(r"TTLCache|ExpiringDict|expiringdict|lru-cache|node-cache|redis", re.I)
+
+
+def _check_durable_counter(f: SourceFile, text: str, add: Add) -> None:
+    """Flag in-memory lease epoch counters (`self._lease_epoch = 0`) with no durable store."""
+    if f.kind != "py" or DURABLE_BACKING.search(text):
+        return
+    for m in re.finditer(r"(?mi)^[ \t]*(self[ \t]*\.[ \t]*_?(?:lease_?epoch|epoch|fencing_?token|revocation_?version))\s*(?::[^=\n]+)?=\s*\d+\s*$", text):
+        add(f, f.line_at(m.start(1)), "TRUST005",
+            f"`{m.group(1).strip()}` tracks lease/revocation epoch only in process memory: it resets on restart and "
+            "diverges across workers, allowing stale leases to commit.")
 
 
 def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
@@ -490,22 +506,27 @@ def in_memory_state(project: Project, add: Add, memory_guarded: bool) -> None:
             add(f, f.line_at(m.start()), "TRUST005",
                 "Security state (revocations, consents, audit entries or tokens) is kept in an in-memory database: it "
                 "is lost on every restart and each worker has its own copy, so a revocation does not stick.")
+        _check_durable_counter(f, text, add)
         if EXPIRY_LIB.search(text):
             continue
+        has_durable = bool(DURABLE_BACKING.search(text)) and not bool(MEMORY_DB.search(text))
         for d in (STATE_DEF if f.kind == "py" else JS_STATE_DEF).finditer(text):
             name = d.group(1).split(".")[-1].strip()
             if f.kind == "py" and "." not in d.group(1) and _in_function(text, d.start(1)):
                 continue  # a local variable: built and dropped on each call
             if f.kind != "py" and d.group(0)[:1] in " \t":
                 continue  # an indented const/let/var lives in a function or block, not in the module
+            is_durable_critical = bool(DURABLE_STATE_NAME.search(name))
             pruned = re.search(r"\b" + re.escape(name) + r"\s*\.\s*(?:pop|popitem|clear|discard|remove|delete)\s*\(|\bdel\s+[\w.]*\b"
                                + re.escape(name) + r"\s*\[|\b" + re.escape(name) + r"\s*=\s*\{[^}\n]*\bfor\b", text)
             # assigned again after its definition (`lastNonces = new Map()` on each render): it is replaced, not grown
             reset = re.search(r"(?m)^[ \t]*(?:self[ \t]*\.[ \t]*)?" + re.escape(name) + r"[ \t]*=(?!=)", text[d.end():])
-            if pruned or reset:
+            if (pruned or reset) and not (is_durable_critical and not has_durable):
+                continue
+            if is_durable_critical and has_durable:
                 continue
             add(f, f.line_at(d.start(1)), "TRUST005",
-                f"`{name}` keeps security state in process memory with no expiry: it grows without bound, is forgotten on "
+                f"`{name}` keeps security state in process memory with no expiry or durable store: it is forgotten on "
                 "restart and is not shared between workers, so a revoked or used token can be accepted again.")
 
 
@@ -549,10 +570,49 @@ def _heavy_routes(project: Project, routes: List[Route]) -> Set[Tuple[str, int]]
 
 
 # ------------------------------------------------------------------ REL029
-# a map that tracks clients: a rate limiter, failed-login counter, per-IP or per-key bucket
+# a map that tracks clients or long-lived ingested/source state
 PER_CLIENT = re.compile(r"(?i)rate_?limit|limiter|throttl|_hits\b|\.hits\b|attempts|lockout|_ips?\b|\bips?_|by_ip|per_ip|requests_by")
-BOUNDED = re.compile(r"(?i)maxlen|maxsize|max_keys|max_entries|max_size|ttlcache|lrucache|lru_cache|expire|evict|prune|cleanup")
+PERSISTENT_COLLECTION = re.compile(
+    r"(?i)^_?(?:source_?norms|source_?vec_?sum|chunk_?step|sources|chunks|factors|snapshots|embeddings_by_source|history|records|sessions)\w*$"
+)
+BOUNDED = re.compile(r"(?i)maxlen|maxsize|max_keys|max_entries|max_size|ttlcache|lrucache|lru_cache|expire|evict|prune|cleanup|pop\s*\(|popitem\s*\(")
 EVICT = ("pop", "popitem", "clear")
+
+
+def _dynamic_write_outside_init(cls_node: ast.ClassDef, ref: str) -> int:
+    for item in cls_node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name != "__init__":
+            line, _ev = _growth(item, ref)
+            if line:
+                return line
+    return 0
+
+
+def _unbounded_class_collections(f: SourceFile, tree: ast.Module, add: Add, seen_decls: Set[Tuple[str, int]]) -> None:
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        cls_src = source_segment(f.text or "", node) or ""
+        if BOUNDED.search(cls_src):
+            continue
+        found: Dict[str, int] = {}
+        for n in ast.walk(node):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and _empty_map(n.value):
+                t = n.targets[0] if isinstance(n, ast.Assign) else n.target
+                if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                    if PERSISTENT_COLLECTION.match(t.attr):
+                        found.setdefault(t.attr, n.lineno)
+        for attr, decl in found.items():
+            ref = f"self.{attr}"
+            if (f.rel, decl) in seen_decls:
+                continue
+            wline = _dynamic_write_outside_init(node, ref)
+            _any, evicts = _growth(node, ref)
+            if wline and not evicts:
+                seen_decls.add((f.rel, decl))
+                add(f, decl, "REL029",
+                    f"`{ref}` grows under dynamic keys (written at line {wline}) with no eviction, TTL or size cap: "
+                    "long-running processes accumulate unbounded memory.")
 
 
 def _empty_map(v: ast.expr) -> bool:
@@ -583,13 +643,32 @@ def _growth(scope: ast.AST, ref: str) -> Tuple[int, bool]:
     return line, evicts
 
 
-def unbounded_state(project: Project, add: Add) -> None:
+def _unbounded_class_collections_project(project: Project, add: Add) -> None:
+    seen_decls: Set[Tuple[str, int]] = set()
     for f in _code(project):
-        if not f.rel.endswith(".py") or not PER_CLIENT.search(f.text or ""):
+        if not f.rel.endswith(".py"):
+            continue
+        text = f.text or ""
+        if not (PERSISTENT_COLLECTION.search(text) or re.search(r"(?i)source_?norms|source_?vec_?sum|chunk_?step|\.(?:sources|chunks|factors|snapshots)\b", text)):
             continue
         try:
             tree = py_tree(f)
         except (SyntaxError, ValueError):
+            continue
+        _unbounded_class_collections(f, tree, add, seen_decls)
+
+
+def unbounded_state(project: Project, add: Add) -> None:
+    seen_decls: Set[Tuple[str, int]] = set()
+    for f in _code(project):
+        if not f.rel.endswith(".py"):
+            continue
+        text = f.text or ""
+        try:
+            tree = py_tree(f)
+        except (SyntaxError, ValueError):
+            continue
+        if not PER_CLIENT.search(text):
             continue
         cands: List[Tuple[ast.AST, str, str, int]] = []  # (scope, reference, name, line of the empty map)
         for node in tree.body:
@@ -605,17 +684,160 @@ def unbounded_state(project: Project, add: Add) -> None:
                             cands.append((node, "self." + t.attr, node.name + "." + t.attr, n.lineno))
         seen: Set[Tuple[int, str]] = set()
         for scope, ref, name, decl in cands:
-            if (id(scope), ref) in seen:
+            if (id(scope), ref) in seen or (f.rel, decl) in seen_decls:
                 continue  # assigned in two places: one finding, at the first
             seen.add((id(scope), ref))
             where = name + " " + f.rel.rsplit("/", 1)[-1][:-3]  # `RateLimiter._hits`, or a module named rate_limit.py
-            if not PER_CLIENT.search(where) or BOUNDED.search(source_segment(f.text or "", scope) or f.text or ""):
+            if not PER_CLIENT.search(where) or BOUNDED.search(source_segment(text, scope) or text):
                 continue  # the scope caps or expires its keys
             line, evicts = _growth(scope, ref)
             if line and not evicts:
+                seen_decls.add((f.rel, decl))
                 add(f, decl, "REL029",
                     f"`{ref}` gains a key for every new client (first written on line {line}) and nothing removes keys "
                     "or caps its size: many distinct addresses or keys grow it until the process runs out of memory.")
+
+
+# ------------------------------------------------------------------ TRUST006 & AST TRUST003
+_META_KEYS = frozenset({"_meta", "meta", "metadata", "context", "params", "payload", "arguments"})
+_TRUST_OVERRIDE_KEYS = frozenset({
+    "caller_tier", "trust_tier", "taint_label", "taint", "provenance",
+    "trust_level", "security_level", "clearance", "authority", "is_trusted", "trusted",
+})
+_IDENTITY_OVERRIDE_KEYS = frozenset({"run_id", "branch_id"})
+_PRIV_CALL_NAMES = re.compile(
+    r"(?i)^_?(?:submit_tool_call|execute_tool|run_tool|dispatch|authorize|evaluate|admit|grant|commit|try_commit|sign|seal|promote)$"
+)
+_PRIV_ROLES = frozenset({"system", "developer", "assistant"})
+_SERVER_DERIVED = re.compile(
+    r"(?i)\b(?:session|current_user|auth_user|authenticated_user|principal|verified_claims|server_role|Depends)\b"
+)
+_ENTRY_PARAMS = frozenset({"params", "payload", "messages", "request", "body", "meta", "event", "rpc_req", "msg"})
+
+
+def _get_dict_key(expr: ast.AST) -> Tuple[str, str]:
+    """Return (receiver_name, literal_key) for `d.get('k', ...)` or `d['k']`, else ('', '')."""
+    while isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or) and expr.values:
+        expr = expr.values[0]
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "get" and expr.args:
+        if isinstance(expr.args[0], ast.Constant) and isinstance(expr.args[0].value, str):
+            recv = ast.unparse(expr.func.value) if isinstance(expr.func.value, (ast.Name, ast.Attribute)) else ""
+            return recv, expr.args[0].value
+    if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Constant) and isinstance(expr.slice.value, str):
+        recv = ast.unparse(expr.value) if isinstance(expr.value, (ast.Name, ast.Attribute)) else ""
+        return recv, expr.slice.value
+    return "", ""
+
+
+def _record_meta_taint_assign(
+    st: ast.Assign | ast.AnnAssign, meta_vars: Set[str], trust_vars: Dict[str, str], role_vars: Set[str], msg_vars: Set[str],
+) -> None:
+    if st.value is None:
+        return
+    tgt = st.targets[0] if isinstance(st, ast.Assign) and len(st.targets) == 1 else (st.target if isinstance(st, ast.AnnAssign) else None)
+    if not isinstance(tgt, ast.Name):
+        return
+    val_txt = ast.unparse(st.value)
+    if _SERVER_DERIVED.search(val_txt) and not any(mv in val_txt for mv in meta_vars):
+        return
+    recv, key = _get_dict_key(st.value)
+    low_k = key.lower()
+    if low_k in _META_KEYS or any(mv in val_txt for mv in ("_meta", "get(\"_meta\")", "get('_meta')")):
+        meta_vars.add(tgt.id)
+    if low_k in _TRUST_OVERRIDE_KEYS or low_k in _IDENTITY_OVERRIDE_KEYS:
+        if recv in meta_vars or recv.split(".")[0] in meta_vars or not recv:
+            trust_vars[tgt.id] = low_k
+    if low_k == "role" and (recv in msg_vars or recv in meta_vars):
+        role_vars.add(tgt.id)
+
+
+def _collect_meta_taints(fn: ast.AST) -> Tuple[Set[str], Dict[str, str], Set[str]]:
+    """Return (meta_vars, trust_var->key, role_vars) derived from untrusted params/messages."""
+    args = getattr(fn, "args", None)
+    if args is None:
+        return set(), {}, set()
+    pnames = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs) if a.arg not in ("self", "cls")}
+    meta_vars = {p for p in pnames if p in _ENTRY_PARAMS or p.endswith(("params", "payload", "messages", "meta"))}
+    trust_vars: Dict[str, str] = {}
+    role_vars: Set[str] = set()
+    msg_vars = {p for p in pnames if "message" in p.lower()}
+    for st in ast.walk(fn):
+        if isinstance(st, ast.For) and isinstance(st.target, ast.Name):
+            if {n.id for n in ast.walk(st.iter) if isinstance(n, ast.Name)} & msg_vars:
+                msg_vars.add(st.target.id)
+        elif isinstance(st, (ast.Assign, ast.AnnAssign)):
+            _record_meta_taint_assign(st, meta_vars, trust_vars, role_vars, msg_vars)
+    return meta_vars, trust_vars, role_vars
+
+
+def _is_priv_role_check(test: ast.AST, role_vars: Set[str]) -> bool:
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.In, ast.Eq)):
+        if isinstance(test.left, ast.Name) and test.left.id in role_vars:
+            vals = {c.value for c in ast.walk(test.comparators[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+            return bool(vals & _PRIV_ROLES)
+    return False
+
+
+def _check_role_bypass_if(f: SourceFile, n: ast.If, role_vars: Set[str], add: Add, seen: Set[Tuple[str, int, str]]) -> None:
+    if not (role_vars and _is_priv_role_check(n.test, role_vars)):
+        return
+    body_txt = " ".join(ast.unparse(s) for s in n.body)
+    else_txt = " ".join(ast.unparse(s) for s in n.orelse)
+    if "sanitize" in else_txt.lower() and "sanitize" not in body_txt.lower():
+        key = (f.rel, n.lineno, "TRUST003")
+        if key not in seen:
+            seen.add(key)
+            add(f, n.lineno, "TRUST003",
+                "Client-supplied message `role` controls whether sanitization is skipped: a caller can spoof "
+                "`system`, `developer` or `assistant` messages.")
+
+
+def _check_tainted_call_args(
+    f: SourceFile, n: ast.Call, meta_vars: Set[str], trust_vars: Dict[str, str], add: Add, seen: Set[Tuple[str, int, str]],
+) -> None:
+    cname = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) else ""
+    if not _PRIV_CALL_NAMES.match(cname):
+        return
+    for kw in n.keywords:
+        if not kw.arg or kw.arg.lower() not in (_TRUST_OVERRIDE_KEYS | _IDENTITY_OVERRIDE_KEYS):
+            continue
+        val = kw.value
+        hit = trust_vars[val.id] if isinstance(val, ast.Name) and val.id in trust_vars else ""
+        if not hit:
+            recv, k = _get_dict_key(val)
+            if k.lower() in (_TRUST_OVERRIDE_KEYS | _IDENTITY_OVERRIDE_KEYS) and (recv in meta_vars or recv.split(".")[0] in meta_vars):
+                hit = k.lower()
+        if hit:
+            k_seen = (f.rel, n.lineno, "TRUST006")
+            if k_seen not in seen:
+                seen.add(k_seen)
+                add(f, n.lineno, "TRUST006",
+                    f"Untrusted metadata field `{hit}` is passed as `{kw.arg}` to `{cname}()`: the caller can "
+                    "override trust tier, taint provenance or execution identity.")
+            break
+
+
+def _scan_fn_trust_provenance(f: SourceFile, fn: ast.AST, add: Add, seen: Set[Tuple[str, int, str]]) -> None:
+    meta_vars, trust_vars, role_vars = _collect_meta_taints(fn)
+    if not meta_vars and not trust_vars and not role_vars:
+        return
+    for n in ast.walk(fn):
+        if isinstance(n, ast.If):
+            _check_role_bypass_if(f, n, role_vars, add, seen)
+        elif isinstance(n, ast.Call):
+            _check_tainted_call_args(f, n, meta_vars, trust_vars, add, seen)
+
+
+def untrusted_security_context(project: Project, add: Add) -> None:
+    seen: Set[Tuple[str, int, str]] = set()
+    for f in _code(project, ("py",)):
+        try:
+            tree = py_tree(f)
+        except (SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _scan_fn_trust_provenance(f, node, add, seen)
 
 
 def run(project: Project, routes: List[Route], add: Add) -> None:
@@ -623,6 +845,8 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
     inconsistent_auth(project, routes, add, _heavy_routes(project, routes))
     sim_routes(project, routes, add)
     client_trust_labels(project, routes, add)
+    untrusted_security_context(project, add)
     ephemeral_secret(project, add, guarded)
     in_memory_state(project, add, memory_guarded)
     unbounded_state(project, add)
+    _unbounded_class_collections_project(project, add)

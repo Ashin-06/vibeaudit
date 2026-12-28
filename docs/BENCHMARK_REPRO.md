@@ -1,6 +1,6 @@
 # VibeAudit Reproducible Benchmark & Release Artifacts
 
-Generated offline from pinned repository snapshots for **v0.32.0** (142 corpus repositories, 46 held-out).
+Generated offline from pinned repository snapshots for **v0.33.0** (142 corpus repositories, 46 held-out).
 Checksums use LF-normalized bytes so verification produces identical digests on Linux, macOS, and Windows.
 
 ## Three-Dataset Precision Breakdown
@@ -61,10 +61,10 @@ Status summary: **9/12** code/CI gates implemented; **3/12** external human/vali
 | `benchmark/precision_by_language.json` | 53541 | `6415d79ea68df7a803bc830d7d205e5285de9bb5eb32c86a17784998988e2af2` |
 | `benchmark/agents/cases.json` | 10393 | `7b3359a812221e44148a713e593d7482e5826fdae6b72ad74bf377acfad87249` |
 | `STABILITY.md` | 16157 | `09fd4b6404fd236ba8cd29eadcfed0864f6bb3842b41b5be6c9f1265fd8c8846` |
-| `docs/RULES.md` | 205152 | `87903a58b6d30660811c88682058ae27b1f1fc697885d2dee05688d1662c6a0e` |
+| `docs/RULES.md` | 216275 | `a4d5f99cfb3cce213c6e7087d4d6ec4b4854c0451d6a2eabc678d2b1f7b4b964` |
 | `docs/PRECISION_DASHBOARD.md` | 6180 | `cd42b276c702c05c09c34e5e37e404d61a0a3c20705c6e1f2c67960d258aff29` |
 | `docs/VERIFY_COVERAGE.md` | 5025 | `462203f28cb015bb3073e6c6aa4e7d6335d6b99c4d0615f2d5741abddd3f8a85` |
-| `docs/PROJECT_OVERVIEW.md` | 21658 | `33ae2315e95a67d0d394d1a948a7bc66bfb64d2a1da9f6241b8db286e29c6900` |
+| `docs/PROJECT_OVERVIEW.md` | 22244 | `351abf6a7947e19fefdaf2d8a600e88440e57aa4aa7b4a1dfefaa903e8fcd236` |
 
 ## Offline Verification Commands
 

@@ -6,7 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-28
+
 ### Added
+- Shared Python semantic IR (`src/vibeaudit/ir.py`) with class/instance/annotation/factory type resolution, chained attribute call resolution (`self.runtime.submit_tool_call`), and transitive route effect summaries (`database_write`, `security_state_write`, `external_network`, `filesystem_write`).
+- Interprocedural taint call depth raised from 3 to 6 (`CALL_DEPTH = 6`) with resolved/unresolved call statistics (`coverage.call_graph`) and Pydantic/framework-managed request body detection (`Route.body_params`, `Route.writes_data`, `Route.effects`).
+- Separate 3-part assessment reporting in terminal, JSON, SARIF, Markdown, and HTML outputs: `finding_score`, `analysis_coverage`, `verification_confidence`, and `assessment_status` (`verified`, `partial`, `provisional`, `failed`), with an explicit warning when a `100/100` finding score is not a verified security certification.
+- Deterministic per-analyzer execution ledger (`coverage.analyzers`) and verification counters (`meta.verification.analyzers_executed`, `analyzers_failed`, `calls_resolved`, `calls_unresolved`).
+- Three new analysis modules (`statescan.py`, `cryptoscan.py`, `racescan.py`) and a stdlib-only dynamic verification helper module (`mlverify.py`: `verify_unlearning_counterfactual`, `verify_safety_basis`, `verify_tokenizer_conformance`, `verify_voice_negation`).
+- 15 new preview rules (268 total: 95 stable, 173 preview): `TRUST006` (untrusted security-context override), `TRUST007` (weak HMAC binding or authority conflation), `TRUST008` (check-then-mutate race on shared state), `CTL006` (fail-open security fallback), `CTL007` (initialized security control bypassed), `MCP009` (MCP tool fallback fabricates success), `AUTH033` (caller-controlled authorization header forwarded), `AUTH034` (capability token consumed without expiry check), `REL030` (unverified aggregate commit status), `REL031` (sibling transition skips required guards), `REL032` (DAG edge builder lacks cycle detection), `REL033` (stale recovery snapshot or alert state), `DATA028` (immutable ledger entry overwritten silently), `DATA029` (SSD overwrite-shredding claim), and `LLM039` (approximate tokenizer fallback).
+- Local regression gate (`python tools/release_gate.py --local`) covering scoring/effects, Specter/PipeFence/ChannelSeal/NeuroRevoke regressions, and mutation resilience.
 - `vibeaudit map` (preview): a compact map of a repository for AI assistants and people. A Markdown overview within
   `--budget` tokens, `--symbol`, `--file` and `--path A B` for one question, and the whole graph as JSON with a schema.
   Every link has a file and a line and says whether it was resolved or is a guess. The MCP server has the same as

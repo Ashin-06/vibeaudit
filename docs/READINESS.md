@@ -1,6 +1,6 @@
 # Release readiness
 
-The checklist for calling vibeaudit ready, with the evidence for each item. Status as of 2026-12-25, version 0.32.0.
+The checklist for calling vibeaudit ready, with the evidence for each item. Status as of 2026-12-28, version 0.33.0.
 
 **Short answer:** vibeaudit can be installed, trusted to run safely and used as one layer of review today. It is beta
 software, not a 1.0. Three things stand in the way: nobody outside the project has checked the accuracy labels, no
@@ -27,7 +27,7 @@ outside users have reported how it works for them, and it misses most real vulne
 | npm wrapper, with uvx or pipx and without | done | `ci.yml#clean-install` |
 | Container image, non-root and read-only | done | `ci.yml#package` |
 | Published packages are installed and tried after a release | done | `publish.yml#verify-pypi`, `release.yml#verify-docker`, `release.yml#verify-npm` |
-| The current version is published | done | [v0.32.0](https://github.com/Ashin-06/vibeaudit/releases/tag/v0.32.0) is tagged and published on GitHub, matching the `v0.32.0` pins in README, GitHub Action, pre-commit, GitLab and CircleCI templates |
+| The current version is published | done | [v0.33.0](https://github.com/Ashin-06/vibeaudit/releases/tag/v0.33.0) is tagged and published on GitHub, matching the `v0.33.0` pins in README, GitHub Action, pre-commit, GitLab and CircleCI templates |
 
 ## Security and privacy
 

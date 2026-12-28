@@ -53,8 +53,41 @@ def run(project: Project, add: Add) -> None:
             continue
         if sf.kind in ("py", "js"):
             GUARD.run(sf.rel, "redis ttl", _redis_ttl, sf, add)
+            if sf.kind == "py":
+                GUARD.run(sf.rel, "secure deletion claims", _ssd_shredding_claim, sf, add)
         elif sf.kind == "docker":
             GUARD.run(sf.rel, "docker secrets", _docker_secrets, project, sf, add)
+
+
+_SHRED_FN_RE = re.compile(r"(?i)^_?(?:shred|secure_delete|secure_erase|wipe_file|erase_file|physical_erase)")
+_OVERWRITE_RE = re.compile(r"\.write\s*\(\s*(?:os\.urandom|b['\"]\\x00|bytes\()")
+_UNLINK_RE = re.compile(r"\b(?:os\.unlink|os\.remove|\.unlink\s*\(|subprocess\.\w+\([^)]*shred)")
+_CRYPTO_SHRED_RE = re.compile(r"(?i)destroy_key|delete_key|rotate_key|kms|crypto_?shred|zeroize_key")
+
+
+def _ssd_shredding_claim(sf: SourceFile, add: Add) -> None:
+    """DATA029: overwrite-then-unlink file shredding does not guarantee physical erasure on SSDs or CoW filesystems."""
+    import ast
+
+    from .files import py_tree
+
+    text = sf.text or ""
+    if not re.search(r"(?i)shred|secure_delete|secure_erase|wipe_file|erase_file|physical_erase", text):
+        return
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError):
+        return
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or not _SHRED_FN_RE.match(fn.name):
+            continue
+        src = "\n".join(sf.lines[fn.lineno - 1: getattr(fn, "end_lineno", fn.lineno) or fn.lineno])
+        if _CRYPTO_SHRED_RE.search(src):
+            continue
+        if (_OVERWRITE_RE.search(src) and _UNLINK_RE.search(src)) or re.search(r"""['"]shred['"]""", src):
+            add(sf, fn.lineno, "DATA029",
+                f"`{fn.name}` overwrites and unlinks files to erase data, which does not guarantee physical erasure on "
+                "wear-leveling SSDs or copy-on-write filesystems. Use per-record encryption with key destruction (crypto-shredding).")
 
 
 def _norm(name: str) -> str:

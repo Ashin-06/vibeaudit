@@ -5,10 +5,10 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import heuristics as H
-from . import accessscan, agentscan, apiscan, authflow, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, reviewgaps, routematrix, slopscan, storagescan, supplychain, trustscan, voicescan
+from . import accessscan, agentscan, apiscan, authflow, cryptoscan, ctlscan, iacscan as iac, logicscan, mcpscan, memoryscan, opsscan, promptscan, racescan, reviewgaps, routematrix, slopscan, statescan, storagescan, supplychain, trustscan, voicescan
 from .guard import GUARD, finditer
 from .files import ENV_EXAMPLE_RE, ENV_FILE_RE, VALUES, Project, SourceFile, depend, probe, read_ignore_file, _matches
 from .lexer import py_views
@@ -291,6 +291,7 @@ class ProjectScanner:
         self.parts = parts
         self.emit = emit
         self.routes = routes
+        self.analyzer_ledger: List[Dict[str, Any]] = []
         # project-wide evidence is searched file by file (code with comments blanked, plus the manifests), and
         # each file's answer is kept in its cache, so a long-lived Project searches only the files that changed
         # Go sources and go.mod count too: project-wide evidence (rate limiting, CSRF protection) in a Go service
@@ -731,28 +732,56 @@ class ProjectScanner:
                     self.add(f, f.line_at(m.start()), "CFG008", "Express app created without helmet().")
                     return
 
+    def _run_api_module(self, name: str, fn: Callable[[Callable[..., None]], None]) -> None:
+        emitted = 0
+
+        def _counting_add(sf_or_rel, line: int, rule: str, msg: str, sev: str = "", evidence: Optional[dict] = None) -> None:
+            nonlocal emitted
+            emitted += 1
+            self.add(sf_or_rel, line, rule, msg, sev, evidence)
+
+        skip0 = len(GUARD.skipped)
+        err0 = len(GUARD.internal_errors)
+        fn(_counting_add)
+        skipped = len(GUARD.skipped) - skip0
+        errors = len(GUARD.internal_errors) - err0
+        status = "failed" if errors else ("partial" if skipped else "executed")
+        self.analyzer_ledger.append({
+            "analyzer": name,
+            "status": status,
+            "files_considered": len(self.code_files),
+            "routes_considered": len(self.routes),
+            "findings": emitted,
+            "skipped": skipped,
+            "errors": errors,
+        })
+
     # -------------------------------------------------------------- routes
     def api_checks(self) -> None:
+        csrf = self.any_code(apiscan.CSRF_EVIDENCE)
         checks = [
-            (apiscan, lambda: apiscan.run(self.p, self.routes, self.any_code(apiscan.CSRF_EVIDENCE), self.add)),
-            (agentscan, lambda: agentscan.run(self.p, self.routes, self.add)),
-            (mcpscan, lambda: mcpscan.run(self.p, self.add)),
-            (memoryscan, lambda: memoryscan.run(self.p, self.routes, self.add)),
-            (promptscan, lambda: promptscan.run(self.p, self.routes, self.add)),
-            (accessscan, lambda: accessscan.run(self.p, self.routes, self.add)),
-            (opsscan, lambda: opsscan.run(self.p, self.add)),
-            (storagescan, lambda: storagescan.run(self.p, self.add)),
-            (slopscan, lambda: slopscan.run(self.p, self.add)),
-            (reviewgaps, lambda: reviewgaps.run(self.p, self.routes, self.add)),
-            (logicscan, lambda: logicscan.run(self.p, self.routes, self.add)),
-            (ctlscan, lambda: ctlscan.run(self.p, self.add)),
-            (trustscan, lambda: trustscan.run(self.p, self.routes, self.add)),
-            (voicescan, lambda: voicescan.run(self.p, self.routes, self.add)),
-            (authflow, lambda: authflow.run(self.p, self.routes, self.add)),
+            (apiscan, lambda add: apiscan.run(self.p, self.routes, csrf, add)),
+            (agentscan, lambda add: agentscan.run(self.p, self.routes, add)),
+            (mcpscan, lambda add: mcpscan.run(self.p, add)),
+            (memoryscan, lambda add: memoryscan.run(self.p, self.routes, add)),
+            (promptscan, lambda add: promptscan.run(self.p, self.routes, add)),
+            (accessscan, lambda add: accessscan.run(self.p, self.routes, add)),
+            (opsscan, lambda add: opsscan.run(self.p, add)),
+            (storagescan, lambda add: storagescan.run(self.p, add)),
+            (slopscan, lambda add: slopscan.run(self.p, add)),
+            (reviewgaps, lambda add: reviewgaps.run(self.p, self.routes, add)),
+            (logicscan, lambda add: logicscan.run(self.p, self.routes, add)),
+            (ctlscan, lambda add: ctlscan.run(self.p, add)),
+            (trustscan, lambda add: trustscan.run(self.p, self.routes, add)),
+            (voicescan, lambda add: voicescan.run(self.p, self.routes, add)),
+            (authflow, lambda add: authflow.run(self.p, self.routes, add)),
+            (statescan, lambda add: statescan.run(self.p, add)),
+            (cryptoscan, lambda add: cryptoscan.run(self.p, add)),
+            (racescan, lambda add: racescan.run(self.p, add)),
         ]
         for module, check in checks:
             if self.parts == "all" or (module in SPLIT_OFF) == (self.parts == "api"):
-                check()
+                self._run_api_module(module.__name__.rsplit(".", 1)[-1], check)
 
     def _check_param_idor(self, r: Route, path: str, is_admin: bool) -> bool:
         if _SCIM_PATH_RE.search(path):
@@ -815,7 +844,7 @@ class ProjectScanner:
                 r.body)) or (r.lang == "ruby" and bool(re.search(  # ActiveRecord calls without parentheses: `@post.save`
                     r"\.\s*(?:save|destroy|delete|update|create|update_columns?|update_all|delete_all|destroy_all|"
                     r"insert_all|upsert_all|increment|decrement|toggle|touch)!?(?![\w?=])", r.body)))
-            writes = semantic or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes \
+            writes = semantic or bool(r.writes_data) or bool(H.MUTATION_EVIDENCE.search(r.body)) or poly_writes \
                 or (bool(HAS_UPLOAD.search(r.body)) and bool(FILE_WRITE.search(r.body)))
             mutating = r.mutating and (writes or r.calls_llm)
             is_admin = bool(re.search(r"(?i)(?:^|/)admin(?:/|$|[-_])", path) or re.search(r"(?i)(?:^|/)admin(?:/|\.|$)", r.file))

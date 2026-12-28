@@ -85,6 +85,37 @@ class GuardScanner:
             self._tenant_eq(sf, code)
         if "http" in code:
             self._url_regex(sf, code)
+        if lang == "py" and ("getaddrinfo" in code or "gethostbyname" in code):
+            self._dns_rebinding_ssrf(sf, code)
+
+    def _dns_rebinding_ssrf(self, sf: SourceFile, code: str) -> None:
+        """BE005: DNS resolution + IP private-range check followed by unpinned HTTP fetch or redirects enabled."""
+        import ast
+
+        from .files import py_tree
+
+        try:
+            tree = py_tree(sf)
+        except (SyntaxError, ValueError):
+            return
+        http_re = re.compile(r"\b(?:requests|httpx|aiohttp|urllib)\.(?:get|post|put|patch|delete|request|urlopen|Client|AsyncClient)\s*\(")
+        dns_re = re.compile(r"\b(?:getaddrinfo|gethostbyname)\s*\(")
+        ip_re = re.compile(r"\b(?:is_private|is_loopback|is_link_local|is_global|ip_address)\b")
+        pin_re = re.compile(r"(?i)HTTPAdapter|connect_to|pinned_ip|resolve_hook|custom_transport|BaseTransport|AsyncBaseTransport")
+        no_redir_re = re.compile(r"(?i)(?:allow_redirects|follow_redirects)\s*=\s*False")
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            src = "\n".join(sf.lines[fn.lineno - 1: getattr(fn, "end_lineno", fn.lineno) or fn.lineno])
+            if not (dns_re.search(src) and ip_re.search(src) and http_re.search(src)):
+                continue
+            if pin_re.search(src) and no_redir_re.search(src):
+                continue
+            m = http_re.search(src)
+            off = len("\n".join(sf.lines[: fn.lineno - 1])) + (1 if fn.lineno > 1 else 0) + (m.start() if m else 0)
+            self.add(sf, "BE005", off,
+                     "SSRF guard resolves DNS and checks IP ranges before an outbound HTTP request without pinning "
+                     "the resolved IP and disabling redirects (DNS rebinding / redirect TOCTOU).")
 
     def _prefix(self, sf: SourceFile, lang: str, code: str) -> None:
         resolver = re.compile(RESOLVER[lang])

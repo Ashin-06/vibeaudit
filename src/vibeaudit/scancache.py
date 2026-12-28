@@ -18,7 +18,7 @@ from .files import VALUES, Project, SourceFile, _signature_of, not_relative
 from .model import SEVERITIES, Finding, Route
 from .projectscan import outer_repo_state
 
-CACHE_FORMAT = 2
+CACHE_FORMAT = 3
 MAX_SECRET_CACHE_ENTRIES = 10_000
 MAX_DISK_FACTS = 5000
 MAX_SNAPSHOT_FINDINGS = 50_000
@@ -246,12 +246,75 @@ def _finding_from_cache(d: Any) -> Finding:
     )
 
 
+VALID_EFFECT_VALUES = frozenset({"yes", "possible", "no", "unknown"})
+VALID_ANALYZER_STATUSES = frozenset({"executed", "not_applicable", "disabled", "skipped", "failed", "partial", "timed_out"})
+
+
 def _route_to_cache(r: Route) -> Dict[str, Any]:
     return {
         "file": r.file, "line": r.line, "path": r.path, "methods": list(r.methods),
         "body": r.body, "framework": r.framework, "lang": r.lang,
         "has_auth": r.has_auth, "calls_llm": r.calls_llm, "reads_body": r.reads_body,
         "params": list(r.params), "resolved": r.resolved,
+        "effects": dict(r.effects),
+        "body_params": list(r.body_params),
+        "writes_data": None if r.writes_data is None else bool(r.writes_data),
+    }
+
+
+def _validate_effects(raw: Any) -> Dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > 16:
+        raise ValueError("cached route effects must be a bounded mapping")
+    out: Dict[str, str] = {}
+    for k, v in raw.items():
+        ks = _bounded_str(k, 64, name="route.effect_key")
+        vs = _bounded_str(v, 32, name="route.effect_val")
+        if vs not in VALID_EFFECT_VALUES:
+            raise ValueError("cached route effect value is invalid")
+        out[ks] = vs
+    return out
+
+
+def _nonneg_int(value: Any, name: str = "count") -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 10_000_000:
+        raise ValueError(f"cached {name} must be a non-negative integer")
+    return value
+
+
+def _validate_analyzers(raw: Any) -> Optional[List[Dict[str, Any]]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) > 128:
+        raise ValueError("cached analyzers must be a bounded list")
+    out: List[Dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError("cached analyzer entry must be a mapping")
+        status = _bounded_str(entry.get("status", ""), 32, name="analyzer.status")
+        if status not in VALID_ANALYZER_STATUSES:
+            raise ValueError("cached analyzer status is invalid")
+        out.append({
+            "analyzer": _bounded_str(entry.get("analyzer", ""), 64, name="analyzer.name"),
+            "status": status,
+            "files_considered": _nonneg_int(entry.get("files_considered", 0), "analyzer.files_considered"),
+            "routes_considered": _nonneg_int(entry.get("routes_considered", 0), "analyzer.routes_considered"),
+            "findings": _nonneg_int(entry.get("findings", 0), "analyzer.findings"),
+            "skipped": _nonneg_int(entry.get("skipped", 0), "analyzer.skipped"),
+            "errors": _nonneg_int(entry.get("errors", 0), "analyzer.errors"),
+        })
+    return out
+
+
+def _validate_call_stats(raw: Any) -> Optional[Dict[str, int]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("cached call_stats must be a mapping")
+    return {
+        "resolved": _nonneg_int(raw.get("resolved", 0), "call_stats.resolved"),
+        "unresolved": _nonneg_int(raw.get("unresolved", 0), "call_stats.unresolved"),
     }
 
 
@@ -271,6 +334,12 @@ def _route_from_cache(d: Any) -> Route:
     if not isinstance(raw_params, list) or len(raw_params) > 64:
         raise ValueError("cached route params must be a bounded list")
     params = [_bounded_str(p, 128, name="route.param") for p in raw_params]
+    raw_bp = d.get("body_params", [])
+    if not isinstance(raw_bp, list) or len(raw_bp) > 64:
+        raise ValueError("cached route body_params must be a bounded list")
+    body_params = [_bounded_str(p, 128, name="route.body_param") for p in raw_bp]
+    wd_raw = d.get("writes_data")
+    writes_data = None if wd_raw is None else _flag(wd_raw)
     return Route(
         file=_rel(d["file"]), line=_line(d["line"]), path=_bounded_str(d["path"], 1024, name="route.path"),
         methods=methods,
@@ -282,6 +351,9 @@ def _route_from_cache(d: Any) -> Route:
         reads_body=_flag(d.get("reads_body", False)),
         params=params,
         resolved=_flag(d.get("resolved", True)),
+        effects=_validate_effects(d.get("effects")),
+        body_params=body_params,
+        writes_data=writes_data,
     )
 
 
@@ -455,6 +527,8 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
             return None, info
         findings = [_finding_from_cache(item) for item in raw_findings]
         routes = [_route_from_cache(item) for item in raw_routes]
+        analyzers = _validate_analyzers(doc.get("analyzers"))
+        call_stats = _validate_call_stats(doc.get("call_stats"))
     except (KeyError, TypeError, ValueError, AttributeError):
         info["reason"] = "corrupt"
         info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -463,10 +537,21 @@ def load_snapshot_info(project: Project, fingerprint: str) -> Tuple[Optional[Tup
     info["reason"] = "hit"
     info["cached_findings"] = len(findings)
     info["read_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    if analyzers is not None:
+        info["analyzers"] = analyzers
+    if call_stats is not None:
+        info["call_stats"] = call_stats
     return (findings, routes), info
 
 
-def save_snapshot_info(project: Project, fingerprint: str, findings: List[Finding], routes: List[Route]) -> Dict[str, Any]:
+def save_snapshot_info(
+    project: Project,
+    fingerprint: str,
+    findings: List[Finding],
+    routes: List[Route],
+    analyzers: Optional[List[Dict[str, Any]]] = None,
+    call_stats: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
     """Persist built-in findings and routes of `project` atomically and return write telemetry."""
     out: Dict[str, Any] = {"written": False, "write_ms": 0.0, "snapshot_bytes": 0, "cached_findings": 0}
     if not store.ENABLED or len(findings) > MAX_SNAPSHOT_FINDINGS:
@@ -475,7 +560,7 @@ def save_snapshot_info(project: Project, fingerprint: str, findings: List[Findin
     disk = _disk_to_cache(project)
     if disk is None:
         return out
-    doc = {
+    doc: Dict[str, Any] = {
         "format": CACHE_FORMAT,
         "version": __version__,
         "fingerprint": fingerprint,
@@ -483,6 +568,13 @@ def save_snapshot_info(project: Project, fingerprint: str, findings: List[Findin
         "findings": [_finding_to_cache(f) for f in findings],
         "routes": [_route_to_cache(r) for r in routes],
     }
+    if analyzers is not None:
+        doc["analyzers"] = list(analyzers)
+    if call_stats is not None:
+        doc["call_stats"] = {
+            "resolved": int(call_stats.get("resolved", 0) or 0),
+            "unresolved": int(call_stats.get("unresolved", 0) or 0),
+        }
     doc["integrity"] = _sign_doc(doc)
     if not doc["integrity"]:
         return out

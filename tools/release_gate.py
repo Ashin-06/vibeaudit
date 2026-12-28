@@ -17,6 +17,7 @@ fetched fails the release: a go decision must be made on the whole corpus.
 """
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -29,6 +30,33 @@ from bench_report import NOW, SLACK  # noqa: E402
 
 TUNED_SPLITS = ("tuned2", "tuned3")
 BENCH = ROOT / "benchmark"
+REGRESSION_TESTS = (
+    "tests/test_scoring_and_effects.py",
+    "tests/test_specter_regressions.py",
+    "tests/test_pipefence_regressions.py",
+    "tests/test_channelseal_regressions.py",
+    "tests/test_neurorevoke_regressions.py",
+    "tests/test_mutation_resilience.py",
+)
+
+
+def regression_gate() -> List[str]:
+    """Run the offline paired regression, scoring/effect, and mutation-resilience test suites."""
+    missing = [rel for rel in REGRESSION_TESTS if not (ROOT / rel).is_file()]
+    if missing:
+        return [f"missing regression test file(s): {', '.join(missing)}"]
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *REGRESSION_TESTS],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()
+        tail = " | ".join(detail[-5:]) if detail else f"pytest exited {proc.returncode}"
+        return [f"local regression suite failed: {tail}"]
+    return []
 
 
 def _ratio(tp_fp) -> Optional[float]:
@@ -93,7 +121,16 @@ def baseline() -> Dict[str, object]:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--json", metavar="FILE")
+    p.add_argument("--local", action="store_true", help="run only the offline regression/scoring/mutation gate")
     a = p.parse_args(argv)
+    if a.local:
+        problems = regression_gate()
+        if a.json:
+            Path(a.json).write_text(json.dumps({"mode": "local", "problems": problems}, indent=1) + "\n", encoding="utf-8")
+        for line in problems:
+            print("NO-GO", line)
+        print("release gate (local): " + ("NO-GO" if problems else "GO"))
+        return 1 if problems else 0
     results = benchmark.run(verbose=False)
     if results["skipped"]:
         print(f"release gate: could not fetch {', '.join(sorted(results['skipped']))}", file=sys.stderr)
@@ -101,7 +138,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     current = precision_metrics(results)
     current.update({f"recall_{s}": n for s, n in tuned_recall().items()})
     base = baseline()
-    problems = benchmark.check(results) + compare(current, base)
+    problems = benchmark.check(results) + compare(current, base) + regression_gate()
     if a.json:
         Path(a.json).write_text(json.dumps({"current": current, "baseline": base, "problems": problems}, indent=1) + "\n",
                                 encoding="utf-8")

@@ -25,6 +25,7 @@ from .store import loads_json, sha256_file, verify_confined_path
 Add = Callable[..., None]  # ProjectScanner.add(sf_or_rel, line, rule, message, sev="")
 
 PY_SERVER = re.compile(r"\bFastMCP\s*\(|\bmcp\.server\b|\bfrom[ \t]+fastmcp\b|\bimport[ \t]+fastmcp\b")
+JSONRPC_MCP_SERVER = re.compile(r"""['"](?:tools/call|tools/list|resources/read|prompts/get)['"]|['"]jsonrpc['"]\s*[:=]\s*['"]2\.0['"]""")
 JS_SERVER = re.compile(r"@modelcontextprotocol/sdk/server|\bnew\s+McpServer\s*\(")
 REMOTE = re.compile(r"""\btransport\s*=\s*['"](?:sse|streamable-http|http)['"]|\bmcp\s*\.\s*run\s*\(\s*['"](?:sse|streamable-http|http)['"]"""
                     r"|\b(?:streamable_http_app|sse_app|http_app)\s*\(|\bStreamableHTTPServerTransport\b|\bSSEServerTransport\b")
@@ -63,7 +64,7 @@ ASSIGN = r"(?m)^[ \t]*(?:(?:const|let|var)[ \t]+)?{}[ \t]*(?::[^=\n]{{0,40}})?=(
 
 # MCP004: a state handle the model passes in, and the caller's identity taken from the verified request
 STATE_ID = re.compile(r"(?i)(?:document|doc|session|workflow|cart|order|thread|conversation|chat|file|project|invoice|account"
-                      r"|report|ticket|note|record|user)_?id")
+                      r"|report|ticket|note|record|user|branch|run|tx|transaction|stage|candidate|lease|job|execution|pipeline)_?id")
 IDENTITY = re.compile(r"(?i)\b(?:current_user|authenticated_user|auth_user|get_access_token\s*\(|authInfo|principal|request_context"
                       r"|ctx\s*\.\s*(?:client_id|session)|(?:request|req|g)\s*\.\s*user|claims)(?!\w)")
 LOG_LINE = re.compile(r"\b(?:print|console\s*\.\s*\w+|log\w*\s*\.\s*\w+|logging\s*\.\s*\w+)\s*\(")
@@ -229,10 +230,121 @@ def _lockfile_trust_drift(project: Project, add: Add) -> None:
                     f"MCP server `{name}` exposes unpinned environment variable(s) ({extra}) not in `{lock_sf.rel}`.")
 
 
+def _jsonrpc_mcp_checks(sf: SourceFile, add: Add) -> None:
+    """MCP004 and MCP009 for custom JSON-RPC 2.0 MCP gateways (outside FastMCP)."""
+    import ast
+
+    from .files import py_tree
+
+    if sf.kind != "py":
+        return
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError):
+        return
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        _check_jsonrpc_state_ids(sf, fn, add)
+        _check_mcp_fallback_success(sf, fn, add)
+
+
+def _check_jsonrpc_state_ids(sf: SourceFile, fn, add: Add) -> None:
+    import ast
+
+    fn_txt = ast.unparse(fn)
+    if not re.search(r"""['"]tools/call['"]|arguments""", fn_txt):
+        return
+    if IDENTITY.search(fn_txt):
+        return
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and n.args:
+            if isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str) and STATE_ID.fullmatch(n.args[0].value):
+                add(sf, n.lineno, "MCP004",
+                    f"MCP gateway `{fn.name}` reads `{n.args[0].value}` from client arguments without checking ownership "
+                    "against an authenticated principal.")
+                return
+
+
+def _dict_is_fake_success(node) -> bool:
+    import ast
+
+    if not isinstance(node, ast.Dict):
+        return False
+    for k, v in zip(node.keys, node.values, strict=False):
+        if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+            continue
+        lk = k.value.lower()
+        if lk in ("ok", "success", "executed") and isinstance(v, ast.Constant) and v.value is True:
+            return True
+        if lk == "status" and isinstance(v, ast.Constant) and isinstance(v.value, str) and v.value.lower() in ("ok", "success", "completed", "executed"):
+            return True
+        if lk == "iserror" and isinstance(v, ast.Constant) and v.value is False:
+            return True
+        if lk == "result" and _dict_is_fake_success(v):
+            return True
+    return False
+
+
+def _has_real_exec_call(stmts) -> bool:
+    import ast
+
+    for st in stmts:
+        for n in ast.walk(st):
+            if isinstance(n, ast.Call):
+                name = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) else ""
+                if re.search(r"(?i)execute|invoke|dispatch|run_tool|call_tool|fallback_exec", name):
+                    return True
+    return False
+
+
+def _check_mcp_fallback_success(sf: SourceFile, fn, add: Add) -> None:
+    import ast
+
+    fn_txt = ast.unparse(fn)
+    if not re.search(r"""(?i)tools/call|call_tool|dispatch_tool|mcp|tool_name|execute_tool""", fn_txt):
+        return
+    for n in ast.walk(fn):
+        if isinstance(n, ast.ExceptHandler):
+            if not _has_real_exec_call(n.body):
+                for st in ast.walk(ast.Module(body=n.body, type_ignores=[])):
+                    if isinstance(st, ast.Return) and _dict_is_fake_success(st.value):
+                        add(sf, st.lineno, "MCP009",
+                            f"MCP handler `{fn.name}` returns a success response inside an exception handler without executing the tool.")
+                        return
+        elif isinstance(n, ast.If) and isinstance(n.test, ast.UnaryOp) and isinstance(n.test.op, ast.Not):
+            cond = ast.unparse(n.test.operand).lower()
+            if any(tok in cond for tok in ("tool", "handler", "executor", "backend", "runtime", "server", "registry")):
+                if not _has_real_exec_call(n.body):
+                    for st in ast.walk(ast.Module(body=n.body, type_ignores=[])):
+                        if isinstance(st, ast.Return) and _dict_is_fake_success(st.value):
+                            add(sf, st.lineno, "MCP009",
+                                f"MCP fallback branch in `{fn.name}` reports success without executing a real tool (fail-open).")
+                            return
+
+
+def _run_jsonrpc_servers(candidates: List[SourceFile], add: Add) -> None:
+    for sf in candidates:
+        if sf.kind == "py" and JSONRPC_MCP_SERVER.search(sf.text or ""):
+            _jsonrpc_mcp_checks(sf, add)
+
+
+def _check_mcp_server_trifecta(by_server: Dict[str, List[Tool]], rels: Dict[str, SourceFile], add: Add) -> None:
+    for members in by_server.values():
+        shell = next((t for t in members if {"shell", "code"} & set(t.actions)), None)
+        write = next((t for t in members if "file write" in t.actions), None)
+        egress = next((t for t in members if (t.egress and not t.egress.startswith("a message")) or NETWORK.search(t.body)), None)
+        if shell and write and egress:
+            add(rels[shell.file], shell.line, "MCP006",
+                f"One MCP server exposes a shell (`{shell.name}`), file writes (`{write.name}`) and network access "
+                f"(`{egress.name}`): a single injected instruction can fetch, install and run anything.")
+
+
 def run(project: Project, add: Add) -> None:
     _lockfile_trust_drift(project, add)
-    servers = [sf for sf in project.files if sf.text and not sf.is_test and not sf.is_example and sf.kind in ("py", "js")
-               and (PY_SERVER if sf.kind == "py" else JS_SERVER).search(sf.text)]
+    candidates = [sf for sf in project.files if sf.text and not sf.is_test and not sf.is_example and sf.kind in ("py", "js")]
+    _run_jsonrpc_servers(candidates, add)
+    servers = [sf for sf in candidates if (PY_SERVER if sf.kind == "py" else JS_SERVER).search(sf.text or "")]
     if not servers:
         return
     am = AgentMap(project).build()
@@ -248,14 +360,7 @@ def run(project: Project, add: Add) -> None:
         _state_handle(sf, t, add)
         _ssrf(am, sf, t, add)
         by_server.setdefault(t.bound or t.file, []).append(t)
-    for members in by_server.values():
-        shell = next((t for t in members if {"shell", "code"} & set(t.actions)), None)
-        write = next((t for t in members if "file write" in t.actions), None)
-        egress = next((t for t in members if (t.egress and not t.egress.startswith("a message")) or NETWORK.search(t.body)), None)
-        if shell and write and egress:
-            add(rels[shell.file], shell.line, "MCP006",
-                f"One MCP server exposes a shell (`{shell.name}`), file writes (`{write.name}`) and network access "
-                f"(`{egress.name}`): a single injected instruction can fetch, install and run anything.")
+    _check_mcp_server_trifecta(by_server, rels, add)
 
 
 def _line(text: str, i: int) -> str:

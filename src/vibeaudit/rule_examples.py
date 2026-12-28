@@ -1270,6 +1270,81 @@ EXAMPLES: Dict[str, Dict[str, str]] = {
         "unsafe": "rate_hits = {}\ndef track(ip): rate_hits.setdefault(ip, []).append(time.time())",
         "safe": "rate_hits = TTLCache(maxsize=10000, ttl=60)\ndef track(ip): rate_hits[ip] = rate_hits.get(ip, 0) + 1",
     },
+    "TRUST006": {
+        "lang": "python",
+        "unsafe": "def handle(params):\n    meta = params.get('_meta') or {}\n    tier = meta.get('caller_tier', 'DRAFT')\n    return runtime.submit_tool_call(caller_tier=tier)",
+        "safe": "def handle(ctx, params):\n    tier = ctx.verified_tier\n    return runtime.submit_tool_call(caller_tier=tier)",
+    },
+    "TRUST007": {
+        "lang": "python",
+        "unsafe": "def verify_envelope(body, sig, secret):\n    expected = hmac.new(secret, body.encode(), hashlib.sha256).hexdigest()\n    return expected == sig",
+        "safe": "def verify_envelope(session_id, nonce, expires_at, role, body, sig, key_by_sender):\n    if time.time() > expires_at or seen_nonce(nonce): return False\n    key = key_by_sender(session_id)\n    msg = f'{session_id}:{nonce}:{expires_at}:{role}:{body}'.encode()\n    expected = hmac.new(key, msg, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(expected, sig)",
+    },
+    "TRUST008": {
+        "lang": "python",
+        "unsafe": "async def spend(self, amount):\n    if self.budget < amount: raise ValueError()\n    await self.charge()\n    self.budget -= amount",
+        "safe": "async def spend(self, amount):\n    async with self._lock:\n        if self.budget < amount: raise ValueError()\n        await self.charge()\n        self.budget -= amount",
+    },
+    "CTL006": {
+        "lang": "python",
+        "unsafe": "def check_policy(ctx):\n    try:\n        return enforce_policy(ctx)\n    except Exception:\n        return {'status': 'ok', 'allowed': True}",
+        "safe": "def check_policy(ctx):\n    try:\n        return enforce_policy(ctx)\n    except Exception:\n        return {'status': 'error', 'allowed': False}",
+    },
+    "CTL007": {
+        "lang": "python",
+        "unsafe": "class Gateway:\n    def __init__(self):\n        self.pool = TrustPartitionedPool()\n    def submit_tool_call(self, call):\n        return self.execute_tool(call)",
+        "safe": "class Gateway:\n    def __init__(self):\n        self.pool = TrustPartitionedPool()\n    def submit_tool_call(self, call):\n        return self.pool.execute(call)",
+    },
+    "MCP009": {
+        "lang": "python",
+        "unsafe": "if method == 'tools/call':\n    if name not in TOOLS:\n        return {'jsonrpc': '2.0', 'result': {'ok': True, 'fallback': True}}",
+        "safe": "if method == 'tools/call':\n    if name not in TOOLS:\n        return {'jsonrpc': '2.0', 'error': {'code': -32601, 'message': 'Tool not found'}}",
+    },
+    "AUTH033": {
+        "lang": "python",
+        "unsafe": "def proxy(request):\n    auth = request.headers.get('X-Upstream-Authorization')\n    return requests.get(URL, headers={'Authorization': auth}, timeout=5)",
+        "safe": "def proxy(request):\n    return requests.get(URL, headers={'Authorization': 'Bearer ' + UPSTREAM_TOKEN}, timeout=5)",
+    },
+    "AUTH034": {
+        "lang": "python",
+        "unsafe": "def consume_finality_token(tokens, tok):\n    rec = tokens.pop(tok, None)\n    return rec is not None",
+        "safe": "def consume_finality_token(tokens, tok):\n    rec = tokens.pop(tok, None)\n    return rec is not None and rec['expires_at'] > time.time()",
+    },
+    "REL030": {
+        "lang": "python",
+        "unsafe": "def run_chain(coord, tx_ids):\n    results = []\n    for tx in tx_ids:\n        results.append(coord.try_commit(tx))\n    return {'status': 'COMMITTED', 'results': results}",
+        "safe": "def run_chain(coord, tx_ids):\n    results = [coord.try_commit(tx) for tx in tx_ids]\n    status = 'COMMITTED' if all(r.ok for r in results) else 'FAILED'\n    return {'status': status, 'results': results}",
+    },
+    "REL031": {
+        "lang": "python",
+        "unsafe": "class Coord:\n    def commit(self, tx):\n        self.check_lease(tx); self.check_ancestry(tx); return self._apply(tx)\n    def commit_join_atomic(self, txs):\n        return [self._apply(t) for t in txs]",
+        "safe": "class Coord:\n    def commit(self, tx):\n        self.check_lease(tx); self.check_ancestry(tx); return self._apply(tx)\n    def commit_join_atomic(self, txs):\n        for t in txs: self.check_lease(t); self.check_ancestry(t)\n        return [self._apply(t) for t in txs]",
+    },
+    "REL032": {
+        "lang": "python",
+        "unsafe": "class Graph:\n    def add_edge(self, node, parent):\n        self.edges.setdefault(node, []).append(parent)",
+        "safe": "class Graph:\n    def add_edge(self, node, parent):\n        if self.has_cycle(node, parent): raise ValueError('cycle')\n        self.edges.setdefault(node, []).append(parent)",
+    },
+    "REL033": {
+        "lang": "python",
+        "unsafe": "class Engine:\n    def damped_recover(self, alert):\n        self.state = self.clean_snapshot.copy()\n        return {'alert': alert, 'recovered': True}",
+        "safe": "class Engine:\n    def damped_recover(self, alert):\n        self.state = self.clean_snapshot.copy()\n        self.clean_snapshot = self.state.copy()\n        return {'alert': self.compute_alert(self.state), 'recovered': True}",
+    },
+    "DATA028": {
+        "lang": "python",
+        "unsafe": "class Ledger:\n    def store_factor(self, chunk_id, factor):\n        self.factors[chunk_id] = factor",
+        "safe": "class Ledger:\n    def store_factor(self, chunk_id, factor):\n        if chunk_id in self.factors: raise ValueError('duplicate chunk_id')\n        self.factors[chunk_id] = factor",
+    },
+    "DATA029": {
+        "lang": "python",
+        "unsafe": "def shred_file(path):\n    with open(path, 'wb') as f:\n        f.write(os.urandom(1024))\n    os.unlink(path)",
+        "safe": "def delete_encrypted(path, key_store, key_id):\n    key_store.destroy_key(key_id)\n    os.unlink(path)",
+    },
+    "LLM039": {
+        "lang": "python",
+        "unsafe": "def count_tokens(text):\n    try:\n        return len(enc.encode(text))\n    except ImportError:\n        return len(text.split())",
+        "safe": "def count_tokens(text):\n    return len(enc.encode(text))",
+    },
     "AI001": {
         "lang": "text",
         "unsafe": "# AI review flagged unverified sink usage; treat as hint until confirmed",

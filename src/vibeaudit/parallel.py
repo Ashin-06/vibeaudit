@@ -8,7 +8,7 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import heuristics as H
 from . import files, rpcscan, store
@@ -43,8 +43,8 @@ from .lexer import js_views, py_views
 PARALLEL_MIN_FILES = 64
 MAX_WORKERS = 4
 DEFAULT_WAVE_TIMEOUT = 600.0
-# task, findings, routes, skipped steps, internal errors, generated bundles, changed files, disk dependencies
-TaskResult = Tuple[str, List[Finding], List[Route], List[str], List[str], List[str], List[str], Dict[tuple, Any]]
+# task, findings, routes, skipped steps, internal errors, generated bundles, changed files, disk dependencies, analyzers, call_stats
+TaskResult = Tuple[str, List[Finding], List[Route], List[str], List[str], List[str], List[str], Dict[tuple, Any], List[Dict[str, Any]], Dict[str, int]]
 WAVE1_TASKS = ("js", "py_jvm", "other_langs", "secrets")
 WAVE2_TASKS = ("project", "project_api", "quality_ui", "data_rel_ai_contracts")
 
@@ -79,6 +79,8 @@ class ParallelOutcome:
     fallback_reason: Optional[str] = None
     generated: List[str] = field(default_factory=list)  # files read as generated bundles (secrets only)
     disk: Dict[tuple, Any] = field(default_factory=dict)  # value dependencies the workers recorded (files.DISK)
+    analyzers: List[Dict[str, Any]] = field(default_factory=list)
+    call_stats: Dict[str, int] = field(default_factory=dict)
     failed_task: Optional[str] = None
     error: Optional[str] = None
 
@@ -134,12 +136,17 @@ def _run_wave_task(
         raw: List[Finding] = []
         emit = raw.append
         found_routes: List[Route] = []
+        w_analyzers: List[Dict[str, Any]] = []
+        w_call_stats: Dict[str, int] = {}
         if task_name in WAVE2_TASKS:
             GUARD.run("<project>", "file views", _prime_file_state, project)
         if task_name == "js":
             found_routes.extend(JsScanner(project, emit).run())
         elif task_name == "py_jvm":
             found_routes.extend(PyScanner(project, emit).run() + JvmScanner(project, emit).run())
+            cs = getattr(project, "call_stats", None)
+            if isinstance(cs, dict):
+                w_call_stats = {"resolved": int(cs.get("resolved", 0) or 0), "unresolved": int(cs.get("unresolved", 0) or 0)}
         elif task_name == "other_langs":
             found_routes.extend(GoScanner(project, emit).run())
             found_routes.extend(RustScanner(project, emit).run())
@@ -156,9 +163,13 @@ def _run_wave_task(
         elif task_name == "secrets":
             SecretScanner(project, emit).run()
         elif task_name == "project":
-            ProjectScanner(project, emit, routes or [], parts="main").run()
+            ps = ProjectScanner(project, emit, routes or [], parts="main")
+            ps.run()
+            w_analyzers = list(getattr(ps, "analyzer_ledger", ()))
         elif task_name == "project_api":
-            ProjectScanner(project, emit, routes or [], parts="api").run()
+            ps = ProjectScanner(project, emit, routes or [], parts="api")
+            ps.run()
+            w_analyzers = list(getattr(ps, "analyzer_ledger", ()))
         elif task_name == "quality_ui":
             QualityScanner(project, emit).run()
             UiScanner(project, emit).run()
@@ -171,7 +182,7 @@ def _run_wave_task(
         # the secrets task reads every file, so it knows which ones are generated bundles (checked for secrets only)
         generated = [sf.rel for sf in project.files if sf.skip_reason == "generated_bundle"] if task_name == "secrets" else []
         return (task_name, raw, found_routes, list(GUARD.skipped), list(GUARD.internal_errors), generated,
-                [sf.rel for sf in project.files if sf.changed], project.disk)
+                [sf.rel for sf in project.files if sf.changed], project.disk, w_analyzers, w_call_stats)
     finally:
         files.DISK = previous_disk
         store.ENABLED = previous_cache
@@ -204,6 +215,40 @@ def _shutdown_pool(pool: Any, *, force: bool) -> None:
                     proc.terminate()
             except (OSError, AttributeError):
                 continue
+
+
+def _merge_wave1_results(
+    wave1_results: Dict[str, TaskResult], generated: List[str], changed: Set[str],
+    disk: Dict[tuple, Any], raw: List[Finding], all_routes: List[Route],
+    skipped: List[str], internal_errors: List[str], call_stats: Dict[str, int],
+) -> None:
+    for name in WAVE1_TASKS:
+        _t, w_raw, w_routes, w_skip, w_err, w_gen, w_changed, w_disk, _w_an, w_cs = wave1_results[name]
+        generated.extend(w_gen)
+        changed.update(w_changed)
+        disk.update(w_disk)
+        raw.extend(w_raw)
+        all_routes.extend(w_routes)
+        skipped.extend(w_skip)
+        internal_errors.extend(w_err)
+        call_stats["resolved"] += int(w_cs.get("resolved", 0) or 0)
+        call_stats["unresolved"] += int(w_cs.get("unresolved", 0) or 0)
+
+
+def _merge_wave2_results(
+    wave2_results: Dict[str, TaskResult], changed: Set[str], disk: Dict[tuple, Any],
+    raw: List[Finding], skipped: List[str], internal_errors: List[str],
+    analyzers: List[Dict[str, Any]],
+) -> None:
+    for name in WAVE2_TASKS:
+        _t, w_raw, _w_routes, w_skip, w_err, _w_gen, w_changed, w_disk, w_an, _w_cs = wave2_results[name]
+        changed.update(w_changed)
+        disk.update(w_disk)
+        raw.extend(w_raw)
+        skipped.extend(w_skip)
+        internal_errors.extend(w_err)
+        analyzers.extend(w_an)
+    analyzers.sort(key=lambda a: str(a.get("analyzer", "")))
 
 
 def run_parallel(
@@ -241,6 +286,8 @@ def run_parallel(
     internal_errors: List[str] = []
     changed: set = set()  # files a worker read in another version than the one discovered
     disk: Dict[tuple, Any] = {}
+    analyzers: List[Dict[str, Any]] = []
+    call_stats: Dict[str, int] = {"resolved": 0, "unresolved": 0}
 
     def _collect_wave(
         futs: Dict[str, concurrent.futures.Future],
@@ -278,15 +325,7 @@ def run_parallel(
                 failed_task=task_name,
                 error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {str(exc)[:300]}); fell back to sequential execution",
             )
-        for name in WAVE1_TASKS:
-            _t, w_raw, w_routes, w_skip, w_err, w_gen, w_changed, w_disk = wave1_results[name]
-            generated.extend(w_gen)
-            changed.update(w_changed)
-            disk.update(w_disk)
-            raw.extend(w_raw)
-            all_routes.extend(w_routes)
-            skipped.extend(w_skip)
-            internal_errors.extend(w_err)
+        _merge_wave1_results(wave1_results, generated, changed, disk, raw, all_routes, skipped, internal_errors, call_stats)
 
         wave2_futs = {
             name: pool.submit(_run_wave_task, name, root_str, worker_opts, all_routes)
@@ -302,13 +341,7 @@ def run_parallel(
                 failed_task=task_name,
                 error=f"parallel worker task {task_name!r} failed ({type(exc).__name__}: {str(exc)[:300]}); fell back to sequential execution",
             )
-        for name in WAVE2_TASKS:
-            _t, w_raw, _w_routes, w_skip, w_err, _w_gen, w_changed, w_disk = wave2_results[name]
-            changed.update(w_changed)
-            disk.update(w_disk)
-            raw.extend(w_raw)
-            skipped.extend(w_skip)
-            internal_errors.extend(w_err)
+        _merge_wave2_results(wave2_results, changed, disk, raw, skipped, internal_errors, analyzers)
     except BaseException as exc:
         force_stop = True
         if isinstance(exc, KeyboardInterrupt):
@@ -338,4 +371,6 @@ def run_parallel(
         routes=all_routes,
         skipped=skipped,
         internal_errors=internal_errors,
+        analyzers=analyzers,
+        call_stats=call_stats,
     )

@@ -57,6 +57,7 @@ CRITICAL_TARGET = 30  # labelled held-out findings a critical rule aims for (30 
 EVIDENCE_STATES = ("promoted", "held-out", "legacy-evidence")
 
 
+NEW_SEMANTIC = "New with the semantic engine hardening rules: measured on paired regression fixtures only, not yet on held-out repos."
 NEW_CTL = "New with the hallucinated-control and security test-quality rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MEMORY = "New with the agent memory rules: measured on unit fixtures only, not yet on held-out repos."
 NEW_MCP = "New with the MCP security rules: not yet measured on held-out MCP servers."
@@ -1511,6 +1512,91 @@ _R = [
          "process runs out of memory, and a limiter that pays for its own bookkeeping becomes the attack.",
          "Evict idle keys (drop empty buckets, prune entries past the window), cap the number of keys, or use a "
          "TTL cache or Redis with expiry.", "CWE-770", "A04:2021", preview=True, preview_reason=NEW_TRUST),
+    Rule("TRUST006", "Untrusted security context override", "auth", "high",
+         "Caller-controlled metadata (such as _meta, headers, or request payload fields like caller_tier, run_id, "
+         "branch_id, or taint_label) overrides a security tier, trust classification, or execution identity without "
+         "server-side authentication or verification.",
+         "Derive caller tiers, trust labels, and run/branch identities from the verified server-side session or "
+         "policy store; ignore or reject client-supplied security context fields.",
+         "CWE-290", "A01:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("TRUST007", "Weak HMAC binding or authority conflation", "auth", "high",
+         "A custom HMAC or signature path omits security-relevant fields from the signed payload, compares digests "
+         "with == instead of hmac.compare_digest, omits nonce/expiry replay checks, or treats a shared symmetric "
+         "secret as proof of sender role authority.",
+         "Sign and verify a canonical encoding of every security field (sender, role, session_id, nonce, expires_at), "
+         "compare with hmac.compare_digest, enforce single-use nonces and expiry, and use per-principal keys.",
+         "CWE-345", "A02:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("TRUST008", "Check-then-mutate race on shared state", "reliability", "high",
+         "Shared security or budget state (tokens, spend, balance, leases, nonces) is checked and then mutated "
+         "across an await boundary or without a lock or atomic database transaction, allowing concurrent requests "
+         "to double-spend or double-consume single-use capabilities.",
+         "Guard check-and-mutate with asyncio.Lock or threading.Lock for single-process state, or use atomic "
+         "conditional updates / SELECT ... FOR UPDATE / serializable transactions for durable state.",
+         "CWE-362", "A04:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("CTL006", "Fail-open security fallback path", "auth", "high",
+         "An exception handler or fallback branch around a security, authorization, or tool-execution check returns "
+         "success or grants access instead of failing closed.",
+         "Fail closed: log the error, deny access, and return an explicit error status when verification or "
+         "execution fails.", "CWE-636", "A01:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("CTL007", "Security control initialized but bypassed", "auth", "medium",
+         "A security guard or trust-partitioned control is constructed or assigned on an object or module, but "
+         "the sensitive execution path never calls into it.",
+         "Route every sensitive execution call through the initialized guard and add a regression test proving "
+         "bypass attempts are rejected.", "CWE-863", "A01:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("MCP009", "MCP tool fallback fabricates success", "mcp", "high",
+         "An MCP or JSON-RPC gateway fallback handles a missing, disabled, or failing tool by returning a "
+         "synthetic success payload instead of an error response.",
+         "Return a JSON-RPC error object (with an error code and message) whenever a tool is unavailable or fails "
+         "to execute.", "CWE-636", "A01:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("AUTH033", "Caller-controlled authorization header forwarded", "auth", "high",
+         "An incoming request header containing credentials (such as X-Upstream-Authorization) is forwarded "
+         "directly to an outbound HTTP request, letting callers hijack or relay credentials across origins.",
+         "Strip untrusted authorization headers at the gateway and attach server-managed credentials scoped to "
+         "an allow-listed destination.", "CWE-918", "A10:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("AUTH034", "Capability token consumed without expiry check", "auth", "high",
+         "A capability or finality token is verified or consumed without checking its expiration timestamp, "
+         "allowing stale or leaked tokens to be accepted indefinitely.",
+         "Store an explicit expires_at timestamp on every capability token and reject tokens whose expiry has "
+         "passed before marking them consumed.", "CWE-613", "A07:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("REL030", "Unverified aggregate commit status", "reliability", "high",
+         "A coordinator loops over commit or apply calls, collects their outcomes, and returns a terminal success "
+         "status (such as COMMITTED) without verifying that every required operation succeeded.",
+         "Check all collected outcomes before returning COMMITTED, and return a failure/partial/aborted status "
+         "with rollback or compensation when any step fails.", "CWE-755", "A04:2021",
+         preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("REL031", "Sibling transition skips required guards", "auth", "high",
+         "An alternate or bulk state-transition path (such as commit_join_atomic or batch_commit) omits "
+         "validation, lease, or ancestry checks enforced by the primary transition path.",
+         "Factor transition validation into a shared helper called by every entry point, or delegate batch "
+         "transitions through the primary guarded method.", "CWE-863", "A01:2021",
+         preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("REL032", "DAG edge builder lacks cycle detection", "reliability", "medium",
+         "A dependency or ancestry graph builder adds parent/edge relationships without checking for self-loops, "
+         "cycles, or invalid ancestry.",
+         "Run cycle detection (for example graphlib.TopologicalSorter or DFS in-stack tracking) before accepting "
+         "new edges and validate that every ancestor belongs to the same run.", "CWE-835", "A04:2021",
+         preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("REL033", "Stale recovery snapshot or alert state", "reliability", "medium",
+         "A recovery or rollback path completes without updating the clean/baseline snapshot or emits an alert "
+         "status derived from pre-recovery state.",
+         "Refresh the clean snapshot atomically after verified recovery and compute emitted alert telemetry from "
+         "the post-recovery state.", "CWE-755", "A04:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("DATA028", "Immutable ledger entry overwritten silently", "data", "medium",
+         "An append-only ledger, factor, or chunk store assigns directly by key without checking whether the ID "
+         "already exists, allowing duplicate IDs to overwrite prior evidence.",
+         "Reject duplicate IDs explicitly before insertion, or use an append-only store with unique constraints "
+         "and content-addressed IDs.", "CWE-362", "A08:2021", preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("DATA029", "SSD overwrite-shredding claim is unreliable", "data", "low",
+         "A deletion helper overwrites a file with random bytes or zeros and unlinks it. On modern copy-on-write "
+         "filesystems and wear-levelled SSDs, overwrites do not guarantee physical erasure of prior blocks.",
+         "Use envelope encryption and destroy the per-file key (crypto-shredding), or document deletion as "
+         "logical removal rather than guaranteed physical erasure.", "CWE-459", "A02:2021",
+         preview=True, preview_reason=NEW_SEMANTIC),
+    Rule("LLM039", "Approximate tokenizer fallback used", "llm", "medium",
+         "A token-counting or encoding helper falls back to whitespace splitting, regex word counts, or length "
+         "division (// 4), which can undercount special tokens, Unicode, or adversarial prompts.",
+         "Fail closed or require the exact model tokenizer dependency instead of approximating token counts with "
+         "string splitting or division.", "CWE-682", "LLM01:2025", preview=True, preview_reason=NEW_SEMANTIC),
     Rule("AI001", "Issue reported by the LLM review (unverified)", "llm-review", "medium",
          "With --llm-review a model reads the riskiest files and reports issues the rules did not cover. These are "
          "suggestions from a model and can be wrong.",
@@ -1539,7 +1625,12 @@ AGENTIC = {
     "LLM010": "ASI06", "LLM022": "ASI06", "LLM031": "ASI06", "LLM033": "ASI06",
     "LLM034": "ASI06", "LLM035": "ASI06", "LLM036": "ASI06",
     "LLM009": "ASI08", "LLM020": "ASI08",
-    "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03", "MCP008": "ASI04",
+    "MCP001": "ASI03", "MCP002": "ASI04", "MCP003": "ASI03", "MCP004": "ASI03", "MCP005": "ASI02", "MCP006": "ASI03", "MCP008": "ASI04", "MCP009": "ASI02",
+    "TRUST006": "ASI03", "TRUST007": "ASI07", "TRUST008": "ASI08",
+    "CTL006": "ASI08", "CTL007": "ASI03",
+    "AUTH033": "ASI03", "AUTH034": "ASI03",
+    "REL030": "ASI08", "REL031": "ASI03", "REL032": "ASI08", "REL033": "ASI08",
+    "DATA028": "ASI06", "LLM039": "ASI01",
 }
 for _rid, _asi in AGENTIC.items():
     if _rid in RULES:

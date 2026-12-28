@@ -97,6 +97,47 @@ def _file(sf: SourceFile, add: Add) -> None:
     if v is not None and sf.kind in ("py", "js"):
         _logged_llm_text(sf, v.code, v.bare, add)
         _dynamic_tool_dispatch(sf, v.code, add)
+        if sf.kind == "py":
+            _unsafe_tokenizer_fallback(sf, add)
+
+
+_TOK_CONTEXT_RE = re.compile(r"(?i)tokeniz|tiktoken|special_token|count_token|token_budget|seal|guard")
+_TOK_FALLBACK_RE = re.compile(r"\.\s*split\s*\(|re\.findall\s*\(|//\s*4\b")
+
+
+def _unsafe_tokenizer_fallback(sf: SourceFile, add: Add) -> None:
+    """LLM039: whitespace/regex/length-division fallback used where real tokenizer semantics are required."""
+    import ast
+
+    from .files import py_tree
+
+    text = sf.text or ""
+    if not _TOK_CONTEXT_RE.search(text):
+        return
+    try:
+        tree = py_tree(sf)
+    except (SyntaxError, ValueError):
+        return
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not re.search(r"(?i)token|encode|count", fn.name):
+            continue
+        for n in ast.walk(fn):
+            if isinstance(n, ast.ExceptHandler):
+                body_src = " ".join(ast.unparse(s) for s in n.body)
+                if _TOK_FALLBACK_RE.search(body_src):
+                    add(sf, n.lineno, "LLM039",
+                        f"`{fn.name}` falls back to whitespace/regex/char-division approximation when the tokenizer fails: "
+                        "token counts and special-token boundaries diverge from the model's real tokenizer.")
+                    return
+            elif isinstance(n, ast.If) and "none" in ast.unparse(n.test).lower() and "token" in ast.unparse(n.test).lower():
+                body_src = " ".join(ast.unparse(s) for s in n.body)
+                if _TOK_FALLBACK_RE.search(body_src):
+                    add(sf, n.lineno, "LLM039",
+                        f"`{fn.name}` falls back to whitespace/regex/char-division approximation when no tokenizer is loaded: "
+                        "token counts and special-token boundaries diverge from the model's real tokenizer.")
+                    return
 
 
 def _mcp_tool_poisoning(sf: SourceFile, add: Add) -> None:

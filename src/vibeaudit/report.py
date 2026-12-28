@@ -183,6 +183,73 @@ class Result:
         return _diminishing_score(self.raw_penalty, files)
 
     @property
+    def finding_score(self) -> Optional[int]:
+        """Health score derived strictly from detected gating findings (0-100); not a vulnerability-absence proof."""
+        return self.score
+
+    @property
+    def analysis_coverage(self) -> Dict[str, Any]:
+        raw_cov = self.meta.get("coverage")
+        cov: Dict[str, Any] = raw_cov if isinstance(raw_cov, dict) else {}
+        raw_summary = cov.get("summary")
+        summary: Dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
+        raw_cg = cov.get("call_graph")
+        cg: Dict[str, Any] = raw_cg if isinstance(raw_cg, dict) else {}
+        raw_analyzers = cov.get("analyzers")
+        analyzers: List[Any] = raw_analyzers if isinstance(raw_analyzers, list) else []
+        executed = sum(1 for a in analyzers if isinstance(a, dict) and a.get("status") == "executed")
+        failed = sum(1 for a in analyzers if isinstance(a, dict) and a.get("status") == "failed")
+        return {
+            "percent": summary.get("percent_analyzed"),
+            "complete": bool(summary.get("complete", not _incomplete(self))) if summary else not _incomplete(self),
+            "calls_resolved": int(cg.get("resolved", 0) or 0),
+            "calls_unresolved": int(cg.get("unresolved", 0) or 0),
+            "analyzers_executed": executed,
+            "analyzers_failed": failed,
+        }
+
+    @property
+    def verification_confidence(self) -> Dict[str, str]:
+        if self.is_empty_scan:
+            return {"level": "low", "basis": "no source files were scanned"}
+        ac = self.analysis_coverage
+        reasons: List[str] = []
+        if ac["analyzers_failed"] > 0:
+            reasons.append(f"{ac['analyzers_failed']} analyzer(s) failed")
+        if _incomplete(self):
+            reasons.append("incomplete scan coverage")
+        if ac["calls_unresolved"] > 0:
+            reasons.append(f"{ac['calls_unresolved']} unresolved tainted call(s)")
+        non_gating_severe = sum(1 for f in self.findings if not f.gates and f.severity in ("critical", "high"))
+        if non_gating_severe > 0:
+            reasons.append(f"{non_gating_severe} non-gating high/critical preview finding(s)")
+        if self.meta.get("parser_warnings"):
+            reasons.append("regex parser fallback active")
+        if self.meta.get("config_disabled") or self.meta.get("feedback_hidden"):
+            reasons.append("rules disabled or findings hidden by config/feedback")
+        if ac["analyzers_failed"] > 0 or (_incomplete(self) and ac["percent"] is not None and ac["percent"] < 50):
+            return {"level": "low", "basis": "; ".join(reasons)}
+        if _incomplete(self) or non_gating_severe > 0 or ac["calls_unresolved"] > 0:
+            return {"level": "limited", "basis": "; ".join(reasons)}
+        if reasons:
+            return {"level": "medium", "basis": "; ".join(reasons)}
+        return {"level": "high", "basis": "complete static coverage with no unresolved tracked calls or failed analyzers"}
+
+    @property
+    def assessment_status(self) -> str:
+        if self.is_empty_scan:
+            return "partial"
+        ac = self.analysis_coverage
+        if ac["analyzers_failed"] > 0 or any(f.severity in ("critical", "high") for f in self.gating):
+            return "failed"
+        if _incomplete(self) or ac["calls_unresolved"] > 0:
+            return "partial"
+        non_gating_severe = any(not f.gates and f.severity in ("critical", "high") for f in self.findings)
+        if non_gating_severe or self.verification_confidence["level"] != "high":
+            return "provisional"
+        return "verified"
+
+    @property
     def normalized_score(self) -> Optional[int]:
         """Size-normalized health score (0-100); None when 0 files were scanned."""
         if self.is_empty_scan:
@@ -425,6 +492,34 @@ def _render_text_groups(
     return out
 
 
+def _text_assessment_lines(res: Result) -> List[str]:
+    vc = res.verification_confidence
+    ac = res.analysis_coverage
+    cov_pct = f"{ac['percent']:g}%" if ac["percent"] is not None else "N/A"
+    lines = [f"  Assessment: {res.assessment_status}  (finding_score: {res.finding_score}/100, coverage: {cov_pct}, confidence: {vc['level']})"]
+    if res.score == 100 and res.assessment_status != "verified":
+        lines.append(f"  Warning: A 100/100 finding score is not a clean security certification ({vc['basis']}).")
+    return lines
+
+
+def _md_assessment_lines(res: Result) -> List[str]:
+    vc = res.verification_confidence
+    ac = res.analysis_coverage
+    cov_pct = f"{ac['percent']:g}%" if ac["percent"] is not None else "N/A"
+    lines = [f"**Assessment: {res.assessment_status}** (finding score: {res.finding_score}/100, coverage: {cov_pct}, confidence: {vc['level']})", ""]
+    if res.score == 100 and res.assessment_status != "verified":
+        lines += [f"> Warning: A 100/100 finding score is not a clean security certification ({_md(vc['basis'])}).", ""]
+    return lines
+
+
+def _html_assessment_tile(res: Result) -> str:
+    vc = res.verification_confidence
+    ac = res.analysis_coverage
+    cov_pct = f"{ac['percent']:g}%" if ac["percent"] is not None else "N/A"
+    return (f"<div class=\"tile\"><span class=\"muted\">Assessment</span><b>{html.escape(res.assessment_status)}</b>"
+            f"cov {html.escape(cov_pct)}, conf {html.escape(vc['level'])}</div>")
+
+
 def _render_text_summary(
     res: Result, paint: Callable[[str, str], str], verbose: bool, terminal: bool, cli_path: Optional[str]
 ) -> List[str]:
@@ -445,6 +540,7 @@ def _render_text_summary(
         trend_note = f"  ({trend})" if trend else ""
         out.append(f"  Score: {res.score}/100  Grade: {res.grade}{model_note}{trend_note}{pen_note}"
                    + ("  (incomplete scan: the score covers only what was analyzed)" if _incomplete(res) else ""))
+        out.extend(_text_assessment_lines(res))
         out.append("  Domains: " + "  ".join(f"{k} {v}" for k, v in res.domain_scores.items()))
     if not terminal and _unknown_surface(res):
         out.append("  " + _unknown_surface(res))
@@ -525,10 +621,14 @@ def render_json(res: Result) -> str:
     return json.dumps(_utf8({
         "tool": "vibeaudit", "version": __version__, "root": res.root,
         "summary": {"counts": res.counts, "total": len(res.findings), "score_model": res.score_model,
-                    "score": res.score, "normalized_score": res.normalized_score,
+                    "score": res.score, "finding_score": res.finding_score,
+                    "normalized_score": res.normalized_score,
                     "linear_score": None if res.is_empty_scan else res.linear_score,
                     "raw_penalty": res.raw_penalty, "density_per_100_files": res.density_per_100_files,
-                    "grade": res.grade, "domains": res.domain_scores},
+                    "grade": res.grade, "domains": res.domain_scores,
+                    "analysis_coverage": res.analysis_coverage,
+                    "verification_confidence": res.verification_confidence,
+                    "assessment_status": res.assessment_status},
         "meta": res.meta, "coverage": res.meta.get("coverage"),
         "findings": [f.to_dict() for f in res.findings],
         "routes": [r.to_dict() for r in sorted(res.routes, key=lambda r: (r.file, r.line))],
@@ -644,6 +744,10 @@ def render_sarif(res: Result) -> str:
     policy = _policy_summary(res)
     props: Dict = {
         "score_model": res.score_model,
+        "finding_score": res.finding_score,
+        "assessment_status": res.assessment_status,
+        "analysis_coverage": res.analysis_coverage,
+        "verification_confidence": res.verification_confidence,
         "policy": {k: v for k, v in policy.items() if k not in ("warnings", "weakened")},
         **({"parser_modes": pmodes} if isinstance((pmodes := res.meta.get("parser_modes")), dict) and pmodes else {}),
         **({"parser_warnings": pwarns} if isinstance((pwarns := res.meta.get("parser_warnings")), list) and pwarns else {}),
@@ -710,8 +814,9 @@ def render_markdown(res: Result) -> str:
         trend = _baseline_trend(res)
         trend_md = f", {trend}" if trend else ""
         out += [f"**Score: {res.score}/100 (grade {res.grade}, model {res.score_model}, raw penalty: {res.raw_penalty}{trend_md}"
-                + (", incomplete scan" if _incomplete(res) else "") + ")**", "",
-                "| Severity | Count |", "| --- | --- |"]
+                + (", incomplete scan" if _incomplete(res) else "") + ")**", ""]
+        out.extend(_md_assessment_lines(res))
+        out += ["| Severity | Count |", "| --- | --- |"]
         out += [f"| {s} | {c[s]} |" for s in SEVERITIES if s != "info"]
         out += ["", "| Domain | Score |", "| --- | --- |"] + [f"| {k} | {v}/100 |" for k, v in res.domain_scores.items()]
     if res.meta.get("packages"):
@@ -856,6 +961,7 @@ def render_html(res: Result) -> str:
     else:
         parts.append(f"<div class=\"tile\"><span class=\"muted\">Score</span><b>{res.score}/100</b>Grade {e(res.grade)}"
                      + (", incomplete scan" if _incomplete(res) else "") + "</div>")
+        parts.append(_html_assessment_tile(res))
     for s in SEVERITIES[:4]:
         parts.append(f"<div class=\"tile\"><span class=\"muted\">{s.title()}</span><b>{c[s]}</b></div>")
     parts.append("</div>")
