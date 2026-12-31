@@ -23,4 +23,4 @@ jobs:
           fail-on: high
           comment: "true"
           summary: "true"
-          parse: "false"
+          parse: "true"

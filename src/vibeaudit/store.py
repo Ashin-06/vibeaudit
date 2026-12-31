@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -31,6 +32,15 @@ def cache_dir() -> Path:
 
 MAX_JSON_DEPTH = 500
 MAX_JSON_FILE_BYTES = 20 * 1024 * 1024
+
+# control, bidirectional and surrogate characters: in a file name or a line of code they can rewrite a terminal,
+# hide text or start a new line of the report
+UNPRINTABLE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def printable(s: str) -> str:
+    """One line of plain text, with the characters above shown as escapes."""
+    return UNPRINTABLE.sub(lambda m: m.group(0).encode("unicode_escape").decode("ascii"), s)
 
 
 def _json_too_deep(text: Any, limit: int = MAX_JSON_DEPTH) -> bool:

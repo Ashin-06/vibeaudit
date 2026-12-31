@@ -236,28 +236,45 @@ def _guarded_after(idx: _PyIndex, fn: Fn, var: str, line: int, depth: int = 0) -
     return False, fail_open
 
 
+def _node_guards(
+    n: ast.AST, used_taint: Set[str], has_admin: bool, has_guard: bool, has_owner: bool, has_ident: bool,
+) -> bool:
+    if has_admin and isinstance(n, (ast.Name, ast.Attribute, ast.Call, ast.If, ast.Compare)):
+        if ADMIN_ONLY.search(_src(n)):
+            return True
+    if isinstance(n, ast.Call) and has_guard:
+        txt = _src(n)
+        return bool(GUARD_CALL.search(txt) and ((_names(n) & used_taint) or (has_ident and IDENTITY.search(txt))))
+    if isinstance(n, ast.If) and (has_owner or has_guard or has_ident):
+        txt = _src(n)
+        return bool(
+            (has_owner and OWNER_COMPARE.search(txt))
+            or (has_guard and GUARD_CALL.search(txt))
+            or (has_ident and IDENTITY.search(txt) and (_names(n.test) & used_taint))
+        )
+    return False
+
+
 def _caller_guards_args(fn: Fn, used_taint: Set[str], call_line: int) -> bool:
     """True when `fn` enforces admin, guard-call, or owner checks on the arguments or caller before calling callee."""
     if ADMIN_ONLY.search(_src(fn.args)):
         return True
-    for n in _own(fn):
-        ln = getattr(n, "lineno", 0)
-        if ln > call_line:
-            continue
-        txt = _src(n)
-        if ADMIN_ONLY.search(txt):
-            return True
-        if isinstance(n, ast.Call) and GUARD_CALL.search(txt):
-            if (_names(n) & used_taint) or IDENTITY.search(txt):
-                return True
-        if isinstance(n, ast.If) and (OWNER_COMPARE.search(txt) or GUARD_CALL.search(txt)
-                                      or (IDENTITY.search(txt) and bool(_names(n.test) & used_taint))):
-            return True
-    return False
+    fn_src = _src(fn)
+    has_admin = bool(ADMIN_ONLY.search(fn_src))
+    has_guard = bool(GUARD_CALL.search(fn_src))
+    has_owner = bool(OWNER_COMPARE.search(fn_src))
+    has_ident = bool(IDENTITY.search(fn_src))
+    if not (has_admin or has_guard or has_owner or (has_ident and used_taint)):
+        return False
+    return any(
+        getattr(n, "lineno", 0) <= call_line and _node_guards(n, used_taint, has_admin, has_guard, has_owner, has_ident)
+        for n in _own(fn)
+    )
 
 
-def _py_scan(project: Project, routes: List[Route], add: Add) -> None:
-    idx = _PyIndex(project)
+def _py_scan(project: Project, routes: List[Route], add: Add, idx: Optional[_PyIndex] = None) -> None:
+    if idx is None:
+        idx = _PyIndex(project)
     if not idx.trees:
         return
     handlers: Dict[int, Route] = {}
@@ -862,8 +879,9 @@ def run(project: Project, routes: List[Route], add: Add) -> None:
         flow.add((getattr(f, "rel", f), line))
         add(f, line, rule, *a, **k)
 
-    _py_scan(project, routes, tracked)
-    _check_cross_run_ancestry(_PyIndex(project), tracked)
+    idx = _PyIndex(project)
+    _py_scan(project, routes, tracked, idx)
+    _check_cross_run_ancestry(idx, tracked)
     _js_scan(project, tracked)
     authzmodel.run(project, routes, add, flow)
     _subapp_without_auth(project, add)

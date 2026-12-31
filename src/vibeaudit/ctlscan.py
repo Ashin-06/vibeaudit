@@ -209,23 +209,43 @@ def _check_unused_security_control(sf: SourceFile, cls_node: ast.ClassDef, add: 
                 "the security control is declared but bypassed.")
 
 
+_FLAG_HINT_RE = re.compile(
+    r"(?i)\b(?:is_?admin|is_?authori[sz]ed|authori[sz]ed|is_?authenticated|authenticated|has_?access"
+    r"|has_?permission|access_?granted|is_?allowed|allowed|skip_?auth\w*|bypass_?auth\w*|disable_?auth\w*"
+    r"|auth_?disabled|no_?auth)\b"
+)
+_CTL_HINT_RE = re.compile(
+    r"(?i)(?:is|has|can|check|verify|validate|require|ensure|authori[sz]e|authenticate|assert"
+    r"|sanitize|sanitise|escape|clean|purify|strip_?tags|filter_?input|scrub"
+    r"|middleware|required|guard|fallback|execute|dispatch|commit|tool|invoke|mcp|submit"
+    r"|admin|access|permission|allowed|skip_?auth|bypass_?auth|disable_?auth|auth_?disabled|no_?auth)"
+)
+
+
 def _py_controls(sf: SourceFile, corpus: str, add: Add) -> None:
+    text = sf.text or ""
+    if not _CTL_HINT_RE.search(text):
+        return
     try:
         tree = py_tree(sf)
     except (SyntaxError, ValueError):
         return
-    parents = {c: p for p in walk(tree) for c in ast.iter_child_nodes(p)}
-    for node in walk(tree):
+    has_flags = bool(_FLAG_HINT_RE.search(text))
+    has_class = "class " in text
+    has_if_const = "if False" in text or "if 0" in text or "if None" in text
+    nodes = list(walk(tree))
+    parents = {c: p for p in nodes for c in ast.iter_child_nodes(p)} if has_class or "middleware" in text.lower() or "guard" in text.lower() or "require" in text.lower() or "ensure" in text.lower() or "is_" in text.lower() else {}
+    for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _py_function(sf, node, parents.get(node), corpus, add)
             _check_fail_open_fallback(sf, node, add)
-        elif isinstance(node, ast.ClassDef):
+        elif has_class and isinstance(node, ast.ClassDef):
             _check_unused_security_control(sf, node, add)
-        elif isinstance(node, ast.If) and isinstance(node.test, ast.Constant) and not node.test.value:
+        elif has_if_const and isinstance(node, ast.If) and isinstance(node.test, ast.Constant) and not node.test.value:
             call = _calls_check(ast.Module(body=node.body, type_ignores=[]))
             if call is not None:
                 add(sf, call.lineno, "CTL004", f"`{ast.unparse(call.func)}(...)` sits under `if {node.test.value!r}:` and never runs.")
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if has_flags and isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
             _py_flags(sf, node, add)
 
 

@@ -232,7 +232,16 @@ def _check_recovery_snapshot_and_telemetry(sf: SourceFile, cls_node: ast.ClassDe
             return
 
 
+_STATE_HINT_RE = re.compile(
+    r"(?i)(?:try_commit|commit|apply_tx|apply_stage|execute_stage|recover|finalize"
+    r"|add_edge|add_stage|add_dependency|add_node|register_stage|link_stages"
+    r"|rollback|restore|validate|verify|check_lease|check_ancestry|check_guard|authorize|ensure_valid|assert_valid)"
+)
+
+
 def _scan_file(sf: SourceFile, add: Add) -> None:
+    if not _STATE_HINT_RE.search(sf.text or ""):
+        return
     try:
         tree = py_tree(sf)
     except (SyntaxError, ValueError):

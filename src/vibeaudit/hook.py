@@ -24,8 +24,7 @@ from .files import (BINARY_EXTS, LOCKFILES, SKIP_DIRS, SourceFile, _generated, _
                     read_ignore_file)
 from .guard import GUARD
 from .model import SEVERITIES, TEST_FILE_RULES, Finding, at_least, parse_suppression_meta
-from .report import printable
-from .store import MAX_JSON_FILE_BYTES, loads_json, read_confined_bytes, run_git, verify_confined_path
+from .store import MAX_JSON_FILE_BYTES, loads_json, printable, read_confined_bytes, run_git, verify_confined_path
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 Staged = Dict[str, Tuple[str, Set[int]]]  # rel -> (staged text, added line numbers)
@@ -118,25 +117,9 @@ def _skipped(rel: str, excludes: List[str]) -> bool:
             or parts[-1] in LOCKFILES or _matches(rel, excludes))
 
 
-def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
+def _filter_findings(root: Path, changes: Staged, project: StagedProject, raw: List[Finding], cfg: dict) -> List[Finding]:
     from .rules import RULES
-    from .secretscan import SecretScanner
 
-    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore", root) + ["vibeaudit-report*"]
-    sfs = []
-    for rel, (text, _added) in sorted(changes.items()):
-        if not _skipped(rel, excludes):
-            sfs.append(SourceFile.from_text(root, rel, text))
-    project = StagedProject(root, sfs)
-    raw: List[Finding] = []
-    scanner = SecretScanner(project, raw.append)  # type: ignore[arg-type]
-    GUARD.reset(float(cfg.get("file_timeout", 30.0)))
-    for sf in sfs:
-        if sf.rel.endswith((".map", ".svg")):
-            continue
-        text = sf.text or ""
-        bundle = sf.rel.endswith(".min.js") or (sf.kind in ("js", "html") and len(text) > 5000 and _generated(text, sf.kind))
-        GUARD.run(sf.rel, "secret scan", scanner.scan_file, sf, text, bundle)
     disabled = {x.strip() for d in cfg.get("disable", []) for x in str(d).split(",") if x.strip()}
     min_sev = str(cfg.get("min_severity", "low"))
     out, seen = [], set()
@@ -159,6 +142,26 @@ def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
         out.append(f)
     hidden = _known(root, cfg)
     return sorted((f for f in out if f.fingerprint not in hidden), key=lambda f: (f.file, f.line, f.rule_id))
+
+
+def check(root: Path, changes: Staged, cfg: dict) -> List[Finding]:
+    from .secretscan import SecretScanner
+
+    excludes = list(cfg.get("exclude", [])) + read_ignore_file(root / ".vibeauditignore", root) + ["vibeaudit-report*"]
+    sfs = [SourceFile.from_text(root, rel, text) for rel, (text, _added) in sorted(changes.items()) if not _skipped(rel, excludes)]
+    project = StagedProject(root, sfs)
+    raw: List[Finding] = []
+    scanner = SecretScanner(project, raw.append)  # type: ignore[arg-type]
+    GUARD.reset(float(cfg.get("file_timeout", 30.0)))
+    for sf in sfs:
+        if sf.rel.endswith((".map", ".svg")):
+            continue
+        text = sf.text or ""
+        bundle = sf.rel.endswith(".min.js") or (sf.kind in ("js", "html") and len(text) > 5000 and _generated(text, sf.kind))
+        GUARD.run(sf.rel, "secret scan", scanner.scan_file, sf, text, bundle)
+    if not raw:
+        return []
+    return _filter_findings(root, changes, project, raw, cfg)
 
 
 def _is_expired_date(expires: str) -> bool:

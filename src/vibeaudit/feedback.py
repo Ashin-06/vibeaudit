@@ -10,10 +10,10 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .report import printable
 from .store import (
     MAX_JSON_FILE_BYTES,
     loads_json,
+    printable,
     read_confined_bytes,
     read_json,
     verify_confined_path,
