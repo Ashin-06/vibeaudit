@@ -180,6 +180,15 @@ def auth_deps(src: str) -> bool:
     return bool(src) and bool(AUTH_DEP_NAME.search(src) or H.AUTH_EVIDENCE.search(src) or H.CUSTOM.is_auth(src))
 
 
+def _class_base_names(node: ast.ClassDef) -> List[str]:
+    names: List[str] = []
+    for b in node.bases:
+        d = dotted(b)
+        if d != "?":
+            names.append(d.split(".")[0])
+    return names
+
+
 def dotted(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -1038,6 +1047,7 @@ class PyScanner:
         self.defs: Dict[str, Dict[str, ast.AST]] = {}
         self.methods: Dict[str, Dict[str, ast.AST]] = {}
         self.class_methods: Dict[str, Dict[str, Dict[str, ast.AST]]] = {}
+        self.class_bases: Dict[str, Dict[str, List[str]]] = {}
         self.path_sanitizers: Set[Tuple[str, str]] = set()
         self.slug_sanitizers: Set[Tuple[str, str]] = set()
         self.noop_sanitizers: Set[Tuple[str, str]] = set()
@@ -1160,6 +1170,7 @@ class PyScanner:
         defs: Dict[str, ast.AST] = {}
         methods: Dict[str, ast.AST] = {}
         cls_methods: Dict[str, Dict[str, ast.AST]] = {}
+        cls_bases: Dict[str, List[str]] = {}
         imports: Dict[str, Tuple[str, Optional[str], int]] = {}
         consts: Dict[str, str] = {}
         mod_assigns: Dict[str, ast.AST] = {}
@@ -1258,6 +1269,7 @@ class PyScanner:
                         if _is_noop_sanitizer(item):
                             self.noop_sanitizers.add((sf.rel, item.name))
                 cls_methods[node.name] = cm
+                cls_bases[node.name] = _class_base_names(node)
             elif isinstance(node, ast.ImportFrom):
                 for a in node.names:
                     if a.name == "*":
@@ -1270,6 +1282,7 @@ class PyScanner:
         self.defs[sf.rel], self.methods[sf.rel], self.imports[sf.rel], self.consts[sf.rel] = defs, methods, imports, consts
         self.star_imports[sf.rel] = star_imports
         self.class_methods[sf.rel] = cls_methods
+        self.class_bases[sf.rel] = cls_bases
         self.mod_assigned[sf.rel] = mod_assigns
         parts = sf.rel[:-3].split("/")
         if parts[-1] == "__init__":
@@ -1571,12 +1584,24 @@ class PyScanner:
             imp = self.imports.get(caller, {}).get(name)
             return imp is None or self._module_file(caller, imp[0], imp[2]) is None
         if spec[0] == "attr":
-            base = spec[1]
-            if base in self.class_methods.get(caller, {}):
+            base, meth = spec[1], spec[2]
+            local_cls = self.class_methods.get(caller, {}).get(base)
+            if local_cls is not None:
+                if meth in local_cls:
+                    return False
+                bases = self.class_bases.get(caller, {}).get(base, [])
+                if bases and all(self._is_external_base(caller, b) for b in bases):
+                    return True
                 return False
             imp = self.imports.get(caller, {}).get(base)
             return imp is None or self._module_file(caller, imp[0], imp[2]) is None
         return False
+
+    def _is_external_base(self, caller: str, name: str) -> bool:
+        if name in self.class_methods.get(caller, {}):
+            return False
+        imp = self.imports.get(caller, {}).get(name)
+        return imp is not None and self._module_file(caller, imp[0], imp[2]) is None
 
     def _resolve_call_spec(self, call: ast.Call, ctx: Ctx) -> Optional[tuple]:
         ir_spec = self._ir_callee_spec(call, ctx)

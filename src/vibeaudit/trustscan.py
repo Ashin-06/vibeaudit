@@ -828,9 +828,16 @@ def _scan_fn_trust_provenance(f: SourceFile, fn: ast.AST, add: Add, seen: Set[Tu
             _check_tainted_call_args(f, n, meta_vars, trust_vars, add, seen)
 
 
+_PROVENANCE_HINT_RE = re.compile(
+    r"(?i)(?:sanitize|\b(?:submit_tool_call|execute_tool|run_tool|dispatch|authorize|evaluate|admit|grant|commit|try_commit|sign|seal|promote)\b)"
+)
+
+
 def untrusted_security_context(project: Project, add: Add) -> None:
     seen: Set[Tuple[str, int, str]] = set()
     for f in _code(project, ("py",)):
+        if not _PROVENANCE_HINT_RE.search(f.text or ""):
+            continue
         try:
             tree = py_tree(f)
         except (SyntaxError, ValueError):

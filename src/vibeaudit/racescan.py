@@ -151,7 +151,15 @@ def _check_ledger_overwrite(sf: SourceFile, fn: ast.AST, add: Add) -> None:
                 return
 
 
+_RACE_HINT_RE = re.compile(
+    r"(?i)self\.\s*_?(?:tokens|finality_tokens|consumed|used_tokens|used_nonces|nonces|spend|spent|budget|balance|quota|credits|leases|lease_epoch|epoch|revoked"
+    r"|factors|ledger|chunks|entries|records|proofs|receipts|evidence|commits)\b"
+)
+
+
 def _scan_file(sf: SourceFile, add: Add) -> None:
+    if not _RACE_HINT_RE.search(sf.text or ""):
+        return
     try:
         tree = py_tree(sf)
     except (SyntaxError, ValueError):
